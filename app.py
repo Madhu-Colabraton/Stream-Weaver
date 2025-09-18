@@ -120,7 +120,7 @@ def api_export():
 
         # Field/data validation (treat failures as field errors → JSON 400)
         try:
-            validate_and_render_export(kind, schema, instance)
+            instance = validate_and_render_export(kind, schema, instance)
         except Exception as e:
             # Field-level error: just return 400 JSON (no debug zip)
             msg = str(e) or "Validation failed"
