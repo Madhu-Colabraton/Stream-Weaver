@@ -406,6 +406,9 @@ async function handleLoadResponse(res) {
   CURRENT.fields = data.fields || [];
   CURRENT.seedBase = hashString(JSON.stringify(CURRENT.flattened_schema));
 
+  btnRegenerate.disabled = false;
+  btnExport.disabled = false;
+
   renderMergedFormTree();  // compact single-line rows
   setStatus(`Loaded ${CURRENT.kind.toUpperCase()} schema. Prefilled values are ready.`, "ok");
 }
@@ -413,6 +416,8 @@ async function handleLoadResponse(res) {
 function clearUI() {
   treePane.innerHTML = "";
   CURRENT.kind = null; CURRENT.fields = null; CURRENT.ast = null;
+  btnRegenerate.disabled = true;
+  btnExport.disabled = true;
 }
 
 // ---------- Single-line merged renderer (with tooltips) ----------
