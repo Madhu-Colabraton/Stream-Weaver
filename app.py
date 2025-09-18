@@ -175,6 +175,21 @@ def _coerce_value(value, spec):
     if not spec:
         return value
     t = str(spec.get("type", "")).lower()
+    allow_null = bool(spec.get("nullable")) or t == "null"
+
+    if value is None:
+        if allow_null:
+            return None
+        value = ""
+
+    if isinstance(value, str):
+        stripped = value.strip()
+        if allow_null and (stripped == "" or stripped.lower() == "null"):
+            return None
+        value = stripped
+
+    if t == "null":
+        return None
 
     # aliases for containers
     if t == "list":
@@ -209,7 +224,7 @@ def _coerce_value(value, spec):
         return value if isinstance(value, list) else []
     if t in ("object", "map"):
         return value if isinstance(value, dict) else {}
-    s = "" if value is None else str(value)
+    s = str(value)
     return s if s != "" else (spec.get("name") or "val")
 
 def _build_debug_zip_response(kind, schema, instance, error_text: str):

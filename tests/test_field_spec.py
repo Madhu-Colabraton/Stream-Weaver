@@ -96,7 +96,6 @@ def test_avro_field_specs_include_logical_type_and_size_facets():
     assert optional_fixed_spec["size"] == 4
     assert optional_fixed_spec["min"] == 0
     assert optional_fixed_spec["max"] == 9999
-=======
 from pathlib import Path
 import sys
 

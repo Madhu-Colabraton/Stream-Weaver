@@ -52,6 +52,75 @@ function num(v) {
   return Number.isFinite(n) ? n : undefined;
 }
 
+function isNullLiteral(value) {
+  return typeof value === "string" && value.trim().toLowerCase() === "null";
+}
+
+function generateUUIDv4(rnd) {
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = Math.floor(rnd() * 16);
+    const v = c === "x" ? r : ((r & 0x3) | 0x8);
+    return v.toString(16);
+  });
+}
+
+function pickNumberWithinConstraints(spec, rnd, { integer }) {
+  const minInc = num(spec?.minimum ?? spec?.min);
+  const maxInc = num(spec?.maximum ?? spec?.max);
+  const minExc = num(spec?.exclusiveMinimum);
+  const maxExc = num(spec?.exclusiveMaximum);
+
+  if (integer) {
+    const lows = [];
+    if (minInc !== undefined) lows.push(Math.ceil(minInc));
+    if (minExc !== undefined) lows.push(Math.floor(minExc) + 1);
+    let low = lows.length ? Math.max(...lows) : undefined;
+
+    const highs = [];
+    if (maxInc !== undefined) highs.push(Math.floor(maxInc));
+    if (maxExc !== undefined) highs.push(Math.ceil(maxExc) - 1);
+    let high = highs.length ? Math.min(...highs) : undefined;
+
+    if (low !== undefined && high !== undefined && low > high) {
+      return low;
+    }
+
+    if (low !== undefined && high !== undefined) {
+      const span = high - low;
+      if (span <= 0) return low;
+      const offset = Math.floor(rnd() * (span + 1));
+      return low + offset;
+    }
+
+    if (low !== undefined) return low;
+    if (high !== undefined) return high;
+    return Math.floor(rnd() * 1000);
+  }
+
+  let low = minInc;
+  if (minExc !== undefined) {
+    const candidate = minExc + 1e-6;
+    low = (low !== undefined) ? Math.max(low, candidate) : candidate;
+  }
+
+  let high = maxInc;
+  if (maxExc !== undefined) {
+    const candidate = maxExc - 1e-6;
+    high = (high !== undefined) ? Math.min(high, candidate) : candidate;
+  }
+
+  if (low !== undefined && high !== undefined) {
+    if (low > high) return low;
+    const span = high - low;
+    if (span <= 0) return low;
+    return low + rnd() * span;
+  }
+
+  if (low !== undefined) return low;
+  if (high !== undefined) return high;
+  return rnd() * 1000;
+}
+
 // Clamp/pad/truncate to [minL, maxL]; if exact length given, enforce it.
 function fitLength(s, { minL, maxL, exact }) {
   let out = String(s ?? "");
@@ -300,7 +369,6 @@ function prefillValue(f) {
   const rnd = rngFor("seed:" + path);
 
   const genStrBase = () => `${path.replace(/\W+/g, "_")}_${Math.floor(rnd()*1e6)}`;
-  const genUUID4   = () => `00000000-0000-4000-8000-${("0000"+Math.floor(rnd()*65535).toString(16)).slice(-4)}`;
 
   // enums → first symbol
   if (Array.isArray(f.enum) && f.enum.length > 0) return f.enum[0];
@@ -309,6 +377,10 @@ function prefillValue(f) {
   let t = (f.type || "").toLowerCase();
   if (t === "list") t = "array";
   if (t === "dictionary" || t === "dict") t = "map";
+
+  const fmt = (f.format || "").toLowerCase();
+  const logicalType = (f.logicalType || "").toLowerCase();
+  const wantsUUID = (fmt === "uuid") || (logicalType === "uuid") || t === "uuid";
 
   // pull numeric facets (allow strings)
   const minL = num(f.minLength);
@@ -323,37 +395,47 @@ function prefillValue(f) {
   const exact = avroFixedSize || exactLen;
 
   switch (t) {
+    case "null":
+      return "null";
     case "string": {
-      let s = genStrBase();
-      const fmt = (f.format || "").toLowerCase();
-      if (fmt === "email") s = `user_${Math.floor(rnd()*1e6)}@example.com`;
-      else if (fmt === "uri" || fmt === "url") s = `https://example.com/${encodeURIComponent(path)}`;
-      else if (fmt === "date" || fmt === "date-time" || fmt === "datetime") s = "2024-01-01T00:00:00Z";
+      let s;
+      if (wantsUUID) {
+        s = generateUUIDv4(rnd);
+      } else {
+        s = genStrBase();
+        if (fmt === "email") s = `user_${Math.floor(rnd()*1e6)}@example.com`;
+        else if (fmt === "uri" || fmt === "url") s = `https://example.com/${encodeURIComponent(path)}`;
+        else if (fmt === "date" || fmt === "date-time" || fmt === "datetime") s = "2024-01-01T00:00:00Z";
+      }
       return fitLength(s, { minL, maxL, exact });
     }
     case "integer":
     case "int":
     case "long": {
-      const span = (minimum !== undefined || maximum !== undefined)
-        ? (minimum ?? 0) + Math.floor((maximum ?? (minimum ?? 1000) + 1000) - (minimum ?? 0)) * rnd()
-        : Math.floor(rnd() * 1000);
-      return String(Math.trunc(span));
+      const value = pickNumberWithinConstraints(
+        { minimum, maximum, exclusiveMinimum: f.exclusiveMinimum, exclusiveMaximum: f.exclusiveMaximum },
+        rnd,
+        { integer: true }
+      );
+      return String(Math.trunc(value));
     }
     case "number":
     case "float":
     case "double":
     case "decimal": {
-      const base = (minimum !== undefined || maximum !== undefined)
-        ? (minimum ?? 0) + ((maximum ?? (minimum ?? 1000) + 1000) - (minimum ?? 0)) * rnd()
-        : rnd() * 1000;
-      return String(Math.round(base * 100) / 100);
+      const value = pickNumberWithinConstraints(
+        { minimum, maximum, exclusiveMinimum: f.exclusiveMinimum, exclusiveMaximum: f.exclusiveMaximum },
+        rnd,
+        { integer: false }
+      );
+      return String(Math.round(value * 1000000) / 1000000);
     }
     case "boolean":  return rnd() < 0.5 ? "true" : "false";
     case "array":    return "[]";
     case "object":   return "{}";
     case "map":      return "{}";
     case "bytes":    return "AA==";
-    case "uuid":     return genUUID4();
+    case "uuid":     return generateUUIDv4(rnd);
     case "fixed": {  // Avro fixed: exact byte count — UI uses exact-length string; server converts to bytes
       let s = genStrBase();
       return fitLength(s, { exact: num(f.size) });
@@ -420,10 +502,23 @@ function validateValueAgainstSpec(raw, spec) {
 
   const name = spec?.name ?? "field";
   const s = (raw ?? "").toString();
+  const trimmed = s.trim();
+  const allowNull = (spec?.nullable === true) || t === "null";
+  const isNull = isNullLiteral(s);
 
   // Required
-  if (spec?.required && (s === "" || s === undefined || s === null)) {
-   return { ok: false, msg: `“${name}” is required.` };
+  if (spec?.required && trimmed === "") {
+    return { ok: false, msg: `“${name}” is required.` };
+  }
+
+  if (t === "null") {
+    return isNull
+      ? { ok: true }
+      : { ok: false, msg: `“${name}” must be null.` };
+  }
+
+  if (allowNull && isNull) {
+    return { ok: true };
   }
 
   // Avro fixed: exact size
@@ -459,6 +554,8 @@ function validateValueAgainstSpec(raw, spec) {
   // Numeric bounds (support JSON min/max and shorthand)
   const minNum = (spec?.minimum ?? spec?.min);
   const maxNum = (spec?.maximum ?? spec?.max);
+  const exclusiveMin = spec?.exclusiveMinimum;
+  const exclusiveMax = spec?.exclusiveMaximum;
 
   switch (t) {
     case "integer":
@@ -470,6 +567,8 @@ function validateValueAgainstSpec(raw, spec) {
       const n = Number(s);
       if (minNum !== undefined && n < Number(minNum)) return { ok: false, msg: `“${name}” must be ≥ ${minNum}.` };
       if (maxNum !== undefined && n > Number(maxNum)) return { ok: false, msg: `“${name}” must be ≤ ${maxNum}.` };
+      if (exclusiveMin !== undefined && n <= Number(exclusiveMin)) return { ok: false, msg: `“${name}” must be > ${exclusiveMin}.` };
+      if (exclusiveMax !== undefined && n >= Number(exclusiveMax)) return { ok: false, msg: `“${name}” must be < ${exclusiveMax}.` };
       return { ok: true };
     }
     case "number":
@@ -482,6 +581,8 @@ function validateValueAgainstSpec(raw, spec) {
       const n = Number(s);
       if (minNum !== undefined && n < Number(minNum)) return { ok: false, msg: `“${name}” must be ≥ ${minNum}.` };
       if (maxNum !== undefined && n > Number(maxNum)) return { ok: false, msg: `“${name}” must be ≤ ${maxNum}.` };
+      if (exclusiveMin !== undefined && n <= Number(exclusiveMin)) return { ok: false, msg: `“${name}” must be > ${exclusiveMin}.` };
+      if (exclusiveMax !== undefined && n >= Number(exclusiveMax)) return { ok: false, msg: `“${name}” must be < ${exclusiveMax}.` };
       return { ok: true };
     }
     case "boolean": {
@@ -521,6 +622,7 @@ function validateValueAgainstSpec(raw, spec) {
       }
 
       const fmt = (spec?.format || "").toLowerCase();
+      const logicalType = (spec?.logicalType || "").toLowerCase();
       if (fmt === "email") {
         const ok = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
         if (!ok) return { ok: false, msg: `“${name}” must be a valid email address.` };
@@ -528,9 +630,14 @@ function validateValueAgainstSpec(raw, spec) {
       if (fmt === "uri" || fmt === "url") {
         try { new URL(s); } catch { return { ok: false, msg: `“${name}” must be a valid URL.` }; }
       }
-      if (fmt === "date" || fmt === "date-time" || fmt === "datetime" || (spec?.logicalType === "timestamp-millis")) {
+      if (fmt === "date" || fmt === "date-time" || fmt === "datetime" || logicalType === "timestamp-millis") {
         const d = Date.parse(s);
         if (Number.isNaN(d)) return { ok: false, msg: `“${name}” must be a valid date/time.` };
+      }
+
+      if (t === "uuid" || fmt === "uuid" || logicalType === "uuid") {
+        const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if (!uuidRe.test(s)) return { ok: false, msg: `“${name}” must be a valid UUID.` };
       }
 
       return { ok: true };
@@ -568,6 +675,15 @@ function coerceBySpec(raw, spec) {
   if (t === "dictionary" || t === "dict") t = "map";
 
   const s = String(raw ?? "").trim();
+  const allowNull = (spec?.nullable === true) || t === "null";
+
+  if (allowNull && (s === "" || isNullLiteral(s))) {
+    return null;
+  }
+
+  if (t === "null") {
+    return null;
+  }
 
   switch (t) {
     case "integer":
