@@ -7,7 +7,8 @@ let CURRENT = {
   ast: null,
   flattened_schema: null,
   fields: null,
-  seedBase: 0
+  seedBase: 0,
+  metadata: {}
 };
 
 // ---------- DOM ----------
@@ -404,6 +405,8 @@ async function handleLoadResponse(res) {
   CURRENT.ast = data.ast;
   CURRENT.flattened_schema = data.flattened_schema;
   CURRENT.fields = data.fields || [];
+  const meta = (data.metadata && typeof data.metadata === "object") ? data.metadata : {};
+  CURRENT.metadata = { ...meta };
   CURRENT.seedBase = hashString(JSON.stringify(CURRENT.flattened_schema));
 
   btnRegenerate.disabled = false;
@@ -416,13 +419,29 @@ async function handleLoadResponse(res) {
 function clearUI() {
   treePane.innerHTML = "";
   CURRENT.kind = null; CURRENT.fields = null; CURRENT.ast = null;
-  btnRegenerate.disabled = true;
-  btnExport.disabled = true;
+  CURRENT.metadata = {};
+}
+
+function escapeHtml(value) {
+  if (value === undefined || value === null) return "";
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+    btnRegenerate.disabled = true;
+    btnExport.disabled = true;
+  return String(value)
 }
 
 // ---------- Single-line merged renderer (with tooltips) ----------
 function renderMergedFormTree() {
-  treePane.innerHTML = "<h3>Schema & Values</h3>";
+  let schemaName = "";
+  if (CURRENT.metadata && typeof CURRENT.metadata.name === "string") {
+    schemaName = CURRENT.metadata.name.trim();
+  }
+  const headingSuffix = schemaName ? ` [${escapeHtml(schemaName)}]` : "";
+  treePane.innerHTML = `<h3>Schema & Values${headingSuffix}</h3>`;
 
   const ul = document.createElement("ul");
   ul.className = "merged-list";

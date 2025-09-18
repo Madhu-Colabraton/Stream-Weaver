@@ -344,3 +344,55 @@ test('validateValueAgainstSpec enforces default regexes', () => {
     invalid.forEach((value) => assertInvalid(spec, value, label));
   });
 });
+
+test('renderMergedFormTree reflects schema metadata name', () => {
+  const sandbox = loadAppSandbox();
+  vm.runInContext(
+    'CURRENT.kind = null; CURRENT.ast = null; CURRENT.flattened_schema = null; CURRENT.fields = []; CURRENT.metadata = {}; treePane.innerHTML = "";',
+    sandbox,
+  );
+
+  const treePane = sandbox.document.getElementById('treePane');
+
+  vm.runInContext('renderMergedFormTree();', sandbox);
+  assert.equal(treePane.innerHTML, '<h3>Schema & Values</h3>');
+
+  vm.runInContext(
+    'CURRENT.metadata = { name: "Customer Schema" }; CURRENT.fields = []; renderMergedFormTree();',
+    sandbox,
+  );
+  assert.equal(treePane.innerHTML, '<h3>Schema & Values [Customer Schema]</h3>');
+
+  vm.runInContext(
+    'CURRENT.metadata = { name: "A & B" }; CURRENT.fields = []; renderMergedFormTree();',
+    sandbox,
+  );
+  assert.equal(treePane.innerHTML, '<h3>Schema & Values [A &amp; B]</h3>');
+});
+
+test('handleLoadResponse persists metadata onto CURRENT', async () => {
+  const sandbox = loadAppSandbox();
+  vm.runInContext(
+    'CURRENT.kind = null; CURRENT.ast = null; CURRENT.flattened_schema = null; CURRENT.fields = []; CURRENT.metadata = {}; treePane.innerHTML = "";',
+    sandbox,
+  );
+
+  const treePane = sandbox.document.getElementById('treePane');
+  const response = {
+    ok: true,
+    async json() {
+      return {
+        kind: 'json',
+        ast: {},
+        flattened_schema: {},
+        fields: [],
+        metadata: { name: 'Inline Schema' },
+      };
+    },
+  };
+
+  await sandbox.handleLoadResponse(response);
+  const storedName = vm.runInContext('CURRENT.metadata.name', sandbox);
+  assert.equal(storedName, 'Inline Schema');
+  assert.equal(treePane.innerHTML, '<h3>Schema & Values [Inline Schema]</h3>');
+});
