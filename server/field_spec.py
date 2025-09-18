@@ -133,37 +133,50 @@ def _walk_avro(node, prefix, out):
 
 def _emit_or_recurse_avro_field(ftype, path_name, out):
     if isinstance(ftype, list):  # union
-        first = ftype[0] if ftype else "null"
-        nullable = "null" in ftype
-        if isinstance(first, dict) and first.get("type") == "record":
-            _walk_avro(first, path_name, out)
+        nullable = any(_is_null_branch(branch) for branch in ftype)
+        primary = next((branch for branch in ftype if not _is_null_branch(branch)), ftype[0] if ftype else "null")
+        if isinstance(primary, dict) and primary.get("type") == "record":
+            _walk_avro(primary, path_name, out)
         else:
-            out.append({
-                "path": path_name,
-                "name": path_name,
-                "type": _avro_type_label(first),
-                "enum": first.get("symbols") if isinstance(first, dict) and first.get("type") == "enum" else None,
-                "default": None,
-                "pattern": None,
-                "required": not nullable,
-                "nullable": nullable
-            })
+            out.append(_build_avro_leaf_spec(primary, path_name, required=not nullable, nullable=nullable))
         return
 
     if isinstance(ftype, dict) and ftype.get("type") == "record":
         _walk_avro(ftype, path_name, out)
         return
 
-    out.append({
+    out.append(_build_avro_leaf_spec(ftype, path_name, required=True, nullable=False))
+
+
+def _build_avro_leaf_spec(ftype, path_name, *, required, nullable):
+    entry = {
         "path": path_name,
         "name": path_name,
         "type": _avro_type_label(ftype),
-        "enum": ftype.get("symbols") if isinstance(ftype, dict) and ftype.get("type") == "enum" else None,
-        "default": ftype.get("default") if isinstance(ftype, dict) else None,
+        "enum": None,
+        "default": None,
         "pattern": None,
-        "required": True,
-        "nullable": False
-    })
+        "required": required,
+        "nullable": nullable
+    }
+
+    if isinstance(ftype, dict):
+        if ftype.get("type") == "enum":
+            entry["enum"] = ftype.get("symbols")
+        if "default" in ftype:
+            entry["default"] = ftype.get("default")
+        for facet in ("logicalType", "min", "max", "minLength", "maxLength", "size"):
+            if facet in ftype:
+                entry[facet] = ftype[facet]
+    return entry
+
+
+def _is_null_branch(branch):
+    if branch == "null":
+        return True
+    if isinstance(branch, dict) and branch.get("type") == "null":
+        return True
+    return False
 
 def _avro_type_label(t):
     if isinstance(t, str):
