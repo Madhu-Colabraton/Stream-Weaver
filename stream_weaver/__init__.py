@@ -1,0 +1,40 @@
+"""Factory for assembling the Stream-Weaver Flask application."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Iterable, Optional
+
+from flask import Flask
+
+from .apps import kafka_consumer, kafka_producer, kafka_registry_schema_viewer, schema_studio
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+def create_app(config: Optional[dict] = None, *, enable: Optional[Iterable[str]] = None) -> Flask:
+    app = Flask(
+        __name__,
+        static_folder=str(BASE_DIR / "static"),
+        template_folder=str(BASE_DIR / "templates"),
+        static_url_path="/static",
+    )
+
+    if config:
+        app.config.update(config)
+
+    blueprints = {
+        "schema_studio": schema_studio,
+        "kafka_registry_schema_viewer": kafka_registry_schema_viewer,
+        "kafka_producer": kafka_producer,
+        "kafka_consumer": kafka_consumer,
+    }
+
+    enabled = set(enable) if enable else set(blueprints.keys())
+    for name, blueprint in blueprints.items():
+        if name in enabled:
+            app.register_blueprint(blueprint)
+
+    return app
+
+
+__all__ = ["create_app"]

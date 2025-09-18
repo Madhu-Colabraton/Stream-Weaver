@@ -1,0 +1,55 @@
+"""Core datatypes used by the Stream-Weaver workflow."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Dict, Optional
+
+
+@dataclass
+class SchemaSource:
+    """Represents the origin of a schema passed into the workflow."""
+
+    inline: Optional[str] = None
+    file_bytes: Optional[bytes] = None
+    url: Optional[str] = None
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class WorkflowLoadResult:
+    """Return value for the load pipeline (A1–A4)."""
+
+    kind: str
+    flattened_schema: Dict[str, Any]
+    ast: Any
+    fields: Any
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "flattened_schema": self.flattened_schema,
+            "ast": self.ast,
+            "fields": self.fields,
+            "metadata": self.metadata,
+        }
+
+
+@dataclass
+class DeliveryResult:
+    """Represents the payload produced by the delivery stage."""
+
+    payload: bytes
+    mimetype: str
+    filename: Optional[str]
+    inline: bool = False
+    headers: Dict[str, str] = field(default_factory=dict)
+    metadata: Optional[Dict[str, Any]] = None
+
+
+@dataclass
+class WorkflowExportResult:
+    """Result returned by :meth:`SchemaWorkflow.export`."""
+
+    validated_instance: Dict[str, Any]
+    delivery: DeliveryResult

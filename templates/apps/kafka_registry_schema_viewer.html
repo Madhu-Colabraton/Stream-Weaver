@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>{{ app_title }}</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body class="info">
+  <header class="app-header">
+    <h1>{{ app_title }}</h1>
+  </header>
+
+  <section class="topbar">
+    <div class="leftcluster">
+      <p>This viewer pulls schemas directly from the shared registry and reuses the core normalization logic from Schema-Studio.</p>
+      <p>POST <code>{{ url_for('kafka_registry_schema_viewer.api_load') }}</code> with a JSON body such as <code>{"subject": "stream-weaver.customer-value"}</code>.</p>
+    </div>
+  </section>
+
+  <section class="main single">
+    <div class="pane">
+      <h2>Available subjects</h2>
+      <ul>
+        {% for subject in subjects %}
+        <li><code>{{ subject }}</code></li>
+        {% endfor %}
+      </ul>
+      <p>The response mirrors Schema-Studio&#39;s <code>/api/load</code> output, ensuring apps B–D consume the same field specifications.</p>
+    </div>
+  </section>
+</body>
+</html>

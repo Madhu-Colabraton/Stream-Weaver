@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>{{ app_title }}</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body class="info">
+  <header class="app-header">
+    <h1>{{ app_title }}</h1>
+  </header>
+
+  <section class="topbar">
+    <div class="leftcluster">
+      <p>This producer validates messages against registry schemas before handing them to the in-memory transport.</p>
+      <p>POST <code>{{ url_for('kafka_producer.api_send') }}</code> with JSON <code>{"subject": "stream-weaver.customer-value", "instance": {...}}</code>.</p>
+    </div>
+  </section>
+
+  <section class="main single">
+    <div class="pane">
+      <h2>Available subjects</h2>
+      <ul>
+        {% for subject in subjects %}
+        <li><code>{{ subject }}</code></li>
+        {% endfor %}
+      </ul>
+      <p>The response echoes the validated instance and the transport acknowledgement returned from the shared delivery stage.</p>
+    </div>
+  </section>
+</body>
+</html>
