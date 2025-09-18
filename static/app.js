@@ -19,6 +19,123 @@ const btnExport     = document.getElementById("btnExport");
 const statusMsg     = document.getElementById("statusMsg");
 const treePane      = document.getElementById("treePane");
 
+// ---------- Validation regex defaults ----------
+const RX_INTEGER = /^-?(?:0|[1-9]\d*)$/;
+const RX_NON_NEGATIVE_INTEGER = /^(?:0|[1-9]\d*)$/;
+const RX_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+const RX_DECIMAL = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
+const RX_BOOLEAN = /^(?:true|false)$/;
+const RX_BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const RX_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const RX_DATE = /^(?:\d{4})-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
+const RX_TIME = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?$/;
+const RX_TIME_MILLIS = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?$/;
+const RX_TIME_MICROS = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?$/;
+const RX_DATETIME = /^(?:\d{4})-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
+const RX_IPV4 = /^(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)){3}$/;
+const RX_IPV6 = /^((?:[A-Fa-f0-9]{1,4}:){7}[A-Fa-f0-9]{1,4}|(?:[A-Fa-f0-9]{1,4}:){1,7}:|(?:[A-Fa-f0-9]{1,4}:){1,6}:[A-Fa-f0-9]{1,4}|(?:[A-Fa-f0-9]{1,4}:){1,5}(?::[A-Fa-f0-9]{1,4}){1,2}|(?:[A-Fa-f0-9]{1,4}:){1,4}(?::[A-Fa-f0-9]{1,4}){1,3}|(?:[A-Fa-f0-9]{1,4}:){1,3}(?::[A-Fa-f0-9]{1,4}){1,4}|(?:[A-Fa-f0-9]{1,4}:){1,2}(?::[A-Fa-f0-9]{1,4}){1,5}|[A-Fa-f0-9]{1,4}:(?::[A-Fa-f0-9]{1,4}){1,6}|:(?::[A-Fa-f0-9]{1,4}){1,7}|::(?:ffff(?::0{1,4}){0,1}:){0,1}(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)){3})$/;
+const RX_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const RX_HOSTNAME = /^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*$/;
+const RX_URI = /^[A-Za-z][A-Za-z0-9+.-]*:[^\s]+$/;
+
+const INFO_INTEGER = { regex: RX_INTEGER, description: "an integer" };
+const INFO_NUMBER = { regex: RX_NUMBER, description: "a number" };
+const INFO_DECIMAL = { regex: RX_DECIMAL, description: "a decimal number" };
+const INFO_BOOLEAN = { regex: RX_BOOLEAN, description: "true or false" };
+const INFO_BASE64 = { regex: RX_BASE64, description: "a base64-encoded string" };
+const INFO_UUID = { regex: RX_UUID, description: "a valid UUID" };
+const INFO_DATE = { regex: RX_DATE, description: "a valid calendar date (YYYY-MM-DD)" };
+const INFO_TIME = { regex: RX_TIME, description: "a valid time (HH:MM:SS)" };
+const INFO_TIME_MILLIS = { regex: RX_TIME_MILLIS, description: "a valid time with millisecond precision" };
+const INFO_TIME_MICROS = { regex: RX_TIME_MICROS, description: "a valid time with microsecond precision" };
+const INFO_DATETIME = { regex: RX_DATETIME, description: "a valid RFC 3339 timestamp" };
+const INFO_IPV4 = { regex: RX_IPV4, description: "a valid IPv4 address" };
+const INFO_IPV6 = { regex: RX_IPV6, description: "a valid IPv6 address" };
+const INFO_EMAIL = { regex: RX_EMAIL, description: "a valid email address" };
+const INFO_HOSTNAME = { regex: RX_HOSTNAME, description: "a valid hostname" };
+const INFO_URI = { regex: RX_URI, description: "a valid URI" };
+const INFO_URL = { regex: RX_URI, description: "a valid URL" };
+const INFO_INTEGER_TS_MILLIS = { regex: RX_INTEGER, description: "an integer timestamp (milliseconds since epoch)" };
+const INFO_INTEGER_TS_MICROS = { regex: RX_INTEGER, description: "an integer timestamp (microseconds since epoch)" };
+const INFO_INTEGER_TIME_MILLIS = { regex: RX_NON_NEGATIVE_INTEGER, description: "a non-negative time value in milliseconds" };
+const INFO_INTEGER_TIME_MICROS = { regex: RX_NON_NEGATIVE_INTEGER, description: "a non-negative time value in microseconds" };
+
+const FORMATTABLE_STRING_TYPES = new Set(["string", "uuid", "bytes", "fixed"]);
+
+const DEFAULT_REGEX_DEFINITIONS = {
+  type: {
+    integer: INFO_INTEGER,
+    int: INFO_INTEGER,
+    long: INFO_INTEGER,
+    number: INFO_NUMBER,
+    float: INFO_NUMBER,
+    double: INFO_NUMBER,
+    decimal: INFO_DECIMAL,
+    boolean: INFO_BOOLEAN,
+    bytes: INFO_BASE64,
+    uuid: INFO_UUID,
+  },
+  format: {
+    email: INFO_EMAIL,
+    uri: INFO_URI,
+    url: INFO_URL,
+    "date-time": INFO_DATETIME,
+    datetime: INFO_DATETIME,
+    date: INFO_DATE,
+    time: INFO_TIME,
+    hostname: INFO_HOSTNAME,
+    ipv4: INFO_IPV4,
+    ipv6: INFO_IPV6,
+    uuid: INFO_UUID,
+    byte: INFO_BASE64,
+  },
+  logicalType: {
+    uuid: INFO_UUID,
+    "timestamp-millis": (ctx) => ctx.type === "string" ? INFO_DATETIME : INFO_INTEGER_TS_MILLIS,
+    "timestamp-micros": (ctx) => ctx.type === "string" ? INFO_DATETIME : INFO_INTEGER_TS_MICROS,
+    date: INFO_DATE,
+    "time-millis": (ctx) => ctx.type === "string" ? INFO_TIME_MILLIS : INFO_INTEGER_TIME_MILLIS,
+    "time-micros": (ctx) => ctx.type === "string" ? INFO_TIME_MICROS : INFO_INTEGER_TIME_MICROS,
+    decimal: (ctx) => (ctx.type === "bytes" || ctx.type === "fixed") ? INFO_BASE64 : INFO_DECIMAL,
+  },
+};
+
+function resolveDefaultRegexInfo(spec, type, fmt, logicalType) {
+  if (!spec) return null;
+  if (logicalType) {
+    const ltEntry = DEFAULT_REGEX_DEFINITIONS.logicalType[logicalType];
+    if (ltEntry) {
+      const info = (typeof ltEntry === "function") ? ltEntry({ spec, type, format: fmt }) : ltEntry;
+      if (info) return info;
+    }
+  }
+
+  if (fmt && FORMATTABLE_STRING_TYPES.has(type)) {
+    const fmtInfo = DEFAULT_REGEX_DEFINITIONS.format[fmt];
+    if (fmtInfo) return fmtInfo;
+  }
+
+  const typeInfo = DEFAULT_REGEX_DEFINITIONS.type[type];
+  if (typeInfo) return typeInfo;
+
+  return null;
+}
+
+function matchesDefaultPattern(info, rawValue, trimmedValue) {
+  if (!info) return true;
+  if (rawValue !== trimmedValue) return false;
+  return info.regex.test(trimmedValue);
+}
+
+function base64DecodedLength(str) {
+  if (typeof str !== "string") return null;
+  if (str.length % 4 !== 0) return null;
+  let padding = 0;
+  if (str.endsWith("==")) padding = 2;
+  else if (str.endsWith("=")) padding = 1;
+  return (str.length / 4) * 3 - padding;
+}
+
 // ---------- Status helper ----------
 function setStatus(text, kind = "info") {
   statusMsg.textContent = text;
@@ -505,6 +622,9 @@ function validateValueAgainstSpec(raw, spec) {
   const trimmed = s.trim();
   const allowNull = (spec?.nullable === true) || t === "null";
   const isNull = isNullLiteral(s);
+  const fmt = (spec?.format || "").toLowerCase();
+  const logicalType = (spec?.logicalType || "").toLowerCase();
+  const defaultPatternInfo = (!spec?.pattern) ? resolveDefaultRegexInfo(spec, t, fmt, logicalType) : null;
 
   // Required
   if (spec?.required && trimmed === "") {
@@ -519,13 +639,6 @@ function validateValueAgainstSpec(raw, spec) {
 
   if (allowNull && isNull) {
     return { ok: true };
-  }
-
-  // Avro fixed: exact size
-  if (t === "fixed" && typeof spec?.size === "number") {
-    const need = Number(spec.size);
-    if (s.length !== need) return { ok: false, msg: `“${name}” must be exactly ${need} characters.` };
-      return { ok: true };
   }
 
   // JSON Schema exact length if minLength == maxLength
@@ -544,11 +657,16 @@ function validateValueAgainstSpec(raw, spec) {
   }
 
   if (t === "fixed" && typeof spec?.size === "number") {
-     const need = Number(spec.size);
-    if (s.length !== need) {
+    const need = Number(spec.size);
+    if (logicalType === "decimal" && defaultPatternInfo?.regex === RX_BASE64) {
+      const decodedLen = base64DecodedLength(trimmed);
+      if (trimmed === "" || decodedLen === null || decodedLen !== need) {
+        const desc = defaultPatternInfo.description || "a base64-encoded string";
+        return { ok: false, msg: `“${name}” must be ${desc} representing exactly ${need} bytes.` };
+      }
+    } else if (s.length !== need) {
       return { ok: false, msg: `“${name}” must be exactly ${need} characters (Avro fixed).` };
     }
-    return { ok: true };
   }
 
   // Numeric bounds (support JSON min/max and shorthand)
@@ -561,10 +679,24 @@ function validateValueAgainstSpec(raw, spec) {
     case "integer":
     case "int":
     case "long": {
-      if (s === "" || isNaN(Number(s)) || !Number.isFinite(Number(s)) || !Number.isInteger(Number(s))) {
-        return { ok: false, msg: `“${name}” must be an integer.` };
+      const expected = defaultPatternInfo?.description || "an integer";
+      if (trimmed === "") {
+        return { ok: false, msg: `“${name}” must be ${expected}.` };
       }
-      const n = Number(s);
+      if (defaultPatternInfo) {
+        if (!matchesDefaultPattern(defaultPatternInfo, s, trimmed)) {
+          return { ok: false, msg: `“${name}” must be ${expected}.` };
+        }
+      } else {
+        const numeric = Number(trimmed);
+        if (!Number.isFinite(numeric) || !Number.isInteger(numeric)) {
+          return { ok: false, msg: `“${name}” must be ${expected}.` };
+        }
+      }
+      const n = Number(trimmed);
+      if (!Number.isFinite(n) || !Number.isInteger(n)) {
+        return { ok: false, msg: `“${name}” must be ${expected}.` };
+      }
       if (minNum !== undefined && n < Number(minNum)) return { ok: false, msg: `“${name}” must be ≥ ${minNum}.` };
       if (maxNum !== undefined && n > Number(maxNum)) return { ok: false, msg: `“${name}” must be ≤ ${maxNum}.` };
       if (exclusiveMin !== undefined && n <= Number(exclusiveMin)) return { ok: false, msg: `“${name}” must be > ${exclusiveMin}.` };
@@ -575,10 +707,24 @@ function validateValueAgainstSpec(raw, spec) {
     case "float":
     case "double":
     case "decimal": {
-      if (s === "" || isNaN(Number(s)) || !Number.isFinite(Number(s))) {
-        return { ok: false, msg: `“${name}” must be a number.` };
+      const expected = defaultPatternInfo?.description || "a number";
+      if (trimmed === "") {
+        return { ok: false, msg: `“${name}” must be ${expected}.` };
       }
-      const n = Number(s);
+      if (defaultPatternInfo) {
+        if (!matchesDefaultPattern(defaultPatternInfo, s, trimmed)) {
+          return { ok: false, msg: `“${name}” must be ${expected}.` };
+        }
+      } else {
+        const numeric = Number(trimmed);
+        if (!Number.isFinite(numeric)) {
+          return { ok: false, msg: `“${name}” must be ${expected}.` };
+        }
+      }
+      const n = Number(trimmed);
+      if (!Number.isFinite(n)) {
+        return { ok: false, msg: `“${name}” must be ${expected}.` };
+      }
       if (minNum !== undefined && n < Number(minNum)) return { ok: false, msg: `“${name}” must be ≥ ${minNum}.` };
       if (maxNum !== undefined && n > Number(maxNum)) return { ok: false, msg: `“${name}” must be ≤ ${maxNum}.` };
       if (exclusiveMin !== undefined && n <= Number(exclusiveMin)) return { ok: false, msg: `“${name}” must be > ${exclusiveMin}.` };
@@ -586,8 +732,18 @@ function validateValueAgainstSpec(raw, spec) {
       return { ok: true };
     }
     case "boolean": {
-      const v = s.toLowerCase();
-      if (!["true", "false"].includes(v)) return { ok: false, msg: `“${name}” must be true or false.` };
+      const expected = defaultPatternInfo?.description || "true or false";
+      if (trimmed === "") {
+        return { ok: false, msg: `“${name}” must be ${expected}.` };
+      }
+      if (defaultPatternInfo) {
+        if (!matchesDefaultPattern(defaultPatternInfo, s, trimmed)) {
+          return { ok: false, msg: `“${name}” must be ${expected}.` };
+        }
+      } else {
+        const v = trimmed.toLowerCase();
+        if (!["true", "false"].includes(v)) return { ok: false, msg: `“${name}” must be true or false.` };
+      }
       return { ok: true };
     }
     case "array": {
@@ -619,25 +775,26 @@ function validateValueAgainstSpec(raw, spec) {
         } catch {
           console.warn("Unusable regex pattern for", name, spec.pattern);
         }
+      } else if (defaultPatternInfo) {
+        if (trimmed === "" || !matchesDefaultPattern(defaultPatternInfo, s, trimmed)) {
+          return { ok: false, msg: `“${name}” must be ${defaultPatternInfo.description}.` };
+        }
       }
 
-      const fmt = (spec?.format || "").toLowerCase();
-      const logicalType = (spec?.logicalType || "").toLowerCase();
       if (fmt === "email") {
-        const ok = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
+        const ok = RX_EMAIL.test(trimmed);
         if (!ok) return { ok: false, msg: `“${name}” must be a valid email address.` };
       }
       if (fmt === "uri" || fmt === "url") {
-        try { new URL(s); } catch { return { ok: false, msg: `“${name}” must be a valid URL.` }; }
+        try { new URL(trimmed); } catch { return { ok: false, msg: `“${name}” must be a valid URL.` }; }
       }
-      if (fmt === "date" || fmt === "date-time" || fmt === "datetime" || logicalType === "timestamp-millis") {
-        const d = Date.parse(s);
+      if (fmt === "date" || fmt === "date-time" || fmt === "datetime" || logicalType === "timestamp-millis" || logicalType === "timestamp-micros") {
+        const d = Date.parse(trimmed);
         if (Number.isNaN(d)) return { ok: false, msg: `“${name}” must be a valid date/time.` };
       }
 
       if (t === "uuid" || fmt === "uuid" || logicalType === "uuid") {
-        const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-        if (!uuidRe.test(s)) return { ok: false, msg: `“${name}” must be a valid UUID.` };
+        if (!RX_UUID.test(trimmed)) return { ok: false, msg: `“${name}” must be a valid UUID.` };
       }
 
       return { ok: true };
