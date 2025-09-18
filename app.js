@@ -1,0 +1,700 @@
+/* app.js loaded */
+console.log("app.js loaded v12 (field blur validation)");
+
+// ---------- State ----------
+let CURRENT = {
+  kind: null,
+  ast: null,
+  flattened_schema: null,
+  fields: null,
+  seedBase: 0
+};
+
+// ---------- DOM ----------
+const fileInput     = document.getElementById("fileInput");
+const schemaUrl     = document.getElementById("schemaUrl");
+const btnLoad       = document.getElementById("btnLoad");
+const btnRegenerate = document.getElementById("btnRegenerate");
+const btnExport     = document.getElementById("btnExport");
+const statusMsg     = document.getElementById("statusMsg");
+const treePane      = document.getElementById("treePane");
+
+// ---------- Status helper ----------
+function setStatus(text, kind = "info") {
+  statusMsg.textContent = text;
+  statusMsg.classList.remove("ok", "err", "info");
+  statusMsg.classList.add(kind);
+}
+
+// ---------- Enable Load only if file OR URL present ----------
+function toggleLoadEnabled() {
+  const hasFile = !!(fileInput.files && fileInput.files.length > 0);
+  const hasURL  = schemaUrl.value.trim().length > 0;
+  btnLoad.disabled = !(hasFile || hasURL);
+}
+fileInput.addEventListener("change", toggleLoadEnabled);
+schemaUrl.addEventListener("input", toggleLoadEnabled);
+
+// ---------- Deterministic RNG ----------
+function hashString(s) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+function rngFor(path) {
+  let seed = (CURRENT.seedBase ^ hashString(path)) >>> 0;
+  return () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return ((seed >>> 0) / 0xFFFFFFFF); };
+}
+
+// Parse possibly-string numbers; return undefined if not finite.
+function num(v) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+// Clamp/pad/truncate to [minL, maxL]; if exact length given, enforce it.
+function fitLength(s, { minL, maxL, exact }) {
+  let out = String(s ?? "");
+  if (typeof exact === "number") {
+    if (out.length < exact) out = out + "x".repeat(exact - out.length);
+    else if (out.length > exact) out = out.slice(0, exact);
+    return out;
+  }
+  if (typeof minL === "number" && out.length < minL) {
+    out = out + "x".repeat(minL - out.length);
+  }
+  if (typeof maxL === "number" && out.length > maxL) {
+    out = out.slice(0, maxL);
+  }
+  return out;
+}
+
+function clampLen(s, minL, maxL) {
+  let out = String(s ?? "");
+  if (typeof minL === "number" && out.length < minL) {
+    out = out + "x".repeat(minL - out.length);
+  }
+  if (typeof maxL === "number" && out.length > maxL) {
+    out = out.slice(0, maxL);
+  }
+  return out;
+}
+
+function boundedNumber(rnd, minNum, maxNum, isInt = false) {
+  // pick inside [min, max] if provided, else a reasonable default
+  if (typeof minNum === "number" && typeof maxNum === "number") {
+    const span = maxNum - minNum;
+    const v = minNum + rnd() * (span || 1);
+    return isInt ? Math.round(v) : v;
+  }
+  if (typeof minNum === "number") {
+    const v = minNum + rnd() * (Math.abs(minNum) + 1000);
+    return isInt ? Math.round(v) : v;
+  }
+  if (typeof maxNum === "number") {
+    const v = maxNum - rnd() * (Math.abs(maxNum) + 1000);
+    return isInt ? Math.round(v) : v;
+  }
+  const v = rnd() * 1000;
+  return isInt ? Math.round(v) : v;
+}
+
+// ---------- Load triggers ----------
+btnLoad.addEventListener("click", () => doLoad());
+schemaUrl.addEventListener("keyup", (e) => { if (e.key === "Enter") doLoad(); });
+
+async function doLoad() {
+  const file = fileInput.files && fileInput.files[0];
+  const url  = schemaUrl.value.trim();
+
+  try {
+    if (file) {
+      await loadFromFile(file);
+    } else if (url) {
+      await loadFromURL(url);
+    } else {
+      setStatus("Pick a file or enter a URL, then click Load.", "err");
+      return;
+    }
+
+    // After SUCCESSFUL load: clear both inputs to allow new loads cleanly
+    fileInput.value = "";
+    schemaUrl.value = "";
+    toggleLoadEnabled(); // will disable Load until user provides one again
+  } catch (err) {
+    setStatus("Network error while loading schema.", "err");
+    console.error(err);
+  }
+}
+
+async function loadFromURL(url) {
+  clearUI();
+  setStatus("Loading schema from URL…", "info");
+  const res = await fetch("/api/load", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url })
+  });
+  await handleLoadResponse(res);
+}
+
+async function loadFromFile(file) {
+  clearUI();
+  setStatus(`Loading schema from file “${file.name}”…`, "info");
+  const fd = new FormData();
+  fd.append("file", file, file.name);
+  const res = await fetch("/api/load", { method: "POST", body: fd });
+  await handleLoadResponse(res);
+}
+
+async function handleLoadResponse(res) {
+  const data = await res.json();
+  if (!res.ok) {
+    setStatus(data.error || "Failed to load schema.", "err");
+    return;
+  }
+
+  CURRENT.kind = data.kind;
+  CURRENT.ast = data.ast;
+  CURRENT.flattened_schema = data.flattened_schema;
+  CURRENT.fields = data.fields || [];
+  CURRENT.seedBase = hashString(JSON.stringify(CURRENT.flattened_schema));
+
+  renderMergedFormTree();  // compact single-line rows
+  setStatus(`Loaded ${CURRENT.kind.toUpperCase()} schema. Prefilled values are ready.`, "ok");
+}
+
+function clearUI() {
+  treePane.innerHTML = "";
+  CURRENT.kind = null; CURRENT.fields = null; CURRENT.ast = null;
+}
+
+// ---------- Single-line merged renderer (with tooltips) ----------
+function renderMergedFormTree() {
+  treePane.innerHTML = "<h3>Schema & Values</h3>";
+
+  const ul = document.createElement("ul");
+  ul.className = "merged-list";
+
+  (CURRENT.fields || []).forEach(f => {
+    const li = document.createElement("li");
+    li.className = "merged-row";
+
+    // Name + type chip
+    const nameCell = document.createElement("div");
+    nameCell.className = "merged-name";
+
+    const nameSpan = document.createElement("span");
+    nameSpan.className = "name-text has-tip";
+    nameSpan.textContent = f.name;
+    nameSpan.title = f.name;
+    nameSpan.setAttribute("data-tip", f.name);
+
+    const typeSpan = document.createElement("span");
+    const isEnum = Array.isArray(f.enum) && f.enum.length > 0;
+    const typeLabel = isEnum ? "enum" : (f.type || "string");
+    typeSpan.className = "type-chip has-tip";
+    typeSpan.textContent = typeLabel;
+
+    if (isEnum) {
+      const enumFull = `enum[${f.enum.join("|")}]`;
+      typeSpan.title = enumFull;
+      typeSpan.setAttribute("data-tip", enumFull);
+    } else if (f.type) {
+      typeSpan.title = f.type;
+      typeSpan.setAttribute("data-tip", f.type);
+    }
+
+    nameCell.appendChild(nameSpan);
+    nameCell.appendChild(typeSpan);
+
+    // Control
+    const controlCell = document.createElement("div");
+    controlCell.className = "merged-control";
+    let control;
+
+    if (isEnum) {
+      const select = document.createElement("select");
+      select.dataset.path = f.path || f.name;
+      select.setAttribute("aria-label", f.name);
+      f.enum.forEach(opt => {
+        const o = document.createElement("option");
+        o.value = opt; o.textContent = opt;
+        select.appendChild(o);
+      });
+      const pre = prefillValue(f);
+      select.value = (pre !== undefined && pre !== null && pre !== "") ? String(pre) : f.enum[0];
+      control = select;
+    } else {
+      const input = document.createElement("input");
+      input.type = "text";
+      input.dataset.path = f.path || f.name;
+      input.placeholder = f.type || "string";
+      input.setAttribute("aria-label", f.name);
+      const pre = prefillValue(f);
+      if (pre !== undefined && pre !== null) input.value = String(pre);
+      if (f.pattern) input.pattern = f.pattern;
+      control = input;
+    }
+    controlCell.appendChild(control);
+
+    // Trailing: required star + compact meta chips
+    const trailing = document.createElement("div");
+    trailing.className = "trailing";
+    if (f.required) {
+      const star = document.createElement("span");
+      star.className = "req-star";
+      star.textContent = "*";
+      star.title = "Required field";
+      trailing.appendChild(star);
+    }
+
+    const meta = document.createElement("span");
+    meta.className = "meta-inline";
+
+    const pushChip = (label, val) => {
+      if (val === undefined || val === null || val === "") return;
+      const txt = `${label}:${String(val)}`;
+      const c = document.createElement("span");
+      c.className = "chip has-tip";
+      c.textContent = txt;
+      c.title = txt;
+      c.setAttribute("data-tip", txt);
+      meta.appendChild(c);
+    };
+    // Show constraints next to field (always try both JSON/Avro facet names)
+    pushChip("def", f.default);
+    pushChip("fmt", f.format);
+    pushChip("min", coalesce(f.minimum, f.min));
+    pushChip("max", coalesce(f.maximum, f.max));
+    pushChip("minL", f.minLength);
+    pushChip("maxL", f.maxLength);
+    pushChip("pat", f.pattern);
+    if (f.logicalType) pushChip("lt", f.logicalType);
+    if (f.nullable === true) pushChip("null", "true");
+    trailing.appendChild(meta);
+
+    // Assemble row
+    li.appendChild(nameCell);
+    li.appendChild(controlCell);
+    li.appendChild(trailing);
+    ul.appendChild(li);
+  });
+
+  treePane.appendChild(ul);
+
+  // Attach blur/change handlers for instant field validation
+  attachPerFieldValidation();
+}
+
+function coalesce(a, b) {
+  return (a !== undefined && a !== null) ? a : b;
+}
+
+// ---------- Prefill ----------
+function prefillValue(f) {
+  // If schema gives a default that's non-empty, use it.
+  if (f.default !== undefined && f.default !== null && f.default !== "") return f.default;
+
+  const path = f.path || f.name;
+  const rnd = rngFor("seed:" + path);
+
+  const genStrBase = () => `${path.replace(/\W+/g, "_")}_${Math.floor(rnd()*1e6)}`;
+  const genUUID4   = () => `00000000-0000-4000-8000-${("0000"+Math.floor(rnd()*65535).toString(16)).slice(-4)}`;
+
+  // enums → first symbol
+  if (Array.isArray(f.enum) && f.enum.length > 0) return f.enum[0];
+
+  // normalize aliases
+  let t = (f.type || "").toLowerCase();
+  if (t === "list") t = "array";
+  if (t === "dictionary" || t === "dict") t = "map";
+
+  // pull numeric facets (allow strings)
+  const minL = num(f.minLength);
+  const maxL = num(f.maxLength);
+  const exactLen = (minL !== undefined && maxL !== undefined && minL === maxL) ? minL : undefined;
+
+  const minimum = num(f.minimum ?? f.min);
+  const maximum = num(f.maximum ?? f.max);
+
+  // Avro fixed (exact size) — treat similar to exactLen for the UI string
+  const avroFixedSize = (t === "fixed" && num(f.size));
+  const exact = avroFixedSize || exactLen;
+
+  switch (t) {
+    case "string": {
+      let s = genStrBase();
+      const fmt = (f.format || "").toLowerCase();
+      if (fmt === "email") s = `user_${Math.floor(rnd()*1e6)}@example.com`;
+      else if (fmt === "uri" || fmt === "url") s = `https://example.com/${encodeURIComponent(path)}`;
+      else if (fmt === "date" || fmt === "date-time" || fmt === "datetime") s = "2024-01-01T00:00:00Z";
+      return fitLength(s, { minL, maxL, exact });
+    }
+    case "integer":
+    case "int":
+    case "long": {
+      const span = (minimum !== undefined || maximum !== undefined)
+        ? (minimum ?? 0) + Math.floor((maximum ?? (minimum ?? 1000) + 1000) - (minimum ?? 0)) * rnd()
+        : Math.floor(rnd() * 1000);
+      return String(Math.trunc(span));
+    }
+    case "number":
+    case "float":
+    case "double":
+    case "decimal": {
+      const base = (minimum !== undefined || maximum !== undefined)
+        ? (minimum ?? 0) + ((maximum ?? (minimum ?? 1000) + 1000) - (minimum ?? 0)) * rnd()
+        : rnd() * 1000;
+      return String(Math.round(base * 100) / 100);
+    }
+    case "boolean":  return rnd() < 0.5 ? "true" : "false";
+    case "array":    return "[]";
+    case "object":   return "{}";
+    case "map":      return "{}";
+    case "bytes":    return "AA==";
+    case "uuid":     return genUUID4();
+    case "fixed": {  // Avro fixed: exact byte count — UI uses exact-length string; server converts to bytes
+      let s = genStrBase();
+      return fitLength(s, { exact: num(f.size) });
+    }
+    default: {
+      // Fallback string with enforced length if provided
+      let s = genStrBase();
+      return fitLength(s, { minL, maxL, exact });
+    }
+  }
+}
+
+// ---------- Per-field validation (on blur/change) ----------
+function attachPerFieldValidation() {
+  const inputs = treePane.querySelectorAll("[data-path]");
+  const specByPath = {};
+  (CURRENT.fields || []).forEach(f => { specByPath[f.path || f.name] = f; });
+
+  const validateAndReport = (el) => {
+    const path = el.dataset.path;
+    const spec = specByPath[path];
+    const value = (el.tagName === "SELECT") ? el.value : el.value;
+
+    const { ok, msg } = validateValueAgainstSpec(value, spec);
+    el.classList.toggle("invalid", !ok);
+    if (!ok) {
+      setStatus(msg, "err");
+      // bring focus back after a tick so status is visible
+      setTimeout(() => { el.focus(); el.select && el.select(); }, 0);
+    } else {
+      // show a soft hints message only if useful (optional)
+      // setStatus("✓", "ok");  // comment out if too noisy
+    }
+    return ok;
+  };
+
+  inputs.forEach(el => {
+    el.addEventListener("blur", () => validateAndReport(el));
+    el.addEventListener("change", () => validateAndReport(el));
+    el.addEventListener("input", () => { el.classList.remove("invalid"); }); // clear red while typing
+  });
+
+  // Hook export button to block on any invalid fields
+  btnExport.addEventListener("click", (e) => {
+    const allInputs = treePane.querySelectorAll("[data-path]");
+    let allOk = true;
+    for (const el of allInputs) {
+      const ok = validateAndReport(el);
+      if (!ok) { allOk = false; break; }
+    }
+    if (!allOk) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }, { capture: true });
+}
+
+// Core single-field validation
+function validateValueAgainstSpec(raw, spec) {
+  // Normalize aliases early
+  let t = (spec?.type ? String(spec.type).toLowerCase() : "");
+  if (t === "list") t = "array";
+  if (t === "dictionary" || t === "dict") t = "map";
+
+  const name = spec?.name ?? "field";
+  const s = (raw ?? "").toString();
+
+  // Required
+  if (spec?.required && (s === "" || s === undefined || s === null)) {
+   return { ok: false, msg: `“${name}” is required.` };
+  }
+
+  // Avro fixed: exact size
+  if (t === "fixed" && typeof spec?.size === "number") {
+    const need = Number(spec.size);
+    if (s.length !== need) return { ok: false, msg: `“${name}” must be exactly ${need} characters.` };
+      return { ok: true };
+  }
+
+  // JSON Schema exact length if minLength == maxLength
+  const minL = num(spec?.minLength);
+  const maxL = num(spec?.maxLength);
+  if (minL !== undefined && maxL !== undefined && minL === maxL && t === "string") {
+    if (s.length !== minL) return { ok: false, msg: `“${name}” must be exactly ${minL} characters.` };
+  }
+
+  // Enum
+  if (Array.isArray(spec?.enum) && spec.enum.length > 0) {
+    if (!spec.enum.includes(s)) {
+      return { ok: false, msg: `“${name}” must be one of: ${spec.enum.join(", ")}.` };
+    }
+    return { ok: true };
+  }
+
+  if (t === "fixed" && typeof spec?.size === "number") {
+     const need = Number(spec.size);
+    if (s.length !== need) {
+      return { ok: false, msg: `“${name}” must be exactly ${need} characters (Avro fixed).` };
+    }
+    return { ok: true };
+  }
+
+  // Numeric bounds (support JSON min/max and shorthand)
+  const minNum = (spec?.minimum ?? spec?.min);
+  const maxNum = (spec?.maximum ?? spec?.max);
+
+  switch (t) {
+    case "integer":
+    case "int":
+    case "long": {
+      if (s === "" || isNaN(Number(s)) || !Number.isFinite(Number(s)) || !Number.isInteger(Number(s))) {
+        return { ok: false, msg: `“${name}” must be an integer.` };
+      }
+      const n = Number(s);
+      if (minNum !== undefined && n < Number(minNum)) return { ok: false, msg: `“${name}” must be ≥ ${minNum}.` };
+      if (maxNum !== undefined && n > Number(maxNum)) return { ok: false, msg: `“${name}” must be ≤ ${maxNum}.` };
+      return { ok: true };
+    }
+    case "number":
+    case "float":
+    case "double":
+    case "decimal": {
+      if (s === "" || isNaN(Number(s)) || !Number.isFinite(Number(s))) {
+        return { ok: false, msg: `“${name}” must be a number.` };
+      }
+      const n = Number(s);
+      if (minNum !== undefined && n < Number(minNum)) return { ok: false, msg: `“${name}” must be ≥ ${minNum}.` };
+      if (maxNum !== undefined && n > Number(maxNum)) return { ok: false, msg: `“${name}” must be ≤ ${maxNum}.` };
+      return { ok: true };
+    }
+    case "boolean": {
+      const v = s.toLowerCase();
+      if (!["true", "false"].includes(v)) return { ok: false, msg: `“${name}” must be true or false.` };
+      return { ok: true };
+    }
+    case "array": {
+      if (s === "") return { ok: true };  // allow empty unless required
+      try { const arr = JSON.parse(s); if (!Array.isArray(arr)) throw 0; }
+      catch { return { ok: false, msg: `“${name}” must be a JSON array, e.g. []` }; }
+      return { ok: true };
+    }
+    case "map":
+    case "object": {
+      if (s === "") return { ok: true };
+      try {
+        const obj = JSON.parse(s);
+        if (obj === null || Array.isArray(obj) || typeof obj !== "object") throw 0;
+      } catch { return { ok: false, msg: `“${name}” must be a JSON object, e.g. {}` }; }
+      return { ok: true };
+    }
+    default: {
+      // string-like with length/format/pattern checks
+      const minL = spec?.minLength;
+      const maxL = spec?.maxLength;
+      if (minL !== undefined && s.length < Number(minL)) return { ok: false, msg: `“${name}” length must be ≥ ${minL}.` };
+      if (maxL !== undefined && s.length > Number(maxL)) return { ok: false, msg: `“${name}” length must be ≤ ${maxL}.` };
+
+      if (spec?.pattern) {
+        try {
+          const re = new RegExp(spec.pattern);
+          if (!re.test(s)) return { ok: false, msg: `“${name}” does not match pattern ${spec.pattern}.` };
+        } catch {
+          console.warn("Unusable regex pattern for", name, spec.pattern);
+        }
+      }
+
+      const fmt = (spec?.format || "").toLowerCase();
+      if (fmt === "email") {
+        const ok = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
+        if (!ok) return { ok: false, msg: `“${name}” must be a valid email address.` };
+      }
+      if (fmt === "uri" || fmt === "url") {
+        try { new URL(s); } catch { return { ok: false, msg: `“${name}” must be a valid URL.` }; }
+      }
+      if (fmt === "date" || fmt === "date-time" || fmt === "datetime" || (spec?.logicalType === "timestamp-millis")) {
+        const d = Date.parse(s);
+        if (Number.isNaN(d)) return { ok: false, msg: `“${name}” must be a valid date/time.` };
+      }
+
+      return { ok: true };
+    }
+  }
+}
+
+// ---------- Build instance (type-safe) ----------
+function buildInstanceFromForm() {
+  const inputs = treePane.querySelectorAll("[data-path]");
+  const flatRaw = {};
+  inputs.forEach(el => {
+    const key = el.dataset.path;
+    const raw = (el.tagName === "SELECT") ? el.value : el.value;
+    flatRaw[key] = raw;
+  });
+
+  const specByPath = {};
+  (CURRENT.fields || []).forEach(f => { specByPath[f.path || f.name] = f; });
+
+  const flatCoerced = {};
+  Object.entries(flatRaw).forEach(([path, raw]) => {
+    flatCoerced[path] = coerceBySpec(raw, specByPath[path]);
+  });
+
+  return expandFlat(flatCoerced);
+}
+
+function coerceBySpec(raw, spec) {
+  let t = (spec && spec.type ? String(spec.type).toLowerCase() : "");
+  if (Array.isArray(spec?.enum) && spec.enum.length > 0) return String(raw);
+
+  // normalize aliases
+  if (t === "list") t = "array";
+  if (t === "dictionary" || t === "dict") t = "map";
+
+  const s = String(raw ?? "").trim();
+
+  switch (t) {
+    case "integer":
+    case "int":
+    case "long": {
+      const n = Number(s);
+      return Number.isFinite(n) ? Math.trunc(n) : 0;
+    }
+    case "number":
+    case "float":
+    case "double":
+    case "decimal": {
+      const n = Number(s);
+      return Number.isFinite(n) ? n : 0.0;
+    }
+    case "boolean":
+      return s.toLowerCase() === "true";
+
+    case "array": {
+      if (s === "") return [];                // treat empty as empty array
+      try { const v = JSON.parse(s); return Array.isArray(v) ? v : []; }
+      catch { return []; }
+    }
+    case "map":
+    case "object": {
+      if (s === "") return {};                // treat empty as empty object/map
+      try {
+        const v = JSON.parse(s);
+        return (v && typeof v === "object" && !Array.isArray(v)) ? v : {};
+      } catch { return {}; }
+    }
+    default:
+      return s || (spec?.name || "val");
+  }
+}
+
+function expandFlat(map) {
+  const root = {};
+  Object.entries(map).forEach(([path, value]) => {
+    const parts = path.split(".");
+    let cur = root;
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      const last = (i === parts.length - 1);
+      if (last) cur[p] = value;
+      else { if (!(p in cur)) cur[p] = {}; cur = cur[p]; }
+    }
+  });
+  return root;
+}
+
+// ---------- Regenerate ----------
+btnRegenerate.addEventListener("click", () => {
+  if (!CURRENT.flattened_schema) { setStatus("Load a schema first.", "err"); return; }
+  CURRENT.seedBase = (CURRENT.seedBase + 1) >>> 0;
+  renderMergedFormTree();
+  setStatus("Values regenerated.", "ok");
+});
+
+// ---------- Export ----------
+btnExport.addEventListener("click", async () => {
+  if (!CURRENT.kind) { setStatus("Load a schema first.", "err"); return; }
+
+  // Block export if any field invalid (safety; blur handlers already enforce)
+  const inputs = treePane.querySelectorAll("[data-path]");
+  const specByPath = {};
+  (CURRENT.fields || []).forEach(f => { specByPath[f.path || f.name] = f; });
+
+  for (const el of inputs) {
+    const { ok, msg } = validateValueAgainstSpec(el.value, specByPath[el.dataset.path]);
+    if (!ok) {
+      setStatus(msg, "err");
+      el.classList.add("invalid");
+      el.focus(); el.select && el.select();
+      return;
+    }
+  }
+
+  const instance = buildInstanceFromForm();
+  console.log("Export payload ->", { kind: CURRENT.kind, schema: CURRENT.flattened_schema, instance });
+
+  try {
+    const res = await fetch("/api/export", {
+      method: "POST",
+      headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({
+        kind: CURRENT.kind,
+        flattened_schema: CURRENT.flattened_schema,
+        instance
+      })
+    });
+
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setStatus(data.error || `Export failed (${res.status})`, "err");
+      console.error("Export failed:", res.status, data);
+      return;
+    }
+
+    const ctype = (res.headers.get("Content-Type") || "").toLowerCase();
+    const blob = await res.blob();
+
+    let filename;
+    if (ctype.includes("application/zip")) {
+      filename = "export_debug.zip";
+      const errHdr = res.headers.get("X-Validation-Error");
+      setStatus(errHdr
+        ? `Validation failed — ${errHdr}. Downloaded debug ZIP (see error.txt).`
+        : `Validation failed. Downloaded debug ZIP (see error.txt).`, "err");
+    } else if (ctype.includes("application/avro")) {
+      filename = "export.avro";
+      setStatus("Avro export complete.", "ok");
+    } else {
+      filename = "export.json";
+      setStatus("JSON export complete.", "ok");
+    }
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+
+  } catch (err) {
+    setStatus("Network error calling /api/export", "err");
+    console.error("Network error calling /api/export:", err);
+  }
+});
+
