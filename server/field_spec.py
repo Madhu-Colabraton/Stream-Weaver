@@ -1,5 +1,18 @@
 from collections import OrderedDict
 
+JSON_FACET_KEYS = (
+    "minimum",
+    "maximum",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "minLength",
+    "maxLength",
+    "pattern",
+    "format",
+)
+
+JSON_UNION_KEYS = ("anyOf", "allOf", "oneOf")
+
 # ---------- JSON Schema field specs ----------
 
 def build_json_field_specs(schema: OrderedDict):
@@ -21,28 +34,76 @@ def _walk_json_properties(node, prefix, out):
         req = set(node.get("required", []))
         for name, subschema in props.items():
             path_name = f"{prefix}.{name}" if prefix else name
-            if isinstance(subschema, dict) and subschema.get("type") == "object" and isinstance(subschema.get("properties"), (dict, OrderedDict)):
-                _walk_json_properties(subschema, path_name, out)
+            subschema_dict = subschema if isinstance(subschema, dict) else {}
+            if isinstance(subschema_dict, dict) and subschema_dict.get("type") == "object" and isinstance(subschema_dict.get("properties"), (dict, OrderedDict)):
+                _walk_json_properties(subschema_dict, path_name, out)
             else:
-                ftype, nullable = _extract_type_and_nullability(subschema)
-                out.append({
+                ftype, nullable = _extract_type_and_nullability(subschema_dict)
+                field = {
                     "path": path_name,
                     "name": path_name,
                     "type": ftype or "string",
-                    "enum": subschema.get("enum"),
-                    "default": subschema.get("default"),
-                    "pattern": subschema.get("pattern"),
+                    "enum": subschema_dict.get("enum"),
+                    "default": subschema_dict.get("default"),
+                    "pattern": subschema_dict.get("pattern"),
                     "required": name in req,
                     "nullable": nullable
-                })
+                }
+                field.update(_collect_json_facets(subschema_dict))
+                out.append(field)
 
 def _extract_type_and_nullability(subschema):
+    if not isinstance(subschema, dict):
+        return (None, False)
     t = subschema.get("type")
     if isinstance(t, list):
-        nullable = "null" in t
-        prim = next((x for x in t if x != "null"), "null")
-        return prim, nullable
+        nullable = any(_is_json_null(branch) for branch in t)
+        prim = next((x for x in t if not _is_json_null(x)), None)
+        return _json_type_label(prim), nullable
+    if isinstance(t, dict):
+        return _json_type_label(t), False
     return (t, False)
+
+def _json_type_label(branch):
+    if isinstance(branch, dict):
+        return branch.get("type")
+    return branch
+
+def _is_json_null(branch):
+    if branch == "null":
+        return True
+    if isinstance(branch, dict):
+        return branch.get("type") == "null"
+    return False
+
+def _collect_json_facets(subschema):
+    facets = {}
+
+    def merge_from(node):
+        if not isinstance(node, dict):
+            return
+        for key in JSON_FACET_KEYS:
+            if key in node and key not in facets:
+                facets[key] = node[key]
+
+    merge_from(subschema)
+    if not isinstance(subschema, dict):
+        return facets
+
+    t = subschema.get("type")
+    if isinstance(t, dict):
+        merge_from(t)
+    elif isinstance(t, list):
+        for branch in t:
+            merge_from(branch)
+
+    for key in JSON_UNION_KEYS:
+        branches = subschema.get(key)
+        if isinstance(branches, list):
+            for branch in branches:
+                merge_from(branch)
+
+    return facets
 
 # ---------- Avro field specs ----------
 
