@@ -1,0 +1,123 @@
+"""Shared A1–A6 workflow used across Stream-Weaver apps."""
+from __future__ import annotations
+
+import json
+from collections import OrderedDict
+from io import BytesIO
+from typing import Any, Dict
+
+from fastavro import writer as avro_writer
+from fastavro.schema import parse_schema
+
+from server.utils import fetch_text_limit
+from server.schema_detect import detect_schema_kind_or_fail
+from server.schema_ref import flatten_refs_or_fail
+from server.schema_normalize import normalize_to_ordered_ast
+from server.field_spec import build_json_field_specs, build_avro_field_specs
+from server.validate_export import validate_and_render_export
+
+from .coercion import coerce_instance_by_fields
+from .debug import build_debug_zip_bytes
+from .errors import (
+    DeliveryError,
+    FetchError,
+    FieldValidationError,
+    SchemaProcessingError,
+)
+from .types import DeliveryResult, SchemaSource, WorkflowExportResult, WorkflowLoadResult
+
+
+class SchemaWorkflow:
+    """Encapsulates the A1–A6 schema workflow used by every app."""
+
+    max_bytes: int = 300 * 1024
+
+    # --------- A1: fetch schema ---------
+    def fetch_schema(self, source: SchemaSource) -> str:
+        if source.inline is not None:
+            return source.inline
+
+        if source.file_bytes is not None:
+            data = source.file_bytes
+            if len(data) > self.max_bytes:
+                raise FetchError("Schema size exceeds 300KB limit.")
+            try:
+                return data.decode("utf-8", errors="strict")
+            except UnicodeDecodeError as exc:  # pragma: no cover - defensive
+                raise FetchError(f"Schema is not valid UTF-8: {exc}") from exc
+
+        if source.url:
+            return fetch_text_limit(source.url, max_bytes=self.max_bytes)
+
+        raise FetchError("Provide a schema file, inline text, or URL.")
+
+    # --------- A2 + A3 + A4 ---------
+    def parse_and_flatten(self, raw_text: str) -> tuple[str, Dict[str, Any]]:
+        try:
+            document = json.loads(raw_text, object_pairs_hook=OrderedDict)
+        except json.JSONDecodeError as exc:
+            raise SchemaProcessingError(f"Schema is not valid JSON: {exc}") from exc
+
+        kind = detect_schema_kind_or_fail(document)
+        flattened = flatten_refs_or_fail(document, kind)
+        return kind, flattened
+
+    def build_view_model(self, kind: str, flattened_schema: Dict[str, Any]) -> WorkflowLoadResult:
+        ast = normalize_to_ordered_ast(flattened_schema, kind)
+        if kind == "json":
+            fields = build_json_field_specs(flattened_schema)
+        else:
+            fields = build_avro_field_specs(flattened_schema)
+        return WorkflowLoadResult(kind=kind, flattened_schema=flattened_schema, ast=ast, fields=fields)
+
+    def load(self, source: SchemaSource) -> WorkflowLoadResult:
+        raw = self.fetch_schema(source)
+        kind, flattened = self.parse_and_flatten(raw)
+        result = self.build_view_model(kind, flattened)
+        if source.metadata:
+            result.metadata.update(source.metadata)
+        return result
+
+    # --------- A5 ---------
+    def prepare_instance(self, kind: str, schema: Dict[str, Any], instance: Dict[str, Any]) -> Dict[str, Any]:
+        coerced = coerce_instance_by_fields(kind, schema, instance)
+        try:
+            return validate_and_render_export(kind, schema, coerced)
+        except Exception as exc:
+            message = str(exc) or "Validation failed"
+            raise FieldValidationError(message) from exc
+
+    # --------- A6 ---------
+    def deliver(self, kind: str, schema: Dict[str, Any], instance: Dict[str, Any]) -> DeliveryResult:
+        if kind == "json":
+            payload = json.dumps(instance, indent=2, ensure_ascii=False).encode("utf-8")
+            return DeliveryResult(payload=payload, mimetype="application/json", filename="export.json")
+
+        try:
+            parsed = parse_schema(schema)
+            buffer = BytesIO()
+            avro_writer(buffer, parsed, [instance])
+            payload = buffer.getvalue()
+            return DeliveryResult(payload=payload, mimetype="application/avro", filename="export.avro")
+        except Exception as exc:
+            payload, header = build_debug_zip_bytes(
+                kind, schema, instance, f"Writer error: {type(exc).__name__}: {exc}"
+            )
+            headers = {"X-Validation-Error": header}
+            raise DeliveryError("Failed to deliver Avro payload", headers=headers) from exc
+
+    def export(self, kind: str, schema: Dict[str, Any], instance: Dict[str, Any]) -> WorkflowExportResult:
+        validated = self.prepare_instance(kind, schema, instance)
+        try:
+            delivery = self.deliver(kind, schema, validated)
+        except DeliveryError as exc:
+            payload, header = build_debug_zip_bytes(kind, schema, validated, str(exc))
+            headers = exc.headers or {}
+            headers.setdefault("X-Validation-Error", header)
+            delivery = DeliveryResult(
+                payload=payload,
+                mimetype="application/zip",
+                filename="export_debug.zip",
+                headers=headers,
+            )
+        return WorkflowExportResult(validated_instance=validated, delivery=delivery)
