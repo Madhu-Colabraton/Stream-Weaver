@@ -238,6 +238,15 @@ function pickNumberWithinConstraints(spec, rnd, { integer }) {
   return rnd() * 1000;
 }
 
+function respectsNumericConstraints(value, { minimum, maximum, exclusiveMinimum, exclusiveMaximum }) {
+  if (typeof value !== "number" || Number.isNaN(value)) return false;
+  if (typeof minimum === "number" && value < minimum) return false;
+  if (typeof maximum === "number" && value > maximum) return false;
+  if (typeof exclusiveMinimum === "number" && value <= exclusiveMinimum) return false;
+  if (typeof exclusiveMaximum === "number" && value >= exclusiveMaximum) return false;
+  return true;
+}
+
 // Clamp/pad/truncate to [minL, maxL]; if exact length given, enforce it.
 function fitLength(s, { minL, maxL, exact }) {
   let out = String(s ?? "");
@@ -477,6 +486,80 @@ function coalesce(a, b) {
   return (a !== undefined && a !== null) ? a : b;
 }
 
+const SAMPLE_TEMPORAL_LITERALS = {
+  date: "2024-01-01",
+  time: "12:34:56",
+  timeMillis: "12:34:56.789",
+  timeMicros: "12:34:56.789123",
+  dateTime: "2024-01-01T12:34:56Z",
+  dateTimeMillis: "2024-01-01T12:34:56.789Z",
+  dateTimeMicros: "2024-01-01T12:34:56.789123Z",
+};
+
+const SAMPLE_TEMPORAL_NUMBERS = {
+  date: 19723,
+  timeMillis: 45296789,
+  timeMicros: 45296789123,
+  timestampMillis: 1704112496789,
+  timestampMicros: 1704112496789123,
+};
+
+function temporalStringForFormat(fmt) {
+  switch (fmt) {
+    case "date":
+      return SAMPLE_TEMPORAL_LITERALS.date;
+    case "time":
+      return SAMPLE_TEMPORAL_LITERALS.time;
+    case "date-time":
+    case "datetime":
+      return SAMPLE_TEMPORAL_LITERALS.dateTime;
+    default:
+      return null;
+  }
+}
+
+function temporalStringForLogicalType(logicalType) {
+  switch (logicalType) {
+    case "date":
+      return SAMPLE_TEMPORAL_LITERALS.date;
+    case "time-millis":
+      return SAMPLE_TEMPORAL_LITERALS.timeMillis;
+    case "time-micros":
+      return SAMPLE_TEMPORAL_LITERALS.timeMicros;
+    case "timestamp-millis":
+    case "local-timestamp-millis":
+      return SAMPLE_TEMPORAL_LITERALS.dateTimeMillis;
+    case "timestamp-micros":
+    case "local-timestamp-micros":
+      return SAMPLE_TEMPORAL_LITERALS.dateTimeMicros;
+    default:
+      return null;
+  }
+}
+
+function sampleTemporalStringLiteral(fmt, logicalType) {
+  return temporalStringForFormat(fmt) ?? temporalStringForLogicalType(logicalType);
+}
+
+function sampleTemporalNumber(logicalType) {
+  switch (logicalType) {
+    case "date":
+      return SAMPLE_TEMPORAL_NUMBERS.date;
+    case "time-millis":
+      return SAMPLE_TEMPORAL_NUMBERS.timeMillis;
+    case "time-micros":
+      return SAMPLE_TEMPORAL_NUMBERS.timeMicros;
+    case "timestamp-millis":
+    case "local-timestamp-millis":
+      return SAMPLE_TEMPORAL_NUMBERS.timestampMillis;
+    case "timestamp-micros":
+    case "local-timestamp-micros":
+      return SAMPLE_TEMPORAL_NUMBERS.timestampMicros;
+    default:
+      return null;
+  }
+}
+
 // ---------- Prefill ----------
 function prefillValue(f) {
   // If schema gives a default that's non-empty, use it.
@@ -506,6 +589,9 @@ function prefillValue(f) {
 
   const minimum = num(f.minimum ?? f.min);
   const maximum = num(f.maximum ?? f.max);
+  const exclusiveMinimum = num(f.exclusiveMinimum);
+  const exclusiveMaximum = num(f.exclusiveMaximum);
+  const numericConstraints = { minimum, maximum, exclusiveMinimum, exclusiveMaximum };
 
   // Avro fixed (exact size) — treat similar to exactLen for the UI string
   const avroFixedSize = (t === "fixed" && num(f.size));
@@ -515,22 +601,29 @@ function prefillValue(f) {
     case "null":
       return "null";
     case "string": {
-      let s;
       if (wantsUUID) {
-        s = generateUUIDv4(rnd);
-      } else {
-        s = genStrBase();
-        if (fmt === "email") s = `user_${Math.floor(rnd()*1e6)}@example.com`;
-        else if (fmt === "uri" || fmt === "url") s = `https://example.com/${encodeURIComponent(path)}`;
-        else if (fmt === "date" || fmt === "date-time" || fmt === "datetime") s = "2024-01-01T00:00:00Z";
+        const uuid = generateUUIDv4(rnd);
+        return fitLength(uuid, { minL, maxL, exact });
       }
+
+      const temporalLiteral = sampleTemporalStringLiteral(fmt, logicalType);
+      if (temporalLiteral !== null) return temporalLiteral;
+
+      let s = genStrBase();
+      if (fmt === "email") s = `user_${Math.floor(rnd()*1e6)}@example.com`;
+      else if (fmt === "uri" || fmt === "url") s = `https://example.com/${encodeURIComponent(path)}`;
       return fitLength(s, { minL, maxL, exact });
     }
     case "integer":
     case "int":
     case "long": {
+      const temporalNumber = sampleTemporalNumber(logicalType);
+      if (typeof temporalNumber === "number" && respectsNumericConstraints(temporalNumber, numericConstraints)) {
+        return String(Math.trunc(temporalNumber));
+      }
+
       const value = pickNumberWithinConstraints(
-        { minimum, maximum, exclusiveMinimum: f.exclusiveMinimum, exclusiveMaximum: f.exclusiveMaximum },
+        { minimum, maximum, exclusiveMinimum, exclusiveMaximum },
         rnd,
         { integer: true }
       );
@@ -541,7 +634,7 @@ function prefillValue(f) {
     case "double":
     case "decimal": {
       const value = pickNumberWithinConstraints(
-        { minimum, maximum, exclusiveMinimum: f.exclusiveMinimum, exclusiveMaximum: f.exclusiveMaximum },
+        { minimum, maximum, exclusiveMinimum, exclusiveMaximum },
         rnd,
         { integer: false }
       );
