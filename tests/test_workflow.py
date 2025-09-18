@@ -33,3 +33,64 @@ def test_workflow_load_and_export_json():
 
     assert export_result.validated_instance["amount"] == 42.5
     assert export_result.delivery.mimetype == "application/json"
+
+
+def test_workflow_load_json_with_comments():
+    raw_schema = """
+    {
+      // Describe the order payload
+      "type": "object",
+      "properties": {
+        "order_id": {
+          "type": "string" /* primary identifier */
+        },
+        "amount": {
+          /* Ensure we support multi-line
+             block comments as well */
+          "type": "number"
+        }
+      },
+      "required": [
+        "order_id",
+        // require the amount too
+        "amount"
+      ]
+    }
+    """
+
+    workflow = SchemaWorkflow()
+    result = workflow.load(SchemaSource(inline=raw_schema))
+
+    assert result.kind == "json"
+    properties = result.flattened_schema["properties"]
+    assert properties["order_id"]["type"] == "string"
+    assert properties["amount"]["type"] == "number"
+
+
+def test_workflow_load_avro_with_comments():
+    raw_schema = """
+    {
+      /* Comment before schema definition */
+      "type": "record", // record definition
+      "name": "OrderEvent",
+      "fields": [
+        {
+          "name": "order_id", /* identifier field */
+          "type": "string"
+        },
+        {
+          // numeric amount of the order
+          "name": "amount",
+          "type": "double"
+        }
+      ]
+    }
+    """
+
+    workflow = SchemaWorkflow()
+    result = workflow.load(SchemaSource(inline=raw_schema))
+
+    assert result.kind == "avro"
+    fields = result.flattened_schema["fields"]
+    assert any(field["name"] == "order_id" for field in fields)
+    assert any(field["name"] == "amount" for field in fields)

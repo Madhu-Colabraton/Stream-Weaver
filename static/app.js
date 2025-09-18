@@ -409,6 +409,9 @@ async function handleLoadResponse(res) {
   CURRENT.metadata = { ...meta };
   CURRENT.seedBase = hashString(JSON.stringify(CURRENT.flattened_schema));
 
+  btnRegenerate.disabled = false;
+  btnExport.disabled = false;
+
   renderMergedFormTree();  // compact single-line rows
   setStatus(`Loaded ${CURRENT.kind.toUpperCase()} schema. Prefilled values are ready.`, "ok");
 }
@@ -421,12 +424,14 @@ function clearUI() {
 
 function escapeHtml(value) {
   if (value === undefined || value === null) return "";
-  return String(value)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+    btnRegenerate.disabled = true;
+    btnExport.disabled = true;
+  return String(value)
 }
 
 // ---------- Single-line merged renderer (with tooltips) ----------
