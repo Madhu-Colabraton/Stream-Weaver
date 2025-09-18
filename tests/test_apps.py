@@ -29,6 +29,25 @@ def clear_transport():
     TRANSPORT.drain()
 
 
+def test_homepage_lists_all_apps(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert "Stream-Weaver Schema-Studio" in html
+    assert 'href="/schema-studio' in html
+    assert "/kafka-registry-schema-viewer/" in html
+    assert "/kafka-producer/" in html
+    assert "/kafka-consumer/" in html
+
+
+def test_schema_studio_page_served_from_new_route(client):
+    response = client.get("/schema-studio/")
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert "Load Schema" in html
+    assert "Regenerate" in html
+
+
 def test_schema_studio_load_and_export(client):
     schema = json.dumps(
         {

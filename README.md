@@ -40,7 +40,8 @@ The default `app.py` entry point registers all four blueprints. Start the server
 flask --app app run
 ```
 
-- Visit `http://localhost:5000/` for Schema-Studio (App A).
+- Visit `http://localhost:5000/` to choose from all four applications.
+- `http://localhost:5000/schema-studio/` launches Schema-Studio (App A).
 - `http://localhost:5000/kafka-registry-schema-viewer/` lists registry subjects and documents the API.
 - `http://localhost:5000/kafka-producer/` shows how to send validated records via the producer.
 - `http://localhost:5000/kafka-consumer/` explains the consumer endpoint that validates and forwards payloads.

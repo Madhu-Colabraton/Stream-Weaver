@@ -25,10 +25,11 @@ def _schema_source_from_request() -> SchemaSource:
         raise FetchError("Provide a file or a URL.")
     return SchemaSource(url=url)
 
-@schema_studio.get("/")
-def index():
+@schema_studio.get("/schema-studio/")
+@schema_studio.get("/schema-studio")
+def schema_studio_home():
     return render_template(
-        "index.html",
+        "apps/schema_studio.html",
         app_title="Stream-Weaver Schema-Studio",
     )
 

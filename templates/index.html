@@ -2,41 +2,28 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"/>
-  <title>{{ app_title or "Stream-Weaver Schema-Studio" }}</title>
+  <title>Stream-Weaver Applications</title>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
 </head>
-<body>
+<body class="landing">
   <header class="app-header">
-    <h1>{{ app_title or "Stream-Weaver Schema-Studio" }}</h1>
+    <h1>Stream-Weaver Applications</h1>
   </header>
 
-  <!-- Top controls -->
-  <section class="topbar">
-    <div class="leftcluster">
-      <span class="bar-label">Load Schema</span>
-      <input id="fileInput" type="file" accept=".json,.avsc,application/json"/>
-      <label for="schemaUrl" class="url-label">URL</label>
-      <input id="schemaUrl" type="url" placeholder="https://example.com/schema.json or .avsc" />
-      <button id="btnLoad" class="secondary" disabled>Load</button>
-    </div>
-  </section>
+  <main class="landing-main">
+    <p class="landing-intro">Stream-Weaver bundles four schema workflow tools. Pick an app to continue.</p>
 
-  <!-- Status/messages line -->
-  <section class="statusbar">
-    <div id="statusMsg" class="status msg">Ready.</div>
-    <div class="status-actions">
-      <button id="btnRegenerate" title="Generate a fresh deterministic set of values">Regenerate</button>
-      <button id="btnExport" class="primary">Export</button>
-    </div>
-  </section>
-
-  <!-- Main: single wide pane (merged) -->
-  <section class="main single">
-    <div id="treePane" class="pane"></div>
-  </section>
-
-  <script src="{{ url_for('static', filename='app.js', v=11) }}"></script>
+    <section class="landing-grid">
+      {% for app in apps %}
+      <article class="landing-card">
+        <div class="landing-card-code">App {{ app.code }}</div>
+        <h2 class="landing-card-title">{{ app.name }}</h2>
+        <p class="landing-card-desc">{{ app.description }}</p>
+        <a class="landing-card-link" href="{{ app.href }}">{{ app.cta }}</a>
+      </article>
+      {% endfor %}
+    </section>
+  </main>
 </body>
 </html>
-

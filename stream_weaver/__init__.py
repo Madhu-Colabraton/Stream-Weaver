@@ -6,7 +6,13 @@ from typing import Iterable, Optional
 
 from flask import Flask
 
-from .apps import kafka_consumer, kafka_producer, kafka_registry_schema_viewer, schema_studio
+from .apps import (
+    kafka_consumer,
+    kafka_producer,
+    kafka_registry_schema_viewer,
+    landing,
+    schema_studio,
+)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -21,6 +27,9 @@ def create_app(config: Optional[dict] = None, *, enable: Optional[Iterable[str]]
 
     if config:
         app.config.update(config)
+
+    # Always expose the landing page so users can discover enabled apps.
+    app.register_blueprint(landing)
 
     blueprints = {
         "schema_studio": schema_studio,
