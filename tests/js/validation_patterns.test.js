@@ -115,6 +115,12 @@ const CASES = [
     invalid: ['-0.1', '1e6', ' 10'],
   },
   {
+    label: 'integer timestamp logical nanos',
+    spec: { name: 'tsNanos', type: 'long', logicalType: 'timestamp-nanos' },
+    valid: ['0', '1700000000000000000'],
+    invalid: ['1700000000000000000.5', '1e6', ' 10'],
+  },
+  {
     label: 'number canonical form',
     spec: { name: 'floatField', type: 'number' },
     valid: ['0', '-1', '3.14', '6.022e23', '-2E-10'],
@@ -149,6 +155,12 @@ const CASES = [
     spec: { name: 'byteFormat', type: 'string', format: 'byte' },
     valid: ['TWFu', 'QUJDRA=='],
     invalid: ['not-base64', 'YWJjZA'],
+  },
+  {
+    label: 'string binary format',
+    spec: { name: 'binaryFormat', type: 'string', format: 'binary' },
+    valid: ['TWE=', 'YWJjZA=='],
+    invalid: ['YWJjZ', 'YWJjZA== '],
   },
   {
     label: 'string email format',
@@ -187,10 +199,22 @@ const CASES = [
     invalid: ['24:00:00', '12:34'],
   },
   {
+    label: 'string duration format',
+    spec: { name: 'durationField', type: 'string', format: 'duration' },
+    valid: ['P2DT3H', 'PT1.5S', 'P3W'],
+    invalid: ['P', 'PT', ' P2DT3H'],
+  },
+  {
     label: 'hostname format',
     spec: { name: 'hostField', type: 'string', format: 'hostname' },
     valid: ['example.com', 'sub.domain.example'],
     invalid: ['-bad', 'invalid_host!'],
+  },
+  {
+    label: 'string iri-reference format',
+    spec: { name: 'iriRefField', type: 'string', format: 'iri-reference' },
+    valid: ['https://例子.测试/路径?查询=值#片段', '../路径/资源?查询=值#片段'],
+    invalid: ['http://exa mple.com', 'foo bar'],
   },
   {
     label: 'ipv4 format',
@@ -223,10 +247,22 @@ const CASES = [
     invalid: ['2024-01-02T03:04:05', '2024-01-02 03:04:05Z'],
   },
   {
+    label: 'timestamp logical string nanos',
+    spec: { name: 'tsStringNanos', type: 'string', logicalType: 'timestamp-nanos' },
+    valid: ['2024-01-02T03:04:05.123456789Z'],
+    invalid: ['2024-01-02T03:04:05.123456789', '2024-01-02 03:04:05.123456789Z'],
+  },
+  {
     label: 'logical date string',
     spec: { name: 'logicalDate', type: 'string', logicalType: 'date' },
     valid: ['2024-12-25'],
     invalid: ['2024-12-32', '2024/12/25'],
+  },
+  {
+    label: 'logical date int',
+    spec: { name: 'logicalDateInt', type: 'int', logicalType: 'date', nullable: true },
+    valid: ['0', '365', '-1'],
+    invalid: ['1.5', ' 2'],
   },
   {
     label: 'logical time millis string',
@@ -241,10 +277,28 @@ const CASES = [
     invalid: ['12:34:56.1234567', '12:34'],
   },
   {
+    label: 'logical time nanos string',
+    spec: { name: 'logicalTimeNanos', type: 'string', logicalType: 'time-nanos' },
+    valid: ['12:34:56.123456789', '00:00:00.1'],
+    invalid: ['12:34:56.1234567890', '12:34'],
+  },
+  {
     label: 'logical time millis integer',
     spec: { name: 'logicalTimeInt', type: 'int', logicalType: 'time-millis' },
     valid: ['0', '86399999'],
     invalid: ['-1', '12.3', ' 10'],
+  },
+  {
+    label: 'logical time nanos integer',
+    spec: { name: 'logicalTimeNanosInt', type: 'long', logicalType: 'time-nanos' },
+    valid: ['0', '86399999999999'],
+    invalid: ['-1', '12.3', ' 10'],
+  },
+  {
+    label: 'logical duration string',
+    spec: { name: 'logicalDurationString', type: 'string', logicalType: 'duration' },
+    valid: ['P1DT2H', 'PT0.5S'],
+    invalid: ['P', 'PT', ' PT1S'],
   },
   {
     label: 'logical decimal string',
@@ -263,6 +317,18 @@ const CASES = [
     spec: { name: 'logicalDecimalFixed', type: 'fixed', size: 4, logicalType: 'decimal' },
     valid: ['AAAAAA==', 'AQIDBA=='],
     invalid: ['AAAA', 'AA==', ' AQIDBA=='],
+  },
+  {
+    label: 'logical duration bytes',
+    spec: { name: 'logicalDurationBytes', type: 'bytes', logicalType: 'duration' },
+    valid: ['AAAAAAAAAAAAAAAA', 'AQIDBAUGBwgJCgsMDQ4='],
+    invalid: ['not-base64', ' AAAAAAAAAAAAAAAA'],
+  },
+  {
+    label: 'logical duration fixed',
+    spec: { name: 'logicalDurationFixed', type: 'fixed', size: 12, logicalType: 'duration' },
+    valid: ['AAAAAAAAAAAAAAAA'],
+    invalid: ['AAAAAAAAAAAAAAA=', 'AAAAAAAAAAAAAAAAAA=='],
   },
   {
     label: 'logical uuid string',

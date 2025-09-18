@@ -31,12 +31,15 @@ const RX_DATE = /^(?:\d{4})-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
 const RX_TIME = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?$/;
 const RX_TIME_MILLIS = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?$/;
 const RX_TIME_MICROS = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?$/;
+const RX_TIME_NANOS = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?$/;
 const RX_DATETIME = /^(?:\d{4})-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
 const RX_IPV4 = /^(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)){3}$/;
 const RX_IPV6 = /^((?:[A-Fa-f0-9]{1,4}:){7}[A-Fa-f0-9]{1,4}|(?:[A-Fa-f0-9]{1,4}:){1,7}:|(?:[A-Fa-f0-9]{1,4}:){1,6}:[A-Fa-f0-9]{1,4}|(?:[A-Fa-f0-9]{1,4}:){1,5}(?::[A-Fa-f0-9]{1,4}){1,2}|(?:[A-Fa-f0-9]{1,4}:){1,4}(?::[A-Fa-f0-9]{1,4}){1,3}|(?:[A-Fa-f0-9]{1,4}:){1,3}(?::[A-Fa-f0-9]{1,4}){1,4}|(?:[A-Fa-f0-9]{1,4}:){1,2}(?::[A-Fa-f0-9]{1,4}){1,5}|[A-Fa-f0-9]{1,4}:(?::[A-Fa-f0-9]{1,4}){1,6}|:(?::[A-Fa-f0-9]{1,4}){1,7}|::(?:ffff(?::0{1,4}){0,1}:){0,1}(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)){3})$/;
 const RX_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const RX_HOSTNAME = /^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*$/;
 const RX_URI = /^[A-Za-z][A-Za-z0-9+.-]*:[^\s]+$/;
+const RX_IRI_REFERENCE = /^(?:[A-Za-z][A-Za-z0-9+.-]*:)?(?:\/\/[^\u0000-\u001F\s/?#]*)?[^\u0000-\u001F\s?#]*(?:\?[^\u0000-\u001F\s#]*)?(?:#[^\u0000-\u001F\s]*)?$/u;
+const RX_DURATION = /^[-+]?P(?=.*\d)(?:\d+W|(?:(\d+Y)?(\d+M)?(\d+D)?(?:T(\d+H)?(\d+M)?(\d+(?:\.\d+)?S)?)?))$/i;
 
 const INFO_INTEGER = { regex: RX_INTEGER, description: "an integer" };
 const INFO_NUMBER = { regex: RX_NUMBER, description: "a number" };
@@ -48,6 +51,7 @@ const INFO_DATE = { regex: RX_DATE, description: "a valid calendar date (YYYY-MM
 const INFO_TIME = { regex: RX_TIME, description: "a valid time (HH:MM:SS)" };
 const INFO_TIME_MILLIS = { regex: RX_TIME_MILLIS, description: "a valid time with millisecond precision" };
 const INFO_TIME_MICROS = { regex: RX_TIME_MICROS, description: "a valid time with microsecond precision" };
+const INFO_TIME_NANOS = { regex: RX_TIME_NANOS, description: "a valid time with nanosecond precision" };
 const INFO_DATETIME = { regex: RX_DATETIME, description: "a valid RFC 3339 timestamp" };
 const INFO_IPV4 = { regex: RX_IPV4, description: "a valid IPv4 address" };
 const INFO_IPV6 = { regex: RX_IPV6, description: "a valid IPv6 address" };
@@ -55,14 +59,19 @@ const INFO_EMAIL = { regex: RX_EMAIL, description: "a valid email address" };
 const INFO_HOSTNAME = { regex: RX_HOSTNAME, description: "a valid hostname" };
 const INFO_URI = { regex: RX_URI, description: "a valid URI" };
 const INFO_URL = { regex: RX_URI, description: "a valid URL" };
+const INFO_IRI_REFERENCE = { regex: RX_IRI_REFERENCE, description: "a valid IRI reference" };
+const INFO_DURATION = { regex: RX_DURATION, description: "a valid ISO 8601 duration" };
 const INFO_INTEGER_TS_MILLIS = { regex: RX_INTEGER, description: "an integer timestamp (milliseconds since epoch)" };
 const INFO_INTEGER_TS_MICROS = { regex: RX_INTEGER, description: "an integer timestamp (microseconds since epoch)" };
 const INFO_INTEGER_TIME_MILLIS = { regex: RX_NON_NEGATIVE_INTEGER, description: "a non-negative time value in milliseconds" };
 const INFO_INTEGER_TIME_MICROS = { regex: RX_NON_NEGATIVE_INTEGER, description: "a non-negative time value in microseconds" };
+const INFO_INTEGER_TS_NANOS = { regex: RX_INTEGER, description: "an integer timestamp (nanoseconds since epoch)" };
+const INFO_INTEGER_TIME_NANOS = { regex: RX_NON_NEGATIVE_INTEGER, description: "a non-negative time value in nanoseconds" };
+const INFO_BASE64_BINARY = { regex: RX_BASE64, description: "a base64-encoded binary string" };
+const INFO_BASE64_DECIMAL = { regex: RX_BASE64, description: "a base64-encoded decimal" };
+const INFO_BASE64_DURATION = { regex: RX_BASE64, description: "a base64-encoded duration" };
 
-const FORMATTABLE_STRING_TYPES = new Set(["string", "uuid", "bytes", "fixed"]);
-
-const DEFAULT_REGEX_DEFINITIONS = {
+const DEFAULT_PATTERN_CATALOG = Object.freeze({
   type: {
     integer: INFO_INTEGER,
     int: INFO_INTEGER,
@@ -75,48 +84,90 @@ const DEFAULT_REGEX_DEFINITIONS = {
     bytes: INFO_BASE64,
     uuid: INFO_UUID,
   },
-  format: {
-    email: INFO_EMAIL,
-    uri: INFO_URI,
-    url: INFO_URL,
-    "date-time": INFO_DATETIME,
-    datetime: INFO_DATETIME,
-    date: INFO_DATE,
-    time: INFO_TIME,
-    hostname: INFO_HOSTNAME,
-    ipv4: INFO_IPV4,
-    ipv6: INFO_IPV6,
-    uuid: INFO_UUID,
-    byte: INFO_BASE64,
+  typeFormat: {
+    "string:byte": INFO_BASE64,
+    "string:binary": INFO_BASE64_BINARY,
+    "string:email": INFO_EMAIL,
+    "string:uri": INFO_URI,
+    "string:url": INFO_URL,
+    "string:uri-reference": INFO_URI,
+    "string:date-time": INFO_DATETIME,
+    "string:datetime": INFO_DATETIME,
+    "string:date": INFO_DATE,
+    "string:time": INFO_TIME,
+    "string:duration": INFO_DURATION,
+    "string:hostname": INFO_HOSTNAME,
+    "string:ipv4": INFO_IPV4,
+    "string:ipv6": INFO_IPV6,
+    "string:uuid": INFO_UUID,
+    "string:iri": INFO_IRI_REFERENCE,
+    "string:iri-reference": INFO_IRI_REFERENCE,
   },
-  logicalType: {
-    uuid: INFO_UUID,
-    "timestamp-millis": (ctx) => ctx.type === "string" ? INFO_DATETIME : INFO_INTEGER_TS_MILLIS,
-    "timestamp-micros": (ctx) => ctx.type === "string" ? INFO_DATETIME : INFO_INTEGER_TS_MICROS,
-    date: INFO_DATE,
-    "time-millis": (ctx) => ctx.type === "string" ? INFO_TIME_MILLIS : INFO_INTEGER_TIME_MILLIS,
-    "time-micros": (ctx) => ctx.type === "string" ? INFO_TIME_MICROS : INFO_INTEGER_TIME_MICROS,
-    decimal: (ctx) => (ctx.type === "bytes" || ctx.type === "fixed") ? INFO_BASE64 : INFO_DECIMAL,
+  typeLogicalType: {
+    "string:uuid": INFO_UUID,
+    "string:date": INFO_DATE,
+    "int:date": INFO_INTEGER,
+    "long:date": INFO_INTEGER,
+    "string:time-millis": INFO_TIME_MILLIS,
+    "string:time-micros": INFO_TIME_MICROS,
+    "string:time-nanos": INFO_TIME_NANOS,
+    "int:time-millis": INFO_INTEGER_TIME_MILLIS,
+    "long:time-millis": INFO_INTEGER_TIME_MILLIS,
+    "int:time-micros": INFO_INTEGER_TIME_MICROS,
+    "long:time-micros": INFO_INTEGER_TIME_MICROS,
+    "int:time-nanos": INFO_INTEGER_TIME_NANOS,
+    "long:time-nanos": INFO_INTEGER_TIME_NANOS,
+    "string:timestamp-millis": INFO_DATETIME,
+    "string:local-timestamp-millis": INFO_DATETIME,
+    "string:timestamp-micros": INFO_DATETIME,
+    "string:local-timestamp-micros": INFO_DATETIME,
+    "string:timestamp-nanos": INFO_DATETIME,
+    "string:local-timestamp-nanos": INFO_DATETIME,
+    "long:timestamp-millis": INFO_INTEGER_TS_MILLIS,
+    "int:timestamp-millis": INFO_INTEGER_TS_MILLIS,
+    "long:local-timestamp-millis": INFO_INTEGER_TS_MILLIS,
+    "int:local-timestamp-millis": INFO_INTEGER_TS_MILLIS,
+    "long:timestamp-micros": INFO_INTEGER_TS_MICROS,
+    "int:timestamp-micros": INFO_INTEGER_TS_MICROS,
+    "long:local-timestamp-micros": INFO_INTEGER_TS_MICROS,
+    "int:local-timestamp-micros": INFO_INTEGER_TS_MICROS,
+    "long:timestamp-nanos": INFO_INTEGER_TS_NANOS,
+    "int:timestamp-nanos": INFO_INTEGER_TS_NANOS,
+    "long:local-timestamp-nanos": INFO_INTEGER_TS_NANOS,
+    "int:local-timestamp-nanos": INFO_INTEGER_TS_NANOS,
+    "string:decimal": INFO_DECIMAL,
+    "bytes:decimal": INFO_BASE64_DECIMAL,
+    "fixed:decimal": INFO_BASE64_DECIMAL,
+    "string:duration": INFO_DURATION,
+    "bytes:duration": INFO_BASE64_DURATION,
+    "fixed:duration": INFO_BASE64_DURATION,
   },
-};
+});
 
 function resolveDefaultRegexInfo(spec, type, fmt, logicalType) {
   if (!spec) return null;
+  const ctx = { spec, type, format: fmt, logicalType };
+
   if (logicalType) {
-    const ltEntry = DEFAULT_REGEX_DEFINITIONS.logicalType[logicalType];
+    const ltKey = `${type}:${logicalType}`;
+    const ltEntry = DEFAULT_PATTERN_CATALOG.typeLogicalType[ltKey];
     if (ltEntry) {
-      const info = (typeof ltEntry === "function") ? ltEntry({ spec, type, format: fmt }) : ltEntry;
-      if (info) return info;
+      return (typeof ltEntry === "function") ? ltEntry(ctx) : ltEntry;
     }
   }
 
-  if (fmt && FORMATTABLE_STRING_TYPES.has(type)) {
-    const fmtInfo = DEFAULT_REGEX_DEFINITIONS.format[fmt];
-    if (fmtInfo) return fmtInfo;
+  if (fmt) {
+    const fmtKey = `${type}:${fmt}`;
+    const fmtEntry = DEFAULT_PATTERN_CATALOG.typeFormat[fmtKey];
+    if (fmtEntry) {
+      return (typeof fmtEntry === "function") ? fmtEntry(ctx) : fmtEntry;
+    }
   }
 
-  const typeInfo = DEFAULT_REGEX_DEFINITIONS.type[type];
-  if (typeInfo) return typeInfo;
+  const typeEntry = DEFAULT_PATTERN_CATALOG.type[type];
+  if (typeEntry) {
+    return (typeof typeEntry === "function") ? typeEntry(ctx) : typeEntry;
+  }
 
   return null;
 }
@@ -751,7 +802,7 @@ function validateValueAgainstSpec(raw, spec) {
 
   if (t === "fixed" && typeof spec?.size === "number") {
     const need = Number(spec.size);
-    if (logicalType === "decimal" && defaultPatternInfo?.regex === RX_BASE64) {
+    if (defaultPatternInfo?.regex === RX_BASE64) {
       const decodedLen = base64DecodedLength(trimmed);
       if (trimmed === "" || decodedLen === null || decodedLen !== need) {
         const desc = defaultPatternInfo.description || "a base64-encoded string";
@@ -881,7 +932,13 @@ function validateValueAgainstSpec(raw, spec) {
       if (fmt === "uri" || fmt === "url") {
         try { new URL(trimmed); } catch { return { ok: false, msg: `“${name}” must be a valid URL.` }; }
       }
-      if (fmt === "date" || fmt === "date-time" || fmt === "datetime" || logicalType === "timestamp-millis" || logicalType === "timestamp-micros") {
+      const needsTemporalValidation = (
+        fmt === "date" || fmt === "date-time" || fmt === "datetime" ||
+        logicalType === "timestamp-millis" || logicalType === "timestamp-micros" ||
+        logicalType === "timestamp-nanos" || logicalType === "local-timestamp-millis" ||
+        logicalType === "local-timestamp-micros" || logicalType === "local-timestamp-nanos"
+      );
+      if (!defaultPatternInfo && needsTemporalValidation) {
         const d = Date.parse(trimmed);
         if (Number.isNaN(d)) return { ok: false, msg: `“${name}” must be a valid date/time.` };
       }
