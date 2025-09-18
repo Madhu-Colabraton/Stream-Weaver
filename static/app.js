@@ -187,6 +187,33 @@ function base64DecodedLength(str) {
   return (str.length / 4) * 3 - padding;
 }
 
+function decodeBase64ToBytes(str) {
+  const raw = (typeof str === "string") ? str.trim() : "";
+  if (raw === "") return [];
+  if (raw.length % 4 !== 0) {
+    throw new Error("Invalid base64 length");
+  }
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) {
+    throw new Error("Invalid base64 alphabet");
+  }
+
+  if (typeof atob === "function") {
+    const binary = atob(raw);
+    const out = new Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      out[i] = binary.charCodeAt(i);
+    }
+    return out;
+  }
+
+  if (typeof Buffer !== "undefined") {
+    const buf = Buffer.from(raw, "base64");
+    return Array.from(buf.values());
+  }
+
+  throw new Error("Base64 decoder unavailable");
+}
+
 // ---------- Status helper ----------
 function setStatus(text, kind = "info") {
   statusMsg.textContent = text;
@@ -966,9 +993,26 @@ function buildInstanceFromForm() {
   (CURRENT.fields || []).forEach(f => { specByPath[f.path || f.name] = f; });
 
   const flatCoerced = {};
+  const coercionErrors = [];
   Object.entries(flatRaw).forEach(([path, raw]) => {
-    flatCoerced[path] = coerceBySpec(raw, specByPath[path]);
+    const spec = specByPath[path];
+    try {
+      flatCoerced[path] = coerceBySpec(raw, spec);
+    } catch (err) {
+      const info = err && err.coercion;
+      coercionErrors.push({
+        path: (info && info.path) || path,
+        message: (info && info.message) || (err && err.message) || "Invalid value.",
+      });
+    }
   });
+
+  if (coercionErrors.length > 0) {
+    const top = coercionErrors[0];
+    const error = new Error(top.message);
+    error.coercionErrors = coercionErrors;
+    throw error;
+  }
 
   return expandFlat(flatCoerced);
 }
@@ -983,6 +1027,14 @@ function coerceBySpec(raw, spec) {
 
   const s = String(raw ?? "").trim();
   const allowNull = (spec?.nullable === true) || t === "null";
+  const raiseCoercionError = (message) => {
+    const err = new Error(message);
+    err.coercion = {
+      path: spec?.path || spec?.name || "",
+      message,
+    };
+    throw err;
+  };
 
   if (allowNull && (s === "" || isNullLiteral(s))) {
     return null;
@@ -1008,6 +1060,16 @@ function coerceBySpec(raw, spec) {
     }
     case "boolean":
       return s.toLowerCase() === "true";
+
+    case "bytes": {
+      if (s === "") return [];
+      try {
+        return decodeBase64ToBytes(s);
+      } catch {
+        const name = spec?.name ?? "field";
+        raiseCoercionError(`“${name}” must be a base64-encoded string.`);
+      }
+    }
 
     case "array": {
       if (s === "") return [];                // treat empty as empty array
@@ -1069,7 +1131,25 @@ btnExport.addEventListener("click", async () => {
     }
   }
 
-  const instance = buildInstanceFromForm();
+  let instance;
+  try {
+    instance = buildInstanceFromForm();
+  } catch (err) {
+    if (err?.coercionErrors?.length) {
+      const first = err.coercionErrors[0];
+      setStatus(first.message, "err");
+      const target = Array.from(treePane.querySelectorAll("[data-path]")).find((el) => el.dataset.path === first.path);
+      if (target) {
+        target.classList.add("invalid");
+        setTimeout(() => { target.focus(); target.select && target.select(); }, 0);
+      }
+      return;
+    }
+    console.error("Failed to build export instance:", err);
+    setStatus("Failed to prepare export payload.", "err");
+    return;
+  }
+
   console.log("Export payload ->", { kind: CURRENT.kind, schema: CURRENT.flattened_schema, instance });
 
   try {
