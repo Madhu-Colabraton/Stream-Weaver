@@ -1,0 +1,280 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
+const BlobCtor = typeof Blob === 'undefined' ? class MockBlob { constructor(parts, options) { this.parts = parts; this.type = options?.type || ''; } } : Blob;
+
+function createStubElement() {
+  const classList = {
+    add: () => {},
+    remove: () => {},
+    toggle: () => {},
+  };
+  return {
+    value: '',
+    files: [],
+    disabled: false,
+    textContent: '',
+    innerHTML: '',
+    dataset: {},
+    style: {},
+    classList,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    appendChild: () => {},
+    querySelectorAll: () => [],
+    setAttribute: () => {},
+    focus: () => {},
+    select: () => {},
+    click: () => {},
+  };
+}
+
+function loadAppSandbox() {
+  if (loadAppSandbox.cache) {
+    return loadAppSandbox.cache;
+  }
+
+  const elementCache = {};
+  const documentStub = {
+    getElementById(id) {
+      if (!elementCache[id]) {
+        const el = createStubElement();
+        if (id === 'treePane') {
+          el.querySelectorAll = () => [];
+        }
+        elementCache[id] = el;
+      }
+      return elementCache[id];
+    },
+    createElement(tag) {
+      const el = createStubElement();
+      el.tagName = tag.toUpperCase();
+      el.querySelectorAll = el.querySelectorAll || (() => []);
+      return el;
+    },
+    querySelectorAll() {
+      return [];
+    },
+  };
+
+  const sandbox = {
+    console,
+    setTimeout,
+    clearTimeout,
+    document: documentStub,
+    window: {},
+    URL,
+    Blob: BlobCtor,
+  };
+  sandbox.window = sandbox;
+  if (typeof sandbox.URL.createObjectURL !== 'function') {
+    sandbox.URL.createObjectURL = () => 'blob:mock';
+    sandbox.URL.revokeObjectURL = () => {};
+  }
+
+  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, 'static', 'app.js'), 'utf8');
+  vm.createContext(sandbox);
+  vm.runInContext(appSource, sandbox, { filename: 'static/app.js' });
+  loadAppSandbox.cache = sandbox;
+  return sandbox;
+}
+
+const { validateValueAgainstSpec } = loadAppSandbox();
+
+function assertValid(spec, value, label) {
+  const result = validateValueAgainstSpec(value, { ...spec });
+  assert.equal(result.ok, true, `${label} should accept ${value}: ${result.msg || ''}`);
+}
+
+function assertInvalid(spec, value, label) {
+  const result = validateValueAgainstSpec(value, { ...spec });
+  assert.equal(result.ok, false, `${label} should reject ${value}`);
+}
+
+const CASES = [
+  {
+    label: 'integer canonical form',
+    spec: { name: 'intField', type: 'integer' },
+    valid: ['0', '-1', '42'],
+    invalid: ['1e3', '3.14', 'abc', ' 7'],
+  },
+  {
+    label: 'integer timestamp logical millis',
+    spec: { name: 'tsMillis', type: 'long', logicalType: 'timestamp-millis' },
+    valid: ['0', '1700000000000'],
+    invalid: ['1700000000000.5', '1e3', ' 5'],
+  },
+  {
+    label: 'integer timestamp logical micros',
+    spec: { name: 'tsMicros', type: 'long', logicalType: 'timestamp-micros' },
+    valid: ['0', '1700000000000000'],
+    invalid: ['-0.1', '1e6', ' 10'],
+  },
+  {
+    label: 'number canonical form',
+    spec: { name: 'floatField', type: 'number' },
+    valid: ['0', '-1', '3.14', '6.022e23', '-2E-10'],
+    invalid: ['abc', '1.2.3', ' 1.0'],
+  },
+  {
+    label: 'decimal canonical form',
+    spec: { name: 'decimalField', type: 'decimal' },
+    valid: ['0', '-1.5', '3.1415'],
+    invalid: ['6.022e23', 'abc', ' 3.5'],
+  },
+  {
+    label: 'boolean canonical form',
+    spec: { name: 'flag', type: 'boolean' },
+    valid: ['true', 'false'],
+    invalid: ['True', 'FALSE', '1', ' false'],
+  },
+  {
+    label: 'uuid type',
+    spec: { name: 'uuidType', type: 'uuid' },
+    valid: ['550e8400-e29b-41d4-a716-446655440000'],
+    invalid: ['550e8400e29b41d4a716446655440000', 'not-a-uuid'],
+  },
+  {
+    label: 'bytes base64 type',
+    spec: { name: 'bytesField', type: 'bytes' },
+    valid: ['QUJD', 'YWJjZA=='],
+    invalid: ['abc', '***='],
+  },
+  {
+    label: 'string byte format',
+    spec: { name: 'byteFormat', type: 'string', format: 'byte' },
+    valid: ['TWFu', 'QUJDRA=='],
+    invalid: ['not-base64', 'YWJjZA'],
+  },
+  {
+    label: 'string email format',
+    spec: { name: 'emailField', type: 'string', format: 'email' },
+    valid: ['user@example.com'],
+    invalid: ['user@', 'user@@example.com', ' user@example.com '],
+  },
+  {
+    label: 'string uri format',
+    spec: { name: 'uriField', type: 'string', format: 'uri' },
+    valid: ['https://example.com/path?x=1'],
+    invalid: ['not a uri', '://missing'],
+  },
+  {
+    label: 'string url format',
+    spec: { name: 'urlField', type: 'string', format: 'url' },
+    valid: ['https://example.com'],
+    invalid: ['example.com', 'http://'],
+  },
+  {
+    label: 'string date-time format',
+    spec: { name: 'timestampField', type: 'string', format: 'date-time' },
+    valid: ['2024-01-02T03:04:05Z', '2024-01-02T03:04:05+02:00'],
+    invalid: ['2024-13-01T00:00:00Z', '2024-01-02 03:04:05Z'],
+  },
+  {
+    label: 'string date format',
+    spec: { name: 'dateField', type: 'string', format: 'date' },
+    valid: ['2024-02-29'],
+    invalid: ['2024-13-01', '2024/01/01'],
+  },
+  {
+    label: 'string time format',
+    spec: { name: 'timeField', type: 'string', format: 'time' },
+    valid: ['23:59:59', '00:00:00.123'],
+    invalid: ['24:00:00', '12:34'],
+  },
+  {
+    label: 'hostname format',
+    spec: { name: 'hostField', type: 'string', format: 'hostname' },
+    valid: ['example.com', 'sub.domain.example'],
+    invalid: ['-bad', 'invalid_host!'],
+  },
+  {
+    label: 'ipv4 format',
+    spec: { name: 'ipv4Field', type: 'string', format: 'ipv4' },
+    valid: ['192.168.0.1'],
+    invalid: ['256.0.0.1', '192.168.0'],
+  },
+  {
+    label: 'ipv6 format',
+    spec: { name: 'ipv6Field', type: 'string', format: 'ipv6' },
+    valid: ['2001:0db8:85a3:0000:0000:8a2e:0370:7334', '2001:db8::1'],
+    invalid: ['2001:::1', '12345::'],
+  },
+  {
+    label: 'uuid string format',
+    spec: { name: 'uuidFormat', type: 'string', format: 'uuid' },
+    valid: ['550e8400-e29b-41d4-a716-446655440000'],
+    invalid: ['550e8400e29b41d4a716446655440000', 'bad-uuid'],
+  },
+  {
+    label: 'timestamp logical string millis',
+    spec: { name: 'tsStringMillis', type: 'string', logicalType: 'timestamp-millis' },
+    valid: ['2024-01-02T03:04:05Z'],
+    invalid: ['2024-01-02 03:04:05Z', '1700000000000'],
+  },
+  {
+    label: 'timestamp logical string micros',
+    spec: { name: 'tsStringMicros', type: 'string', logicalType: 'timestamp-micros' },
+    valid: ['2024-01-02T03:04:05.123456Z'],
+    invalid: ['2024-01-02T03:04:05', '2024-01-02 03:04:05Z'],
+  },
+  {
+    label: 'logical date string',
+    spec: { name: 'logicalDate', type: 'string', logicalType: 'date' },
+    valid: ['2024-12-25'],
+    invalid: ['2024-12-32', '2024/12/25'],
+  },
+  {
+    label: 'logical time millis string',
+    spec: { name: 'logicalTimeMillis', type: 'string', logicalType: 'time-millis' },
+    valid: ['12:34:56', '23:59:59.999'],
+    invalid: ['12:34', '12:34:56.1234'],
+  },
+  {
+    label: 'logical time micros string',
+    spec: { name: 'logicalTimeMicros', type: 'string', logicalType: 'time-micros' },
+    valid: ['12:34:56.123456'],
+    invalid: ['12:34:56.1234567', '12:34'],
+  },
+  {
+    label: 'logical time millis integer',
+    spec: { name: 'logicalTimeInt', type: 'int', logicalType: 'time-millis' },
+    valid: ['0', '86399999'],
+    invalid: ['-1', '12.3', ' 10'],
+  },
+  {
+    label: 'logical decimal string',
+    spec: { name: 'logicalDecimal', type: 'string', logicalType: 'decimal' },
+    valid: ['123.45', '-0.01'],
+    invalid: ['1e2', 'abc'],
+  },
+  {
+    label: 'logical decimal bytes',
+    spec: { name: 'logicalDecimalBytes', type: 'bytes', logicalType: 'decimal' },
+    valid: ['AA==', 'AQ=='],
+    invalid: ['not-bytes', '123'],
+  },
+  {
+    label: 'logical decimal fixed',
+    spec: { name: 'logicalDecimalFixed', type: 'fixed', size: 4, logicalType: 'decimal' },
+    valid: ['AAAAAA==', 'AQIDBA=='],
+    invalid: ['AAAA', 'AA==', ' AQIDBA=='],
+  },
+  {
+    label: 'logical uuid string',
+    spec: { name: 'logicalUuid', type: 'string', logicalType: 'uuid' },
+    valid: ['550e8400-e29b-41d4-a716-446655440000'],
+    invalid: ['not-a-uuid', '550e8400e29b41d4a716446655440000'],
+  },
+];
+
+test('validateValueAgainstSpec enforces default regexes', () => {
+  CASES.forEach(({ label, spec, valid, invalid }) => {
+    valid.forEach((value) => assertValid(spec, value, label));
+    invalid.forEach((value) => assertInvalid(spec, value, label));
+  });
+});
