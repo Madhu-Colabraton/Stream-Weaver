@@ -327,6 +327,11 @@ body.landing {
   color: inherit;
 }
 
+.merged-control input.byte-input {
+  background: #f4f8ff;
+  color: #0f172a;
+}
+
 /* Trailing: required star + compact meta chips */
 .trailing {
   display: flex;
@@ -383,9 +388,9 @@ body.landing {
 .has-tip[data-tip]:hover::after {
   content: attr(data-tip);
   position: absolute;
-  bottom: 125%;
-  left: 0;
-  transform: translateY(2px);
+  top: 50%;
+  right: calc(100% + 12px);
+  transform: translateY(-50%);
   background: #111827;
   color: #fff;
   padding: 6px 8px;
@@ -399,11 +404,12 @@ body.landing {
 .has-tip[data-tip]:hover::before {
   content: "";
   position: absolute;
-  bottom: 118%;
-  left: 10px;
+  top: 50%;
+  right: calc(100% + 2px);
+  transform: translateY(-50%);
   border-width: 6px;
   border-style: solid;
-  border-color: #111827 transparent transparent transparent;
+  border-color: transparent transparent transparent #111827;
   z-index: 9;
 }
 .merged-control input.invalid, .merged-control select.invalid {
