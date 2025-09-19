@@ -9,7 +9,7 @@ from typing import Any, Dict
 from fastavro import writer as avro_writer
 from fastavro.schema import parse_schema
 
-from server.utils import fetch_text_limit
+from server.utils import fetch_text_limit, format_size_limit
 from server.schema_detect import detect_schema_kind_or_fail
 from server.schema_ref import flatten_refs_or_fail
 from server.schema_normalize import normalize_to_ordered_ast
@@ -30,7 +30,7 @@ from .types import DeliveryResult, SchemaSource, WorkflowExportResult, WorkflowL
 class SchemaWorkflow:
     """Encapsulates the A1–A6 schema workflow used by every app."""
 
-    max_bytes: int = 300 * 1024
+    max_bytes: int = 5 * 1024 * 1024
 
     # --------- A1: fetch schema ---------
     def fetch_schema(self, source: SchemaSource) -> str:
@@ -40,7 +40,8 @@ class SchemaWorkflow:
         if source.file_bytes is not None:
             data = source.file_bytes
             if len(data) > self.max_bytes:
-                raise FetchError("Schema size exceeds 300KB limit.")
+                limit_label = format_size_limit(self.max_bytes)
+                raise FetchError(f"Schema size exceeds {limit_label} limit.")
             try:
                 return data.decode("utf-8", errors="strict")
             except UnicodeDecodeError as exc:  # pragma: no cover - defensive
