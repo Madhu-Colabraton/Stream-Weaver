@@ -139,9 +139,10 @@ const DEFAULT_PATTERN_CATALOG = Object.freeze({
     "int:timestamp-nanos": INFO_INTEGER_TS_NANOS,
     "long:local-timestamp-nanos": INFO_INTEGER_TS_NANOS,
     "int:local-timestamp-nanos": INFO_INTEGER_TS_NANOS,
-    "string:decimal": INFO_DECIMAL,
-    "bytes:decimal": INFO_BASE64_DECIMAL,
-    "fixed:decimal": INFO_BASE64_DECIMAL,
+    "string:decimal": ({ spec }) => decimalPatternInfoForSpec(spec),
+    "bytes:decimal": ({ spec }) => decimalPatternInfoForSpec(spec),
+    "fixed:decimal": ({ spec }) => decimalPatternInfoForSpec(spec),
+    "decimal:decimal": ({ spec }) => decimalPatternInfoForSpec(spec),
     "string:duration": INFO_DURATION,
     "bytes:duration": INFO_BASE64_DURATION,
     "fixed:duration": INFO_BASE64_DURATION,
@@ -256,6 +257,131 @@ function randomByteArray(len, rnd) {
     out[i] = Math.floor(rnd() * 256) & 0xFF;
   }
   return out;
+}
+
+function decimalMetadata(spec) {
+  if (!spec) return null;
+  const logical = (spec.logicalType || "").toLowerCase();
+  if (logical !== "decimal") return null;
+
+  const precisionRaw = Number(spec.precision);
+  const hasPrecision = Number.isFinite(precisionRaw) && precisionRaw > 0;
+  const precision = hasPrecision ? Math.trunc(precisionRaw) : null;
+
+  const scaleRaw = Number(spec.scale);
+  const hasScale = Number.isFinite(scaleRaw) && scaleRaw >= 0;
+  let scale = hasScale ? Math.trunc(scaleRaw) : 0;
+  if (!Number.isFinite(scale) || scale < 0) scale = 0;
+  if (precision !== null && scale > precision) scale = precision;
+
+  const maxWholeDigits = (precision !== null && hasScale)
+    ? Math.max(0, precision - scale)
+    : (precision !== null ? Math.max(0, precision) : null);
+
+  return {
+    precision,
+    scale,
+    hasPrecision,
+    hasScale,
+    maxWholeDigits,
+  };
+}
+
+function decimalExpectation(meta) {
+  if (!meta) return "a decimal number";
+  const { precision, scale, hasPrecision, hasScale, maxWholeDigits } = meta;
+  if (hasPrecision && hasScale && scale > 0 && maxWholeDigits !== null) {
+    if (maxWholeDigits > 0) {
+      return `a decimal number with up to ${maxWholeDigits} digits before the decimal point and up to ${scale} digits after it`;
+    }
+    return `a decimal number with up to ${scale} digits after the decimal point`;
+  }
+  if (hasPrecision && precision !== null) {
+    return `a decimal number with up to ${precision} digits`;
+  }
+  if (hasScale && scale > 0) {
+    return `a decimal number with up to ${scale} fractional digits`;
+  }
+  return "a decimal number";
+}
+
+function decimalPatternInfoForSpec(spec) {
+  const meta = decimalMetadata(spec);
+  return {
+    regex: RX_DECIMAL,
+    description: decimalExpectation(meta),
+  };
+}
+
+function normalizeDecimalInput(raw, meta) {
+  if (raw === undefined || raw === null) return null;
+  let str = String(raw).trim();
+  if (str === "") return null;
+
+  let negative = false;
+  const firstChar = str[0];
+  if (firstChar === "+" || firstChar === "-") {
+    negative = (firstChar === "-");
+    str = str.slice(1);
+  }
+
+  if (str === "") return null;
+
+  const parts = str.split(".");
+  if (parts.length > 2) return null;
+
+  let whole = parts[0];
+  let fraction = parts.length === 2 ? parts[1] : "";
+  if (whole === "" && fraction !== "") whole = "0";
+  if (whole === "") whole = "0";
+  if (!/^\d+$/.test(whole)) return null;
+  if (fraction && !/^\d+$/.test(fraction)) return null;
+
+  fraction = fraction || "";
+  const scale = Math.max(0, meta?.scale ?? 0);
+  const enforceScale = Boolean(meta?.hasScale);
+
+  if (enforceScale && fraction.length > scale) return null;
+
+  let workingFraction = fraction;
+  if (enforceScale) {
+    workingFraction = scale > 0 ? fraction.padEnd(scale, "0") : "";
+  }
+
+  const unscaledDigits = `${whole}${workingFraction}`.replace(/^0+/, "") || "0";
+  if (meta?.hasPrecision && meta.precision && unscaledDigits.length > meta.precision) {
+    return null;
+  }
+
+  let normalizedWhole = whole.replace(/^0+(?=\d)/, "");
+  if (normalizedWhole === "") normalizedWhole = "0";
+
+  let normalized = normalizedWhole;
+  if (enforceScale) {
+    if (scale > 0) {
+      normalized += `.${workingFraction}`;
+    }
+  } else if (workingFraction.length > 0) {
+    normalized += `.${workingFraction}`;
+  }
+
+  const allZero = unscaledDigits === "0";
+  if (negative && !allZero) {
+    normalized = `-${normalized}`;
+  }
+
+  return {
+    normalized,
+    numeric: Number(normalized),
+    scale,
+  };
+}
+
+function sampleDecimalString(meta) {
+  if (!meta || !meta.hasScale) return "0";
+  const scale = Math.max(0, meta.scale ?? 0);
+  if (scale === 0) return "0";
+  return `0.${"0".repeat(scale)}`;
 }
 
 function sampleBase64String({ rnd, byteLength, minChars, maxChars, exactChars }) {
@@ -1085,6 +1211,10 @@ function prefillValue(f) {
   const fmt = (f.format || "").toLowerCase();
   const logicalType = (f.logicalType || "").toLowerCase();
   const wantsUUID = (fmt === "uuid") || (logicalType === "uuid") || t === "uuid";
+  const decimalMeta = decimalMetadata(f);
+  if (decimalMeta) {
+    t = "decimal";
+  }
 
   const minL = num(f.minLength);
   const maxL = num(f.maxLength);
@@ -1200,14 +1330,18 @@ function prefillValue(f) {
     }
     case "number":
     case "float":
-    case "double":
-    case "decimal": {
+    case "double": {
       const value = pickNumberWithinConstraints(
         numericConstraints,
         rnd,
         { integer: false, multipleOf }
       );
       pushCandidate(formatNumberForOutput(value, { integer: false, multipleOf }));
+      break;
+    }
+    case "decimal": {
+      const sample = sampleDecimalString(decimalMeta) ?? "0";
+      pushCandidate(sample);
       break;
     }
     case "boolean": {
@@ -1344,6 +1478,10 @@ function validateValueAgainstSpec(raw, spec) {
   const isNull = isNullLiteral(s);
   const fmt = (spec?.format || "").toLowerCase();
   const logicalType = (spec?.logicalType || "").toLowerCase();
+  const decimalMeta = decimalMetadata(spec);
+  if (decimalMeta) {
+    t = "decimal";
+  }
   const defaultPatternInfo = (!spec?.pattern) ? resolveDefaultRegexInfo(spec, t, fmt, logicalType) : null;
   const multipleOf = num(spec?.multipleOf);
 
@@ -1435,8 +1573,7 @@ function validateValueAgainstSpec(raw, spec) {
     }
     case "number":
     case "float":
-    case "double":
-    case "decimal": {
+    case "double": {
       const expected = defaultPatternInfo?.description || "a number";
       if (trimmed === "") {
         return { ok: false, msg: `“${name}” must be ${expected}.` };
@@ -1452,6 +1589,35 @@ function validateValueAgainstSpec(raw, spec) {
         }
       }
       const n = Number(trimmed);
+      if (!Number.isFinite(n)) {
+        return { ok: false, msg: `“${name}” must be ${expected}.` };
+      }
+      if (multipleOf !== undefined && multipleOf !== null) {
+        if (!isMultipleWithinTolerance(n, multipleOf)) {
+          return { ok: false, msg: `“${name}” must be a multiple of ${multipleOf}.` };
+        }
+      }
+      if (minNum !== undefined && n < Number(minNum)) return { ok: false, msg: `“${name}” must be ≥ ${minNum}.` };
+      if (maxNum !== undefined && n > Number(maxNum)) return { ok: false, msg: `“${name}” must be ≤ ${maxNum}.` };
+      if (exclusiveMin !== undefined && n <= Number(exclusiveMin)) return { ok: false, msg: `“${name}” must be > ${exclusiveMin}.` };
+      if (exclusiveMax !== undefined && n >= Number(exclusiveMax)) return { ok: false, msg: `“${name}” must be < ${exclusiveMax}.` };
+      return { ok: true };
+    }
+    case "decimal": {
+      const expected = decimalExpectation(decimalMeta);
+      if (trimmed === "") {
+        return { ok: false, msg: `“${name}” must be ${expected}.` };
+      }
+      if (defaultPatternInfo) {
+        if (!matchesDefaultPattern(defaultPatternInfo, s, trimmed)) {
+          return { ok: false, msg: `“${name}” must be ${expected}.` };
+        }
+      }
+      const normalized = normalizeDecimalInput(trimmed, decimalMeta);
+      if (!normalized) {
+        return { ok: false, msg: `“${name}” must be ${expected}.` };
+      }
+      const n = normalized.numeric;
       if (!Number.isFinite(n)) {
         return { ok: false, msg: `“${name}” must be ${expected}.` };
       }
@@ -1594,6 +1760,10 @@ function coerceBySpec(raw, spec) {
   if (t === "dictionary" || t === "dict") t = "map";
 
   const s = String(raw ?? "").trim();
+  const decimalMeta = decimalMetadata(spec);
+  if (decimalMeta) {
+    t = "decimal";
+  }
   const allowNull = (spec?.nullable === true) || t === "null";
   const raiseCoercionError = (message) => {
     const err = new Error(message);
@@ -1621,10 +1791,17 @@ function coerceBySpec(raw, spec) {
     }
     case "number":
     case "float":
-    case "double":
-    case "decimal": {
+    case "double": {
       const n = Number(s);
       return Number.isFinite(n) ? n : 0.0;
+    }
+    case "decimal": {
+      const normalized = normalizeDecimalInput(s, decimalMeta);
+      if (!normalized) {
+        const name = spec?.name ?? "field";
+        raiseCoercionError(`“${name}” must be ${decimalExpectation(decimalMeta)}.`);
+      }
+      return normalized.normalized;
     }
     case "boolean":
       if (typeof raw === "boolean") return raw;

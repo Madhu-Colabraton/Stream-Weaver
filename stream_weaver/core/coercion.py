@@ -3,7 +3,156 @@ from __future__ import annotations
 
 import base64
 import json
-from typing import Any, Dict
+from typing import Any, Dict, Optional, Tuple
+
+
+def _decimal_spec(spec: Dict[str, Any]) -> Optional[Tuple[Optional[int], int]]:
+    logical = str(spec.get("logicalType") or "").lower()
+    if logical != "decimal":
+        return None
+
+    precision_val = spec.get("precision")
+    try:
+        precision = int(precision_val)
+        if precision <= 0:
+            precision = None
+    except (TypeError, ValueError):
+        precision = None
+
+    scale_val = spec.get("scale")
+    try:
+        scale = int(scale_val)
+    except (TypeError, ValueError):
+        scale = 0
+    if scale < 0:
+        scale = 0
+    if precision is not None and scale > precision:
+        scale = precision
+    return (precision, scale)
+
+
+def _normalize_decimal_string(value: Any, scale: int, precision: Optional[int]) -> Optional[str]:
+    if value is None:
+        return None
+
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        s = bytes(value).decode("utf-8", errors="ignore")
+    elif isinstance(value, (list, tuple)):
+        try:
+            s = bytes(int(v) & 0xFF for v in value).decode("utf-8", errors="ignore")
+        except Exception:  # pragma: no cover - defensive
+            s = ""
+    else:
+        s = str(value)
+
+    stripped = s.strip()
+    if stripped == "":
+        return None
+
+    negative = False
+    if stripped[0] in "+-":
+        negative = stripped[0] == "-"
+        stripped = stripped[1:]
+
+    if stripped == "":
+        return None
+
+    if stripped.count(".") > 1:
+        return None
+
+    whole, _, frac = stripped.partition(".")
+    if whole == "":
+        whole = "0"
+    if not whole.isdigit():
+        return None
+
+    frac = frac or ""
+    if frac and not frac.isdigit():
+        return None
+
+    if len(frac) > scale:
+        return None
+
+    padded_frac = frac + "0" * max(0, scale - len(frac))
+    if scale == 0:
+        padded_frac = ""
+
+    unscaled = (whole + padded_frac).lstrip("0") or "0"
+    if precision is not None and len(unscaled) > precision:
+        return None
+
+    normalized_whole = whole.lstrip("0") or "0"
+    normalized = normalized_whole
+    if padded_frac:
+        normalized = f"{normalized}.{padded_frac}"
+
+    if negative and unscaled != "0":
+        normalized = f"-{normalized}"
+
+    return normalized
+
+
+def _decimal_string_to_unscaled(value: str, scale: int) -> int:
+    negative = value.startswith("-")
+    if negative:
+        value = value[1:]
+    whole, _, frac = value.partition(".")
+    frac = frac or ""
+    if scale > 0 and len(frac) < scale:
+        frac = frac + "0" * (scale - len(frac))
+    elif scale == 0:
+        frac = ""
+    unscaled = int((whole + frac) or "0")
+    return -unscaled if negative else unscaled
+
+
+def _encode_decimal_unscaled(unscaled: int, size: Optional[int] = None) -> bytes:
+    if size is None:
+        length = 1
+        while True:
+            try:
+                return unscaled.to_bytes(length, "big", signed=True)
+            except OverflowError:  # pragma: no cover - defensive
+                length += 1
+    if size <= 0:
+        return b""
+    try:
+        return unscaled.to_bytes(size, "big", signed=True)
+    except OverflowError:  # pragma: no cover - defensive
+        return b""
+
+
+def _coerce_decimal_bytes(value: Any, spec: Dict[str, Any], base_type: str) -> bytes:
+    info = _decimal_spec(spec)
+    if not info:
+        return b""
+    precision, scale = info
+    scale = scale or 0
+    size = int(spec.get("size")) if base_type == "fixed" and isinstance(spec.get("size"), int) else None
+
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        data = bytes(value)
+    elif isinstance(value, list):
+        try:
+            data = bytes(int(v) & 0xFF for v in value)
+        except Exception:  # pragma: no cover - defensive
+            data = b""
+    else:
+        normalized = _normalize_decimal_string(value, scale, precision)
+        if normalized is None:
+            normalized = _normalize_decimal_string("0", scale, precision)
+        if normalized is None:
+            return b""
+        unscaled = _decimal_string_to_unscaled(normalized, scale)
+        return _encode_decimal_unscaled(unscaled, size)
+
+    if size is not None:
+        if len(data) < size:
+            pad_byte = b"\xFF" if (len(data) > 0 and (data[0] & 0x80)) else b"\x00"
+            data = pad_byte * (size - len(data)) + data
+        elif len(data) > size:
+            data = data[-size:]
+    return data
 
 from server.field_spec import build_json_field_specs, build_avro_field_specs
 
@@ -27,6 +176,10 @@ def _coerce_value(value: Any, spec: Dict[str, Any] | None) -> Any:
 
     t = str(spec.get("type", "")).lower()
     allow_null = bool(spec.get("nullable")) or t == "null"
+
+    logical_type = str(spec.get("logicalType") or "").lower()
+    if logical_type == "decimal" and t in {"bytes", "fixed"}:
+        return _coerce_decimal_bytes(value, spec, t)
 
     if value is None:
         if allow_null:

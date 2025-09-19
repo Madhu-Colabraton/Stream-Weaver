@@ -309,15 +309,15 @@ const CASES = [
   },
   {
     label: 'logical decimal bytes',
-    spec: { name: 'logicalDecimalBytes', type: 'bytes', logicalType: 'decimal' },
-    valid: ['AA==', 'AQ=='],
-    invalid: ['not-bytes', '123'],
+    spec: { name: 'logicalDecimalBytes', type: 'bytes', logicalType: 'decimal', precision: 6, scale: 2 },
+    valid: ['0.00', '12.34', '-1.23'],
+    invalid: ['AA==', '1.234', ' 0.00'],
   },
   {
     label: 'logical decimal fixed',
-    spec: { name: 'logicalDecimalFixed', type: 'fixed', size: 4, logicalType: 'decimal' },
-    valid: ['AAAAAA==', 'AQIDBA=='],
-    invalid: ['AAAA', 'AA==', ' AQIDBA=='],
+    spec: { name: 'logicalDecimalFixed', type: 'fixed', size: 4, logicalType: 'decimal', precision: 6, scale: 2 },
+    valid: ['0.00', '99.99'],
+    invalid: ['AAAA', '99.999', ' 1.00'],
   },
   {
     label: 'logical duration bytes',
