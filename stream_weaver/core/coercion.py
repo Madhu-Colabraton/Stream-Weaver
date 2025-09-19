@@ -1,6 +1,8 @@
 """Helpers for coercing instances based on field specifications."""
 from __future__ import annotations
+
 import base64
+import json
 from typing import Any, Dict
 
 from server.field_spec import build_json_field_specs, build_avro_field_specs
@@ -67,11 +69,33 @@ def _coerce_value(value: Any, spec: Dict[str, Any] | None) -> Any:
         return bytes(str(value), "utf-8", errors="ignore")
 
     if t == "fixed" and isinstance(spec.get("size"), int) and spec["size"] > 0:
+        size = int(spec["size"])
+        logical_type = str(spec.get("logicalType") or "").lower()
+        expects_base64 = logical_type in {"decimal", "duration"}
+
+        if expects_base64:
+            if isinstance(value, (bytes, bytearray, memoryview)):
+                data = bytes(value)
+            else:
+                s = "" if value is None else str(value).strip()
+                if s == "":
+                    data = b"\x00" * size
+                else:
+                    try:
+                        data = base64.b64decode(s, validate=True)
+                    except Exception:  # pragma: no cover - defensive fallback
+                        data = b""
+            if len(data) < size:
+                data = data.ljust(size, b"\x00")
+            elif len(data) > size:
+                data = data[:size]
+            return data
+
         s = "" if value is None else str(value)
-        if len(s) < spec["size"]:
-            s = s + ("x" * (spec["size"] - len(s)))
-        elif len(s) > spec["size"]:
-            s = s[: spec["size"]]
+        if len(s) < size:
+            s = s + ("x" * (size - len(s)))
+        elif len(s) > size:
+            s = s[:size]
         return s.encode("latin1", errors="ignore")
 
     if t in ("integer", "int", "long"):
@@ -96,6 +120,15 @@ def _coerce_value(value: Any, spec: Dict[str, Any] | None) -> Any:
 
     if t in ("object", "map"):
         return value if isinstance(value, dict) else {}
+
+    if isinstance(value, str) and t not in ("string", "bytes", "fixed", "uuid"):
+        trimmed = value.strip()
+        if trimmed.startswith("{") or trimmed.startswith("["):
+            try:
+                parsed = json.loads(trimmed)
+                return parsed
+            except json.JSONDecodeError:
+                pass
 
     s = str(value)
     return s if s != "" else (spec.get("name") or "val")

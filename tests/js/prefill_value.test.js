@@ -122,3 +122,66 @@ test('prefillValue encodes 12-byte payloads for duration logical bytes', () => {
   const bytes = decodeBase64ToBytes(value);
   assert.equal(bytes.length, 12, 'duration logical bytes should decode to 12 bytes');
 });
+
+test('prefillValue provides sample hostnames for hostname format', () => {
+  resetSeed();
+  const spec = { name: 'host', path: 'host', type: 'string', format: 'hostname' };
+  const value = prefillValue(spec);
+  assert.equal(value, 'example.com', 'hostname samples should use example.com');
+  const result = validateValueAgainstSpec(value, { ...spec });
+  assert.equal(result.ok, true, `hostname sample should validate: ${result.msg || ''}`);
+});
+
+test('prefillValue provides sample IPv4 addresses', () => {
+  resetSeed();
+  const spec = { name: 'ipv4', path: 'ipv4', type: 'string', format: 'ipv4' };
+  const value = prefillValue(spec);
+  assert.equal(value, '192.0.2.1', 'IPv4 samples should use documentation address');
+  const result = validateValueAgainstSpec(value, { ...spec });
+  assert.equal(result.ok, true, `IPv4 sample should validate: ${result.msg || ''}`);
+});
+
+test('prefillValue provides sample IPv6 addresses', () => {
+  resetSeed();
+  const spec = { name: 'ipv6', path: 'ipv6', type: 'string', format: 'ipv6' };
+  const value = prefillValue(spec);
+  assert.equal(value, '2001:db8::1', 'IPv6 samples should use documentation address');
+  const result = validateValueAgainstSpec(value, { ...spec });
+  assert.equal(result.ok, true, `IPv6 sample should validate: ${result.msg || ''}`);
+});
+
+test('prefillValue honours multipleOf constraints for decimals', () => {
+  resetSeed();
+  const spec = {
+    name: 'decimal',
+    path: 'decimal',
+    type: 'number',
+    multipleOf: 0.25,
+    minimum: 0.5,
+  };
+  const value = prefillValue(spec);
+  const numeric = Number(value);
+  assert.ok(Number.isFinite(numeric), 'prefill should yield a numeric string');
+  const quotient = numeric / 0.25;
+  const nearest = Math.round(quotient);
+  assert.ok(Math.abs(quotient - nearest) <= 1e-9, 'value should be a multiple of 0.25');
+  const result = validateValueAgainstSpec(value, { ...spec });
+  assert.equal(result.ok, true, `multipleOf sample should validate: ${result.msg || ''}`);
+});
+
+test('validateValueAgainstSpec accepts blanks for nullable fields', () => {
+  const spec = { name: 'nullable', path: 'nullable', type: 'string', nullable: true };
+  const result = validateValueAgainstSpec('', spec);
+  assert.equal(result.ok, true, 'empty string should be accepted when field is nullable');
+});
+
+test('prefillValue supplies temporal numbers for local timestamp nanos logical type', () => {
+  resetSeed();
+  const spec = { name: 'ts', path: 'ts', type: 'long', logicalType: 'local-timestamp-nanos' };
+  const value = prefillValue(spec);
+  assert.equal(typeof value, 'string', 'prefill should yield a numeric string');
+  const big = BigInt(value);
+  assert.ok(big > 0n, 'sample local timestamp nanos should be positive');
+  const result = validateValueAgainstSpec(value, { ...spec });
+  assert.equal(result.ok, true, `local timestamp nanos sample should validate: ${result.msg || ''}`);
+});

@@ -43,6 +43,7 @@ const RX_HOSTNAME = /^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9
 const RX_URI = /^[A-Za-z][A-Za-z0-9+.-]*:[^\s]+$/;
 const RX_IRI_REFERENCE = /^(?:[A-Za-z][A-Za-z0-9+.-]*:)?(?:\/\/[^\u0000-\u001F\s/?#]*)?[^\u0000-\u001F\s?#]*(?:\?[^\u0000-\u001F\s#]*)?(?:#[^\u0000-\u001F\s]*)?$/u;
 const RX_DURATION = /^[-+]?P(?=.*\d)(?:\d+W|(?:(\d+Y)?(\d+M)?(\d+D)?(?:T(\d+H)?(\d+M)?(\d+(?:\.\d+)?S)?)?))$/i;
+const RX_UPPER_SNAKE = /^[A-Z]+(?:_[A-Z]+)*$/;
 
 const INFO_INTEGER = { regex: RX_INTEGER, description: "an integer" };
 const INFO_NUMBER = { regex: RX_NUMBER, description: "a number" };
@@ -377,69 +378,187 @@ function generateUUIDv4(rnd) {
   });
 }
 
-function pickNumberWithinConstraints(spec, rnd, { integer }) {
+function isFiniteNumber(value) {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function decimalPlacesFromNumber(num) {
+  if (!isFiniteNumber(num)) return 0;
+  const str = num.toString().toLowerCase();
+  if (str.includes("e-")) {
+    const [coeff, exp] = str.split("e-");
+    const exponent = Number(exp);
+    const fraction = (coeff.split(".")[1] || "").length;
+    return exponent + fraction;
+  }
+  const dot = str.indexOf(".");
+  return dot >= 0 ? (str.length - dot - 1) : 0;
+}
+
+function alignNumberToMultiple(value, factor, integer) {
+  if (!isFiniteNumber(factor) || factor === 0) {
+    return integer ? Math.trunc(value) : value;
+  }
+  const quotient = value / factor;
+  const nearest = Math.round(quotient);
+  const aligned = nearest * factor;
+  return integer ? Math.trunc(aligned) : aligned;
+}
+
+function isMultipleWithinTolerance(value, factor) {
+  if (!isFiniteNumber(value)) return false;
+  if (!isFiniteNumber(factor) || factor === 0) return true;
+  const quotient = value / factor;
+  const nearest = Math.round(quotient);
+  const tolerance = Math.max(1e-9, Math.abs(quotient) * 1e-9);
+  return Math.abs(quotient - nearest) <= tolerance;
+}
+
+function formatNumberForOutput(value, { integer, multipleOf }) {
+  if (integer) {
+    return String(Math.trunc(value));
+  }
+  if (isFiniteNumber(multipleOf) && multipleOf !== 0) {
+    const decimals = Math.max(0, decimalPlacesFromNumber(multipleOf));
+    const aligned = alignNumberToMultiple(value, multipleOf, false);
+    return aligned.toFixed(decimals);
+  }
+  const rounded = Math.round(value * 1e6) / 1e6;
+  return String(rounded);
+}
+
+function findValidMultipleCandidate(constraints, multipleOf, integer) {
+  if (!isFiniteNumber(multipleOf) || multipleOf === 0) {
+    return integer ? 0 : 0.0;
+  }
+
+  const step = Math.abs(multipleOf);
+  const probes = [];
+  const { minimum, maximum, exclusiveMinimum, exclusiveMaximum } = constraints;
+
+  if (isFiniteNumber(minimum)) probes.push(minimum);
+  if (isFiniteNumber(exclusiveMinimum)) probes.push(exclusiveMinimum + step);
+  if (isFiniteNumber(maximum)) probes.push(maximum);
+  if (isFiniteNumber(exclusiveMaximum)) probes.push(exclusiveMaximum - step);
+  probes.push(0);
+  probes.push(step);
+  probes.push(-step);
+
+  const augmented = { ...constraints, multipleOf };
+
+  for (const base of probes) {
+    if (!isFiniteNumber(base)) continue;
+    let candidate = alignNumberToMultiple(base, multipleOf, integer);
+    let attempts = 0;
+    while (!respectsNumericConstraints(candidate, augmented) && attempts < 12) {
+      if (
+        (isFiniteNumber(minimum) && candidate < minimum) ||
+        (isFiniteNumber(exclusiveMinimum) && candidate <= exclusiveMinimum)
+      ) {
+        candidate += step;
+      } else if (
+        (isFiniteNumber(maximum) && candidate > maximum) ||
+        (isFiniteNumber(exclusiveMaximum) && candidate >= exclusiveMaximum)
+      ) {
+        candidate -= step;
+      } else {
+        candidate += step;
+      }
+      attempts += 1;
+    }
+    if (respectsNumericConstraints(candidate, augmented)) {
+      return candidate;
+    }
+  }
+
+  return alignNumberToMultiple(step, multipleOf, integer);
+}
+
+function pickNumberWithinConstraints(spec, rnd, { integer, multipleOf }) {
   const minInc = num(spec?.minimum ?? spec?.min);
   const maxInc = num(spec?.maximum ?? spec?.max);
   const minExc = num(spec?.exclusiveMinimum);
   const maxExc = num(spec?.exclusiveMaximum);
 
+  let candidate;
+
   if (integer) {
     const lows = [];
     if (minInc !== undefined) lows.push(Math.ceil(minInc));
     if (minExc !== undefined) lows.push(Math.floor(minExc) + 1);
-    let low = lows.length ? Math.max(...lows) : undefined;
+    const low = lows.length ? Math.max(...lows) : undefined;
 
     const highs = [];
     if (maxInc !== undefined) highs.push(Math.floor(maxInc));
     if (maxExc !== undefined) highs.push(Math.ceil(maxExc) - 1);
-    let high = highs.length ? Math.min(...highs) : undefined;
+    const high = highs.length ? Math.min(...highs) : undefined;
 
     if (low !== undefined && high !== undefined && low > high) {
-      return low;
+      candidate = low;
+    } else if (low !== undefined && high !== undefined) {
+      const span = high - low;
+      if (span <= 0) candidate = low;
+      else {
+        const offset = Math.floor(rnd() * (span + 1));
+        candidate = low + offset;
+      }
+    } else if (low !== undefined) {
+      candidate = low;
+    } else if (high !== undefined) {
+      candidate = high;
+    } else {
+      candidate = Math.floor(rnd() * 1000);
+    }
+    candidate = Math.trunc(candidate);
+  } else {
+    let low = minInc;
+    if (minExc !== undefined) {
+      const candidateMin = minExc + 1e-6;
+      low = (low !== undefined) ? Math.max(low, candidateMin) : candidateMin;
+    }
+
+    let high = maxInc;
+    if (maxExc !== undefined) {
+      const candidateMax = maxExc - 1e-6;
+      high = (high !== undefined) ? Math.min(high, candidateMax) : candidateMax;
     }
 
     if (low !== undefined && high !== undefined) {
-      const span = high - low;
-      if (span <= 0) return low;
-      const offset = Math.floor(rnd() * (span + 1));
-      return low + offset;
+      if (low > high) candidate = low;
+      else {
+        const span = high - low;
+        candidate = (span <= 0) ? low : (low + rnd() * span);
+      }
+    } else if (low !== undefined) {
+      candidate = low;
+    } else if (high !== undefined) {
+      candidate = high;
+    } else {
+      candidate = rnd() * 1000;
     }
-
-    if (low !== undefined) return low;
-    if (high !== undefined) return high;
-    return Math.floor(rnd() * 1000);
   }
 
-  let low = minInc;
-  if (minExc !== undefined) {
-    const candidate = minExc + 1e-6;
-    low = (low !== undefined) ? Math.max(low, candidate) : candidate;
+  if (isFiniteNumber(multipleOf) && multipleOf !== 0) {
+    const augmented = { ...spec, multipleOf };
+    const aligned = alignNumberToMultiple(candidate, multipleOf, !!integer);
+    if (respectsNumericConstraints(aligned, augmented)) {
+      return aligned;
+    }
+    return findValidMultipleCandidate(spec, multipleOf, !!integer);
   }
 
-  let high = maxInc;
-  if (maxExc !== undefined) {
-    const candidate = maxExc - 1e-6;
-    high = (high !== undefined) ? Math.min(high, candidate) : candidate;
-  }
-
-  if (low !== undefined && high !== undefined) {
-    if (low > high) return low;
-    const span = high - low;
-    if (span <= 0) return low;
-    return low + rnd() * span;
-  }
-
-  if (low !== undefined) return low;
-  if (high !== undefined) return high;
-  return rnd() * 1000;
+  return candidate;
 }
 
-function respectsNumericConstraints(value, { minimum, maximum, exclusiveMinimum, exclusiveMaximum }) {
+function respectsNumericConstraints(value, { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf }) {
   if (typeof value !== "number" || Number.isNaN(value)) return false;
   if (typeof minimum === "number" && value < minimum) return false;
   if (typeof maximum === "number" && value > maximum) return false;
   if (typeof exclusiveMinimum === "number" && value <= exclusiveMinimum) return false;
   if (typeof exclusiveMaximum === "number" && value >= exclusiveMaximum) return false;
+  if (multipleOf !== undefined && multipleOf !== null) {
+    if (!isMultipleWithinTolerance(value, Number(multipleOf))) return false;
+  }
   return true;
 }
 
@@ -836,6 +955,7 @@ const SAMPLE_TEMPORAL_LITERALS = {
   dateTime: "2024-01-01T12:34:56Z",
   dateTimeMillis: "2024-01-01T12:34:56.789Z",
   dateTimeMicros: "2024-01-01T12:34:56.789123Z",
+  dateTimeNanos: "2024-01-01T12:34:56.789123456Z",
 };
 
 const SAMPLE_TEMPORAL_NUMBERS = {
@@ -844,7 +964,14 @@ const SAMPLE_TEMPORAL_NUMBERS = {
   timeMicros: 45296789123,
   timestampMillis: 1704112496789,
   timestampMicros: 1704112496789123,
+  timestampNanos: 1704112496789123456,
 };
+
+const SAMPLE_FORMAT_VALUES = Object.freeze({
+  hostname: "example.com",
+  ipv4: "192.0.2.1",
+  ipv6: "2001:db8::1",
+});
 
 function temporalStringForFormat(fmt) {
   switch (fmt) {
@@ -874,6 +1001,9 @@ function temporalStringForLogicalType(logicalType) {
     case "timestamp-micros":
     case "local-timestamp-micros":
       return SAMPLE_TEMPORAL_LITERALS.dateTimeMicros;
+    case "timestamp-nanos":
+    case "local-timestamp-nanos":
+      return SAMPLE_TEMPORAL_LITERALS.dateTimeNanos;
     default:
       return null;
   }
@@ -897,6 +1027,9 @@ function sampleTemporalNumber(logicalType) {
     case "timestamp-micros":
     case "local-timestamp-micros":
       return SAMPLE_TEMPORAL_NUMBERS.timestampMicros;
+    case "timestamp-nanos":
+    case "local-timestamp-nanos":
+      return SAMPLE_TEMPORAL_NUMBERS.timestampNanos;
     default:
       return null;
   }
@@ -904,7 +1037,35 @@ function sampleTemporalNumber(logicalType) {
 
 // ---------- Prefill ----------
 function prefillValue(f) {
-  if (f.default !== undefined && f.default !== null && f.default !== "") return f.default;
+  if (f && Object.prototype.hasOwnProperty.call(f, "default")) {
+    const def = f.default;
+    if (def === null) {
+      if (f.nullable === true) return "";
+    } else if (def === "") {
+      if (!f.required) {
+        return "";
+      }
+    } else if (def !== undefined) {
+      const primitiveDefault = (typeof def === "string" || typeof def === "number" || typeof def === "boolean")
+        ? String(def)
+        : null;
+      if (primitiveDefault !== null) {
+        const validation = validateValueAgainstSpec(primitiveDefault, f);
+        if (validation && validation.ok) {
+          return def;
+        }
+      } else {
+        if (typeof def === "object") {
+          try {
+            return JSON.stringify(def);
+          } catch {
+            return String(def);
+          }
+        }
+        return def;
+      }
+    }
+  }
 
   const path = f.path || f.name || "field";
   const rnd = rngFor("seed:" + path);
@@ -933,7 +1094,8 @@ function prefillValue(f) {
   const maximum = num(f.maximum ?? f.max);
   const exclusiveMinimum = num(f.exclusiveMinimum);
   const exclusiveMaximum = num(f.exclusiveMaximum);
-  const numericConstraints = { minimum, maximum, exclusiveMinimum, exclusiveMaximum };
+  const multipleOf = num(f.multipleOf);
+  const numericConstraints = { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf };
 
   const avroFixedSize = (t === "fixed" && num(f.size));
   const stringLengthOpts = { minL, maxL, exact: exactLen };
@@ -941,11 +1103,11 @@ function prefillValue(f) {
   const combinedPatternInfo = resolveDefaultRegexInfo(f, t, fmt, logicalType);
   const formatPatternInfo = fmt ? resolveDefaultRegexInfo(f, t, fmt, null) : null;
   const logicalPatternInfo = logicalType ? resolveDefaultRegexInfo(f, t, null, logicalType) : null;
-  const compiledPattern = safeCompileRegex(f.pattern);
+  const patternRegex = safeCompileRegex(f.pattern);
 
   const expectsBase64 = (
     fmt === "byte" || fmt === "binary" ||
-    regexSourceEquals(compiledPattern, RX_BASE64) ||
+    regexSourceEquals(patternRegex, RX_BASE64) ||
     (combinedPatternInfo && regexSourceEquals(combinedPatternInfo.regex, RX_BASE64)) ||
     (formatPatternInfo && regexSourceEquals(formatPatternInfo.regex, RX_BASE64)) ||
     (logicalPatternInfo && regexSourceEquals(logicalPatternInfo.regex, RX_BASE64))
@@ -953,7 +1115,7 @@ function prefillValue(f) {
 
   const expectsDurationString = (
     fmt === "duration" || logicalType === "duration" ||
-    regexSourceEquals(compiledPattern, RX_DURATION) ||
+    regexSourceEquals(patternRegex, RX_DURATION) ||
     (combinedPatternInfo && regexSourceEquals(combinedPatternInfo.regex, RX_DURATION)) ||
     (formatPatternInfo && regexSourceEquals(formatPatternInfo.regex, RX_DURATION)) ||
     (logicalPatternInfo && regexSourceEquals(logicalPatternInfo.regex, RX_DURATION))
@@ -1001,10 +1163,19 @@ function prefillValue(f) {
         pushCandidate("P1DT2H3M4S");
       }
 
+      if (patternRegex && regexSourceEquals(patternRegex, RX_UPPER_SNAKE)) {
+        pushCandidate("DEFAULT_CODE");
+      }
+
       if (!expectsBase64) {
         let s = genStrBase();
-        if (fmt === "email") s = `user_${Math.floor(rnd() * 1e6)}@example.com`;
-        else if (fmt === "uri" || fmt === "url") s = `https://example.com/${encodeURIComponent(path)}`;
+        if (fmt === "email") {
+          s = `user_${Math.floor(rnd() * 1e6)}@example.com`;
+        } else if (fmt === "uri" || fmt === "url") {
+          s = `https://example.com/${encodeURIComponent(path)}`;
+        } else if (fmt && Object.prototype.hasOwnProperty.call(SAMPLE_FORMAT_VALUES, fmt)) {
+          s = SAMPLE_FORMAT_VALUES[fmt];
+        }
         pushCandidate(fitLength(s, stringLengthOpts));
       }
 
@@ -1020,11 +1191,11 @@ function prefillValue(f) {
       }
 
       const value = pickNumberWithinConstraints(
-        { minimum, maximum, exclusiveMinimum, exclusiveMaximum },
+        numericConstraints,
         rnd,
-        { integer: true }
+        { integer: true, multipleOf }
       );
-      pushCandidate(String(Math.trunc(value)));
+      pushCandidate(formatNumberForOutput(value, { integer: true, multipleOf }));
       break;
     }
     case "number":
@@ -1032,11 +1203,11 @@ function prefillValue(f) {
     case "double":
     case "decimal": {
       const value = pickNumberWithinConstraints(
-        { minimum, maximum, exclusiveMinimum, exclusiveMaximum },
+        numericConstraints,
         rnd,
-        { integer: false }
+        { integer: false, multipleOf }
       );
-      pushCandidate(String(Math.round(value * 1000000) / 1000000));
+      pushCandidate(formatNumberForOutput(value, { integer: false, multipleOf }));
       break;
     }
     case "boolean": {
@@ -1131,8 +1302,9 @@ function attachPerFieldValidation() {
       // bring focus back after a tick so status is visible
       setTimeout(() => { el.focus(); el.select && el.select(); }, 0);
     } else {
-      // show a soft hints message only if useful (optional)
-      // setStatus("✓", "ok");  // comment out if too noisy
+      if (statusMsg.classList.contains("err")) {
+        showReadyStatus();
+      }
     }
     return ok;
   };
@@ -1173,10 +1345,15 @@ function validateValueAgainstSpec(raw, spec) {
   const fmt = (spec?.format || "").toLowerCase();
   const logicalType = (spec?.logicalType || "").toLowerCase();
   const defaultPatternInfo = (!spec?.pattern) ? resolveDefaultRegexInfo(spec, t, fmt, logicalType) : null;
+  const multipleOf = num(spec?.multipleOf);
 
   // Required
   if (spec?.required && trimmed === "") {
     return { ok: false, msg: `“${name}” is required.` };
+  }
+
+  if (allowNull && trimmed === "") {
+    return { ok: true };
   }
 
   if (t === "null") {
@@ -1245,6 +1422,11 @@ function validateValueAgainstSpec(raw, spec) {
       if (!Number.isFinite(n) || !Number.isInteger(n)) {
         return { ok: false, msg: `“${name}” must be ${expected}.` };
       }
+      if (multipleOf !== undefined && multipleOf !== null) {
+        if (!isMultipleWithinTolerance(n, multipleOf)) {
+          return { ok: false, msg: `“${name}” must be a multiple of ${multipleOf}.` };
+        }
+      }
       if (minNum !== undefined && n < Number(minNum)) return { ok: false, msg: `“${name}” must be ≥ ${minNum}.` };
       if (maxNum !== undefined && n > Number(maxNum)) return { ok: false, msg: `“${name}” must be ≤ ${maxNum}.` };
       if (exclusiveMin !== undefined && n <= Number(exclusiveMin)) return { ok: false, msg: `“${name}” must be > ${exclusiveMin}.` };
@@ -1272,6 +1454,11 @@ function validateValueAgainstSpec(raw, spec) {
       const n = Number(trimmed);
       if (!Number.isFinite(n)) {
         return { ok: false, msg: `“${name}” must be ${expected}.` };
+      }
+      if (multipleOf !== undefined && multipleOf !== null) {
+        if (!isMultipleWithinTolerance(n, multipleOf)) {
+          return { ok: false, msg: `“${name}” must be a multiple of ${multipleOf}.` };
+        }
       }
       if (minNum !== undefined && n < Number(minNum)) return { ok: false, msg: `“${name}” must be ≥ ${minNum}.` };
       if (maxNum !== undefined && n > Number(maxNum)) return { ok: false, msg: `“${name}” must be ≤ ${maxNum}.` };
