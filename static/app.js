@@ -77,8 +77,7 @@ const INFO_INTEGER_TIME_NANOS = { regex: RX_NON_NEGATIVE_INTEGER, description: "
 const INFO_BASE64_BINARY = { regex: RX_BASE64, description: "a base64-encoded binary string" };
 const INFO_BASE64_DECIMAL = { regex: RX_BASE64, description: "a base64-encoded decimal" };
 const INFO_BASE64_DURATION = { regex: RX_BASE64, description: "a base64-encoded duration" };
-const INFO_HEX_DURATION = { regex: RX_HEX_SPACED, description: "a spaced hexadecimal duration" };
-
+const INFO_HEX_DURATION = { regex: RX_HEX_SPACED, description: "a 12-byte duration (months/days/millis) in spaced hexadecimal" };
 const DEFAULT_PATTERN_CATALOG = Object.freeze({
   type: {
     integer: INFO_INTEGER,
@@ -321,6 +320,32 @@ function randomHexString(byteCount, rnd) {
   if (!Number.isFinite(count) || count <= 0) return "";
   const bytes = randomByteArray(Math.trunc(count), typeof rnd === "function" ? rnd : Math.random);
   return bytesToHexString(bytes);
+}
+
+function encodeDurationToHex(months, days, milliseconds) {
+  const buffer = new ArrayBuffer(12);
+  const view = new DataView(buffer);
+  view.setInt32(0, Math.trunc(months) || 0, true);
+  view.setInt32(4, Math.trunc(days) || 0, true);
+  view.setInt32(8, Math.trunc(milliseconds) || 0, true);
+  return bytesToHexString(new Uint8Array(buffer));
+}
+
+function sampleDurationHexString(rnd, byteLength) {
+  const generator = typeof rnd === "function" ? rnd : Math.random;
+  const size = Number.isFinite(byteLength) ? Number(byteLength) : 12;
+  if (!Number.isFinite(size) || size <= 0) {
+    return "";
+  }
+  if (size !== 12) {
+    return zeroFilledHexString(size);
+  }
+  const months = 6 + Math.floor(generator() * 48);   // 6–53 months
+  const days = 3 + Math.floor(generator() * 28);      // 3–30 days
+  const millisBase = 3600000;                         // one hour
+  const millisRange = 604800000;                      // up to seven days
+  const millis = millisBase + Math.floor(generator() * millisRange);
+  return encodeDurationToHex(months, days, millis);
 }
 
 function hexStringFromValue(value) {
@@ -600,6 +625,24 @@ function rngFor(path) {
 function num(v) {
   const n = Number(v);
   return Number.isFinite(n) ? n : undefined;
+}
+
+function logicalDurationByteLength(spec, logicalType) {
+  const lt = (logicalType || "").toLowerCase();
+  if (lt !== "duration") return undefined;
+  const candidate = (spec && Object.prototype.hasOwnProperty.call(spec, "logicalSize"))
+    ? num(spec.logicalSize)
+    : undefined;
+  if (Number.isFinite(candidate) && candidate >= 0) {
+    return Math.trunc(candidate);
+  }
+  const sizeFacet = (spec && Object.prototype.hasOwnProperty.call(spec, "size"))
+    ? num(spec.size)
+    : undefined;
+  if (Number.isFinite(sizeFacet) && sizeFacet >= 0) {
+    return Math.trunc(sizeFacet);
+  }
+  return 12;
 }
 
 function isNullLiteral(value) {
@@ -1004,7 +1047,7 @@ function renderMergedFormTree() {
     const isByteField = primaryType === "bytes" && !isDecimalLike;
     const isFixedBinary = primaryType === "fixed" && !isDecimalLike;
     const expectedFixedSize = isFixedBinary ? num(f.size) : undefined;
-    const logicalByteLengthHint = (logicalType === "duration") ? 12 : undefined;
+    const logicalByteLengthHint = logicalDurationByteLength(f, logicalType);
 
     if (isEnum) {
       const select = document.createElement("select");
@@ -1300,6 +1343,10 @@ function sampleTemporalNumber(logicalType) {
 
 // ---------- Prefill ----------
 function prefillValue(f) {
+  const logicalType = (f && f.logicalType !== undefined && f.logicalType !== null)
+    ? String(f.logicalType).toLowerCase()
+    : "";
+  let deferredDefault = null;
   if (f && Object.prototype.hasOwnProperty.call(f, "default")) {
     const def = f.default;
     if (def === null) {
@@ -1315,7 +1362,11 @@ function prefillValue(f) {
       if (primitiveDefault !== null) {
         const validation = validateValueAgainstSpec(primitiveDefault, f);
         if (validation && validation.ok) {
-          return def;
+          if (logicalType === "duration") {
+            deferredDefault = primitiveDefault;
+          } else {
+            return def;
+          }
         }
       } else {
         if (typeof def === "object") {
@@ -1346,7 +1397,6 @@ function prefillValue(f) {
   if (t === "dictionary" || t === "dict") t = "map";
 
   const fmt = (f.format || "").toLowerCase();
-  const logicalType = (f.logicalType || "").toLowerCase();
   const wantsUUID = (fmt === "uuid") || (logicalType === "uuid") || t === "uuid";
   const decimalMeta = decimalMetadata(f);
   if (decimalMeta) {
@@ -1388,7 +1438,7 @@ function prefillValue(f) {
     (logicalPatternInfo && regexSourceEquals(logicalPatternInfo.regex, RX_DURATION))
   );
 
-  const logicalByteLengthHint = (logicalType === "duration") ? 12 : undefined;
+  const logicalByteLengthHint = logicalDurationByteLength(f, logicalType);
 
   const candidates = [];
   const pushCandidate = (value) => {
@@ -1496,10 +1546,16 @@ function prefillValue(f) {
     }
     case "bytes": {
       const byteCount = Number.isFinite(logicalByteLengthHint) ? Number(logicalByteLengthHint) : undefined;
+      if (logicalType === "duration") {
+        const durationHex = sampleDurationHexString(rnd, byteCount);
+        if (durationHex) pushCandidate(durationHex);
+      }
       const zeroHex = zeroFilledHexString(byteCount);
       if (zeroHex) pushCandidate(zeroHex);
-      const randomHex = randomHexString(byteCount ?? 4, rnd);
-      if (randomHex) pushCandidate(randomHex);
+      if (logicalType !== "duration") {
+        const randomHex = randomHexString(byteCount ?? 4, rnd);
+        if (randomHex) pushCandidate(randomHex);
+      }
       break;
     }
     case "uuid": {
@@ -1509,10 +1565,17 @@ function prefillValue(f) {
     case "fixed": {
       const size = num(f.size);
       if (Number.isFinite(size) && size > 0) {
-        const zeroHex = zeroFilledHexString(size);
-        if (zeroHex) pushCandidate(zeroHex);
-        const randomHex = randomHexString(size, rnd);
-        if (randomHex) pushCandidate(randomHex);
+        if (logicalType === "duration") {
+          const durationHex = sampleDurationHexString(rnd, size);
+          if (durationHex) pushCandidate(durationHex);
+          const zeroHex = zeroFilledHexString(size);
+          if (zeroHex) pushCandidate(zeroHex);
+        } else {
+          const zeroHex = zeroFilledHexString(size);
+          if (zeroHex) pushCandidate(zeroHex);
+          const randomHex = randomHexString(size, rnd);
+          if (randomHex) pushCandidate(randomHex);
+        }
       } else {
         pushCandidate(genStrBase());
       }
@@ -1522,6 +1585,10 @@ function prefillValue(f) {
       pushCandidate(fitLength(genStrBase(), stringLengthOpts));
       break;
     }
+  }
+
+  if (deferredDefault !== null) {
+    pushCandidate(deferredDefault);
   }
 
   for (const candidate of candidates) {
@@ -1608,6 +1675,7 @@ function validateValueAgainstSpec(raw, spec) {
   if (decimalMeta) {
     t = "decimal";
   }
+  const logicalDurationHint = logicalDurationByteLength(spec, logicalType);
   const defaultPatternInfo = (!spec?.pattern) ? resolveDefaultRegexInfo(spec, t, fmt, logicalType) : null;
   if (defaultPatternInfo && regexSourceEquals(defaultPatternInfo.regex, RX_HEX_SPACED)) {
     const normalized = normalizeHexInput(s);
@@ -1788,15 +1856,14 @@ function validateValueAgainstSpec(raw, spec) {
       trimmed = normalized.trim();
       const minBytes = num(spec?.minLength);
       const maxBytes = num(spec?.maxLength);
-      const logicalHint = (logicalType === "duration") ? 12 : undefined;
       if (minBytes !== undefined && byteLen < Number(minBytes)) {
         return { ok: false, msg: `“${name}” must contain at least ${minBytes} bytes.` };
       }
       if (maxBytes !== undefined && byteLen > Number(maxBytes)) {
         return { ok: false, msg: `“${name}” must contain at most ${maxBytes} bytes.` };
       }
-      if (Number.isFinite(logicalHint) && byteLen !== Number(logicalHint)) {
-        return { ok: false, msg: `“${name}” must contain exactly ${logicalHint} bytes.` };
+      if (Number.isFinite(logicalDurationHint) && byteLen !== Number(logicalDurationHint)) {
+        return { ok: false, msg: `“${name}” must contain exactly ${logicalDurationHint} bytes.` };
       }
       return { ok: true };
     }
@@ -1928,11 +1995,14 @@ function coerceBySpec(raw, spec) {
   if (t === "dictionary" || t === "dict") t = "map";
 
   const s = String(raw ?? "").trim();
+  const logicalType = (spec?.logicalType || "").toLowerCase();
   const decimalMeta = decimalMetadata(spec);
   if (decimalMeta) {
     t = "decimal";
   }
   const allowNull = (spec?.nullable === true) || t === "null";
+  const fieldLabel = spec?.name ?? "field";
+  const logicalDurationHint = logicalDurationByteLength(spec, logicalType);
   const raiseCoercionError = (message) => {
     const err = new Error(message);
     err.coercion = {
@@ -1976,13 +2046,43 @@ function coerceBySpec(raw, spec) {
       return s.toLowerCase() === "true";
 
     case "bytes": {
-      if (s === "") return [];
-      try {
-        return hexStringToBytes(s);
-      } catch {
-        const name = spec?.name ?? "field";
-        raiseCoercionError(`“${name}” must be a spaced hexadecimal string.`);
+      if (s === "") {
+        if (Number.isFinite(logicalDurationHint) && logicalDurationHint > 0) {
+          return Array.from({ length: Math.trunc(logicalDurationHint) }, () => 0);
+        }
+        return [];
       }
+      let parsed;
+      try {
+        parsed = hexStringToBytes(s);
+      } catch {
+        raiseCoercionError(`“${fieldLabel}” must be a spaced hexadecimal string.`);
+      }
+      if (Number.isFinite(logicalDurationHint) && parsed.length !== Math.trunc(logicalDurationHint)) {
+        raiseCoercionError(`“${fieldLabel}” must contain exactly ${Math.trunc(logicalDurationHint)} bytes.`);
+      }
+      return parsed;
+    }
+
+    case "fixed": {
+      const size = num(spec?.size);
+      const fixedSize = Number.isFinite(size) ? Math.trunc(size) : undefined;
+      if (s === "") {
+        if (Number.isFinite(fixedSize) && fixedSize > 0) {
+          return Array.from({ length: fixedSize }, () => 0);
+        }
+        return [];
+      }
+      let parsed;
+      try {
+        parsed = hexStringToBytes(s);
+      } catch {
+        raiseCoercionError(`“${fieldLabel}” must be a spaced hexadecimal string.`);
+      }
+      if (Number.isFinite(fixedSize) && parsed.length !== fixedSize) {
+        raiseCoercionError(`“${fieldLabel}” must contain exactly ${fixedSize} bytes.`);
+      }
+      return parsed;
     }
 
     case "array": {
