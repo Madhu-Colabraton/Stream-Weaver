@@ -152,7 +152,7 @@ class SchemaWorkflow:
         coerced = coerce_instance_by_fields(kind, schema, instance)
         try:
             return validate_and_render_export(kind, schema, coerced)
-        except Exception as exc:
+        except ValueError as exc:
             message = str(exc) or "Validation failed"
             raise FieldValidationError(message) from exc
 

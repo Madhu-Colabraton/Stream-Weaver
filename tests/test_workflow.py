@@ -10,7 +10,12 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from stream_weaver.core import FetchError, SchemaSource, SchemaWorkflow
+from stream_weaver.core import (
+    FetchError,
+    FieldValidationError,
+    SchemaSource,
+    SchemaWorkflow,
+)
 
 
 def test_workflow_load_and_export_json():
@@ -218,3 +223,50 @@ def test_export_returns_debug_zip_when_prepare_crashes():
     with zipfile.ZipFile(io.BytesIO(export_result.delivery.payload)) as archive:
         error_text = archive.read("error.txt").decode("utf-8")
         assert "RuntimeError: prepare fail" in error_text
+
+
+def test_prepare_instance_wraps_value_error(monkeypatch):
+    workflow = SchemaWorkflow()
+
+    def raiser(kind, schema, instance):
+        raise ValueError("bad payload")
+
+    monkeypatch.setattr(
+        "stream_weaver.core.workflow.validate_and_render_export", raiser
+    )
+
+    schema = {
+        "type": "object",
+        "properties": {"order_id": {"type": "string"}},
+    }
+
+    with pytest.raises(FieldValidationError) as excinfo:
+        workflow.prepare_instance("json", schema, {"order_id": "abc-123"})
+
+    assert str(excinfo.value) == "bad payload"
+
+
+def test_export_returns_debug_zip_when_validation_bugs(monkeypatch):
+    workflow = SchemaWorkflow()
+
+    def raiser(kind, schema, instance):
+        raise RuntimeError("unexpected failure")
+
+    monkeypatch.setattr(
+        "stream_weaver.core.workflow.validate_and_render_export", raiser
+    )
+
+    schema = {
+        "type": "object",
+        "properties": {"order_id": {"type": "string"}},
+    }
+
+    export_result = workflow.export("json", schema, {"order_id": "abc-123"})
+
+    assert export_result.delivery.mimetype == "application/zip"
+    header = export_result.delivery.headers.get("X-Validation-Error", "")
+    assert header.startswith("RuntimeError: unexpected failure")
+
+    with zipfile.ZipFile(io.BytesIO(export_result.delivery.payload)) as archive:
+        error_text = archive.read("error.txt").decode("utf-8")
+        assert "RuntimeError: unexpected failure" in error_text
