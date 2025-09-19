@@ -150,6 +150,36 @@ test('prefillValue provides sample IPv6 addresses', () => {
   assert.equal(result.ok, true, `IPv6 sample should validate: ${result.msg || ''}`);
 });
 
+test('prefillValue samples optional decimal cent patterns', () => {
+  resetSeed();
+  const spec = {
+    name: 'amount',
+    path: 'amount',
+    type: 'string',
+    required: false,
+    pattern: '^-?(?:0|[1-9]\\\d*)\\.\\d{2}$',
+  };
+  const value = prefillValue(spec);
+  assert.equal(typeof value, 'string', 'prefill should yield a string');
+  assert.ok(/^\-?(?:0|[1-9]\d*)\.\d{2}$/.test(value), 'decimal cents sample should match pattern');
+  const result = validateValueAgainstSpec(value, { ...spec });
+  assert.equal(result.ok, true, `decimal cents sample should validate: ${result.msg || ''}`);
+});
+
+test('prefillValue produces literal alternatives for simple pattern choices', () => {
+  resetSeed();
+  const spec = {
+    name: 'status_code',
+    path: 'status_code',
+    type: 'string',
+    pattern: '^(?:100|200|300)$',
+  };
+  const value = prefillValue(spec);
+  assert.equal(value, '100', 'prefill should pick the first literal alternative');
+  const result = validateValueAgainstSpec(value, { ...spec });
+  assert.equal(result.ok, true, `literal alternative sample should validate: ${result.msg || ''}`);
+});
+
 test('prefillValue honours multipleOf constraints for decimals', () => {
   resetSeed();
   const spec = {

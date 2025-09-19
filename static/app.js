@@ -2078,9 +2078,120 @@ function sampleStringForPattern(patternRegex, { stringLengthOpts = {}, path = ""
     }
   }
 
+  const fallbackSample = fallbackPatternSample({ patternRegex, source: src, matchesLength });
+  if (fallbackSample !== null && fallbackSample !== undefined) {
+    return fallbackSample;
+  }
+
   if (patternRegex.test("")) {
     const empty = tryCandidate("");
     if (empty !== null) return empty;
+  }
+
+  return null;
+}
+
+function fallbackPatternSample({ patternRegex, source, matchesLength }) {
+  if (!patternRegex || !source || typeof matchesLength !== "function") return null;
+
+  const canonical = source.replace(/\\\\/g, "\\");
+  const anchored = canonical.replace(/^\^/, "").replace(/\$$/, "");
+
+  const decimalSample = fallbackDecimalSample({ patternRegex, anchored, matchesLength });
+  if (decimalSample !== null) return decimalSample;
+
+  const literalSample = fallbackLiteralAlternationSample({ patternRegex, anchored, matchesLength });
+  if (literalSample !== null) return literalSample;
+
+  return null;
+}
+
+function fallbackDecimalSample({ patternRegex, anchored, matchesLength }) {
+  const decimalPrefix = "-?(?:0|[1-9]\\d*)\\.";
+  if (!anchored.startsWith(decimalPrefix)) return null;
+
+  const fractionalPart = anchored.slice(decimalPrefix.length);
+  let fractionalDigits = null;
+
+  const braceMatch = fractionalPart.match(/^\\d\{(\d+)\}$/);
+  if (braceMatch) {
+    fractionalDigits = Number.parseInt(braceMatch[1], 10);
+  } else if (fractionalPart === "\\d+") {
+    fractionalDigits = 2;
+  } else if (fractionalPart === "\\d*") {
+    fractionalDigits = 2;
+  }
+
+  if (!Number.isFinite(fractionalDigits) || fractionalDigits === null) {
+    return null;
+  }
+
+  const zeros = "0".repeat(Math.max(1, fractionalDigits));
+  const candidates = [`0.${zeros}`, `1.${zeros}`];
+
+  for (const candidate of candidates) {
+    const str = matchesLength(candidate);
+    if (str !== null && patternRegex.test(str)) {
+      return str;
+    }
+  }
+
+  return null;
+}
+
+function fallbackLiteralAlternationSample({ patternRegex, anchored, matchesLength }) {
+  if (!anchored) return null;
+
+  let body = anchored;
+  if (body.startsWith("(?:") && body.endsWith(")")) {
+    body = body.slice(3, -1);
+  } else if (body.startsWith("(") && body.endsWith(")")) {
+    body = body.slice(1, -1);
+  } else {
+    return null;
+  }
+
+  const options = [];
+  let buffer = "";
+  let escaping = false;
+
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i];
+    if (escaping) {
+      buffer += ch;
+      escaping = false;
+      continue;
+    }
+    if (ch === "\\") {
+      escaping = true;
+      buffer += ch;
+      continue;
+    }
+    if (ch === "|") {
+      options.push(buffer);
+      buffer = "";
+      continue;
+    }
+    if ("()[]{}".includes(ch)) {
+      return null;
+    }
+    buffer += ch;
+  }
+
+  if (escaping) return null;
+  options.push(buffer);
+
+  for (const opt of options) {
+    if (opt.includes("\\")) {
+      return null;
+    }
+  }
+
+  for (const opt of options) {
+    const str = matchesLength(opt);
+    if (str !== null && patternRegex.test(str)) {
+      return str;
+    }
   }
 
   return null;
