@@ -394,7 +394,7 @@ body.landing {
   white-space: pre-wrap;
   max-width: 420px;
   box-shadow: 0 8px 20px rgba(0,0,0,0.15);
-  z-index: 10;
+  z-index: 20;
 }
 .has-tip[data-tip]:hover::before {
   content: "";
@@ -404,7 +404,7 @@ body.landing {
   border-width: 6px;
   border-style: solid;
   border-color: #111827 transparent transparent transparent;
-  z-index: 11;
+  z-index: 9;
 }
 .merged-control input.invalid, .merged-control select.invalid {
   border-color: #b00020;
