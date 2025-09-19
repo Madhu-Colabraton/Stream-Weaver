@@ -99,3 +99,43 @@ def test_avro_bytes_logical_duration_round_trip():
 
     cleaned = validate_and_render_export("avro", schema, dict(coerced))
     assert cleaned["duration"] == b"\x00" * 12
+
+
+def test_avro_named_type_deduplication_before_validation():
+    schema = {
+        "type": "record",
+        "name": "message",
+        "namespace": "party_lifecycle_management",
+        "fields": [
+            {
+                "name": "primary_text",
+                "type": {
+                    "type": "record",
+                    "name": "text",
+                    "fields": [
+                        {"name": "content", "type": ["null", "string"], "default": None},
+                    ],
+                },
+            },
+            {
+                "name": "secondary_text",
+                "type": {
+                    "type": "record",
+                    "name": "text",
+                    "fields": [
+                        {"name": "content", "type": ["null", "string"], "default": None},
+                    ],
+                },
+            },
+        ],
+    }
+
+    instance = {
+        "primary_text": {"content": "hello"},
+        "secondary_text": {"content": "<null_0>"},
+    }
+
+    cleaned = validate_and_render_export("avro", schema, dict(instance))
+
+    assert cleaned["primary_text"]["content"] == "hello"
+    assert cleaned["secondary_text"]["content"] is None

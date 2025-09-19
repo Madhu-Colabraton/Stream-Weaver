@@ -7,6 +7,8 @@ from jsonschema import Draft202012Validator, Draft7Validator, exceptions as js_e
 from fastavro.schema import parse_schema
 from fastavro.validation import validate as avro_validate
 
+from server.avro_schema import dedupe_named_types
+
 
 def validate_and_render_export(kind: str, schema, instance):
     if kind == "json":
@@ -33,7 +35,8 @@ def _validate_json_instance(schema, instance):
 
 def _validate_avro_instance(schema, instance):
     try:
-        parsed = parse_schema(schema)
+        prepared = dedupe_named_types(schema)
+        parsed = parse_schema(prepared)
     except Exception:
         raise ValueError(
             "Avro validation error: parse_schema failed\n" + traceback.format_exc()
@@ -50,27 +53,30 @@ def _validate_avro_instance(schema, instance):
         )
 
 
-def _normalize_avro_nulls(schema_node, datum):
+def _normalize_avro_nulls(schema_node, datum, named_schemas=None):
     if isinstance(schema_node, (list, tuple)):
-        has_null_branch = any(_is_null_branch(branch) for branch in schema_node)
+        has_null_branch = any(_is_null_branch(branch, named_schemas) for branch in schema_node)
         if has_null_branch and _is_nullish_value(datum):
             return None
 
         result = datum
         for branch in schema_node:
-            if _is_null_branch(branch):
+            if _is_null_branch(branch, named_schemas):
                 continue
-            result = _normalize_avro_nulls(branch, result)
+            result = _normalize_avro_nulls(branch, result, named_schemas)
         return result
 
     if isinstance(schema_node, dict):
         type_decl = schema_node.get("type")
 
+        if named_schemas is None and "__named_schemas" in schema_node:
+            named_schemas = schema_node.get("__named_schemas")
+
         if isinstance(type_decl, (list, tuple)):
-            return _normalize_avro_nulls(type_decl, datum)
+            return _normalize_avro_nulls(type_decl, datum, named_schemas)
 
         if isinstance(type_decl, dict):
-            return _normalize_avro_nulls(type_decl, datum)
+            return _normalize_avro_nulls(type_decl, datum, named_schemas)
 
         if isinstance(type_decl, str):
             t = type_decl.lower()
@@ -82,21 +88,23 @@ def _normalize_avro_nulls(schema_node, datum):
                 for field in schema_node.get("fields", []):
                     name = field.get("name")
                     if name in datum:
-                        datum[name] = _normalize_avro_nulls(field.get("type"), datum[name])
+                        datum[name] = _normalize_avro_nulls(
+                            field.get("type"), datum[name], named_schemas
+                        )
             return datum
 
         if t == "array":
             if isinstance(datum, list):
                 item_schema = schema_node.get("items")
                 for idx in range(len(datum)):
-                    datum[idx] = _normalize_avro_nulls(item_schema, datum[idx])
+                    datum[idx] = _normalize_avro_nulls(item_schema, datum[idx], named_schemas)
             return datum
 
         if t == "map":
             if isinstance(datum, dict):
                 value_schema = schema_node.get("values")
                 for key in list(datum.keys()):
-                    datum[key] = _normalize_avro_nulls(value_schema, datum[key])
+                    datum[key] = _normalize_avro_nulls(value_schema, datum[key], named_schemas)
             return datum
 
         if t == "null":
@@ -107,19 +115,29 @@ def _normalize_avro_nulls(schema_node, datum):
     if isinstance(schema_node, str):
         if schema_node.lower() == "null":
             return None
+        if named_schemas and schema_node in named_schemas:
+            return _normalize_avro_nulls(named_schemas[schema_node], datum, named_schemas)
 
     return datum
 
 
-def _is_null_branch(branch):
+def _is_null_branch(branch, named_schemas=None):
     if isinstance(branch, str):
-        return branch.lower() == "null"
+        if branch.lower() == "null":
+            return True
+        if named_schemas and branch in named_schemas:
+            return _is_null_branch(named_schemas[branch], named_schemas)
+        return False
     if isinstance(branch, dict):
         t = branch.get("type")
         if isinstance(t, str):
-            return t.lower() == "null"
+            if t.lower() == "null":
+                return True
+            if named_schemas and t in named_schemas:
+                return _is_null_branch(named_schemas[t], named_schemas)
+            return False
         if isinstance(t, dict):
-            return _is_null_branch(t)
+            return _is_null_branch(t, named_schemas)
     return False
 
 
