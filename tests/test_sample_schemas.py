@@ -97,12 +97,13 @@ def test_avro_schema_sample_prefill_and_prepare(workflow):
     typed = prefill["typed"]
     nested = prefill["nested"]
 
-    assert flat["price_decimal_bytes"] == "AA=="
-    assert flat["price_decimal_fixed"] == "AAAAAAAAAAAAAAAAAAAAAA=="
+    assert flat["price_decimal_bytes"] == "0.00"
+    assert flat["price_decimal_fixed"] == "0.00"
     assert flat["duration"] == "AAAAAAAAAAAAAAAA"
     assert typed["nullable_string"] is None
-    assert isinstance(typed["price_decimal_bytes"], list)
-    assert typed["price_decimal_bytes"] == [0]
+    assert isinstance(typed["price_decimal_bytes"], str)
+    assert typed["price_decimal_bytes"] == "0.00"
+    assert typed["price_decimal_fixed"] == "0.00"
 
     prepared = workflow.prepare_instance(load_result.kind, load_result.flattened_schema, nested)
 

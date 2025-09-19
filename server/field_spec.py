@@ -1,6 +1,91 @@
 import base64
 from collections import OrderedDict
 
+
+def _safe_int(value, *, minimum=None):
+    try:
+        ivalue = int(value)
+    except (TypeError, ValueError):
+        return None
+    if minimum is not None and ivalue < minimum:
+        return minimum
+    return ivalue
+
+
+def _decimal_params(ftype):
+    if not isinstance(ftype, dict):
+        return (None, None)
+
+    logical_type = str(ftype.get("logicalType") or "").lower()
+    if logical_type != "decimal":
+        return (None, None)
+
+    precision = _safe_int(ftype.get("precision"), minimum=1)
+    scale = _safe_int(ftype.get("scale"), minimum=0)
+    if scale is None:
+        scale = 0
+    if precision is not None and scale > precision:
+        scale = precision
+    return (precision, scale)
+
+
+def _coerce_default_to_bytes(value):
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value)
+
+    if isinstance(value, list):
+        try:
+            return bytes(value)
+        except (TypeError, ValueError):
+            return None
+
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped:
+            try:
+                return base64.b64decode(stripped, validate=True)
+            except Exception:
+                pass
+        try:
+            return value.encode("latin1", errors="strict")
+        except UnicodeEncodeError:
+            return value.encode("utf-8", errors="ignore")
+
+    if isinstance(value, int):
+        if value == 0:
+            return b"\x00"
+        length = max(1, (value.bit_length() + 8) // 8)
+        try:
+            return value.to_bytes(length, "big", signed=True)
+        except OverflowError:
+            return None
+
+    return None
+
+
+def _decimal_bytes_to_string(data, scale):
+    if not data:
+        return _format_decimal_unscaled(0, scale)
+    unscaled = int.from_bytes(data, byteorder="big", signed=True)
+    return _format_decimal_unscaled(unscaled, scale)
+
+
+def _format_decimal_unscaled(unscaled, scale):
+    scale = max(0, int(scale or 0))
+    sign = "-" if unscaled < 0 else ""
+    magnitude = abs(int(unscaled))
+    digits = f"{magnitude:d}"
+    if scale > 0:
+        digits = digits.rjust(scale + 1, "0")
+        whole = digits[:-scale] or "0"
+        frac = digits[-scale:]
+        value = f"{whole}.{frac}"
+    else:
+        value = digits
+    if sign and set(value.replace(".", "")) == {"0"}:
+        sign = ""
+    return f"{sign}{value}"
+
 JSON_FACET_KEYS = (
     "minimum",
     "maximum",
@@ -189,6 +274,12 @@ def _build_avro_leaf_spec(ftype, path_name, *, required, nullable, field_meta=No
         for facet in ("logicalType", "min", "max", "minLength", "maxLength", "size"):
             if facet in ftype:
                 entry[facet] = ftype[facet]
+
+        precision, scale = _decimal_params(ftype)
+        if precision is not None:
+            entry["precision"] = precision
+        if scale is not None:
+            entry["scale"] = scale
     return entry
 
 
@@ -198,17 +289,27 @@ def _normalize_avro_default(ftype, value):
 
     logical_type = None
     avro_type = None
+    scale = 0
     if isinstance(ftype, dict):
         logical_type = ftype.get("logicalType")
         inner_type = ftype.get("type")
         avro_type = inner_type if isinstance(inner_type, str) else None
+        _, scale = _decimal_params(ftype)
     else:
         avro_type = ftype if isinstance(ftype, str) else None
 
     avro_type = (avro_type or "").lower()
     logical_type = (logical_type or "").lower()
 
-    expects_base64 = avro_type in {"bytes", "fixed"} and logical_type in {"decimal", "duration"}
+    if logical_type == "decimal" and avro_type in {"bytes", "fixed"}:
+        data = _coerce_default_to_bytes(value)
+        if data is None and isinstance(value, str):
+            data = value.encode("latin1", errors="ignore")
+        if data is None:
+            return value
+        return _decimal_bytes_to_string(data, scale or 0)
+
+    expects_base64 = avro_type in {"bytes", "fixed"} and logical_type in {"duration"}
 
     if expects_base64 and isinstance(value, str):
         try:
