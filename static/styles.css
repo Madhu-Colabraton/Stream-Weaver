@@ -121,6 +121,14 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   display: block;
   padding: 12px 16px;
 }
+.schema-hint {
+  margin: 0 0 12px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.schema-hint code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
 .pane {
   width: 95vw;                 /* use most of the browser width */
   max-width: 1600px;           /* high cap for big screens */
