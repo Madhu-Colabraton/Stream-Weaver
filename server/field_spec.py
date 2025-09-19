@@ -2,6 +2,27 @@ import base64
 from collections import OrderedDict
 
 
+def _decode_hex_string(value):
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    if stripped == "":
+        return b""
+    compact = "".join(stripped.split())
+    if len(compact) % 2 != 0:
+        return None
+    try:
+        return bytes.fromhex(compact)
+    except ValueError:
+        return None
+
+
+def _bytes_to_hex_string(data):
+    if not data:
+        return ""
+    return " ".join(f"{b:02X}" for b in data)
+
+
 def _safe_int(value, *, minimum=None):
     try:
         ivalue = int(value)
@@ -41,11 +62,15 @@ def _coerce_default_to_bytes(value):
 
     if isinstance(value, str):
         stripped = value.strip()
-        if stripped:
-            try:
-                return base64.b64decode(stripped, validate=True)
-            except Exception:
-                pass
+        if stripped == "":
+            return b""
+        hex_bytes = _decode_hex_string(stripped)
+        if hex_bytes is not None:
+            return hex_bytes
+        try:
+            return base64.b64decode(stripped, validate=True)
+        except Exception:
+            pass
         try:
             return value.encode("latin1", errors="strict")
         except UnicodeEncodeError:
@@ -309,16 +334,10 @@ def _normalize_avro_default(ftype, value):
             return value
         return _decimal_bytes_to_string(data, scale or 0)
 
-    expects_base64 = avro_type in {"bytes", "fixed"} and logical_type in {"duration"}
-
-    if expects_base64 and isinstance(value, str):
-        try:
-            data = value.encode("latin1", errors="strict")
-        except UnicodeEncodeError:
-            data = value.encode("utf-8", errors="ignore")
-
-        return base64.b64encode(data).decode("ascii")
-
+    if avro_type in {"bytes", "fixed"} and logical_type != "decimal":
+        data = _coerce_default_to_bytes(value)
+        if data is not None:
+            return _bytes_to_hex_string(data)
     return value
 
 

@@ -154,6 +154,49 @@ def _coerce_decimal_bytes(value: Any, spec: Dict[str, Any], base_type: str) -> b
             data = data[-size:]
     return data
 
+
+def _hex_string_to_bytes(value: str) -> Optional[bytes]:
+    stripped = (value or "").strip()
+    if stripped == "":
+        return b""
+    compact = "".join(stripped.split())
+    if len(compact) % 2 != 0:
+        return None
+    try:
+        return bytes.fromhex(compact)
+    except ValueError:
+        return None
+
+
+def _ensure_bytes_value(value: Any) -> bytes:
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value)
+    if isinstance(value, (list, tuple)):
+        try:
+            return bytes(int(v) & 0xFF for v in value)
+        except Exception:  # pragma: no cover - defensive
+            return b""
+    if isinstance(value, int):
+        if value == 0:
+            return b"\x00"
+        length = max(1, (value.bit_length() + 8) // 8)
+        try:
+            return value.to_bytes(length, "big", signed=True)
+        except OverflowError:  # pragma: no cover - defensive
+            return b""
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped == "":
+            return b""
+        hex_bytes = _hex_string_to_bytes(stripped)
+        if hex_bytes is not None:
+            return hex_bytes
+        try:
+            return base64.b64decode(stripped, validate=True)
+        except Exception:  # pragma: no cover - defensive
+            return b""
+    return b""
+
 from server.field_spec import build_json_field_specs, build_avro_field_specs
 
 
@@ -204,40 +247,15 @@ def _coerce_value(value: Any, spec: Dict[str, Any] | None) -> Any:
         return str(value)
 
     if t == "bytes":
-        if isinstance(value, (bytes, bytearray, memoryview)):
-            return bytes(value)
-        if isinstance(value, str):
-            stripped = value.strip()
-            if stripped == "":
-                return b""
-            try:
-                return base64.b64decode(stripped, validate=True)
-            except Exception:  # pragma: no cover - defensive fallback
-                return b""
-        if isinstance(value, (list, tuple)):
-            try:
-                return bytes(int(v) & 0xFF for v in value)
-            except Exception:  # pragma: no cover - defensive fallback
-                return b""
-        return bytes(str(value), "utf-8", errors="ignore")
+        return _ensure_bytes_value(value)
 
     if t == "fixed" and isinstance(spec.get("size"), int) and spec["size"] > 0:
         size = int(spec["size"])
         logical_type = str(spec.get("logicalType") or "").lower()
-        expects_base64 = logical_type in {"decimal", "duration"}
+        expects_hex = logical_type != "decimal"
 
-        if expects_base64:
-            if isinstance(value, (bytes, bytearray, memoryview)):
-                data = bytes(value)
-            else:
-                s = "" if value is None else str(value).strip()
-                if s == "":
-                    data = b"\x00" * size
-                else:
-                    try:
-                        data = base64.b64decode(s, validate=True)
-                    except Exception:  # pragma: no cover - defensive fallback
-                        data = b""
+        if expects_hex:
+            data = _ensure_bytes_value(value)
             if len(data) < size:
                 data = data.ljust(size, b"\x00")
             elif len(data) > size:

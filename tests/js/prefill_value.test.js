@@ -84,7 +84,7 @@ function loadAppSandbox() {
 }
 
 const sandbox = loadAppSandbox();
-const { prefillValue, validateValueAgainstSpec, decodeBase64ToBytes } = sandbox;
+const { prefillValue, validateValueAgainstSpec, decodeBase64ToBytes, hexStringToBytes } = sandbox;
 
 function resetSeed() {
   if (sandbox && sandbox.CURRENT) {
@@ -119,7 +119,7 @@ test('prefillValue encodes 12-byte payloads for duration logical bytes', () => {
   const value = prefillValue(spec);
   const result = validateValueAgainstSpec(value, { ...spec });
   assert.equal(result.ok, true, `prefill should satisfy validation: ${result.msg || ''}`);
-  const bytes = decodeBase64ToBytes(value);
+  const bytes = hexStringToBytes(value);
   assert.equal(bytes.length, 12, 'duration logical bytes should decode to 12 bytes');
 });
 

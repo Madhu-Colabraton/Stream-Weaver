@@ -29,6 +29,8 @@ const RX_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 const RX_DECIMAL = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
 const RX_BOOLEAN = /^(?:true|false)$/;
 const RX_BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const RX_HEX_SPACED = /^(?:[0-9A-Fa-f]{2})(?: [0-9A-Fa-f]{2})*$/;
+const RX_HEX_COMPACT = /^[0-9A-Fa-f]+$/;
 const RX_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const RX_DATE = /^(?:\d{4})-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
 const RX_TIME = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?$/;
@@ -50,6 +52,7 @@ const INFO_NUMBER = { regex: RX_NUMBER, description: "a number" };
 const INFO_DECIMAL = { regex: RX_DECIMAL, description: "a decimal number" };
 const INFO_BOOLEAN = { regex: RX_BOOLEAN, description: "true or false" };
 const INFO_BASE64 = { regex: RX_BASE64, description: "a base64-encoded string" };
+const INFO_HEX_BYTES = { regex: RX_HEX_SPACED, description: "a spaced hexadecimal string (e.g. \"0A FF\")" };
 const INFO_UUID = { regex: RX_UUID, description: "a valid UUID" };
 const INFO_DATE = { regex: RX_DATE, description: "a valid calendar date (YYYY-MM-DD)" };
 const INFO_TIME = { regex: RX_TIME, description: "a valid time (HH:MM:SS)" };
@@ -74,6 +77,7 @@ const INFO_INTEGER_TIME_NANOS = { regex: RX_NON_NEGATIVE_INTEGER, description: "
 const INFO_BASE64_BINARY = { regex: RX_BASE64, description: "a base64-encoded binary string" };
 const INFO_BASE64_DECIMAL = { regex: RX_BASE64, description: "a base64-encoded decimal" };
 const INFO_BASE64_DURATION = { regex: RX_BASE64, description: "a base64-encoded duration" };
+const INFO_HEX_DURATION = { regex: RX_HEX_SPACED, description: "a spaced hexadecimal duration" };
 
 const DEFAULT_PATTERN_CATALOG = Object.freeze({
   type: {
@@ -85,7 +89,7 @@ const DEFAULT_PATTERN_CATALOG = Object.freeze({
     double: INFO_NUMBER,
     decimal: INFO_DECIMAL,
     boolean: INFO_BOOLEAN,
-    bytes: INFO_BASE64,
+    bytes: INFO_HEX_BYTES,
     uuid: INFO_UUID,
   },
   typeFormat: {
@@ -144,8 +148,8 @@ const DEFAULT_PATTERN_CATALOG = Object.freeze({
     "fixed:decimal": ({ spec }) => decimalPatternInfoForSpec(spec),
     "decimal:decimal": ({ spec }) => decimalPatternInfoForSpec(spec),
     "string:duration": INFO_DURATION,
-    "bytes:duration": INFO_BASE64_DURATION,
-    "fixed:duration": INFO_BASE64_DURATION,
+    "bytes:duration": INFO_HEX_DURATION,
+    "fixed:duration": INFO_HEX_DURATION,
   },
 });
 
@@ -249,6 +253,112 @@ function encodeBytesToBase64(bytes) {
   }
 
   throw new Error("Base64 encoder unavailable");
+}
+
+function normalizeHexInput(raw) {
+  if (raw === undefined || raw === null) return "";
+  let str = String(raw);
+  if (str === "") return "";
+  str = str.trim();
+  if (str === "") return "";
+  return str.replace(/\s+/g, " ").toUpperCase();
+}
+
+function hexStringByteLength(str) {
+  if (typeof str !== "string") return null;
+  const normalized = normalizeHexInput(str);
+  if (normalized === "") return 0;
+  const compact = normalized.replace(/ /g, "");
+  if (compact.length % 2 !== 0) return null;
+  if (!RX_HEX_COMPACT.test(compact)) return null;
+  return compact.length / 2;
+}
+
+function hexStringToBytes(str) {
+  const normalized = normalizeHexInput(str);
+  if (normalized === "") return [];
+  const compact = normalized.replace(/ /g, "");
+  if (compact.length % 2 !== 0 || !RX_HEX_COMPACT.test(compact)) {
+    throw new Error("Invalid hexadecimal input");
+  }
+  const out = new Array(compact.length / 2);
+  for (let i = 0; i < compact.length; i += 2) {
+    out[i / 2] = parseInt(compact.slice(i, i + 2), 16);
+  }
+  return out;
+}
+
+function bytesToHexString(bytes) {
+  if (!bytes) return "";
+  const iterable = Array.isArray(bytes)
+    ? bytes
+    : (typeof Buffer !== "undefined" && Buffer.isBuffer && Buffer.isBuffer(bytes))
+      ? Array.from(bytes.values())
+      : (bytes instanceof ArrayBuffer)
+        ? Array.from(new Uint8Array(bytes).values())
+        : (ArrayBuffer.isView && ArrayBuffer.isView(bytes))
+          ? Array.from(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength).values())
+          : Array.from(bytes);
+  if (!iterable || iterable.length === 0) return "";
+  return iterable.map((b) => {
+    const n = Number(b) & 0xFF;
+    return n.toString(16).padStart(2, "0").toUpperCase();
+  }).join(" ");
+}
+
+function zeroFilledHexString(byteCount) {
+  const count = Number(byteCount);
+  if (Number.isFinite(count)) {
+    if (count <= 0) return "";
+    const rounded = Math.trunc(count);
+    return Array.from({ length: rounded }, () => "00").join(" ");
+  }
+  return "00 00 00 00";
+}
+
+function randomHexString(byteCount, rnd) {
+  const count = Number(byteCount);
+  if (!Number.isFinite(count) || count <= 0) return "";
+  const bytes = randomByteArray(Math.trunc(count), typeof rnd === "function" ? rnd : Math.random);
+  return bytesToHexString(bytes);
+}
+
+function hexStringFromValue(value) {
+  if (value === undefined || value === null) return "";
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed === "") return "";
+    const normalized = normalizeHexInput(trimmed);
+    if (normalized && RX_HEX_SPACED.test(normalized)) {
+      return normalized;
+    }
+    const compact = normalized.replace(/ /g, "");
+    if (compact && compact.length % 2 === 0 && RX_HEX_COMPACT.test(compact)) {
+      return normalized;
+    }
+    try {
+      const decoded = decodeBase64ToBytes(trimmed);
+      if (decoded && decoded.length > 0) {
+        return bytesToHexString(decoded);
+      }
+    } catch {
+      // ignore and fall through
+    }
+    return normalized;
+  }
+  if (Array.isArray(value)) {
+    return bytesToHexString(value);
+  }
+  if (typeof Buffer !== "undefined" && Buffer.isBuffer && Buffer.isBuffer(value)) {
+    return bytesToHexString(value);
+  }
+  if (value instanceof ArrayBuffer) {
+    return bytesToHexString(new Uint8Array(value));
+  }
+  if (ArrayBuffer.isView && ArrayBuffer.isView(value)) {
+    return bytesToHexString(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+  }
+  return normalizeHexInput(String(value));
 }
 
 function randomByteArray(len, rnd) {
@@ -884,11 +994,17 @@ function renderMergedFormTree() {
       || "string";
     const fmt = (f.format || "").toLowerCase();
     const logicalType = (f.logicalType || "").toLowerCase();
+    const decimalMeta = decimalMetadata(f);
     const patternRegex = safeCompileRegex(f.pattern);
     const formatInfo = fmt ? resolveDefaultRegexInfo(f, primaryType, fmt, null) : null;
     const logicalInfo = logicalType ? resolveDefaultRegexInfo(f, primaryType, null, logicalType) : null;
     const combinedInfo = resolveDefaultRegexInfo(f, primaryType, fmt, logicalType);
     const prefillExample = (prefilled !== undefined && prefilled !== null) ? String(prefilled) : null;
+    const isDecimalLike = Boolean(decimalMeta);
+    const isByteField = primaryType === "bytes" && !isDecimalLike;
+    const isFixedBinary = primaryType === "fixed" && !isDecimalLike;
+    const expectedFixedSize = isFixedBinary ? num(f.size) : undefined;
+    const logicalByteLengthHint = (logicalType === "duration") ? 12 : undefined;
 
     if (isEnum) {
       const select = document.createElement("select");
@@ -938,6 +1054,40 @@ function renderMergedFormTree() {
       }
 
       control = select;
+    } else if (isByteField || isFixedBinary) {
+      const input = document.createElement("input");
+      input.type = "text";
+      input.dataset.path = path;
+      input.placeholder = "00 00";
+      input.setAttribute("aria-label", f.name);
+      input.className = "byte-input";
+      input.dataset.byteField = "true";
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      input.inputMode = "text";
+
+      const byteLength = (Number.isFinite(expectedFixedSize) ? Number(expectedFixedSize) : logicalByteLengthHint);
+      if (Number.isFinite(byteLength) && byteLength >= 0) {
+        input.dataset.byteLength = String(Math.max(0, Math.trunc(byteLength)));
+      }
+
+      const normalizedPrefill = normalizeHexInput(hexStringFromValue(prefilled));
+      const expectedLength = Number(input.dataset.byteLength);
+      let initialValue = normalizedPrefill;
+      if (!initialValue) {
+        if (Number.isFinite(expectedLength)) {
+          initialValue = zeroFilledHexString(expectedLength);
+        } else {
+          initialValue = zeroFilledHexString(undefined);
+        }
+      }
+      input.value = normalizeHexInput(initialValue);
+      input.addEventListener("blur", () => {
+        const normalized = normalizeHexInput(input.value);
+        if (input.value !== normalized) input.value = normalized;
+      });
+
+      control = input;
     } else {
       const input = document.createElement("input");
       input.type = "text";
@@ -1047,6 +1197,11 @@ function valueFromControlGroup(controls) {
       if (el.checked) return el.value;
     }
     return "";
+  }
+  if (first && first.dataset && first.dataset.byteField === "true") {
+    const normalized = normalizeHexInput(first.value);
+    if (first.value !== normalized) first.value = normalized;
+    return normalized;
   }
   return first && typeof first.value !== "undefined" ? first.value : "";
 }
@@ -1340,18 +1495,11 @@ function prefillValue(f) {
       break;
     }
     case "bytes": {
-      const base64Value = sampleBase64String({
-        rnd,
-        byteLength: logicalByteLengthHint,
-        minChars: minL,
-        maxChars: maxL,
-        exactChars: exactLen,
-      });
-      if (base64Value !== null && base64Value !== undefined) {
-        pushCandidate(base64Value);
-      } else {
-        pushCandidate("AA==");
-      }
+      const byteCount = Number.isFinite(logicalByteLengthHint) ? Number(logicalByteLengthHint) : undefined;
+      const zeroHex = zeroFilledHexString(byteCount);
+      if (zeroHex) pushCandidate(zeroHex);
+      const randomHex = randomHexString(byteCount ?? 4, rnd);
+      if (randomHex) pushCandidate(randomHex);
       break;
     }
     case "uuid": {
@@ -1360,15 +1508,11 @@ function prefillValue(f) {
     }
     case "fixed": {
       const size = num(f.size);
-      if (size) {
-        const base64Value = sampleBase64String({
-          rnd,
-          byteLength: size,
-        });
-        if (base64Value !== null && base64Value !== undefined) {
-          pushCandidate(base64Value);
-        }
-        pushCandidate(fitLength(genStrBase(), { exact: size }));
+      if (Number.isFinite(size) && size > 0) {
+        const zeroHex = zeroFilledHexString(size);
+        if (zeroHex) pushCandidate(zeroHex);
+        const randomHex = randomHexString(size, rnd);
+        if (randomHex) pushCandidate(randomHex);
       } else {
         pushCandidate(genStrBase());
       }
@@ -1454,8 +1598,8 @@ function validateValueAgainstSpec(raw, spec) {
   if (t === "dictionary" || t === "dict") t = "map";
 
   const name = spec?.name ?? "field";
-  const s = (raw ?? "").toString();
-  const trimmed = s.trim();
+  let s = (raw ?? "").toString();
+  let trimmed = s.trim();
   const allowNull = (spec?.nullable === true) || t === "null";
   const isNull = isNullLiteral(s);
   const fmt = (spec?.format || "").toLowerCase();
@@ -1465,6 +1609,13 @@ function validateValueAgainstSpec(raw, spec) {
     t = "decimal";
   }
   const defaultPatternInfo = (!spec?.pattern) ? resolveDefaultRegexInfo(spec, t, fmt, logicalType) : null;
+  if (defaultPatternInfo && regexSourceEquals(defaultPatternInfo.regex, RX_HEX_SPACED)) {
+    const normalized = normalizeHexInput(s);
+    if (normalized !== s) {
+      s = normalized;
+      trimmed = normalized.trim();
+    }
+  }
   const multipleOf = num(spec?.multipleOf);
 
   // Required
@@ -1503,7 +1654,16 @@ function validateValueAgainstSpec(raw, spec) {
 
   if (t === "fixed" && typeof spec?.size === "number") {
     const need = Number(spec.size);
-    if (defaultPatternInfo?.regex === RX_BASE64) {
+    if (regexSourceEquals(defaultPatternInfo?.regex, RX_HEX_SPACED)) {
+      const normalized = normalizeHexInput(s);
+      const byteLen = hexStringByteLength(normalized);
+      if (trimmed === "" || byteLen === null || byteLen !== need) {
+        const desc = defaultPatternInfo.description || "a spaced hexadecimal string";
+        return { ok: false, msg: `“${name}” must be ${desc} representing exactly ${need} bytes.` };
+      }
+      s = normalized;
+      trimmed = normalized.trim();
+    } else if (regexSourceEquals(defaultPatternInfo?.regex, RX_BASE64)) {
       const decodedLen = base64DecodedLength(trimmed);
       if (trimmed === "" || decodedLen === null || decodedLen !== need) {
         const desc = defaultPatternInfo.description || "a base64-encoded string";
@@ -1612,6 +1772,32 @@ function validateValueAgainstSpec(raw, spec) {
       if (maxNum !== undefined && n > Number(maxNum)) return { ok: false, msg: `“${name}” must be ≤ ${maxNum}.` };
       if (exclusiveMin !== undefined && n <= Number(exclusiveMin)) return { ok: false, msg: `“${name}” must be > ${exclusiveMin}.` };
       if (exclusiveMax !== undefined && n >= Number(exclusiveMax)) return { ok: false, msg: `“${name}” must be < ${exclusiveMax}.` };
+      return { ok: true };
+    }
+    case "bytes": {
+      if (trimmed === "") {
+        return { ok: true };
+      }
+      const expected = defaultPatternInfo?.description || "a spaced hexadecimal string";
+      const normalized = normalizeHexInput(s);
+      const byteLen = hexStringByteLength(normalized);
+      if (byteLen === null || normalized === "") {
+        return { ok: false, msg: `“${name}” must be ${expected}.` };
+      }
+      s = normalized;
+      trimmed = normalized.trim();
+      const minBytes = num(spec?.minLength);
+      const maxBytes = num(spec?.maxLength);
+      const logicalHint = (logicalType === "duration") ? 12 : undefined;
+      if (minBytes !== undefined && byteLen < Number(minBytes)) {
+        return { ok: false, msg: `“${name}” must contain at least ${minBytes} bytes.` };
+      }
+      if (maxBytes !== undefined && byteLen > Number(maxBytes)) {
+        return { ok: false, msg: `“${name}” must contain at most ${maxBytes} bytes.` };
+      }
+      if (Number.isFinite(logicalHint) && byteLen !== Number(logicalHint)) {
+        return { ok: false, msg: `“${name}” must contain exactly ${logicalHint} bytes.` };
+      }
       return { ok: true };
     }
     case "boolean": {
@@ -1792,10 +1978,10 @@ function coerceBySpec(raw, spec) {
     case "bytes": {
       if (s === "") return [];
       try {
-        return decodeBase64ToBytes(s);
+        return hexStringToBytes(s);
       } catch {
         const name = spec?.name ?? "field";
-        raiseCoercionError(`“${name}” must be a base64-encoded string.`);
+        raiseCoercionError(`“${name}” must be a spaced hexadecimal string.`);
       }
     }
 

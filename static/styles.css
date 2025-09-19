@@ -143,6 +143,19 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   border-bottom: 1px solid var(--border);
 }
 
+.byte-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: #f4f8ff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  color: #0f172a;
+}
+
+.byte-input::placeholder {
+  color: #94a3b8;
+}
+
 /* Name + type chip area: keep type visible even for long names */
 .merged-name {
   display: flex;
