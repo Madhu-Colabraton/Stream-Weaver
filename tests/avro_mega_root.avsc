@@ -1,0 +1,158 @@
+{
+  "type": "record",
+  "name": "mega_root",
+  "namespace": "com.example.schema",
+  "doc": "Unified Avro 1.12 mega record with primitives, logical types, unions, nested, homogeneous & mixed arrays, maps, patterns (where applicable), defaults. Snake_case field names.",
+  "fields": [
+
+    /* ---------- Primitives & numeric widths ---------- */
+    { "name": "id_int32",  "type": "int",   "default": 0 },
+    { "name": "id_int64",  "type": "long",  "default": 0 },
+    { "name": "ratio_float",   "type": "float",  "default": 0.0 },
+    { "name": "measure_double","type": "double", "default": 0.0 },
+    { "name": "is_active", "type": "boolean", "default": true },
+    { "name": "nothing",   "type": "null",    "default": null },
+
+    /* ---------- Decimals (logical) ---------- */
+    {
+      "name": "price_decimal_bytes",
+      "type": {
+        "type": "bytes",
+        "logicalType": "decimal",
+        "precision": 38,
+        "scale": 2
+      },
+      "doc": "Decimal stored in bytes (big-endian two's complement).",
+      "default": "\u0000"
+    },
+    {
+      "name": "price_decimal_fixed",
+      "type": {
+        "type": "fixed",
+        "name": "price_fixed16",
+        "size": 16,
+        "logicalType": "decimal",
+        "precision": 38,
+        "scale": 2
+      },
+      "default": "\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
+    },
+
+    /* ---------- Strings, UUID, binary ---------- */
+    { "name": "name", "type": "string", "default": "" },
+    { "name": "uuid", "type": { "type": "string", "logicalType": "uuid" }, "default": "00000000-0000-0000-0000-000000000000" },
+    { "name": "binary_blob", "type": "bytes", "default": "" },
+
+    /* ---------- Case-sensitive code (documented pattern) ---------- */
+    {
+      "name": "code_upper_snake",
+      "type": "string",
+      "doc": "UPPER_SNAKE_CASE. Enforce via producer/validator regex ^[A-Z]+(?:_[A-Z]+)*$",
+      "default": "DEFAULT_CODE"
+    },
+
+    /* ---------- Enums (case-sensitive) ---------- */
+    {
+      "name": "status",
+      "type": {
+        "type": "enum",
+        "name": "status_enum",
+        "symbols": ["NEW", "ACTIVE", "PAUSED", "CLOSED"],
+        "doc": "Uppercase symbols enforce case sensitivity."
+      },
+      "default": "NEW"
+    },
+    {
+      "name": "color",
+      "type": {
+        "type": "enum",
+        "name": "color_enum",
+        "symbols": ["red", "green", "blue"]
+      },
+      "default": "red"
+    },
+
+    /* ---------- Dates & times (logical) ---------- */
+    { "name": "birth_date",    "type": { "type": "int",  "logicalType": "date" }, "default": 0 },
+    { "name": "login_time_ms", "type": { "type": "int",  "logicalType": "time-millis" }, "default": 0 },
+    { "name": "login_time_us", "type": { "type": "long", "logicalType": "time-micros" }, "default": 0 },
+    { "name": "created_at_ms", "type": { "type": "long", "logicalType": "timestamp-millis" }, "default": 0 },
+    { "name": "created_at_us", "type": { "type": "long", "logicalType": "timestamp-micros" }, "default": 0 },
+    { "name": "created_at_ns", "type": { "type": "long", "logicalType": "timestamp-nanos" }, "default": 0 },
+
+    /* ---------- Local timestamps (no TZ) ---------- */
+    { "name": "local_created_ms", "type": { "type": "long", "logicalType": "local-timestamp-millis" }, "default": 0 },
+    { "name": "local_created_us", "type": { "type": "long", "logicalType": "local-timestamp-micros" }, "default": 0 },
+    { "name": "local_created_ns", "type": { "type": "long", "logicalType": "local-timestamp-nanos" }, "default": 0 },
+
+    /* ---------- Duration logical (fixed[12]) ---------- */
+    {
+      "name": "duration",
+      "type": {
+        "type": "fixed",
+        "name": "duration_fixed12",
+        "size": 12,
+        "logicalType": "duration"
+      },
+      "default": "\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
+    },
+
+    /* ---------- Arrays (homogeneous) ---------- */
+    {
+      "name": "list_numbers",
+      "type": { "type": "array", "items": "int" },
+      "default": []
+    },
+
+    /* ---------- Arrays (mixed via union item) ---------- */
+    {
+      "name": "array_mixed",
+      "type": {
+        "type": "array",
+        "items": ["null", "int", "long", "float", "double", "boolean", "string", { "type": "bytes" }]
+      },
+      "default": []
+    },
+
+    /* ---------- Maps ---------- */
+    {
+      "name": "string_to_int_map",
+      "type": { "type": "map", "values": "int" },
+      "default": {}
+    },
+    {
+      "name": "string_to_user_map",
+      "type": { "type": "map", "values": {
+        "type": "record",
+        "name": "user",
+        "fields": [
+          { "name": "user_id", "type": "long", "default": 0 },
+          { "name": "name", "type": "string", "default": "" },
+          { "name": "email", "type": "string", "default": "" },
+          { "name": "status", "type": "status_enum", "default": "NEW" }
+        ]
+      }},
+      "default": {}
+    },
+
+    /* ---------- Nested record ---------- */
+    {
+      "name": "user",
+      "type": "user",
+      "default": { "user_id": 0, "name": "", "email": "", "status": "NEW" }
+    },
+
+    /* ---------- Unions & nullability ---------- */
+    {
+      "name": "union_example",
+      "type": ["null", "string", "double"],
+      "default": null
+    },
+    {
+      "name": "nullable_string",
+      "type": ["null", "string"],
+      "default": null
+    }
+  ]
+}
+

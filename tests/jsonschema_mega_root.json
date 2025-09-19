@@ -1,0 +1,203 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/schemas/jsonschema_mega_root.json",
+  "title": "Mega Root (JSON Schema 2020-12)",
+  "description": "Unified JSON Schema showcasing primitives, formats, unions, nested, homogeneous & mixed arrays, maps, patterns, defaults. Snake_case naming.",
+  "type": "object",
+
+  "propertyNames": {
+    "description": "snake_case keys only",
+    "pattern": "^[a-z]+[a-z0-9_]*$"
+  },
+
+  "additionalProperties": true,
+
+  "$defs": {
+    "int32": {
+      "type": "integer",
+      "minimum": -2147483648,
+      "maximum": 2147483647
+    },
+    "int64": {
+      "type": "integer",
+      "minimum": -9223372036854775808,
+      "maximum": 9223372036854775807
+    },
+    "float": {
+      "type": "number",
+      "description": "IEEE-754 float (approx). For JSON, use number; validation is approximate.",
+      "not": { "multipleOf": 0 }  /* placeholder guard to keep as number */
+    },
+    "double": {
+      "type": "number",
+      "description": "IEEE-754 double (approx). JSON number."
+    },
+    "fixed_2dp": {
+      "type": "number",
+      "multipleOf": 0.01,
+      "description": "Fixed-point decimal with scale=2."
+    },
+    "uuid": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "base64_binary": {
+      "type": "string",
+      "contentEncoding": "base64",
+      "description": "Base64-encoded binary",
+      "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"
+    },
+    "duration_iso8601": {
+      "type": "string",
+      "format": "duration",
+      "pattern": "^P(\\d+Y)?(\\d+M)?(\\d+D)?(T(\\d+H)?(\\d+M)?(\\d+S)?)?$"
+    },
+    "email_ascii": {
+      "type": "string",
+      "format": "email",
+      "pattern": "^[A-Za-z0-9.!#$%&'*/=?^_`{|}~-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$"
+    },
+    "hostname": { "type": "string", "format": "hostname" },
+    "ipv4": { "type": "string", "format": "ipv4" },
+    "ipv6": { "type": "string", "format": "ipv6" },
+    "uri":  { "type": "string", "format": "uri" },
+    "date": { "type": "string", "format": "date" },
+    "time": { "type": "string", "format": "time" },
+    "date_time": { "type": "string", "format": "date-time" },
+
+    "upper_snake_code": {
+      "type": "string",
+      "pattern": "^[A-Z]+(?:_[A-Z]+)*$",
+      "description": "Case-sensitive code check (UPPER_SNAKE_CASE)"
+    },
+
+    "list_of_int32": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/int32" },
+      "minItems": 0,
+      "unevaluatedItems": false
+    },
+
+    "mixed_array": {
+      "type": "array",
+      "items": true,
+      "minItems": 0
+    },
+
+    "string_to_int32_map": {
+      "type": "object",
+      "description": "Map<string,int32> (keys are strings, values int32)",
+      "patternProperties": {
+        "^.*$": { "$ref": "#/$defs/int32" }
+      },
+      "additionalProperties": false
+    },
+
+    "string_to_user_map": {
+      "type": "object",
+      "description": "Map<string,User>",
+      "patternProperties": {
+        "^.*$": { "$ref": "#/$defs/user" }
+      },
+      "additionalProperties": false
+    },
+
+    "status_enum": {
+      "type": "string",
+      "enum": ["NEW", "ACTIVE", "PAUSED", "CLOSED"],
+      "default": "NEW",
+      "pattern": "^(NEW|ACTIVE|PAUSED|CLOSED)$"
+    },
+
+    "color_enum_case_insensitive_note": {
+      "type": "string",
+      "enum": ["red", "green", "blue"],
+      "default": "red",
+      "description": "Example enum; case-sensitive by JSON; pattern can enforce case.",
+      "pattern": "^(red|green|blue)$"
+    },
+
+    "decimal_string_exact": {
+      "type": "string",
+      "pattern": "^-?(?:0|[1-9]\\d*)\\.\\d{2}$",
+      "description": "Exact fixed-point encoded as string (useful to align with Avro decimal)."
+    },
+
+    "json_pointer": {
+      "type": "string",
+      "pattern": "^(?:/(?:~0|~1|[^~/])*)*$"
+    },
+
+    "user": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["user_id", "name"],
+      "properties": {
+        "user_id": { "$ref": "#/$defs/int64", "default": 0 },
+        "name": { "type": "string", "minLength": 1 },
+        "email": { "$ref": "#/$defs/email_ascii" },
+        "created_at": { "$ref": "#/$defs/date_time" },
+        "status": { "$ref": "#/$defs/status_enum" }
+      }
+    }
+  },
+
+  "required": ["id_int32", "id_int64", "status", "amount_fixed_2dp"],
+  "properties": {
+    "id_int32": { "$ref": "#/$defs/int32", "default": 0 },
+    "id_int64": { "$ref": "#/$defs/int64", "default": 0 },
+    "price_decimal_number": { "$ref": "#/$defs/fixed_2dp", "default": 0.00 },
+    "price_decimal_string": { "$ref": "#/$defs/decimal_string_exact", "default": "0.00" },
+    "ratio_float": { "$ref": "#/$defs/float", "default": 0.0 },
+    "measure_double": { "$ref": "#/$defs/double", "default": 0.0 },
+    "status": { "$ref": "#/$defs/status_enum" },
+    "color": { "$ref": "#/$defs/color_enum_case_insensitive_note" },
+    "uuid": { "$ref": "#/$defs/uuid" },
+    "binary_blob": { "$ref": "#/$defs/base64_binary" },
+    "duration": { "$ref": "#/$defs/duration_iso8601", "default": "PT0S" },
+    "email": { "$ref": "#/$defs/email_ascii" },
+    "host": { "$ref": "#/$defs/hostname" },
+    "ip_v4": { "$ref": "#/$defs/ipv4" },
+    "ip_v6": { "$ref": "#/$defs/ipv6" },
+    "homepage": { "$ref": "#/$defs/uri" },
+    "birth_date": { "$ref": "#/$defs/date" },
+    "login_time": { "$ref": "#/$defs/time" },
+    "created_at": { "$ref": "#/$defs/date_time" },
+    "code_upper_snake": { "$ref": "#/$defs/upper_snake_code" },
+
+    "timestamp_seconds": {
+      "type": "integer",
+      "description": "Unix epoch seconds",
+      "default": 0
+    },
+    "timestamp_millis": {
+      "type": "integer",
+      "description": "Unix epoch milliseconds",
+      "default": 0
+    },
+
+    "list_numbers": { "$ref": "#/$defs/list_of_int32" },
+    "array_mixed": { "$ref": "#/$defs/mixed_array" },
+
+    "string_to_int_map": { "$ref": "#/$defs/string_to_int32_map" },
+    "string_to_user_map": { "$ref": "#/$defs/string_to_user_map" },
+
+    "user": { "$ref": "#/$defs/user" },
+
+    "union_example": {
+      "description": "JSON union via oneOf/anyOf; allows string OR number OR null",
+      "anyOf": [
+        { "type": "string" },
+        { "type": "number" },
+        { "type": "null" }
+      ],
+      "default": null
+    },
+
+    "nullable_string": {
+      "type": ["string", "null"],
+      "default": null
+    }
+  }
+}
+
