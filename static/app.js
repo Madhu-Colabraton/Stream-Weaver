@@ -47,6 +47,24 @@ const RX_IRI_REFERENCE = /^(?:[A-Za-z][A-Za-z0-9+.-]*:)?(?:\/\/[^\u0000-\u001F\s
 const RX_DURATION = /^[-+]?P(?=.*\d)(?:\d+W|(?:(\d+Y)?(\d+M)?(\d+D)?(?:T(\d+H)?(\d+M)?(\d+(?:\.\d+)?S)?)?))$/i;
 const RX_UPPER_SNAKE = /^[A-Z]+(?:_[A-Z]+)*$/;
 
+const SUPPORTS_REGEX_V_FLAG = (() => {
+  try {
+    new RegExp("", "v");
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+const SUPPORTS_REGEX_U_FLAG = (() => {
+  try {
+    new RegExp("", "u");
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
 const INFO_INTEGER = { regex: RX_INTEGER, description: "an integer" };
 const INFO_NUMBER = { regex: RX_NUMBER, description: "a number" };
 const INFO_DECIMAL = { regex: RX_DECIMAL, description: "a decimal number" };
@@ -193,6 +211,24 @@ function safeCompileRegex(pattern) {
   } catch {
     return null;
   }
+}
+
+function patternValidForInput(pattern) {
+  if (typeof pattern !== "string" || pattern === "") return false;
+  if (SUPPORTS_REGEX_V_FLAG) {
+    try {
+      new RegExp(pattern, "v");
+    } catch {
+      return false;
+    }
+  } else if (SUPPORTS_REGEX_U_FLAG) {
+    try {
+      new RegExp(pattern, "u");
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 
 function regexSourceEquals(a, b) {
@@ -1139,7 +1175,9 @@ function renderMergedFormTree() {
       input.setAttribute("aria-label", f.name);
       const pre = prefilled;
       if (pre !== undefined && pre !== null) input.value = String(pre);
-      if (f.pattern) input.pattern = f.pattern;
+      if (patternRegex && patternValidForInput(patternRegex.source)) {
+        input.pattern = patternRegex.source;
+      }
       control = input;
     }
     controlCell.appendChild(control);

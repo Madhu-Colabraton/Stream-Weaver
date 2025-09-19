@@ -147,6 +147,7 @@
     "id_int32": { "$ref": "#/$defs/int32", "default": 0 },
     "id_int64": { "$ref": "#/$defs/int64", "default": 0 },
     "price_decimal_number": { "$ref": "#/$defs/fixed_2dp", "default": 0.00 },
+    "amount_fixed_2dp": { "$ref": "#/$defs/fixed_2dp", "default": 0.00 },
     "price_decimal_string": { "$ref": "#/$defs/decimal_string_exact", "default": "0.00" },
     "ratio_float": { "$ref": "#/$defs/float", "default": 0.0 },
     "measure_double": { "$ref": "#/$defs/double", "default": 0.0 },
