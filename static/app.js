@@ -22,6 +22,90 @@ const treePane      = document.getElementById("treePane");
 
 const STATUS_READY_TEXT = "Ready.";
 
+const SVG_ICON_LIBRARY = Object.freeze({
+  text: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 4h10M3 8h8M3 12h6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
+  hash: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3.2v9.6M10 3.2v9.6M3.2 6.4h9.6M3.2 9.6h9.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
+  check: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4.5 8.5l2.5 2.5 4.5-5.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  list: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="4" cy="4.5" r="1" fill="currentColor"/><circle cx="4" cy="8" r="1" fill="currentColor"/><circle cx="4" cy="11.5" r="1" fill="currentColor"/><path d="M6.5 4.5h6.5M6.5 8h6.5M6.5 11.5h6.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
+  brackets: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3H4v10h2M10 3h2v10h-2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  braces: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M7 3c-1.6 0-2.5 1-2.5 2.5v1.2c0 .8-.7 1.3-1.5 1.3.8 0 1.5.5 1.5 1.3v1.2C4.5 12 5.4 13 7 13M9 3c1.6 0 2.5 1 2.5 2.5v1.2c0 .8.7 1.3 1.5 1.3-.8 0-1.5.5-1.5 1.3v1.2C11.5 12 10.6 13 9 13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
+  bits: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" ry="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 3.5v9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`,
+  star: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 2.5l1.6 3.3 3.6.5-2.6 2.5.6 3.7L8 11.6l-2.6 1.4.6-3.7-2.6-2.5 3.6-.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  tag: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4.2 6.6l4.3-4.1H12v3.5l-4.1 4.3-4.3-3.7z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10.6" cy="4.4" r="0.9" fill="currentColor"/></svg>`,
+  arrowDown: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 4v8M5 9l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  arrowUp: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 12V4M5 7l3-3 3 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  arrowLeft: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M12 8H4M9 5l-3 3 3 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  arrowRight: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 8h8M7 5l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  wave: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 9c1.2-3 2.4 3 3.6 0s2.4 3 3.6 0 2.4 3 3.6 0" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  layers: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 7l4-3 4 3-4 3-4-3z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.8 9.8l3.2 2.4 3.2-2.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  slashCircle: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="4.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.1 5.1l5.8 5.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
+  question: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="5.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 9.4c0-1.1 1.5-1.2 1.5-2.6 0-.9-.7-1.6-1.5-1.6s-1.5.7-1.5 1.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="11.8" r="0.8" fill="currentColor"/></svg>`,
+});
+
+const CHIP_ICON_MAP = Object.freeze({
+  def: "star",
+  fmt: "tag",
+  min: "arrowDown",
+  max: "arrowUp",
+  minL: "arrowLeft",
+  maxL: "arrowRight",
+  pat: "wave",
+  lt: "layers",
+  null: "slashCircle",
+});
+
+const CHIP_LABEL_MAP = Object.freeze({
+  def: "Default value",
+  fmt: "Format",
+  min: "Minimum",
+  max: "Maximum",
+  minL: "Minimum length",
+  maxL: "Maximum length",
+  pat: "Pattern",
+  lt: "Logical type",
+  null: "Nullable",
+});
+
+function injectSvgIcon(target, iconName, fallbackText) {
+  if (!target) return;
+  let resolved = iconName && SVG_ICON_LIBRARY[iconName] ? iconName : null;
+  if (!resolved && SVG_ICON_LIBRARY.question) {
+    resolved = "question";
+  }
+  if (resolved) {
+    target.innerHTML = SVG_ICON_LIBRARY[resolved];
+    target.setAttribute("data-icon", resolved);
+    return;
+  }
+  target.innerHTML = "";
+  target.textContent = fallbackText || "";
+  if (fallbackText) {
+    target.setAttribute("data-icon", "text");
+  }
+}
+
+function iconNameForType(primaryType, { isEnum = false, normalizedTypes = [] } = {}) {
+  if (isEnum) return "list";
+  const type = (primaryType || "").toLowerCase();
+  if (type === "string") return "text";
+  if (type === "boolean") return "check";
+  if (type === "array") return "brackets";
+  if (type === "object" || type === "record" || type === "map") return "braces";
+  if (type === "bytes" || type === "fixed") return "bits";
+  if (type === "null") return "slashCircle";
+  if (type === "enum") return "list";
+  if (["number", "integer", "int", "long", "float", "double", "decimal"].includes(type)) return "hash";
+
+  const lowerTypes = Array.isArray(normalizedTypes) ? normalizedTypes : [];
+  if (lowerTypes.includes("array")) return "brackets";
+  if (lowerTypes.some((t) => ["object", "record", "map"].includes(t))) return "braces";
+  if (lowerTypes.some((t) => ["number", "integer", "int", "long", "float", "double", "decimal"].includes(t))) return "hash";
+  if (lowerTypes.includes("boolean")) return "check";
+  if (lowerTypes.some((t) => t === "bytes" || t === "fixed")) return "bits";
+
+  return "question";
+}
+
 // ---------- Validation regex defaults ----------
 const RX_INTEGER = /^-?(?:0|[1-9]\d*)$/;
 const RX_NON_NEGATIVE_INTEGER = /^(?:0|[1-9]\d*)$/;
@@ -1028,41 +1112,9 @@ function renderMergedFormTree() {
     const li = document.createElement("li");
     li.className = "merged-row";
 
-    // Name + type chip
-    const nameCell = document.createElement("div");
-    nameCell.className = "merged-name";
-
-    const nameSpan = document.createElement("span");
-    nameSpan.className = "name-text has-tip";
-    nameSpan.textContent = f.name;
-    nameSpan.title = f.name;
-    nameSpan.setAttribute("data-tip", f.name);
-
-    const typeSpan = document.createElement("span");
-    const isEnum = Array.isArray(f.enum) && f.enum.length > 0;
-    const typeLabel = isEnum ? "enum" : (f.type || "string");
-    typeSpan.className = "type-chip has-tip";
-    typeSpan.textContent = typeLabel;
-
-    if (isEnum) {
-      const enumFull = `enum[${f.enum.join("|")}]`;
-      typeSpan.title = enumFull;
-      typeSpan.setAttribute("data-tip", enumFull);
-    } else if (f.type) {
-      typeSpan.title = f.type;
-      typeSpan.setAttribute("data-tip", f.type);
-    }
-
-    nameCell.appendChild(nameSpan);
-    nameCell.appendChild(typeSpan);
-
-    // Control
-    const controlCell = document.createElement("div");
-    controlCell.className = "merged-control";
-    let control;
-
     const path = f.path || f.name;
     const prefilled = prefillValue(f);
+    const isEnum = Array.isArray(f.enum) && f.enum.length > 0;
     const typeValues = Array.isArray(f.type) ? f.type : [f.type];
     const normalizedTypes = typeValues
       .filter((t) => t !== undefined && t !== null)
@@ -1084,6 +1136,55 @@ function renderMergedFormTree() {
     const isFixedBinary = primaryType === "fixed" && !isDecimalLike;
     const expectedFixedSize = isFixedBinary ? num(f.size) : undefined;
     const logicalByteLengthHint = logicalDurationByteLength(f, logicalType);
+    const typeSummary = isEnum
+      ? "enum"
+      : (Array.isArray(f.type) ? (primaryType || "string") : (f.type || "string"));
+    const typeTooltip = (() => {
+      if (isEnum) {
+        return `enum[${f.enum.join("|")}]`;
+      }
+      if (Array.isArray(f.type)) {
+        const nonEmpty = typeValues.filter((t) => t !== undefined && t !== null);
+        return nonEmpty.length > 0 ? nonEmpty.join(" | ") : typeSummary;
+      }
+      return String(f.type || typeSummary);
+    })();
+    const typeIconName = iconNameForType(primaryType, { isEnum, normalizedTypes });
+
+    // Name column
+    const nameCell = document.createElement("div");
+    nameCell.className = "merged-name";
+
+    const nameSpan = document.createElement("span");
+    nameSpan.className = "name-text has-tip";
+    nameSpan.textContent = f.name;
+    nameSpan.title = f.name;
+    nameSpan.setAttribute("data-tip", f.name);
+    nameCell.appendChild(nameSpan);
+
+    // Type column
+    const typeCell = document.createElement("div");
+    typeCell.className = "merged-type";
+    const typeChip = document.createElement("span");
+    typeChip.className = "type-chip has-tip";
+    const typeAccessible = typeTooltip || typeSummary;
+    typeChip.title = typeAccessible;
+    typeChip.setAttribute("data-tip", typeAccessible);
+    typeChip.setAttribute("aria-label", typeAccessible);
+    const typeIcon = document.createElement("span");
+    typeIcon.className = "chip-icon";
+    injectSvgIcon(typeIcon, typeIconName, typeSummary.slice(0, 1).toUpperCase());
+    typeChip.appendChild(typeIcon);
+    const typeHiddenLabel = document.createElement("span");
+    typeHiddenLabel.className = "visually-hidden";
+    typeHiddenLabel.textContent = typeAccessible;
+    typeChip.appendChild(typeHiddenLabel);
+    typeCell.appendChild(typeChip);
+
+    // Control
+    const controlCell = document.createElement("div");
+    controlCell.className = "merged-control";
+    let control;
 
     if (isEnum) {
       const select = document.createElement("select");
@@ -1195,25 +1296,37 @@ function renderMergedFormTree() {
 
     const meta = document.createElement("span");
     meta.className = "meta-inline";
+    let metaCount = 0;
 
     const pushChip = (label, val, opts = {}) => {
       if (val === undefined || val === null || val === "") return;
       const rawValue = String(val);
-      const displayValue = opts.displayValue || rawValue;
-      const txt = `${label}:${displayValue}`;
-      const c = document.createElement("span");
-      c.className = "chip has-tip";
-      const chipLabel = document.createElement("span");
-      chipLabel.className = "chip-label";
-      chipLabel.textContent = txt;
-      c.appendChild(chipLabel);
-      const tipParts = [`${label}:${rawValue}`];
+      const readableLabel = CHIP_LABEL_MAP[label] || label;
+      const iconName = CHIP_ICON_MAP[label];
+      const tipParts = [`${readableLabel}: ${rawValue}`];
+      if (opts.displayValue && opts.displayValue !== rawValue) tipParts.push(opts.displayValue);
       if (opts.description) tipParts.push(opts.description);
       if (opts.example) tipParts.push(`e.g. ${opts.example}`);
       const tip = tipParts.join(" — ");
+
+      const c = document.createElement("span");
+      c.className = "chip has-tip";
       c.title = tip;
       c.setAttribute("data-tip", tip);
+      c.setAttribute("aria-label", tip);
+
+      const iconSpan = document.createElement("span");
+      iconSpan.className = "chip-icon";
+      injectSvgIcon(iconSpan, iconName, readableLabel.slice(0, 1).toUpperCase());
+      c.appendChild(iconSpan);
+
+      const chipLabel = document.createElement("span");
+      chipLabel.className = "chip-label visually-hidden";
+      chipLabel.textContent = tip;
+      c.appendChild(chipLabel);
+
       meta.appendChild(c);
+      metaCount += 1;
     };
     // Show constraints next to field (always try both JSON/Avro facet names)
     pushChip("def", f.default);
@@ -1247,10 +1360,13 @@ function renderMergedFormTree() {
       });
     }
     if (f.nullable === true) pushChip("null", "true");
-    trailing.appendChild(meta);
+    if (metaCount > 0) {
+      trailing.appendChild(meta);
+    }
 
     // Assemble row
     li.appendChild(nameCell);
+    li.appendChild(typeCell);
     li.appendChild(controlCell);
     li.appendChild(trailing);
     ul.appendChild(li);
