@@ -1616,22 +1616,86 @@ function attachPerFieldValidation() {
   (CURRENT.fields || []).forEach(f => { specByPath[f.path || f.name] = f; });
   const controlsByPath = groupControlsByPath();
 
+  const lastErrorByPath = new Map();
+
+  const invalidControls = () => {
+    const nodes = treePane ? treePane.querySelectorAll("[data-path].invalid") : [];
+    return Array.isArray(nodes) ? nodes : Array.from(nodes || []);
+  };
+
+  const refreshStatus = (preferredPath) => {
+    const invalid = invalidControls();
+    if (lastErrorByPath.size > 0) {
+      const priorityPaths = [];
+      if (preferredPath && lastErrorByPath.has(preferredPath)) {
+        priorityPaths.push(preferredPath);
+      }
+      for (const el of invalid) {
+        const path = el?.dataset?.path;
+        if (path && lastErrorByPath.has(path) && !priorityPaths.includes(path)) {
+          priorityPaths.push(path);
+        }
+      }
+      if (priorityPaths.length === 0) {
+        priorityPaths.push(...lastErrorByPath.keys());
+      }
+      for (const path of priorityPaths) {
+        const message = lastErrorByPath.get(path);
+        if (message) {
+          setStatus(message, "err");
+          return;
+        }
+      }
+      if (!statusMsg.classList.contains("err")) {
+        setStatus("Please correct the highlighted fields.", "err");
+      }
+      return;
+    }
+
+    if (invalid.length === 0) {
+      if (statusMsg.classList.contains("err")) {
+        showReadyStatus();
+      }
+      return;
+    }
+
+    const fallback = invalid.find(el => el?.dataset?.path && lastErrorByPath.has(el.dataset.path));
+    if (fallback) {
+      const msg = lastErrorByPath.get(fallback.dataset.path);
+      if (msg) {
+        setStatus(msg, "err");
+        return;
+      }
+    }
+
+    if (!statusMsg.classList.contains("err")) {
+      setStatus("Please correct the highlighted fields.", "err");
+    }
+  };
+
   const validateAndReport = (el) => {
     const path = el.dataset.path;
     const spec = specByPath[path];
     const controls = controlsByPath.get(path) || [el];
     const value = valueFromControlGroup(controls);
 
-    const { ok, msg } = validateValueAgainstSpec(value, spec);
-    el.classList.toggle("invalid", !ok);
+    const validation = validateValueAgainstSpec(value, spec) || {};
+    const ok = validation.ok === true;
+    const message = validation.msg;
+    controls.forEach(ctrl => {
+      if (ctrl && ctrl.classList && typeof ctrl.classList.toggle === "function") {
+        ctrl.classList.toggle("invalid", !ok);
+      }
+    });
     if (!ok) {
-      setStatus(msg, "err");
+      const errorMessage = message || `“${spec?.name ?? path ?? "field"}” is invalid.`;
+      lastErrorByPath.set(path, errorMessage);
+      setStatus(errorMessage, "err");
       // bring focus back after a tick so status is visible
       setTimeout(() => { el.focus(); el.select && el.select(); }, 0);
     } else {
-      if (statusMsg.classList.contains("err")) {
-        showReadyStatus();
-      }
+      lastErrorByPath.delete(path);
+      refreshStatus();
     }
     return ok;
   };
@@ -1640,6 +1704,12 @@ function attachPerFieldValidation() {
     el.addEventListener("blur", () => validateAndReport(el));
     el.addEventListener("change", () => validateAndReport(el));
     el.addEventListener("input", () => { el.classList.remove("invalid"); }); // clear red while typing
+    el.addEventListener("focus", () => {
+      const path = el.dataset.path;
+      if (lastErrorByPath.has(path)) {
+        refreshStatus(path);
+      }
+    });
   });
 
   // Hook export button to block on any invalid fields
