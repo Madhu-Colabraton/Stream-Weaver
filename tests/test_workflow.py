@@ -67,6 +67,36 @@ def test_workflow_load_json_with_comments():
     assert properties["amount"]["type"] == "number"
 
 
+def test_workflow_load_json_with_local_ref():
+    schema = {
+        "$defs": {
+            "int32": {
+                "type": "integer",
+                "minimum": -2_147_483_648,
+                "maximum": 2_147_483_647,
+            }
+        },
+        "type": "object",
+        "properties": {
+            "order_id": {"type": "string"},
+            "quantity": {
+                "$ref": "#/$defs/int32",
+                "title": "Quantity",
+            },
+        },
+        "required": ["order_id", "quantity"],
+    }
+
+    workflow = SchemaWorkflow()
+    result = workflow.load(SchemaSource(inline=json.dumps(schema)))
+
+    quantity = result.flattened_schema["properties"]["quantity"]
+    assert quantity["type"] == "integer"
+    assert quantity["title"] == "Quantity"
+    assert quantity["minimum"] == -2_147_483_648
+    assert quantity["maximum"] == 2_147_483_647
+
+
 def test_workflow_load_avro_with_comments():
     raw_schema = """
     {

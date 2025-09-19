@@ -1,6 +1,8 @@
 import json
 from collections import OrderedDict
 from copy import deepcopy
+from urllib.parse import urldefrag
+
 from server.utils import fetch_text_limit
 
 MAX_DEPTH = 3
@@ -48,45 +50,95 @@ def _contains_json_ref(obj) -> bool:
         return any(_contains_json_ref(x) for x in obj)
     return False
 
-def _resolve_json_refs_once(schema: OrderedDict, depth=0, base_uri=None):
+def _resolve_json_refs_once(schema: OrderedDict, depth=0, base_uri=None, document_root=None):
     progress = False
+    if document_root is None:
+        document_root = schema
 
-    def deref(node, depth, base_uri):
+    def deref(node, depth, base_uri, root):
         nonlocal progress
         if depth > MAX_DEPTH:
             return node
         if isinstance(node, dict):
             if "$ref" in node:
                 ref = node["$ref"]
-                target = _fetch_json_ref(ref, base_uri)
+                target, target_root, next_base = _fetch_json_ref(ref, base_uri, root)
                 progress = True
                 merged = _merge_override(target, {k: v for k, v in node.items() if k != "$ref"})
-                return deref(merged, depth + 1, _next_base(base_uri, ref))
-            return OrderedDict((k, deref(v, depth, base_uri)) for k, v in node.items())
+                return deref(merged, depth + 1, next_base, target_root)
+            return OrderedDict((k, deref(v, depth, base_uri, root)) for k, v in node.items())
         if isinstance(node, list):
-            return [deref(x, depth, base_uri) for x in node]
+            return [deref(x, depth, base_uri, root) for x in node]
         return node
 
-    out = deref(schema, depth, base_uri)
+    out = deref(schema, depth, base_uri, document_root)
     return progress, out
 
-def _fetch_json_ref(ref: str, base_uri: str):
-    # Only absolute http(s) per spec. Local fragments intentionally not supported (explicit failure).
+def _fetch_json_ref(ref: str, base_uri: str | None, document_root: OrderedDict):
+    if ref.startswith("#"):
+        target = _resolve_local_fragment(document_root, ref)
+        return target, document_root, base_uri
+
     if ref.startswith("http://") or ref.startswith("https://"):
-        raw = fetch_text_limit(ref, max_bytes=FETCH_LIMIT)
-        return json.loads(raw, object_pairs_hook=OrderedDict)
-    if ref.startswith("#/"):
-        raise ValueError(f"Unreachable $ref: local fragments (#/...) not supported in this version ({ref}).")
-    raise ValueError(f"Unreachable $ref (only http/https supported): {ref}")
+        url, fragment = urldefrag(ref)
+        raw = fetch_text_limit(url, max_bytes=FETCH_LIMIT)
+        remote_root = json.loads(raw, object_pairs_hook=OrderedDict)
+        if fragment:
+            target = _resolve_local_fragment(remote_root, f"#{fragment}")
+        else:
+            target = remote_root
+        return target, remote_root, url
+
+    raise ValueError(f"Unreachable $ref (only http/https or local fragments supported): {ref}")
+
+
+def _resolve_local_fragment(document: OrderedDict, ref: str):
+    if ref == "#":
+        return deepcopy(document)
+    if not ref.startswith("#/"):
+        raise ValueError(f"Unreachable $ref: fragment must start with '#/' or be '#': {ref}")
+
+    pointer = ref[1:]
+    try:
+        return _resolve_json_pointer(document, pointer)
+    except ValueError as exc:
+        raise ValueError(f"Unreachable $ref: fragment '{ref}' not found ({exc}).") from exc
+
+
+def _resolve_json_pointer(document, pointer: str):
+    if pointer == "":
+        return deepcopy(document)
+    if not pointer.startswith("/"):
+        raise ValueError(f"Invalid JSON Pointer: '{pointer}'")
+
+    current = document
+    tokens = pointer.lstrip("/").split("/") if pointer != "/" else [""]
+    for raw_token in tokens:
+        token = raw_token.replace("~1", "/").replace("~0", "~")
+        if isinstance(current, dict):
+            if token not in current:
+                raise ValueError(f"missing key '{token}'")
+            current = current[token]
+        elif isinstance(current, list):
+            if token == "":
+                raise ValueError("empty index is not allowed for arrays")
+            try:
+                index = int(token)
+            except ValueError as exc:
+                raise ValueError(f"invalid list index '{token}'") from exc
+            if index < 0 or index >= len(current):
+                raise ValueError(f"list index '{token}' out of range")
+            current = current[index]
+        else:
+            raise ValueError(f"cannot descend into non-container node for token '{token}'")
+
+    return deepcopy(current)
 
 def _merge_override(base: OrderedDict, override: OrderedDict) -> OrderedDict:
     out = deepcopy(base)
     for k, v in override.items():
         out[k] = v
     return out
-
-def _next_base(base_uri, ref):
-    return base_uri
 
 # ---------- Avro ----------
 
