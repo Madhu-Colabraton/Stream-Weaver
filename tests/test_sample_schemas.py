@@ -122,3 +122,38 @@ def test_avro_schema_sample_prefill_and_prepare(workflow):
     assert prepared["nullable_string"] is None
     assert isinstance(prepared["local_created_ns"], int)
     assert prepared["local_created_ns"] >= 0
+
+
+def test_avro_enum_placeholder_uses_default(workflow):
+    schema_text = (SCHEMA_DIR / "avro_mega_root.avsc").read_text()
+    load_result = workflow.load(SchemaSource(inline=schema_text))
+
+    prefill = _run_prefill(load_result.fields)
+    nested = json.loads(json.dumps(prefill["nested"]))
+    user_payload = nested.get("user")
+    assert isinstance(user_payload, str)
+    user_data = json.loads(user_payload)
+    user_data["status"] = "<NE>"
+    nested["user"] = json.dumps(user_data)
+
+    prepared = workflow.prepare_instance(
+        load_result.kind, load_result.flattened_schema, nested
+    )
+
+    assert isinstance(prepared["user"], dict)
+    assert prepared["user"]["status"] == "NEW"
+
+
+def test_avro_union_placeholder_treated_as_null(workflow):
+    schema_text = (SCHEMA_DIR / "avro_mega_root.avsc").read_text()
+    load_result = workflow.load(SchemaSource(inline=schema_text))
+
+    prefill = _run_prefill(load_result.fields)
+    nested = json.loads(json.dumps(prefill["nested"]))
+    nested["nullable_string"] = "<NE>"
+
+    prepared = workflow.prepare_instance(
+        load_result.kind, load_result.flattened_schema, nested
+    )
+
+    assert prepared.get("nullable_string") is None

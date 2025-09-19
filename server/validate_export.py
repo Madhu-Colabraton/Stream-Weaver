@@ -2,12 +2,16 @@
 import traceback
 
 from collections import OrderedDict
+from copy import deepcopy
 
 from jsonschema import Draft202012Validator, Draft7Validator, exceptions as js_exc
 from fastavro.schema import parse_schema
 from fastavro.validation import validate as avro_validate
 
 from server.avro_schema import dedupe_named_types
+
+
+_MISSING = object()
 
 
 def validate_and_render_export(kind: str, schema, instance):
@@ -88,8 +92,19 @@ def _normalize_avro_nulls(schema_node, datum, named_schemas=None):
                 for field in schema_node.get("fields", []):
                     name = field.get("name")
                     if name in datum:
+                        value = datum[name]
+                        if _is_placeholder_value(value):
+                            if "default" in field:
+                                datum[name] = deepcopy(field.get("default"))
+                                continue
+                            fallback = _enum_placeholder_fallback(
+                                field.get("type"), named_schemas
+                            )
+                            if fallback is not _MISSING:
+                                datum[name] = fallback
+                                continue
                         datum[name] = _normalize_avro_nulls(
-                            field.get("type"), datum[name], named_schemas
+                            field.get("type"), value, named_schemas
                         )
             return datum
 
@@ -151,11 +166,56 @@ def _is_nullish_value(value):
         lowered = stripped.lower()
         if lowered == "null":
             return True
+        if _is_placeholder_literal(lowered):
+            return True
         if lowered.startswith("<null") and lowered.endswith(">"):
             return True
         if lowered.startswith("null_") and lowered[5:].isdigit():
             return True
     return False
+
+
+def _is_placeholder_value(value):
+    if not isinstance(value, str):
+        return False
+    return _is_placeholder_literal(value.strip().lower())
+
+
+def _is_placeholder_literal(lowered: str) -> bool:
+    return lowered in {"<ne>"}
+
+
+def _enum_placeholder_fallback(schema_node, named_schemas):
+    symbols = _enum_symbols(schema_node, named_schemas)
+    if symbols:
+        return symbols[0]
+    return _MISSING
+
+
+def _enum_symbols(schema_node, named_schemas):
+    if isinstance(schema_node, list):
+        for branch in schema_node:
+            symbols = _enum_symbols(branch, named_schemas)
+            if symbols:
+                return symbols
+        return []
+
+    if isinstance(schema_node, dict):
+        type_decl = schema_node.get("type")
+        if isinstance(type_decl, str):
+            if type_decl.lower() == "enum":
+                symbols = schema_node.get("symbols")
+                return symbols if isinstance(symbols, list) else []
+            if named_schemas and type_decl in named_schemas:
+                return _enum_symbols(named_schemas[type_decl], named_schemas)
+        elif isinstance(type_decl, dict):
+            return _enum_symbols(type_decl, named_schemas)
+        return []
+
+    if isinstance(schema_node, str):
+        if named_schemas and schema_node in named_schemas:
+            return _enum_symbols(named_schemas[schema_node], named_schemas)
+    return []
 
 
 def _strip_multiple_of_zero(node):
