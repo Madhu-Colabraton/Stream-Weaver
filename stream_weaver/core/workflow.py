@@ -10,6 +10,7 @@ from typing import Any, Dict
 from fastavro import writer as avro_writer
 from fastavro.schema import parse_schema
 
+from server.avro_schema import dedupe_named_types
 from server.utils import fetch_text_limit, format_size_limit
 from server.schema_detect import detect_schema_kind_or_fail
 from server.schema_ref import flatten_refs_or_fail
@@ -162,7 +163,8 @@ class SchemaWorkflow:
             return DeliveryResult(payload=payload, mimetype="application/json", filename="export.json")
 
         try:
-            parsed = parse_schema(schema)
+            prepared = dedupe_named_types(schema)
+            parsed = parse_schema(prepared)
             buffer = BytesIO()
             avro_writer(buffer, parsed, [instance])
             payload = buffer.getvalue()
