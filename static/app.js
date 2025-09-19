@@ -1079,7 +1079,30 @@ async function handleLoadResponse(res) {
   btnExport.disabled = false;
 
   renderMergedFormTree();  // compact single-line rows
-  setStatus(`Loaded ${CURRENT.kind.toUpperCase()} schema. Prefilled values are ready.`, "ok");
+
+  const providedValues = extractPopulatedValues(data);
+  let statusKind = "ok";
+  let statusMessage = `Loaded ${CURRENT.kind.toUpperCase()} schema. Prefilled values are ready.`;
+  if (providedValues) {
+    const result = populateFieldsFromProvided(providedValues);
+    if (result && result.total > 0) {
+      const base = `Loaded ${CURRENT.kind.toUpperCase()} schema.`;
+      if (result.missing.length > 0) {
+        const appliedLabel = result.applied > 0 ? ` Applied ${result.applied} populated value${result.applied === 1 ? "" : "s"}.` : "";
+        const shown = result.missing.slice(0, 5);
+        const remaining = result.missing.length - shown.length;
+        const missingLabel = ` Could not populate: ${shown.join(", ")}${remaining > 0 ? ` (+${remaining} more)` : ""}.`;
+        statusMessage = `${base}${appliedLabel}${missingLabel}`.trim();
+        statusKind = result.applied > 0 ? "info" : "err";
+      } else {
+        const plural = result.applied === 1 ? "" : "s";
+        statusMessage = `${base} Applied ${result.applied} populated value${plural}.`;
+        statusKind = "ok";
+      }
+    }
+  }
+
+  setStatus(statusMessage, statusKind);
 }
 
 function clearUI() {
@@ -1098,6 +1121,307 @@ function escapeHtml(value) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+// ---------- Path helpers ----------
+function splitPathSegments(path) {
+  if (path === undefined || path === null) return [];
+  const raw = String(path);
+  const segments = [];
+  let current = "";
+  let escaping = false;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (escaping) {
+      current += ch;
+      escaping = false;
+      continue;
+    }
+    if (ch === "\\") {
+      escaping = true;
+      continue;
+    }
+    if (ch === ".") {
+      segments.push(current);
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  if (escaping) current += "\\";
+  segments.push(current);
+  return segments
+    .filter(segment => segment !== "")
+    .map(segment => segment.replace(/~1/g, "/").replace(/~0/g, "~"));
+}
+
+function escapePathSegment(segment) {
+  const value = segment === undefined || segment === null ? "" : String(segment);
+  return value.replace(/\\/g, "\\\\").replace(/\./g, "\\.");
+}
+
+function canonicalizePathKey(key) {
+  const segments = splitPathSegments(key);
+  if (segments.length === 0) return null;
+  const display = segments.join(".");
+  const escaped = segments.map(escapePathSegment).join(".");
+  return { display, escaped };
+}
+
+function extractPopulatedValues(data) {
+  if (!data || typeof data !== "object") return null;
+  const candidates = [
+    "populated",
+    "populated_values",
+    "populatedFields",
+    "populated_fields",
+    "values",
+    "provided_values",
+    "providedValues",
+    "initial_values",
+    "initialValues",
+  ];
+  for (const key of candidates) {
+    const value = data[key];
+    if (isPlainObject(value)) return value;
+  }
+  if (isPlainObject(data.metadata) && isPlainObject(data.metadata.populated)) {
+    return data.metadata.populated;
+  }
+  return null;
+}
+
+function buildPopulatedValueMap(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const map = new Map();
+  const sourcePriority = { typed: 3, flat: 2, nested: 1 };
+
+  const register = (key, value, source) => {
+    if (value === undefined) return;
+    const canonical = canonicalizePathKey(key);
+    if (!canonical) return;
+    const priority = sourcePriority[source] ?? 0;
+    const existing = map.get(canonical.escaped);
+    if (!existing || priority >= existing.priority) {
+      map.set(canonical.escaped, {
+        value,
+        displayPath: canonical.display,
+        priority,
+        originalKeys: [String(key)],
+      });
+    } else if (existing.priority === priority) {
+      if (!existing.originalKeys.includes(String(key))) {
+        existing.originalKeys.push(String(key));
+      }
+    }
+  };
+
+  const addFromObject = (obj, source) => {
+    if (!obj || typeof obj !== "object") return;
+    Object.entries(obj).forEach(([key, value]) => register(key, value, source));
+  };
+
+  addFromObject(raw.flat, "flat");
+  addFromObject(raw.fields, "flat");
+  addFromObject(raw.values, "flat");
+  addFromObject(raw.escaped, "flat");
+  addFromObject(raw.typed, "typed");
+
+  if (map.size === 0) {
+    addFromObject(raw, "flat");
+  }
+
+  if (isPlainObject(raw.nested)) {
+    (CURRENT.fields || []).forEach(field => {
+      const key = field && (field.path || field.name);
+      if (!key) return;
+      const segments = splitPathSegments(key);
+      if (segments.length === 0) return;
+      let current = raw.nested;
+      for (let i = 0; i < segments.length; i += 1) {
+        const segment = segments[i];
+        if (current && typeof current === "object" && !Array.isArray(current) && Object.prototype.hasOwnProperty.call(current, segment)) {
+          current = current[segment];
+        } else {
+          current = undefined;
+          break;
+        }
+      }
+      if (current !== undefined) {
+        register(key, current, "nested");
+      }
+    });
+  }
+
+  return map;
+}
+
+function formatValueForSpec(value, spec) {
+  if (!spec) {
+    if (value === undefined) return undefined;
+    if (value === null) return "";
+    if (typeof value === "object") {
+      try { return JSON.stringify(value); } catch { return String(value); }
+    }
+    return String(value);
+  }
+
+  let rawType = spec.type;
+  if (Array.isArray(rawType)) {
+    rawType = rawType.find((t) => t && String(t).toLowerCase() !== "null") ?? rawType[0];
+  }
+  let t = rawType ? String(rawType).toLowerCase() : "";
+  if (t === "list") t = "array";
+  if (t === "dictionary" || t === "dict") t = "map";
+  const logicalType = (spec.logicalType || "").toLowerCase();
+  const decimalMeta = decimalMetadata(spec);
+  if (decimalMeta) {
+    t = "decimal";
+  }
+  const allowNull = spec.nullable === true || t === "null";
+
+  if (value === null) {
+    if (Array.isArray(spec.enum) && allowNull) return "null";
+    if (t === "boolean" && allowNull) return "null";
+    return "";
+  }
+  if (value === undefined) {
+    return undefined;
+  }
+
+  if (Array.isArray(spec.enum) && spec.enum.length > 0) {
+    return String(value);
+  }
+
+  if (t === "boolean") {
+    if (typeof value === "string") {
+      const normalized = value.trim().toLowerCase();
+      if (["true", "false", "null"].includes(normalized)) {
+        return normalized;
+      }
+    }
+    return value ? "true" : "false";
+  }
+
+  if (t === "bytes" || (t === "fixed" && logicalType !== "decimal")) {
+    const normalized = normalizeHexInput(hexStringFromValue(value));
+    return typeof normalized === "string" ? normalized : "";
+  }
+
+  if (t === "array" || t === "map" || t === "object") {
+    if (typeof value === "string") {
+      return value;
+    }
+    if (typeof value === "object") {
+      try { return JSON.stringify(value); } catch { return ""; }
+    }
+    return "";
+  }
+
+  if (value instanceof Date) {
+    return value.toISOString();
+  }
+
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
+  if (typeof value === "bigint") {
+    return value.toString();
+  }
+  if (typeof value === "object") {
+    try { return JSON.stringify(value); } catch { return String(value); }
+  }
+  return String(value);
+}
+
+function setControlGroupValue(controls, value, spec) {
+  if (!controls || controls.length === 0) return false;
+  const [first] = controls;
+  if (!first) return false;
+
+  const normalizedValue = value === undefined || value === null ? "" : String(value);
+
+  if (first.tagName === "SELECT") {
+    const options = Array.from(first.options || []);
+    if (options.some(opt => opt.value === normalizedValue)) {
+      controls.forEach(select => { select.value = normalizedValue; });
+      controls.forEach(select => { select.classList && select.classList.remove && select.classList.remove("invalid"); });
+      return true;
+    }
+    return false;
+  }
+
+  if (first.tagName === "INPUT" && first.type === "radio") {
+    let matched = false;
+    controls.forEach(ctrl => {
+      const candidate = String(ctrl.value);
+      if (candidate === normalizedValue) {
+        ctrl.checked = true;
+        matched = true;
+      } else {
+        ctrl.checked = false;
+      }
+      if (ctrl.classList && typeof ctrl.classList.remove === "function") {
+        ctrl.classList.remove("invalid");
+      }
+    });
+    return matched;
+  }
+
+  if (first.dataset && first.dataset.byteField === "true") {
+    const normalized = normalizeHexInput(normalizedValue);
+    if (typeof normalized !== "string") return false;
+    controls.forEach(ctrl => {
+      ctrl.value = normalized;
+      if (ctrl.classList && typeof ctrl.classList.remove === "function") {
+        ctrl.classList.remove("invalid");
+      }
+    });
+    return true;
+  }
+
+  controls.forEach(ctrl => {
+    ctrl.value = normalizedValue;
+    if (ctrl.classList && typeof ctrl.classList.remove === "function") {
+      ctrl.classList.remove("invalid");
+    }
+  });
+  return true;
+}
+
+function populateFieldsFromProvided(raw) {
+  const valueMap = buildPopulatedValueMap(raw);
+  if (!valueMap || valueMap.size === 0) return null;
+
+  const controlsByPath = groupControlsByPath();
+  const specByPath = {};
+  (CURRENT.fields || []).forEach(f => {
+    const key = f && (f.path || f.name);
+    if (key) specByPath[key] = f;
+  });
+
+  const missing = [];
+  let applied = 0;
+  let total = 0;
+
+  valueMap.forEach((entry, path) => {
+    total += 1;
+    const controls = controlsByPath.get(path);
+    const spec = specByPath[path];
+    const formatted = formatValueForSpec(entry.value, spec);
+    if (!controls || formatted === undefined) {
+      missing.push(entry.displayPath || (entry.originalKeys && entry.originalKeys[0]) || path);
+      return;
+    }
+    const ok = setControlGroupValue(controls, formatted, spec);
+    if (!ok) {
+      missing.push(entry.displayPath || (entry.originalKeys && entry.originalKeys[0]) || path);
+      return;
+    }
+    applied += 1;
+  });
+
+  return { total, applied, missing };
 }
 
 // ---------- Single-line merged renderer (with tooltips) ----------
@@ -1207,10 +1531,6 @@ function renderMergedFormTree() {
       select.value = (pre !== undefined && pre !== null && pre !== "") ? String(pre) : f.enum[0];
       control = select;
     } else if (isBooleanType) {
-      const select = document.createElement("select");
-      select.dataset.path = path;
-      select.setAttribute("aria-label", f.name);
-
       const options = [
         { value: "true", label: "True" },
         { value: "false", label: "False" },
@@ -1218,13 +1538,6 @@ function renderMergedFormTree() {
       if (f.nullable === true) {
         options.push({ value: "null", label: "Null" });
       }
-
-      options.forEach(opt => {
-        const optionEl = document.createElement("option");
-        optionEl.value = opt.value;
-        optionEl.textContent = opt.label;
-        select.appendChild(optionEl);
-      });
 
       const pre = prefilled;
       let normalizedPre = null;
@@ -1235,13 +1548,38 @@ function renderMergedFormTree() {
       }
 
       const validValues = new Set(options.map(opt => opt.value));
-      if (normalizedPre && validValues.has(normalizedPre)) {
-        select.value = normalizedPre;
-      } else {
-        select.value = options[0].value;
-      }
+      const defaultValue = (normalizedPre && validValues.has(normalizedPre))
+        ? normalizedPre
+        : options[0].value;
 
-      control = select;
+      const group = document.createElement("div");
+      group.className = "boolean-radio-group";
+      const radioName = `bool-${hashString(path || String(idx))}-${idx}`;
+
+      options.forEach(opt => {
+        const labelEl = document.createElement("label");
+        labelEl.className = "radio-option";
+
+        const inputEl = document.createElement("input");
+        inputEl.type = "radio";
+        inputEl.name = radioName;
+        inputEl.value = opt.value;
+        inputEl.dataset.path = path;
+        inputEl.setAttribute("aria-label", `${f.name} (${opt.label})`);
+        if (opt.value === defaultValue) {
+          inputEl.checked = true;
+        }
+
+        const spanEl = document.createElement("span");
+        spanEl.className = "radio-label";
+        spanEl.textContent = opt.label;
+
+        labelEl.appendChild(inputEl);
+        labelEl.appendChild(spanEl);
+        group.appendChild(labelEl);
+      });
+
+      control = group;
     } else if (isByteField || isFixedBinary) {
       const input = document.createElement("input");
       input.type = "text";
@@ -1526,7 +1864,7 @@ function isJsonArrayLike(node) {
 
 function findJsonSchemaNode(root, fieldPath) {
   if (!isPlainObject(root)) return null;
-  const parts = String(fieldPath || "").split(".").filter(Boolean);
+  const parts = splitPathSegments(fieldPath).filter(Boolean);
   if (parts.length === 0) return root;
 
   let current = root;
@@ -1625,7 +1963,7 @@ function summarizeJsonSchemaNode(node, depth = 0) {
 
 function findAvroAstNode(root, fieldPath) {
   if (!root || !fieldPath) return null;
-  const parts = String(fieldPath || "").split(".").filter(Boolean);
+  const parts = splitPathSegments(fieldPath).filter(Boolean);
   if (parts.length === 0) return root;
 
   let current = root;
@@ -1949,7 +2287,8 @@ function sampleStringForPattern(patternRegex, { stringLengthOpts = {}, path = ""
   };
 
   if (path) {
-    const tail = String(path).split(".").pop();
+    const segments = splitPathSegments(path);
+    const tail = segments.length > 0 ? segments[segments.length - 1] : null;
     if (tail) {
       addCandidate(tail);
       addCandidate(tail.replace(/[^A-Za-z0-9]+/g, "-"));
@@ -2585,7 +2924,7 @@ function resolveSchemaForField(spec) {
   const path = spec.path || spec.name;
   if (!path) return null;
   const kind = (CURRENT.kind || "").toLowerCase();
-  const segments = path.split(".");
+  const segments = splitPathSegments(path);
   if (kind === "avro") {
     const schema = resolveAvroSubschema(CURRENT.flattened_schema, segments);
     if (!schema) return null;
@@ -3453,7 +3792,7 @@ function coerceBySpec(raw, spec) {
 function expandFlat(map) {
   const root = {};
   Object.entries(map).forEach(([path, value]) => {
-    const parts = path.split(".");
+    const parts = splitPathSegments(path);
     let cur = root;
     for (let i = 0; i < parts.length; i++) {
       const p = parts[i];
