@@ -1,0 +1,292 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
+const APP_SOURCE = fs.readFileSync(path.join(PROJECT_ROOT, 'static', 'app.js'), 'utf8');
+
+const BlobCtor = typeof Blob === 'undefined'
+  ? class MockBlob { constructor(parts, options) { this.parts = parts; this.type = options?.type || ''; } }
+  : Blob;
+
+function createClassList(initial = []) {
+  const set = new Set(initial);
+  return {
+    add: (...names) => { names.filter(Boolean).forEach((name) => set.add(name)); },
+    remove: (...names) => { names.filter(Boolean).forEach((name) => set.delete(name)); },
+    toggle: (name, force) => {
+      if (force === undefined) {
+        if (set.has(name)) {
+          set.delete(name);
+          return false;
+        }
+        set.add(name);
+        return true;
+      }
+      if (force) {
+        set.add(name);
+        return true;
+      }
+      set.delete(name);
+      return false;
+    },
+    contains: (name) => set.has(name),
+    has: (name) => set.has(name),
+    toArray: () => Array.from(set),
+  };
+}
+
+class StubElement {
+  constructor(tag = 'div') {
+    this.tagName = String(tag).toUpperCase();
+    this.children = [];
+    this.dataset = {};
+    this.attributes = {};
+    this.style = {};
+    this.eventListeners = {};
+    this.value = '';
+    this.textContent = '';
+    this.innerHTML = '';
+    this.files = [];
+    this.disabled = false;
+    this.checked = false;
+    this.type = '';
+    this.name = '';
+    this.classList = createClassList();
+  }
+
+  appendChild(child) {
+    this.children.push(child);
+    child.parentNode = this;
+    return child;
+  }
+
+  setAttribute(name, value) {
+    this.attributes[name] = value;
+    if (name === 'data-path') {
+      this.dataset.path = String(value);
+    }
+    if (name === 'aria-label') {
+      this.ariaLabel = value;
+    }
+  }
+
+  addEventListener(type, handler) {
+    if (!this.eventListeners[type]) this.eventListeners[type] = [];
+    this.eventListeners[type].push(handler);
+  }
+
+  removeEventListener(type, handler) {
+    if (!this.eventListeners[type]) return;
+    this.eventListeners[type] = this.eventListeners[type].filter((fn) => fn !== handler);
+  }
+
+  dispatchEvent(eventOrType, detail) {
+    const type = typeof eventOrType === 'string' ? eventOrType : (eventOrType?.type ?? '');
+    if (!type) return;
+    const event = typeof eventOrType === 'string' ? { type, ...(detail || {}) } : (eventOrType || {});
+    const handlers = this.eventListeners[type] || [];
+    handlers.forEach((fn) => fn.call(this, event));
+  }
+
+  querySelectorAll(selector) {
+    const results = [];
+    const visit = (node) => {
+      if (!node) return;
+      if (selector === '[data-path]') {
+        if (node.dataset && Object.prototype.hasOwnProperty.call(node.dataset, 'path')) {
+          results.push(node);
+        }
+      } else if (selector === '[data-path].invalid') {
+        if (node.dataset && Object.prototype.hasOwnProperty.call(node.dataset, 'path') && node.classList.contains('invalid')) {
+          results.push(node);
+        }
+      } else if (selector === '.invalid') {
+        if (node.classList.contains('invalid')) {
+          results.push(node);
+        }
+      }
+      (node.children || []).forEach(visit);
+    };
+    visit(this);
+    return results;
+  }
+
+  focus() {}
+  select() {}
+  click() {}
+}
+
+function createDocumentStub() {
+  const cache = new Map();
+  const tagById = new Map([
+    ['fileInput', 'input'],
+    ['schemaUrl', 'input'],
+    ['btnLoad', 'button'],
+    ['btnRegenerate', 'button'],
+    ['btnExport', 'button'],
+    ['statusMsg', 'div'],
+    ['treePane', 'div'],
+  ]);
+
+  const documentStub = {
+    getElementById(id) {
+      if (cache.has(id)) {
+        return cache.get(id);
+      }
+      const tag = tagById.get(id) || 'div';
+      const el = new StubElement(tag);
+      if (id === 'statusMsg') {
+        el.textContent = 'Ready.';
+        el.classList.add('status', 'msg', 'info');
+      }
+      if (id === 'treePane') {
+        el.querySelectorAll = StubElement.prototype.querySelectorAll.bind(el);
+      }
+      cache.set(id, el);
+      return el;
+    },
+    createElement(tag) {
+      return new StubElement(tag);
+    },
+    querySelectorAll() {
+      return [];
+    },
+  };
+
+  return { documentStub, cache };
+}
+
+function loadAppSandbox() {
+  const { documentStub } = createDocumentStub();
+  const sandbox = {
+    console,
+    setTimeout,
+    clearTimeout,
+    document: documentStub,
+    window: {},
+    URL,
+    Blob: BlobCtor,
+  };
+  sandbox.window = sandbox;
+
+  if (typeof sandbox.URL.createObjectURL !== 'function') {
+    sandbox.URL.createObjectURL = () => 'blob:mock';
+    sandbox.URL.revokeObjectURL = () => {};
+  }
+
+  vm.createContext(sandbox);
+  vm.runInContext(APP_SOURCE, sandbox, { filename: 'static/app.js' });
+
+  return sandbox;
+}
+
+test('handleLoadResponse surfaces partially applied provided values', async () => {
+  const sandbox = loadAppSandbox();
+  const { document } = sandbox;
+  const statusMsg = document.getElementById('statusMsg');
+  const originalPopulate = sandbox.populateFieldsFromProvided;
+
+  sandbox.renderMergedFormTree = () => {};
+  sandbox.populateFieldsFromProvided = () => ({ total: 3, applied: 2, missing: ['settings.v1'] });
+
+  const response = {
+    ok: true,
+    json: async () => ({
+      kind: 'json',
+      ast: {},
+      flattened_schema: {},
+      fields: [],
+      metadata: {},
+      populated: { 'settings.v1': 'alpha' },
+    }),
+  };
+
+  await sandbox.handleLoadResponse(response);
+
+  assert.equal(statusMsg.textContent, 'Loaded JSON schema. Applied 2 populated values. Could not populate: settings.v1.');
+  assert.equal(statusMsg.classList.contains('info'), true);
+  assert.equal(statusMsg.classList.contains('ok'), false);
+  assert.equal(statusMsg.classList.contains('err'), false);
+
+  sandbox.populateFieldsFromProvided = originalPopulate;
+});
+
+test('handleLoadResponse reports failures when populated values cannot be applied', async () => {
+  const sandbox = loadAppSandbox();
+  const { document } = sandbox;
+  const statusMsg = document.getElementById('statusMsg');
+  const originalPopulate = sandbox.populateFieldsFromProvided;
+
+  sandbox.renderMergedFormTree = () => {};
+  sandbox.populateFieldsFromProvided = () => ({ total: 2, applied: 0, missing: ['settings.v1', 'user.age'] });
+
+  const response = {
+    ok: true,
+    json: async () => ({
+      kind: 'json',
+      ast: {},
+      flattened_schema: {},
+      fields: [],
+      metadata: {},
+      populated: { 'settings.v1': 'alpha' },
+    }),
+  };
+
+  await sandbox.handleLoadResponse(response);
+
+  assert.equal(statusMsg.textContent, 'Loaded JSON schema. Could not populate: settings.v1, user.age.');
+  assert.equal(statusMsg.classList.contains('err'), true);
+  assert.equal(statusMsg.classList.contains('info'), false);
+  assert.equal(statusMsg.classList.contains('ok'), false);
+
+  sandbox.populateFieldsFromProvided = originalPopulate;
+});
+
+test('populateFieldsFromProvided applies escaped paths and surfaces missing entries', () => {
+  const sandbox = loadAppSandbox();
+  const { document } = sandbox;
+  const treePane = document.getElementById('treePane');
+
+  const escapedInput = document.createElement('input');
+  escapedInput.dataset.path = 'settings\\.v1';
+  const simpleInput = document.createElement('input');
+  simpleInput.dataset.path = 'user.name';
+
+  treePane.querySelectorAll = (selector) => {
+    if (selector === '[data-path]') {
+      return [escapedInput, simpleInput];
+    }
+    if (selector === '[data-path].invalid' || selector === '.invalid') {
+      return [escapedInput, simpleInput].filter((el) => el.classList.contains('invalid'));
+    }
+    return [];
+  };
+
+  sandbox.__TEST_FIELDS__ = [
+    { name: 'settings.v1', path: 'settings\\.v1', type: 'string' },
+    { name: 'user.name', path: 'user.name', type: 'string' },
+  ];
+  vm.runInContext('CURRENT.fields = __TEST_FIELDS__;', sandbox);
+  vm.runInContext('CURRENT.kind = CURRENT.kind || "json";', sandbox);
+  delete sandbox.__TEST_FIELDS__;
+
+  const result = sandbox.populateFieldsFromProvided({
+    escaped: {
+      'settings\\.v1': 'alpha',
+      'unknown\\.field': 'ignored',
+    },
+    flat: {
+      'user.name': 'Bob',
+    },
+  });
+
+  assert.equal(escapedInput.value, 'alpha');
+  assert.equal(simpleInput.value, 'Bob');
+  assert.equal(result.total, 3);
+  assert.equal(result.applied, 2);
+  assert.deepEqual(Array.from(result.missing), ['unknown.field']);
+});
+

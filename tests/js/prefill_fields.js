@@ -89,6 +89,35 @@ function createDocumentStub() {
   };
 }
 
+function splitPrefillPath(path) {
+  if (path === undefined || path === null) return [];
+  const raw = String(path);
+  const segments = [];
+  let current = '';
+  let escaping = false;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (escaping) {
+      current += ch;
+      escaping = false;
+      continue;
+    }
+    if (ch === '\\') {
+      escaping = true;
+      continue;
+    }
+    if (ch === '.') {
+      segments.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  if (escaping) current += '\\';
+  segments.push(current);
+  return segments.filter(Boolean).map(segment => segment.replace(/~1/g, '/').replace(/~0/g, '~'));
+}
+
 function loadAppSandbox() {
   const document = createDocumentStub();
   const sandbox = {
@@ -185,7 +214,7 @@ function main() {
     if (specType !== 'object' && specType !== 'map') {
       continue;
     }
-    const segments = prefix.split('.');
+    const segments = splitPrefillPath(prefix);
     let target = nested;
     for (let i = 0; i < segments.length; i += 1) {
       if (!target || typeof target !== 'object') {
