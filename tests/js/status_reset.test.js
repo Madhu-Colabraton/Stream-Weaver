@@ -173,3 +173,55 @@ test('URL input change resets the status bar to Ready', () => {
   assert.equal(statusMsg.classList.contains('info'), true);
   assert.equal(statusMsg.classList.contains('ok'), false);
 });
+
+test('status remains in error state until all controls validate', async () => {
+  const sandbox = loadAppSandbox();
+  const { document, attachPerFieldValidation } = sandbox;
+  const statusMsg = document.getElementById('statusMsg');
+  const treePane = document.getElementById('treePane');
+
+  const first = createStubElement({ tagName: 'INPUT', dataset: { path: 'first' } });
+  const second = createStubElement({ tagName: 'INPUT', dataset: { path: 'second' } });
+  first.value = '';
+  second.value = '';
+
+  const controls = [first, second];
+  treePane.children = controls;
+  treePane.querySelectorAll = (selector) => {
+    if (selector === '[data-path]') {
+      return controls.slice();
+    }
+    if (selector === '[data-path].invalid' || selector === '.invalid') {
+      return controls.filter((el) => el.classList.contains('invalid'));
+    }
+    return [];
+  };
+
+  sandbox.__TEST_FIELDS__ = [
+    { name: 'First Field', path: 'first', type: 'string', required: true },
+    { name: 'Second Field', path: 'second', type: 'string', required: true },
+  ];
+  vm.runInContext('CURRENT.fields = __TEST_FIELDS__;', sandbox);
+  delete sandbox.__TEST_FIELDS__;
+
+  attachPerFieldValidation();
+
+  first.dispatchEvent('blur');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(statusMsg.classList.contains('err'), true);
+  const firstError = '“First Field” is required.';
+  assert.equal(statusMsg.textContent, firstError);
+
+  second.value = 'ok';
+  second.dispatchEvent('blur');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(statusMsg.classList.contains('err'), true);
+  assert.equal(statusMsg.textContent, firstError);
+
+  first.value = 'fixed';
+  first.dispatchEvent('blur');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(statusMsg.classList.contains('err'), false);
+  assert.equal(statusMsg.classList.contains('info'), true);
+  assert.equal(statusMsg.textContent, 'Ready.');
+});
