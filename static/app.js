@@ -1498,6 +1498,202 @@ function sampleTemporalNumber(logicalType) {
   }
 }
 
+function repeatSequence(chars, targetLength) {
+  const length = Math.max(0, Math.trunc(Number(targetLength) || 0));
+  if (length === 0) return "";
+  const base = String(chars || "x");
+  const source = base.length > 0 ? base : "x";
+  const repeats = Math.ceil(length / source.length);
+  return source.repeat(repeats).slice(0, length);
+}
+
+function sampleStringForPattern(patternRegex, { stringLengthOpts = {}, path = "" } = {}) {
+  if (!patternRegex) return null;
+  const { minL, maxL, exact } = stringLengthOpts || {};
+  const matchesLength = (candidate) => {
+    if (candidate === undefined || candidate === null) return null;
+    const str = String(candidate);
+    if (typeof exact === "number" && exact >= 0) {
+      if (str.length !== exact) return null;
+    } else {
+      if (typeof minL === "number" && minL > 0 && str.length < minL) return null;
+      if (typeof maxL === "number" && maxL >= 0 && str.length > maxL) return null;
+    }
+    return str;
+  };
+
+  const tryCandidate = (candidate) => {
+    const str = matchesLength(candidate);
+    if (str === null) return null;
+    return patternRegex.test(str) ? str : null;
+  };
+
+  const src = patternRegex.source || "";
+  const hasDigits = /\d/.test(src);
+  const hasWord = /\w/.test(src);
+  const hasUpper = /\[A-Z]/.test(src);
+  const hasLower = /\[a-z]/.test(src);
+  const hasAlpha = /\[A-Za-z]/.test(src) || hasUpper || hasLower;
+  const hasHex = /\[0-9A-Fa-f]/.test(src) || /\[A-Fa-f0-9]/.test(src);
+  const hasHyphen = src.includes("\\-") || src.includes("-");
+  const hasUnderscore = src.includes("_");
+  const hasDot = src.includes("\\.") || src.includes(".");
+  const hasColon = src.includes(":");
+  const hasAt = src.includes("@");
+  const hasSlash = src.includes("\\/") || src.includes("/");
+  const hasSpaceToken = /\s/.test(src) || src.includes("\\s");
+  const allowsMinus = src.includes("-?") || src.includes("\\-?");
+  const mentionsDateOrTime = /date|time/i.test(src);
+  const mentionsUuid = /uuid/i.test(src) || /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-/.test(src);
+
+  const candidatePool = [];
+  const seen = new Set();
+  const addCandidate = (value) => {
+    if (value === undefined || value === null) return;
+    const str = String(value);
+    if (seen.has(str)) return;
+    seen.add(str);
+    candidatePool.push(str);
+  };
+
+  if (path) {
+    const tail = String(path).split(".").pop();
+    if (tail) {
+      addCandidate(tail);
+      addCandidate(tail.replace(/[^A-Za-z0-9]+/g, "-"));
+      addCandidate(tail.replace(/[^A-Za-z0-9]+/g, "_"));
+    }
+  }
+
+  if (hasDigits) {
+    ["0", "1", "00", "01", "10", "11", "123", "007", "12345", "987654"].forEach(addCandidate);
+    if (allowsMinus) {
+      ["-1", "-12", "-123", "-1.23"].forEach(addCandidate);
+    }
+  }
+
+  if (hasDigits && hasDot) {
+    ["0.0", "0.00", "000.00", "1.23", "-1.23", "123.45", "1234.56"].forEach(addCandidate);
+  }
+
+  if (hasHex) {
+    ["0A1B", "DEADBEEF", "00FF", "A0B1"].forEach(addCandidate);
+  }
+
+  if (hasWord || hasAlpha) {
+    ["value_1", "Test123", "sampleValue", "data_42"].forEach(addCandidate);
+  }
+
+  if (hasUpper) {
+    ["ABC", "XYZ", "VALUE", "CODE", "SCREAMING"].forEach(addCandidate);
+  }
+
+  if (hasLower) {
+    ["abc", "xyz", "value", "sample", "delta"].forEach(addCandidate);
+  }
+
+  if (hasUpper && hasUnderscore) {
+    ["SCREAMING_SNAKE", "VALUE_CODE", "DEFAULT_FLAG"].forEach(addCandidate);
+  }
+
+  if (hasLower && hasHyphen) {
+    ["value-code", "alpha-beta", "foo-bar"].forEach(addCandidate);
+  }
+
+  if (hasDigits && hasUpper) {
+    ["AB1234", "A1B2C3", "ZX99"].forEach(addCandidate);
+  }
+
+  if (hasDigits && hasLower) {
+    ["ab123", "value42", "test007"].forEach(addCandidate);
+  }
+
+  if (hasHyphen) {
+    ["AA-BB", "AA-1234", "123-45-6789"].forEach(addCandidate);
+  }
+
+  if (hasUnderscore) {
+    ["foo_bar", "sample_value", "data_record"].forEach(addCandidate);
+  }
+
+  if (hasDot) {
+    ["foo.bar", "example.com", "0.00", "123.45"].forEach(addCandidate);
+  }
+
+  if (hasColon) {
+    ["12:34:56", "00:00:00", "AA:BB", "2001:db8::1"].forEach(addCandidate);
+  }
+
+  if (hasAt) {
+    ["user@example.com", "test@sample.org"].forEach(addCandidate);
+  }
+
+  if (hasSlash) {
+    ["https://example.com/path", "foo/bar"].forEach(addCandidate);
+  }
+
+  if (hasSpaceToken) {
+    ["foo bar", "AA BB"].forEach(addCandidate);
+  }
+
+  if (mentionsDateOrTime) {
+    ["2024-01-01", "2024-01-01T12:34:56Z", "12:34:56"].forEach(addCandidate);
+  }
+
+  if (mentionsUuid) {
+    ["123e4567-e89b-12d3-a456-426614174000"].forEach(addCandidate);
+  }
+
+  ["foo", "bar", "baz", "example", "sample", "test", "value", "alpha", "beta"].forEach(addCandidate);
+  ["abc123", "ABC123", "A1B2C3", "AB1234", "ZZ9999"].forEach(addCandidate);
+  ["CamelCase", "snake_case", "SCREAMING_SNAKE"].forEach(addCandidate);
+  ["P1DT2H3M4S", "deadbeef", "dGVzdA==", "true", "false"].forEach(addCandidate);
+
+  const lengths = new Set();
+  if (typeof exact === "number" && exact >= 0) lengths.add(Math.trunc(exact));
+  if (typeof exact !== "number") {
+    if (typeof minL === "number" && minL > 0) lengths.add(Math.trunc(minL));
+    if (typeof maxL === "number" && maxL > 0) lengths.add(Math.trunc(maxL));
+  }
+  if (lengths.size === 0) {
+    [1, 2, 3, 4, 5, 6, 8, 10, 12].forEach((len) => lengths.add(len));
+  }
+
+  lengths.forEach((len) => {
+    if (!Number.isFinite(len) || len < 0) return;
+    if (len === 0) {
+      addCandidate("");
+      return;
+    }
+    const capped = Math.min(len, 64);
+    addCandidate("0".repeat(capped));
+    addCandidate("1".repeat(capped));
+    addCandidate("9".repeat(capped));
+    addCandidate("A".repeat(capped));
+    addCandidate("Z".repeat(capped));
+    addCandidate("a".repeat(capped));
+    addCandidate("z".repeat(capped));
+    addCandidate(repeatSequence("0123456789", capped));
+    addCandidate(repeatSequence("ABCDEFGHIJKLMNOPQRSTUVWXYZ", capped));
+    addCandidate(repeatSequence("abcdefghijklmnopqrstuvwxyz", capped));
+    addCandidate(repeatSequence("Aa0Bb1Cc2Dd3Ee4Ff5Gg6Hh7Ii8Jj9Kk", capped));
+  });
+
+  for (const candidate of candidatePool) {
+    const matched = tryCandidate(candidate);
+    if (matched !== null) {
+      return matched;
+    }
+  }
+
+  if (patternRegex.test("")) {
+    const empty = tryCandidate("");
+    if (empty !== null) return empty;
+  }
+
+  return null;
+}
+
 // ---------- Prefill ----------
 function prefillValue(f) {
   const logicalType = (f && f.logicalType !== undefined && f.logicalType !== null)
@@ -1639,6 +1835,13 @@ function prefillValue(f) {
 
       if (patternRegex && regexSourceEquals(patternRegex, RX_UPPER_SNAKE)) {
         pushCandidate("DEFAULT_CODE");
+      }
+
+      if (patternRegex) {
+        const patternSample = sampleStringForPattern(patternRegex, { stringLengthOpts, path });
+        if (patternSample !== null && patternSample !== undefined) {
+          pushCandidate(patternSample);
+        }
       }
 
       if (!expectsBase64) {
