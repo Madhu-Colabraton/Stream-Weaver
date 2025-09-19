@@ -20,6 +20,8 @@ const btnExport     = document.getElementById("btnExport");
 const statusMsg     = document.getElementById("statusMsg");
 const treePane      = document.getElementById("treePane");
 
+const STATUS_READY_TEXT = "Ready.";
+
 // ---------- Validation regex defaults ----------
 const RX_INTEGER = /^-?(?:0|[1-9]\d*)$/;
 const RX_NON_NEGATIVE_INTEGER = /^(?:0|[1-9]\d*)$/;
@@ -222,14 +224,23 @@ function setStatus(text, kind = "info") {
   statusMsg.classList.add(kind);
 }
 
+function showReadyStatus() {
+  setStatus(STATUS_READY_TEXT, "info");
+}
+
 // ---------- Enable Load only if file OR URL present ----------
 function toggleLoadEnabled() {
   const hasFile = !!(fileInput.files && fileInput.files.length > 0);
   const hasURL  = schemaUrl.value.trim().length > 0;
   btnLoad.disabled = !(hasFile || hasURL);
 }
-fileInput.addEventListener("change", toggleLoadEnabled);
-schemaUrl.addEventListener("input", toggleLoadEnabled);
+function handleSchemaSourceInput() {
+  toggleLoadEnabled();
+  showReadyStatus();
+}
+
+fileInput.addEventListener("change", handleSchemaSourceInput);
+schemaUrl.addEventListener("input", handleSchemaSourceInput);
 
 // ---------- Deterministic RNG ----------
 function hashString(s) {
