@@ -135,6 +135,43 @@ def test_workflow_load_avro_with_comments():
     assert any(field["name"] == "amount" for field in fields)
 
 
+def test_workflow_resolves_fully_qualified_avro_named_type():
+    schema = {
+        "type": "record",
+        "name": "OrderEvent",
+        "namespace": "com.example",
+        "fields": [
+            {
+                "name": "billing_address",
+                "type": {
+                    "type": "record",
+                    "name": "Address",
+                    "fields": [
+                        {"name": "line1", "type": "string"},
+                        {"name": "city", "type": "string"},
+                    ],
+                },
+            },
+            {
+                "name": "shipping_address",
+                "type": "com.example.Address",
+            },
+        ],
+    }
+
+    workflow = SchemaWorkflow()
+    result = workflow.load(SchemaSource(inline=json.dumps(schema)))
+
+    assert result.kind == "avro"
+    fields = result.flattened_schema["fields"]
+    shipping = next(field for field in fields if field.get("name") == "shipping_address")
+    shipping_type = shipping.get("type")
+
+    assert isinstance(shipping_type, dict)
+    assert shipping_type.get("type") == "record"
+    inner_names = {inner.get("name") for inner in shipping_type.get("fields", []) if isinstance(inner, dict)}
+    assert {"line1", "city"} <= inner_names
+
 def test_schema_workflow_default_limit_is_5mb():
     workflow = SchemaWorkflow()
     assert workflow.max_bytes == 5 * 1024 * 1024

@@ -126,17 +126,36 @@ function main() {
 
   const flatStrings = {};
   const flatTyped = {};
+  const fieldLookup = new Map();
   for (const field of fields) {
     const value = prefillValue(field);
-    const stringValue = value === undefined || value === null ? '' : String(value);
+    let stringValue;
+    if (value === undefined || value === null) {
+      stringValue = '';
+    } else if (typeof value === 'object') {
+      try {
+        stringValue = JSON.stringify(value);
+      } catch (err) {
+        stringValue = '';
+      }
+    } else {
+      stringValue = String(value);
+    }
     const validation = validateValueAgainstSpec(stringValue, field);
     if (!validation || validation.ok !== true) {
       throw new Error(`Prefill failed validation for ${field.path}: ${validation && validation.msg}`);
     }
     const key = field.path || field.name;
+    fieldLookup.set(key, field);
     flatStrings[key] = stringValue;
     if (typeof coerceBySpec === 'function') {
-      flatTyped[key] = coerceBySpec(stringValue, field);
+      const coerced = coerceBySpec(stringValue, field);
+      const fieldType = (field && field.type ? String(field.type).toLowerCase() : '');
+      if (fieldType === 'object' || (value && typeof value === 'object')) {
+        flatTyped[key] = stringValue;
+      } else {
+        flatTyped[key] = coerced;
+      }
     } else {
       flatTyped[key] = stringValue;
     }
@@ -145,6 +164,48 @@ function main() {
   const nested = (typeof expandFlat === 'function')
     ? expandFlat(flatTyped)
     : flatTyped;
+
+  const flatKeys = Object.keys(flatStrings);
+  const prefixes = new Set();
+  for (const key of flatKeys) {
+    const dot = key.indexOf('.');
+    if (dot > 0) {
+      prefixes.add(key.slice(0, dot));
+    }
+  }
+  for (const prefix of prefixes) {
+    if (flatStrings[prefix] !== undefined) {
+      continue;
+    }
+    const spec = fieldLookup.get(prefix);
+    if (!spec) {
+      continue;
+    }
+    const specType = (spec && spec.type ? String(spec.type).toLowerCase() : '');
+    if (specType !== 'object' && specType !== 'map') {
+      continue;
+    }
+    const segments = prefix.split('.');
+    let target = nested;
+    for (let i = 0; i < segments.length; i += 1) {
+      if (!target || typeof target !== 'object') {
+        target = null;
+        break;
+      }
+      const segment = segments[i];
+      if (i === segments.length - 1) {
+        if (Object.prototype.hasOwnProperty.call(target, segment) && target[segment] && typeof target[segment] === 'object') {
+          try {
+            target[segment] = JSON.stringify(target[segment]);
+          } catch (err) {
+            target[segment] = '';
+          }
+        }
+      } else {
+        target = target[segment];
+      }
+    }
+  }
 
   process.stdout.write(JSON.stringify({
     flat: flatStrings,
