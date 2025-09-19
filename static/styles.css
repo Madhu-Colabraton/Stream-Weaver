@@ -247,6 +247,24 @@ body.landing {
   min-width: 220px;
 }
 
+.boolean-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.boolean-control .boolean-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.boolean-control input[type="radio"] {
+  margin: 0;
+}
+
 /* Trailing: required star + compact meta chips */
 .trailing {
   display: flex;

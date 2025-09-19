@@ -1,6 +1,8 @@
 # server/validate_export.py
 import traceback
 
+from collections import OrderedDict
+
 from jsonschema import Draft202012Validator, Draft7Validator, exceptions as js_exc
 from fastavro.schema import parse_schema
 from fastavro.validation import validate as avro_validate
@@ -18,6 +20,10 @@ def _validate_json_instance(schema, instance):
         return instance
     except js_exc.SchemaError:
         Draft7Validator(schema).validate(instance)
+        return instance
+    except ZeroDivisionError:
+        cleaned = _strip_multiple_of_zero(schema)
+        Draft202012Validator(cleaned).validate(instance)
         return instance
     except js_exc.ValidationError as e:
         path = "/".join(str(p) for p in e.path)
@@ -132,3 +138,24 @@ def _is_nullish_value(value):
         if lowered.startswith("null_") and lowered[5:].isdigit():
             return True
     return False
+
+
+def _strip_multiple_of_zero(node):
+    if isinstance(node, (dict, OrderedDict)):
+        clone = node.__class__()
+        for key, value in node.items():
+            if key == "multipleOf":
+                try:
+                    numeric = float(value)
+                except (TypeError, ValueError):
+                    numeric = None
+                if numeric == 0:
+                    continue
+            cleaned = _strip_multiple_of_zero(value)
+            if key == "not" and isinstance(cleaned, (dict, OrderedDict)) and not cleaned:
+                continue
+            clone[key] = cleaned
+        return clone
+    if isinstance(node, list):
+        return [_strip_multiple_of_zero(item) for item in node]
+    return node

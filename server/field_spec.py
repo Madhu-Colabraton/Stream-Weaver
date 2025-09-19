@@ -1,3 +1,4 @@
+import base64
 from collections import OrderedDict
 
 JSON_FACET_KEYS = (
@@ -9,6 +10,7 @@ JSON_FACET_KEYS = (
     "maxLength",
     "pattern",
     "format",
+    "multipleOf",
 )
 
 JSON_UNION_KEYS = ("anyOf", "allOf", "oneOf")
@@ -125,30 +127,46 @@ def _walk_avro(node, prefix, out):
             name = f.get("name")
             ftype = f.get("type")
             path_name = f"{prefix}.{name}" if prefix else name
-            _emit_or_recurse_avro_field(ftype, path_name, out)
+            _emit_or_recurse_avro_field(ftype, path_name, out, field_meta=f)
     elif node.get("type") == "array":
         _emit_or_recurse_avro_field(node.get("items"), f"{prefix}[]", out)
     elif node.get("type") == "map":
         _emit_or_recurse_avro_field(node.get("values"), f"{prefix}{{}}", out)
 
-def _emit_or_recurse_avro_field(ftype, path_name, out):
+def _emit_or_recurse_avro_field(ftype, path_name, out, *, field_meta=None):
     if isinstance(ftype, list):  # union
         nullable = any(_is_null_branch(branch) for branch in ftype)
         primary = next((branch for branch in ftype if not _is_null_branch(branch)), ftype[0] if ftype else "null")
         if isinstance(primary, dict) and primary.get("type") == "record":
             _walk_avro(primary, path_name, out)
         else:
-            out.append(_build_avro_leaf_spec(primary, path_name, required=not nullable, nullable=nullable))
+            out.append(
+                _build_avro_leaf_spec(
+                    primary,
+                    path_name,
+                    required=not nullable,
+                    nullable=nullable,
+                    field_meta=field_meta,
+                )
+            )
         return
 
     if isinstance(ftype, dict) and ftype.get("type") == "record":
         _walk_avro(ftype, path_name, out)
         return
 
-    out.append(_build_avro_leaf_spec(ftype, path_name, required=True, nullable=False))
+    out.append(
+        _build_avro_leaf_spec(
+            ftype,
+            path_name,
+            required=True,
+            nullable=False,
+            field_meta=field_meta,
+        )
+    )
 
 
-def _build_avro_leaf_spec(ftype, path_name, *, required, nullable):
+def _build_avro_leaf_spec(ftype, path_name, *, required, nullable, field_meta=None):
     entry = {
         "path": path_name,
         "name": path_name,
@@ -160,6 +178,9 @@ def _build_avro_leaf_spec(ftype, path_name, *, required, nullable):
         "nullable": nullable
     }
 
+    if isinstance(field_meta, dict) and "default" in field_meta:
+        entry["default"] = _normalize_avro_default(ftype, field_meta["default"])
+
     if isinstance(ftype, dict):
         if ftype.get("type") == "enum":
             entry["enum"] = ftype.get("symbols")
@@ -169,6 +190,35 @@ def _build_avro_leaf_spec(ftype, path_name, *, required, nullable):
             if facet in ftype:
                 entry[facet] = ftype[facet]
     return entry
+
+
+def _normalize_avro_default(ftype, value):
+    if value is None:
+        return None
+
+    logical_type = None
+    avro_type = None
+    if isinstance(ftype, dict):
+        logical_type = ftype.get("logicalType")
+        inner_type = ftype.get("type")
+        avro_type = inner_type if isinstance(inner_type, str) else None
+    else:
+        avro_type = ftype if isinstance(ftype, str) else None
+
+    avro_type = (avro_type or "").lower()
+    logical_type = (logical_type or "").lower()
+
+    expects_base64 = avro_type in {"bytes", "fixed"} and logical_type in {"decimal", "duration"}
+
+    if expects_base64 and isinstance(value, str):
+        try:
+            data = value.encode("latin1", errors="strict")
+        except UnicodeEncodeError:
+            data = value.encode("utf-8", errors="ignore")
+
+        return base64.b64encode(data).decode("ascii")
+
+    return value
 
 
 def _is_null_branch(branch):
