@@ -484,7 +484,7 @@ function renderMergedFormTree() {
   const ul = document.createElement("ul");
   ul.className = "merged-list";
 
-  (CURRENT.fields || []).forEach(f => {
+  (CURRENT.fields || []).forEach((f, idx) => {
     const li = document.createElement("li");
     li.className = "merged-row";
 
@@ -521,9 +521,16 @@ function renderMergedFormTree() {
     controlCell.className = "merged-control";
     let control;
 
+    const path = f.path || f.name;
+    const typeValues = Array.isArray(f.type) ? f.type : [f.type];
+    const normalizedTypes = typeValues
+      .filter((t) => t !== undefined && t !== null)
+      .map((t) => String(t).toLowerCase());
+    const isBooleanType = normalizedTypes.includes("boolean");
+
     if (isEnum) {
       const select = document.createElement("select");
-      select.dataset.path = f.path || f.name;
+      select.dataset.path = path;
       select.setAttribute("aria-label", f.name);
       f.enum.forEach(opt => {
         const o = document.createElement("option");
@@ -533,10 +540,64 @@ function renderMergedFormTree() {
       const pre = prefillValue(f);
       select.value = (pre !== undefined && pre !== null && pre !== "") ? String(pre) : f.enum[0];
       control = select;
+    } else if (isBooleanType) {
+      const boolGroup = document.createElement("div");
+      boolGroup.className = "boolean-control";
+      const pre = prefillValue(f);
+      let normalizedPre = null;
+      if (pre === null) {
+        normalizedPre = "null";
+      } else if (pre !== undefined && pre !== "") {
+        normalizedPre = String(pre).trim().toLowerCase();
+      }
+
+      const options = [
+        { value: "true", label: "True" },
+        { value: "false", label: "False" },
+      ];
+      if (f.nullable === true) {
+        options.push({ value: "null", label: "Null" });
+      }
+
+      const radios = [];
+      let anyChecked = false;
+      const sanitized = (path || `field_${idx}`).replace(/[^a-zA-Z0-9_-]+/g, "_");
+      const groupName = `bool-${idx}-${sanitized}`;
+
+      options.forEach(opt => {
+        const label = document.createElement("label");
+        label.className = "boolean-option";
+
+        const radio = document.createElement("input");
+        radio.type = "radio";
+        radio.name = groupName;
+        radio.value = opt.value;
+        radio.dataset.path = path;
+        radio.setAttribute("aria-label", `${f.name} ${opt.label}`);
+
+        if (normalizedPre && normalizedPre === opt.value) {
+          radio.checked = true;
+          anyChecked = true;
+        }
+
+        const text = document.createElement("span");
+        text.textContent = opt.label;
+
+        label.appendChild(radio);
+        label.appendChild(text);
+        boolGroup.appendChild(label);
+        radios.push(radio);
+      });
+
+      if (!anyChecked && radios.length > 0) {
+        radios[0].checked = true;
+      }
+
+      control = boolGroup;
     } else {
       const input = document.createElement("input");
       input.type = "text";
-      input.dataset.path = f.path || f.name;
+      input.dataset.path = path;
       input.placeholder = f.type || "string";
       input.setAttribute("aria-label", f.name);
       const pre = prefillValue(f);
@@ -593,6 +654,29 @@ function renderMergedFormTree() {
 
   // Attach blur/change handlers for instant field validation
   attachPerFieldValidation();
+}
+
+function groupControlsByPath() {
+  const map = new Map();
+  const inputs = treePane.querySelectorAll("[data-path]");
+  inputs.forEach(el => {
+    const key = el.dataset.path;
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(el);
+  });
+  return map;
+}
+
+function valueFromControlGroup(controls) {
+  if (!controls || controls.length === 0) return "";
+  const [first] = controls;
+  if (first && first.tagName === "INPUT" && first.type === "radio") {
+    for (const el of controls) {
+      if (el.checked) return el.value;
+    }
+    return "";
+  }
+  return first && typeof first.value !== "undefined" ? first.value : "";
 }
 
 function coalesce(a, b) {
@@ -776,11 +860,13 @@ function attachPerFieldValidation() {
   const inputs = treePane.querySelectorAll("[data-path]");
   const specByPath = {};
   (CURRENT.fields || []).forEach(f => { specByPath[f.path || f.name] = f; });
+  const controlsByPath = groupControlsByPath();
 
   const validateAndReport = (el) => {
     const path = el.dataset.path;
     const spec = specByPath[path];
-    const value = (el.tagName === "SELECT") ? el.value : el.value;
+    const controls = controlsByPath.get(path) || [el];
+    const value = valueFromControlGroup(controls);
 
     const { ok, msg } = validateValueAgainstSpec(value, spec);
     el.classList.toggle("invalid", !ok);
@@ -1016,16 +1102,20 @@ function validateValueAgainstSpec(raw, spec) {
 
 // ---------- Build instance (type-safe) ----------
 function buildInstanceFromForm() {
-  const inputs = treePane.querySelectorAll("[data-path]");
+  const controlsByPath = groupControlsByPath();
   const flatRaw = {};
-  inputs.forEach(el => {
-    const key = el.dataset.path;
-    const raw = (el.tagName === "SELECT") ? el.value : el.value;
-    flatRaw[key] = raw;
+  controlsByPath.forEach((controls, key) => {
+    flatRaw[key] = valueFromControlGroup(controls);
   });
 
   const specByPath = {};
   (CURRENT.fields || []).forEach(f => { specByPath[f.path || f.name] = f; });
+  (CURRENT.fields || []).forEach(f => {
+    const key = f.path || f.name;
+    if (!Object.prototype.hasOwnProperty.call(flatRaw, key)) {
+      flatRaw[key] = "";
+    }
+  });
 
   const flatCoerced = {};
   const coercionErrors = [];
@@ -1094,6 +1184,7 @@ function coerceBySpec(raw, spec) {
       return Number.isFinite(n) ? n : 0.0;
     }
     case "boolean":
+      if (typeof raw === "boolean") return raw;
       return s.toLowerCase() === "true";
 
     case "bytes": {
