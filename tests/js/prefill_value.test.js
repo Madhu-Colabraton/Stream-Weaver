@@ -185,3 +185,141 @@ test('prefillValue supplies temporal numbers for local timestamp nanos logical t
   const result = validateValueAgainstSpec(value, { ...spec });
   assert.equal(result.ok, true, `local timestamp nanos sample should validate: ${result.msg || ''}`);
 });
+
+test('prefillValue generates nested JSON for Avro compound fields', () => {
+  resetSeed();
+  const avroSchema = {
+    type: 'record',
+    name: 'example',
+    fields: [
+      {
+        name: 'user',
+        type: {
+          type: 'record',
+          name: 'user_record',
+          fields: [
+            { name: 'user_id', type: 'int', default: 1 },
+            { name: 'name', type: 'string' },
+            { name: 'active', type: 'boolean', default: true },
+          ],
+        },
+      },
+      {
+        name: 'numbers',
+        type: { type: 'array', items: 'int' },
+      },
+      {
+        name: 'user_map',
+        type: {
+          type: 'map',
+          values: {
+            type: 'record',
+            name: 'user_map_record',
+            fields: [
+              { name: 'user_id', type: 'long', default: 0 },
+              { name: 'email', type: 'string' },
+            ],
+          },
+        },
+      },
+    ],
+  };
+  sandbox.__SCHEMA__ = avroSchema;
+  vm.runInContext('CURRENT.kind = "avro";', sandbox);
+  vm.runInContext('CURRENT.flattened_schema = __SCHEMA__;', sandbox);
+  delete sandbox.__SCHEMA__;
+
+  const objectSpec = { name: 'user', path: 'user', type: 'object', required: true, nullable: false };
+  const arraySpec = { name: 'numbers', path: 'numbers', type: 'array', required: true, nullable: false };
+  const mapSpec = { name: 'user_map', path: 'user_map', type: 'map', required: true, nullable: false };
+
+  const objectJson = prefillValue(objectSpec);
+  const parsedObject = JSON.parse(objectJson);
+  assert.equal(typeof parsedObject, 'object');
+  assert.ok(parsedObject !== null, 'object sample should be an object');
+  assert.ok(Object.keys(parsedObject).length > 0, 'object sample should expose nested fields');
+  const objectValidation = validateValueAgainstSpec(objectJson, objectSpec);
+  assert.equal(objectValidation.ok, true, 'object sample should validate');
+
+  const arrayJson = prefillValue(arraySpec);
+  const parsedArray = JSON.parse(arrayJson);
+  assert.ok(Array.isArray(parsedArray), 'array sample should parse to an array');
+  assert.ok(parsedArray.length > 0, 'array sample should contain at least one element');
+  const arrayValidation = validateValueAgainstSpec(arrayJson, arraySpec);
+  assert.equal(arrayValidation.ok, true, 'array sample should validate');
+
+  const mapJson = prefillValue(mapSpec);
+  const parsedMap = JSON.parse(mapJson);
+  assert.equal(typeof parsedMap, 'object');
+  assert.ok(parsedMap && !Array.isArray(parsedMap), 'map sample should be an object');
+  assert.ok(Object.keys(parsedMap).length > 0, 'map sample should contain at least one entry');
+  const firstKey = Object.keys(parsedMap)[0];
+  assert.equal(typeof parsedMap[firstKey], 'object', 'map value should be a nested object');
+  const mapValidation = validateValueAgainstSpec(mapJson, mapSpec);
+  assert.equal(mapValidation.ok, true, 'map sample should validate');
+
+  vm.runInContext('CURRENT.kind = null;', sandbox);
+  vm.runInContext('CURRENT.flattened_schema = null;', sandbox);
+});
+
+test('prefillValue generates nested JSON for JSON Schema compound fields', () => {
+  resetSeed();
+  const jsonSchema = {
+    type: 'object',
+    properties: {
+      list: {
+        type: 'array',
+        items: { type: 'integer', minimum: 0 },
+      },
+      dictionary: {
+        type: 'object',
+        patternProperties: {
+          '^.*$': { type: 'string', format: 'email' },
+        },
+        additionalProperties: false,
+      },
+      profile: {
+        type: 'object',
+        required: ['name'],
+        properties: {
+          name: { type: 'string', minLength: 1 },
+          email: { type: 'string', format: 'email' },
+        },
+      },
+    },
+  };
+  sandbox.__SCHEMA__ = jsonSchema;
+  vm.runInContext('CURRENT.kind = "json";', sandbox);
+  vm.runInContext('CURRENT.flattened_schema = __SCHEMA__;', sandbox);
+  delete sandbox.__SCHEMA__;
+
+  const arraySpec = { name: 'list', path: 'list', type: 'array', required: false, nullable: false };
+  const mapSpec = { name: 'dictionary', path: 'dictionary', type: 'object', required: false, nullable: false };
+  const objectSpec = { name: 'profile', path: 'profile', type: 'object', required: false, nullable: false };
+
+  const arrayJson = prefillValue(arraySpec);
+  const parsedArray = JSON.parse(arrayJson);
+  assert.ok(Array.isArray(parsedArray), 'JSON array sample should parse to an array');
+  assert.ok(parsedArray.length > 0, 'JSON array sample should include a value');
+  const arrayValidation = validateValueAgainstSpec(arrayJson, arraySpec);
+  assert.equal(arrayValidation.ok, true, 'JSON array sample should validate');
+
+  const mapJson = prefillValue(mapSpec);
+  const parsedMap = JSON.parse(mapJson);
+  assert.equal(typeof parsedMap, 'object');
+  assert.ok(parsedMap && !Array.isArray(parsedMap), 'JSON map sample should be an object');
+  assert.ok(Object.keys(parsedMap).length > 0, 'JSON map sample should provide an entry');
+  const mapValidation = validateValueAgainstSpec(mapJson, mapSpec);
+  assert.equal(mapValidation.ok, true, 'JSON map sample should validate');
+
+  const objectJson = prefillValue(objectSpec);
+  const parsedObject = JSON.parse(objectJson);
+  assert.equal(typeof parsedObject, 'object');
+  assert.ok(parsedObject && !Array.isArray(parsedObject), 'JSON object sample should be an object');
+  assert.ok(Object.keys(parsedObject).length > 0, 'JSON object sample should expose properties');
+  const objectValidation = validateValueAgainstSpec(objectJson, objectSpec);
+  assert.equal(objectValidation.ok, true, 'JSON object sample should validate');
+
+  vm.runInContext('CURRENT.kind = null;', sandbox);
+  vm.runInContext('CURRENT.flattened_schema = null;', sandbox);
+});
