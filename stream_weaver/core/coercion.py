@@ -290,7 +290,21 @@ def _coerce_value(value: Any, spec: Dict[str, Any] | None) -> Any:
         return value if isinstance(value, list) else []
 
     if t in ("object", "map"):
-        return value if isinstance(value, dict) else {}
+        if isinstance(value, dict):
+            return value
+        if isinstance(value, str):
+            trimmed = value.strip()
+            if trimmed.startswith("{") or trimmed.startswith("["):
+                try:
+                    parsed = json.loads(trimmed)
+                except json.JSONDecodeError:
+                    return {}
+                if isinstance(parsed, dict):
+                    return parsed
+                if t == "object" and isinstance(parsed, list):
+                    return parsed
+            return {}
+        return {}
 
     if isinstance(value, str) and t not in ("string", "bytes", "fixed", "uuid"):
         trimmed = value.strip()

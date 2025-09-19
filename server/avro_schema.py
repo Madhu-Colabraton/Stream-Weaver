@@ -78,7 +78,8 @@ def _handle_named_type(
     if existing is _SENTINEL:
         return full_name
     if existing is not None:
-        candidate = _fingerprint(node)
+        candidate_materialized = _dedupe_named_children(node, node_type, seen, child_namespace)
+        candidate = _fingerprint(candidate_materialized)
         if candidate != existing:
             raise ValueError(f"Conflicting Avro named type definition: {full_name}")
         return full_name

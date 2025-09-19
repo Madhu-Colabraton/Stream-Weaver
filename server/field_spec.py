@@ -226,13 +226,23 @@ def build_avro_field_specs(schema: OrderedDict):
     if 'null' is present, mark nullable (user can override).
     """
     out = []
-    _walk_avro(schema, prefix="", out=out)
+    _walk_avro(schema, prefix="", out=out, required=True, nullable=False)
     return out
 
-def _walk_avro(node, prefix, out):
+def _walk_avro(node, prefix, out, *, field_meta=None, required=True, nullable=False):
     if not isinstance(node, dict):
         return
     if node.get("type") == "record" and isinstance(node.get("fields"), list):
+        if prefix:
+            out.append(
+                _build_avro_leaf_spec(
+                    "object",
+                    prefix,
+                    required=required,
+                    nullable=nullable,
+                    field_meta=field_meta,
+                )
+            )
         for f in node["fields"]:
             name = f.get("name")
             ftype = f.get("type")
@@ -248,7 +258,7 @@ def _emit_or_recurse_avro_field(ftype, path_name, out, *, field_meta=None):
         nullable = any(_is_null_branch(branch) for branch in ftype)
         primary = next((branch for branch in ftype if not _is_null_branch(branch)), ftype[0] if ftype else "null")
         if isinstance(primary, dict) and primary.get("type") == "record":
-            _walk_avro(primary, path_name, out)
+            _walk_avro(primary, path_name, out, field_meta=field_meta, required=not nullable, nullable=nullable)
         else:
             out.append(
                 _build_avro_leaf_spec(
@@ -262,7 +272,7 @@ def _emit_or_recurse_avro_field(ftype, path_name, out, *, field_meta=None):
         return
 
     if isinstance(ftype, dict) and ftype.get("type") == "record":
-        _walk_avro(ftype, path_name, out)
+        _walk_avro(ftype, path_name, out, field_meta=field_meta, required=True, nullable=False)
         return
 
     out.append(

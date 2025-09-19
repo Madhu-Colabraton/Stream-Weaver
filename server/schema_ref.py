@@ -5,7 +5,7 @@ from urllib.parse import urldefrag
 
 from server.utils import fetch_text_limit
 
-MAX_DEPTH = 3
+MAX_DEPTH = 8
 MAX_PASSES = 3
 FETCH_LIMIT = 5 * 1024 * 1024  # 5 MB
 
@@ -145,89 +145,200 @@ def _merge_override(base: OrderedDict, override: OrderedDict) -> OrderedDict:
 # server/schema_ref.py — safer unresolved reference detector
 PRIMITIVES = {"record","enum","array","map","fixed","string","bytes","int","long","float","double","boolean","null"}
 
+
+def _resolve_avro_fullname(name: str, namespace, enclosing_namespace: str | None) -> str:
+    if not isinstance(name, str) or name == "":
+        return name
+    if "." in name:
+        return name
+
+    ns = None
+    if isinstance(namespace, str) and namespace != "":
+        ns = namespace
+    elif enclosing_namespace:
+        ns = enclosing_namespace
+    return f"{ns}.{name}" if ns else name
+
+
+def _namespace_for_children(node, full_name: str | None, enclosing_namespace: str | None) -> str | None:
+    namespace = None
+    if isinstance(node, dict):
+        raw = node.get("namespace")
+        if isinstance(raw, str) and raw != "":
+            namespace = raw
+    if namespace is not None:
+        return namespace
+    if isinstance(full_name, str) and "." in full_name:
+        return full_name.rsplit(".", 1)[0]
+    return enclosing_namespace
+
+
+def _normalize_avro_fullname(name: str, enclosing_namespace: str | None) -> str:
+    if not isinstance(name, str):
+        return name
+    trimmed = name.strip()
+    if trimmed == "":
+        return trimmed
+    if "." in trimmed or not enclosing_namespace:
+        return trimmed
+    return f"{enclosing_namespace}.{trimmed}"
+
 def _contains_avro_refs(node) -> bool:
     """
     Only look in type-bearing positions: 'type', union branches, 'items', 'values'.
     Ignore strings in other keys like 'name', 'doc', 'symbols'.
     """
     if isinstance(node, dict):
-        t = node.get("type")
+        node_type = node.get("type")
 
-        if isinstance(t, str):
-            if t not in PRIMITIVES:
+        if isinstance(node_type, str):
+            if node_type not in PRIMITIVES:
                 return True
-            if t == "array":
+            if node_type == "array":
                 return _contains_avro_refs(node.get("items"))
-            if t == "map":
+            if node_type == "map":
                 return _contains_avro_refs(node.get("values"))
+            if node_type == "record":
+                fields = node.get("fields")
+                if isinstance(fields, list):
+                    return any(_contains_avro_refs(field) for field in fields)
             return False
 
-        if isinstance(t, dict):
-            return _contains_avro_refs(t)
+        if isinstance(node_type, dict):
+            return _contains_avro_refs(node_type)
 
-        if isinstance(t, list):  # union
-            return any(_contains_avro_refs(b) for b in t)
+        if isinstance(node_type, list):  # union
+            for branch in node_type:
+                if isinstance(branch, str):
+                    if branch not in PRIMITIVES:
+                        return True
+                else:
+                    if _contains_avro_refs(branch):
+                        return True
+            return False
 
         if "items" in node and _contains_avro_refs(node.get("items")):
             return True
         if "values" in node and _contains_avro_refs(node.get("values")):
             return True
 
+        fields = node.get("fields")
+        if isinstance(fields, list):
+            return any(_contains_avro_refs(field) for field in fields)
+
         return False
 
     if isinstance(node, list):
-        return any(_contains_avro_refs(x) for x in node)
+        for item in node:
+            if isinstance(item, str):
+                if item not in PRIMITIVES:
+                    return True
+            elif _contains_avro_refs(item):
+                return True
+        return False
+
+    if isinstance(node, str):
+        return node not in PRIMITIVES
 
     return False
 
 def _index_named_types(schema):
-    idx = {}
-    def walk(node):
+    idx: dict[str, tuple[dict, str | None, str | None]] = {}
+
+    def walk(node, enclosing_namespace: str | None = None):
         if isinstance(node, dict):
-            if node.get("type") in ("record","enum","fixed") and "name" in node:
-                idx[node["name"]] = node
-            for v in node.values():
-                walk(v)
+            node_type = node.get("type")
+            child_namespace = enclosing_namespace
+            if (
+                isinstance(node_type, str)
+                and node_type in ("record", "enum", "fixed")
+                and isinstance(node.get("name"), str)
+                and node["name"] != ""
+            ):
+                full_name = _resolve_avro_fullname(node["name"], node.get("namespace"), enclosing_namespace)
+                child_namespace = _namespace_for_children(node, full_name, enclosing_namespace)
+                entry = (node, full_name, child_namespace)
+                simple = node["name"].split(".")[-1]
+                idx[simple] = entry
+                if isinstance(full_name, str):
+                    idx[full_name] = entry
+            for value in node.values():
+                walk(value, child_namespace)
         elif isinstance(node, list):
-            for x in node:
-                walk(x)
-    walk(schema)
+            for item in node:
+                walk(item, enclosing_namespace)
+
+    walk(schema, None)
     return idx
 
 def _resolve_avro_named_once(schema: OrderedDict):
     idx = _index_named_types(schema)
     progress = False
 
-    def deref(node, depth=0):
+    def resolve_type(value, depth: int, enclosing_namespace: str | None):
+        nonlocal progress
+        if depth > MAX_DEPTH:
+            return value
+        if isinstance(value, str):
+            if value in PRIMITIVES:
+                return value
+            normalized = _normalize_avro_fullname(value, enclosing_namespace)
+            entry = idx.get(normalized)
+            if entry is None and value != normalized:
+                entry = idx.get(value)
+            if entry is None and isinstance(value, str) and "." in value:
+                entry = idx.get(value.rsplit(".", 1)[-1])
+            if entry is None:
+                return value
+            node_def, _, child_ns = entry
+            progress = True
+            return deref(node_def, depth + 1, child_ns)
+        if isinstance(value, list):
+            return [resolve_type(branch, depth + 1, enclosing_namespace) for branch in value]
+        if isinstance(value, dict):
+            return deref(value, depth + 1, enclosing_namespace)
+        return value
+
+    def deref(node, depth=0, enclosing_namespace: str | None = None):
         nonlocal progress
         if depth > MAX_DEPTH:
             return node
         if isinstance(node, dict):
-            t = node.get("type")
-            if isinstance(t, str):
-                if t in idx:
-                    progress = True
-                    return deref(idx[t], depth + 1)
-                return node
-            elif isinstance(t, list):  # union
-                new_union = []
-                for branch in t:
-                    if isinstance(branch, str) and branch in idx:
-                        progress = True
-                        new_union.append(deref(idx[branch], depth + 1))
-                    else:
-                        new_union.append(deref(branch, depth + 1))
-                node["type"] = new_union
-                return node
-            else:
-                out = OrderedDict()
-                for k, v in node.items():
-                    out[k] = deref(v, depth + 1)
-                return out
-        elif isinstance(node, list):
-            return [deref(x, depth + 1) for x in node]
+            node_type = node.get("type")
+            is_named = (
+                isinstance(node_type, str)
+                and node_type in ("record", "enum", "fixed")
+                and isinstance(node.get("name"), str)
+                and node["name"] != ""
+            )
+            child_namespace = enclosing_namespace
+            if is_named:
+                full_name = _resolve_avro_fullname(node["name"], node.get("namespace"), enclosing_namespace)
+                child_namespace = _namespace_for_children(node, full_name, enclosing_namespace)
+
+            out = node.__class__()
+            for key, value in node.items():
+                if key == "type":
+                    out[key] = resolve_type(value, depth + 1, enclosing_namespace)
+                elif key == "fields" and is_named and isinstance(value, list):
+                    fields = []
+                    for field in value:
+                        if isinstance(field, dict):
+                            fields.append(deref(field, depth + 1, child_namespace))
+                        else:
+                            fields.append(field)
+                    out[key] = fields
+                elif key == "items":
+                    out[key] = resolve_type(value, depth + 1, child_namespace)
+                elif key == "values":
+                    out[key] = resolve_type(value, depth + 1, child_namespace)
+                else:
+                    out[key] = value
+            return out
+        if isinstance(node, list):
+            return [resolve_type(x, depth + 1, enclosing_namespace) for x in node]
         return node
 
-    out = deref(schema, 0)
+    out = deref(schema, 0, None)
     return progress, out
 
