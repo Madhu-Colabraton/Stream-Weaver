@@ -300,6 +300,15 @@ def _build_avro_leaf_spec(ftype, path_name, *, required, nullable, field_meta=No
             if facet in ftype:
                 entry[facet] = ftype[facet]
 
+        logical_label = str(ftype.get("logicalType") or "").lower()
+        if logical_label == "duration":
+            size = ftype.get("size")
+            if isinstance(size, int):
+                entry.setdefault("size", size)
+                entry["logicalSize"] = size
+            else:
+                entry["logicalSize"] = 12
+
         precision, scale = _decimal_params(ftype)
         if precision is not None:
             entry["precision"] = precision

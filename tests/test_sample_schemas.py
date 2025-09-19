@@ -97,13 +97,17 @@ def test_avro_schema_sample_prefill_and_prepare(workflow):
     typed = prefill["typed"]
     nested = prefill["nested"]
 
+    expected_duration_hex = "22 00 00 00 04 00 00 00 89 46 0D 0E"
+    expected_duration_bytes = [34, 0, 0, 0, 4, 0, 0, 0, 137, 70, 13, 14]
+
     assert flat["price_decimal_bytes"] == "0.00"
     assert flat["price_decimal_fixed"] == "0.00"
-    assert flat["duration"] == "00 00 00 00 00 00 00 00 00 00 00 00"
+    assert flat["duration"] == expected_duration_hex
     assert typed["nullable_string"] is None
     assert isinstance(typed["price_decimal_bytes"], str)
     assert typed["price_decimal_bytes"] == "0.00"
     assert typed["price_decimal_fixed"] == "0.00"
+    assert typed["duration"] == expected_duration_bytes
 
     prepared = workflow.prepare_instance(load_result.kind, load_result.flattened_schema, nested)
 
@@ -114,6 +118,7 @@ def test_avro_schema_sample_prefill_and_prepare(workflow):
     assert len(prepared["price_decimal_fixed"]) == 16
     assert isinstance(prepared["duration"], (bytes, bytearray))
     assert len(prepared["duration"]) == 12
+    assert prepared["duration"] == bytes(expected_duration_bytes)
     assert prepared["nullable_string"] is None
     assert isinstance(prepared["local_created_ns"], int)
     assert prepared["local_created_ns"] >= 0
