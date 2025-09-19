@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import traceback
 from collections import OrderedDict
 from io import BytesIO
 from typing import Any, Dict
@@ -174,17 +175,65 @@ class SchemaWorkflow:
             raise DeliveryError("Failed to deliver Avro payload", headers=headers) from exc
 
     def export(self, kind: str, schema: Dict[str, Any], instance: Dict[str, Any]) -> WorkflowExportResult:
-        validated = self.prepare_instance(kind, schema, instance)
+        validated: Dict[str, Any] = instance
         try:
+            validated = self.prepare_instance(kind, schema, instance)
             delivery = self.deliver(kind, schema, validated)
+        except FieldValidationError:
+            raise
         except DeliveryError as exc:
-            payload, header = build_debug_zip_bytes(kind, schema, validated, str(exc))
-            headers = exc.headers or {}
-            headers.setdefault("X-Validation-Error", header)
-            delivery = DeliveryResult(
-                payload=payload,
-                mimetype="application/zip",
-                filename="export_debug.zip",
-                headers=headers,
+            delivery = self._build_debug_delivery(
+                kind,
+                schema,
+                validated,
+                self._format_delivery_error(exc),
+                exc.headers,
+            )
+        except Exception as exc:
+            delivery = self._build_debug_delivery(
+                kind,
+                schema,
+                validated,
+                self._format_unexpected_error(exc),
             )
         return WorkflowExportResult(validated_instance=validated, delivery=delivery)
+
+    def _build_debug_delivery(
+        self,
+        kind: str,
+        schema: Dict[str, Any],
+        instance: Dict[str, Any],
+        error_text: str,
+        extra_headers: Dict[str, str] | None = None,
+    ) -> DeliveryResult:
+        payload, header = build_debug_zip_bytes(kind, schema, instance, error_text)
+        headers = dict(extra_headers or {})
+        headers.setdefault("X-Validation-Error", header)
+        return DeliveryResult(
+            payload=payload,
+            mimetype="application/zip",
+            filename="export_debug.zip",
+            headers=headers,
+        )
+
+    @staticmethod
+    def _error_headline(exc: BaseException) -> str:
+        message = str(exc).strip()
+        if message:
+            return f"{type(exc).__name__}: {message}"
+        return type(exc).__name__
+
+    def _format_unexpected_error(self, exc: BaseException) -> str:
+        headline = self._error_headline(exc)
+        stack = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)).strip()
+        if stack:
+            return f"{headline}\n\n{stack}"
+        return headline
+
+    def _format_delivery_error(self, exc: DeliveryError) -> str:
+        headline = self._error_headline(exc)
+        cause = exc.__cause__
+        if cause is None:
+            return headline
+        cause_text = self._format_unexpected_error(cause)
+        return f"{headline}\n\nCaused by:\n{cause_text}"
