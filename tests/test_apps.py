@@ -51,6 +51,7 @@ def test_schema_studio_page_served_from_new_route(client):
 def test_schema_studio_load_and_export(client):
     schema = json.dumps(
         {
+            "title": "Customer Profile",
             "type": "object",
             "properties": {
                 "name": {"type": "string"},
@@ -68,6 +69,7 @@ def test_schema_studio_load_and_export(client):
     assert load_response.status_code == 200
     payload = load_response.get_json()
     assert payload["kind"] == "json"
+    assert payload["metadata"]["name"] == "Customer Profile"
 
     export_response = client.post(
         "/api/export",
@@ -79,6 +81,26 @@ def test_schema_studio_load_and_export(client):
     )
     assert export_response.status_code == 200
     assert export_response.mimetype == "application/json"
+
+
+def test_schema_studio_load_uses_filename_when_title_missing(client):
+    schema = json.dumps(
+        {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+            },
+        }
+    )
+
+    data = {
+        "file": (BytesIO(schema.encode("utf-8")), "fallback.avsc"),
+    }
+
+    load_response = client.post("/api/load", data=data, content_type="multipart/form-data")
+    assert load_response.status_code == 200
+    payload = load_response.get_json()
+    assert payload["metadata"]["name"] == "fallback.avsc"
 
 
 def test_registry_viewer_load(client):

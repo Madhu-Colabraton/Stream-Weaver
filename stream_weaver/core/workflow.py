@@ -54,13 +54,79 @@ class SchemaWorkflow:
     # --------- A2 + A3 + A4 ---------
     def parse_and_flatten(self, raw_text: str) -> tuple[str, Dict[str, Any]]:
         try:
-            document = json.loads(raw_text, object_pairs_hook=OrderedDict)
+            stripped = self._strip_json_comments(raw_text)
+            document = json.loads(stripped, object_pairs_hook=OrderedDict)
         except json.JSONDecodeError as exc:
             raise SchemaProcessingError(f"Schema is not valid JSON: {exc}") from exc
 
         kind = detect_schema_kind_or_fail(document)
         flattened = flatten_refs_or_fail(document, kind)
         return kind, flattened
+
+    @staticmethod
+    def _strip_json_comments(text: str) -> str:
+        """Remove C/CPP style comments while preserving character positions."""
+
+        chars = list(text)
+        length = len(chars)
+        i = 0
+        in_string = False
+        escape = False
+
+        while i < length:
+            ch = chars[i]
+
+            if in_string:
+                if escape:
+                    escape = False
+                elif ch == "\\":
+                    escape = True
+                elif ch == '"':
+                    in_string = False
+                i += 1
+                continue
+
+            if ch == '"':
+                in_string = True
+                i += 1
+                continue
+
+            if ch == "/" and i + 1 < length:
+                next_char = chars[i + 1]
+                if next_char == "/":
+                    chars[i] = " "
+                    chars[i + 1] = " "
+                    j = i + 2
+                    while j < length and chars[j] not in ("\n", "\r"):
+                        chars[j] = " "
+                        j += 1
+                    i = j
+                    continue
+                if next_char == "*":
+                    chars[i] = " "
+                    chars[i + 1] = " "
+                    j = i + 2
+                    closed = False
+                    while j < length:
+                        current = chars[j]
+                        if current == "*" and j + 1 < length and chars[j + 1] == "/":
+                            chars[j] = " "
+                            chars[j + 1] = " "
+                            j += 2
+                            closed = True
+                            break
+                        if current not in ("\n", "\r"):
+                            chars[j] = " "
+                        j += 1
+                    if not closed:
+                        i = j
+                        continue
+                    i = j
+                    continue
+
+            i += 1
+
+        return "".join(chars)
 
     def build_view_model(self, kind: str, flattened_schema: Dict[str, Any]) -> WorkflowLoadResult:
         ast = normalize_to_ordered_ast(flattened_schema, kind)
