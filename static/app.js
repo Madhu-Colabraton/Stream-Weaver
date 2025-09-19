@@ -181,6 +181,20 @@ function matchesDefaultPattern(info, rawValue, trimmedValue) {
   return info.regex.test(trimmedValue);
 }
 
+function safeCompileRegex(pattern) {
+  if (typeof pattern !== "string" || pattern === "") return null;
+  try {
+    return new RegExp(pattern);
+  } catch {
+    return null;
+  }
+}
+
+function regexSourceEquals(a, b) {
+  if (!a || !b) return false;
+  return a.source === b.source;
+}
+
 function base64DecodedLength(str) {
   if (typeof str !== "string") return null;
   if (str.length % 4 !== 0) return null;
@@ -215,6 +229,98 @@ function decodeBase64ToBytes(str) {
   }
 
   throw new Error("Base64 decoder unavailable");
+}
+
+function encodeBytesToBase64(bytes) {
+  if (!bytes || bytes.length === 0) return "";
+
+  if (typeof btoa === "function") {
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 1) {
+      binary += String.fromCharCode(bytes[i] & 0xFF);
+    }
+    return btoa(binary);
+  }
+
+  if (typeof Buffer !== "undefined") {
+    return Buffer.from(bytes).toString("base64");
+  }
+
+  throw new Error("Base64 encoder unavailable");
+}
+
+function randomByteArray(len, rnd) {
+  const out = new Array(Math.max(0, len));
+  for (let i = 0; i < out.length; i += 1) {
+    out[i] = Math.floor(rnd() * 256) & 0xFF;
+  }
+  return out;
+}
+
+function sampleBase64String({ rnd, byteLength, minChars, maxChars, exactChars }) {
+  if (typeof rnd !== "function") return "";
+
+  if (typeof byteLength === "number" && byteLength >= 0) {
+    if (byteLength === 0) return "";
+    return encodeBytesToBase64(randomByteArray(byteLength, rnd));
+  }
+
+  let minGroups = 0;
+  if (typeof exactChars === "number") {
+    if (exactChars <= 0) return "";
+    minGroups = Math.ceil(exactChars / 4);
+  } else if (typeof minChars === "number" && minChars > 0) {
+    minGroups = Math.ceil(minChars / 4);
+  }
+  if (minGroups <= 0) minGroups = 1;
+
+  let maxGroups = Number.POSITIVE_INFINITY;
+  if (typeof maxChars === "number" && maxChars >= 0) {
+    const capped = Math.floor(maxChars / 4);
+    if (capped <= 0) return null;
+    maxGroups = capped;
+  }
+
+  if (typeof exactChars === "number" && exactChars > 0) {
+    const exactGroups = Math.ceil(exactChars / 4);
+    minGroups = Math.max(minGroups, exactGroups);
+    maxGroups = Math.min(maxGroups, exactGroups);
+  }
+
+  if (!Number.isFinite(maxGroups)) {
+    maxGroups = Math.max(minGroups, 1);
+  }
+
+  if (maxGroups < minGroups) {
+    // Constraints incompatible with base64 string lengths
+    return null;
+  }
+
+  const groups = Math.max(1, Math.min(maxGroups, minGroups));
+  const byteCount = groups * 3;
+  const value = encodeBytesToBase64(randomByteArray(byteCount, rnd));
+
+  if (typeof minChars === "number" && value.length < minChars) {
+    const neededGroups = Math.ceil(minChars / 4);
+    if (neededGroups > groups) {
+      const grownByteCount = neededGroups * 3;
+      const grownValue = encodeBytesToBase64(randomByteArray(grownByteCount, rnd));
+      if (typeof maxChars === "number" && grownValue.length > maxChars) {
+        return null;
+      }
+      return grownValue;
+    }
+  }
+
+  if (typeof maxChars === "number" && value.length > maxChars) {
+    const reducedGroups = Math.floor(maxChars / 4);
+    if (reducedGroups <= 0) return null;
+    const reducedValue = encodeBytesToBase64(randomByteArray(reducedGroups * 3, rnd));
+    if (reducedValue.length > maxChars) return null;
+    return reducedValue;
+  }
+
+  return value;
 }
 
 // ---------- Status helper ----------
@@ -458,18 +564,18 @@ function clearUI() {
   treePane.innerHTML = "";
   CURRENT.kind = null; CURRENT.fields = null; CURRENT.ast = null;
   CURRENT.metadata = {};
+  btnRegenerate.disabled = true;
+  btnExport.disabled = true;
 }
 
 function escapeHtml(value) {
   if (value === undefined || value === null) return "";
+  return String(value)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
-    btnRegenerate.disabled = true;
-    btnExport.disabled = true;
-  return String(value)
 }
 
 // ---------- Single-line merged renderer (with tooltips) ----------
@@ -522,11 +628,22 @@ function renderMergedFormTree() {
     let control;
 
     const path = f.path || f.name;
+    const prefilled = prefillValue(f);
     const typeValues = Array.isArray(f.type) ? f.type : [f.type];
     const normalizedTypes = typeValues
       .filter((t) => t !== undefined && t !== null)
       .map((t) => String(t).toLowerCase());
     const isBooleanType = normalizedTypes.includes("boolean");
+    const primaryType = normalizedTypes.find((t) => t && t !== "null")
+      || (typeof f.type === "string" ? String(f.type).toLowerCase() : normalizedTypes[0])
+      || "string";
+    const fmt = (f.format || "").toLowerCase();
+    const logicalType = (f.logicalType || "").toLowerCase();
+    const patternRegex = safeCompileRegex(f.pattern);
+    const formatInfo = fmt ? resolveDefaultRegexInfo(f, primaryType, fmt, null) : null;
+    const logicalInfo = logicalType ? resolveDefaultRegexInfo(f, primaryType, null, logicalType) : null;
+    const combinedInfo = resolveDefaultRegexInfo(f, primaryType, fmt, logicalType);
+    const prefillExample = (prefilled !== undefined && prefilled !== null) ? String(prefilled) : null;
 
     if (isEnum) {
       const select = document.createElement("select");
@@ -537,13 +654,13 @@ function renderMergedFormTree() {
         o.value = opt; o.textContent = opt;
         select.appendChild(o);
       });
-      const pre = prefillValue(f);
+      const pre = prefilled;
       select.value = (pre !== undefined && pre !== null && pre !== "") ? String(pre) : f.enum[0];
       control = select;
     } else if (isBooleanType) {
       const boolGroup = document.createElement("div");
       boolGroup.className = "boolean-control";
-      const pre = prefillValue(f);
+      const pre = prefilled;
       let normalizedPre = null;
       if (pre === null) {
         normalizedPre = "null";
@@ -600,7 +717,7 @@ function renderMergedFormTree() {
       input.dataset.path = path;
       input.placeholder = f.type || "string";
       input.setAttribute("aria-label", f.name);
-      const pre = prefillValue(f);
+      const pre = prefilled;
       if (pre !== undefined && pre !== null) input.value = String(pre);
       if (f.pattern) input.pattern = f.pattern;
       control = input;
@@ -621,25 +738,53 @@ function renderMergedFormTree() {
     const meta = document.createElement("span");
     meta.className = "meta-inline";
 
-    const pushChip = (label, val) => {
+    const pushChip = (label, val, opts = {}) => {
       if (val === undefined || val === null || val === "") return;
-      const txt = `${label}:${String(val)}`;
+      const rawValue = String(val);
+      const displayValue = opts.displayValue || rawValue;
+      const txt = `${label}:${displayValue}`;
       const c = document.createElement("span");
       c.className = "chip has-tip";
       c.textContent = txt;
-      c.title = txt;
-      c.setAttribute("data-tip", txt);
+      const tipParts = [`${label}:${rawValue}`];
+      if (opts.description) tipParts.push(opts.description);
+      if (opts.example) tipParts.push(`e.g. ${opts.example}`);
+      const tip = tipParts.join(" — ");
+      c.title = tip;
+      c.setAttribute("data-tip", tip);
       meta.appendChild(c);
     };
     // Show constraints next to field (always try both JSON/Avro facet names)
     pushChip("def", f.default);
-    pushChip("fmt", f.format);
+    pushChip("fmt", f.format, {
+      description: formatInfo?.description,
+      example: (formatInfo && prefillExample) ? prefillExample : undefined,
+    });
     pushChip("min", coalesce(f.minimum, f.min));
     pushChip("max", coalesce(f.maximum, f.max));
     pushChip("minL", f.minLength);
     pushChip("maxL", f.maxLength);
-    pushChip("pat", f.pattern);
-    if (f.logicalType) pushChip("lt", f.logicalType);
+    const patternDescription = (() => {
+      if (!f.pattern || !patternRegex) return null;
+      const sources = [combinedInfo, formatInfo, logicalInfo];
+      for (const info of sources) {
+        if (info && info.description && regexSourceEquals(patternRegex, info.regex)) {
+          return info.description;
+        }
+      }
+      return null;
+    })();
+    pushChip("pat", f.pattern, {
+      description: patternDescription,
+      example: patternDescription ? prefillExample : undefined,
+      displayValue: patternDescription || undefined,
+    });
+    if (f.logicalType) {
+      pushChip("lt", f.logicalType, {
+        description: logicalInfo?.description,
+        example: (logicalInfo && prefillExample) ? prefillExample : undefined,
+      });
+    }
     if (f.nullable === true) pushChip("null", "true");
     trailing.appendChild(meta);
 
@@ -759,19 +904,20 @@ function sampleTemporalNumber(logicalType) {
 
 // ---------- Prefill ----------
 function prefillValue(f) {
-  // If schema gives a default that's non-empty, use it.
   if (f.default !== undefined && f.default !== null && f.default !== "") return f.default;
 
-  const path = f.path || f.name;
+  const path = f.path || f.name || "field";
   const rnd = rngFor("seed:" + path);
+  const genStrBase = () => `${path.replace(/\W+/g, "_")}_${Math.floor(rnd() * 1e6)}`;
 
-  const genStrBase = () => `${path.replace(/\W+/g, "_")}_${Math.floor(rnd()*1e6)}`;
-
-  // enums → first symbol
   if (Array.isArray(f.enum) && f.enum.length > 0) return f.enum[0];
 
-  // normalize aliases
-  let t = (f.type || "").toLowerCase();
+  let rawType = f.type;
+  if (Array.isArray(rawType)) {
+    rawType = rawType.find((t) => t && String(t).toLowerCase() !== "null") ?? rawType[0];
+  }
+
+  let t = rawType ? String(rawType).toLowerCase() : "string";
   if (t === "list") t = "array";
   if (t === "dictionary" || t === "dict") t = "map";
 
@@ -779,7 +925,6 @@ function prefillValue(f) {
   const logicalType = (f.logicalType || "").toLowerCase();
   const wantsUUID = (fmt === "uuid") || (logicalType === "uuid") || t === "uuid";
 
-  // pull numeric facets (allow strings)
   const minL = num(f.minLength);
   const maxL = num(f.maxLength);
   const exactLen = (minL !== undefined && maxL !== undefined && minL === maxL) ? minL : undefined;
@@ -790,33 +935,88 @@ function prefillValue(f) {
   const exclusiveMaximum = num(f.exclusiveMaximum);
   const numericConstraints = { minimum, maximum, exclusiveMinimum, exclusiveMaximum };
 
-  // Avro fixed (exact size) — treat similar to exactLen for the UI string
   const avroFixedSize = (t === "fixed" && num(f.size));
-  const exact = avroFixedSize || exactLen;
+  const stringLengthOpts = { minL, maxL, exact: exactLen };
+
+  const combinedPatternInfo = resolveDefaultRegexInfo(f, t, fmt, logicalType);
+  const formatPatternInfo = fmt ? resolveDefaultRegexInfo(f, t, fmt, null) : null;
+  const logicalPatternInfo = logicalType ? resolveDefaultRegexInfo(f, t, null, logicalType) : null;
+  const compiledPattern = safeCompileRegex(f.pattern);
+
+  const expectsBase64 = (
+    fmt === "byte" || fmt === "binary" ||
+    regexSourceEquals(compiledPattern, RX_BASE64) ||
+    (combinedPatternInfo && regexSourceEquals(combinedPatternInfo.regex, RX_BASE64)) ||
+    (formatPatternInfo && regexSourceEquals(formatPatternInfo.regex, RX_BASE64)) ||
+    (logicalPatternInfo && regexSourceEquals(logicalPatternInfo.regex, RX_BASE64))
+  );
+
+  const expectsDurationString = (
+    fmt === "duration" || logicalType === "duration" ||
+    regexSourceEquals(compiledPattern, RX_DURATION) ||
+    (combinedPatternInfo && regexSourceEquals(combinedPatternInfo.regex, RX_DURATION)) ||
+    (formatPatternInfo && regexSourceEquals(formatPatternInfo.regex, RX_DURATION)) ||
+    (logicalPatternInfo && regexSourceEquals(logicalPatternInfo.regex, RX_DURATION))
+  );
+
+  const logicalByteLengthHint = (logicalType === "duration") ? 12 : undefined;
+
+  const candidates = [];
+  const pushCandidate = (value) => {
+    if (value === undefined || value === null) return;
+    const str = String(value);
+    if (!candidates.includes(str)) candidates.push(str);
+  };
 
   switch (t) {
-    case "null":
-      return "null";
+    case "null": {
+      pushCandidate("null");
+      break;
+    }
     case "string": {
       if (wantsUUID) {
         const uuid = generateUUIDv4(rnd);
-        return fitLength(uuid, { minL, maxL, exact });
+        pushCandidate(fitLength(uuid, stringLengthOpts));
+      }
+
+      if (expectsBase64) {
+        const base64Value = sampleBase64String({
+          rnd,
+          byteLength: logicalByteLengthHint,
+          minChars: minL,
+          maxChars: maxL,
+          exactChars: exactLen,
+        });
+        if (base64Value !== null && base64Value !== undefined) {
+          pushCandidate(base64Value);
+        }
       }
 
       const temporalLiteral = sampleTemporalStringLiteral(fmt, logicalType);
-      if (temporalLiteral !== null) return temporalLiteral;
+      if (temporalLiteral !== null) {
+        pushCandidate(temporalLiteral);
+      }
 
-      let s = genStrBase();
-      if (fmt === "email") s = `user_${Math.floor(rnd()*1e6)}@example.com`;
-      else if (fmt === "uri" || fmt === "url") s = `https://example.com/${encodeURIComponent(path)}`;
-      return fitLength(s, { minL, maxL, exact });
+      if (expectsDurationString) {
+        pushCandidate("P1DT2H3M4S");
+      }
+
+      if (!expectsBase64) {
+        let s = genStrBase();
+        if (fmt === "email") s = `user_${Math.floor(rnd() * 1e6)}@example.com`;
+        else if (fmt === "uri" || fmt === "url") s = `https://example.com/${encodeURIComponent(path)}`;
+        pushCandidate(fitLength(s, stringLengthOpts));
+      }
+
+      pushCandidate(fitLength(genStrBase(), stringLengthOpts));
+      break;
     }
     case "integer":
     case "int":
     case "long": {
       const temporalNumber = sampleTemporalNumber(logicalType);
       if (typeof temporalNumber === "number" && respectsNumericConstraints(temporalNumber, numericConstraints)) {
-        return String(Math.trunc(temporalNumber));
+        pushCandidate(String(Math.trunc(temporalNumber)));
       }
 
       const value = pickNumberWithinConstraints(
@@ -824,7 +1024,8 @@ function prefillValue(f) {
         rnd,
         { integer: true }
       );
-      return String(Math.trunc(value));
+      pushCandidate(String(Math.trunc(value)));
+      break;
     }
     case "number":
     case "float":
@@ -835,24 +1036,79 @@ function prefillValue(f) {
         rnd,
         { integer: false }
       );
-      return String(Math.round(value * 1000000) / 1000000);
+      pushCandidate(String(Math.round(value * 1000000) / 1000000));
+      break;
     }
-    case "boolean":  return rnd() < 0.5 ? "true" : "false";
-    case "array":    return "[]";
-    case "object":   return "{}";
-    case "map":      return "{}";
-    case "bytes":    return "AA==";
-    case "uuid":     return generateUUIDv4(rnd);
-    case "fixed": {  // Avro fixed: exact byte count — UI uses exact-length string; server converts to bytes
-      let s = genStrBase();
-      return fitLength(s, { exact: num(f.size) });
+    case "boolean": {
+      pushCandidate(rnd() < 0.5 ? "true" : "false");
+      break;
+    }
+    case "array": {
+      pushCandidate("[]");
+      break;
+    }
+    case "object":
+    case "map": {
+      pushCandidate("{}");
+      break;
+    }
+    case "bytes": {
+      const base64Value = sampleBase64String({
+        rnd,
+        byteLength: logicalByteLengthHint,
+        minChars: minL,
+        maxChars: maxL,
+        exactChars: exactLen,
+      });
+      if (base64Value !== null && base64Value !== undefined) {
+        pushCandidate(base64Value);
+      } else {
+        pushCandidate("AA==");
+      }
+      break;
+    }
+    case "uuid": {
+      pushCandidate(generateUUIDv4(rnd));
+      break;
+    }
+    case "fixed": {
+      const size = num(f.size);
+      if (size) {
+        const base64Value = sampleBase64String({
+          rnd,
+          byteLength: size,
+        });
+        if (base64Value !== null && base64Value !== undefined) {
+          pushCandidate(base64Value);
+        }
+        pushCandidate(fitLength(genStrBase(), { exact: size }));
+      } else {
+        pushCandidate(genStrBase());
+      }
+      break;
     }
     default: {
-      // Fallback string with enforced length if provided
-      let s = genStrBase();
-      return fitLength(s, { minL, maxL, exact });
+      pushCandidate(fitLength(genStrBase(), stringLengthOpts));
+      break;
     }
   }
+
+  for (const candidate of candidates) {
+    const validation = validateValueAgainstSpec(candidate, f);
+    if (validation && validation.ok) {
+      return candidate;
+    }
+  }
+
+  if (f.nullable === true) {
+    const nullable = "null";
+    const validation = validateValueAgainstSpec(nullable, f);
+    if (validation && validation.ok) {
+      return nullable;
+    }
+  }
+
+  return undefined;
 }
 
 // ---------- Per-field validation (on blur/change) ----------

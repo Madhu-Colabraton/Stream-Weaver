@@ -355,6 +355,7 @@ test('coerceBySpec decodes bytes values into numeric arrays', () => {
 test('coerceBySpec surfaces invalid base64 for bytes fields', () => {
   const spec = { name: 'payload', type: 'bytes' };
   assert.throws(() => coerceBySpec('@@@=', spec), /base64-encoded/);
+});
 
 test('renderMergedFormTree reflects schema metadata name', () => {
   const sandbox = loadAppSandbox();
