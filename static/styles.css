@@ -166,7 +166,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .byte-input {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  background: #f4f8ff;
+  background: #dbe8ff;
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 6px 10px;
@@ -328,7 +328,7 @@ body.landing {
 }
 
 .merged-control input.byte-input {
-  background: #f4f8ff;
+  background: #dbe8ff;
   color: #0f172a;
 }
 
@@ -397,7 +397,7 @@ body.landing {
   border-radius: 6px;
   font-size: 12px;
   white-space: pre-wrap;
-  max-width: 420px;
+  max-width: 560px;
   box-shadow: 0 8px 20px rgba(0,0,0,0.15);
   z-index: 20;
 }
