@@ -66,6 +66,10 @@ const CHIP_LABEL_MAP = Object.freeze({
   null: "Nullable",
 });
 
+const COMPOUND_TYPE_NAMES = new Set(["object", "array", "map", "list", "record"]);
+const SCHEMA_SUMMARY_MAX_DEPTH = 4;
+const SCHEMA_SUMMARY_MAX_CHILDREN = 8;
+
 function injectSvgIcon(target, iconName, fallbackText) {
   if (!target) return;
   let resolved = iconName && SVG_ICON_LIBRARY[iconName] ? iconName : null;
@@ -1139,7 +1143,11 @@ function renderMergedFormTree() {
     const typeSummary = isEnum
       ? "enum"
       : (Array.isArray(f.type) ? (primaryType || "string") : (f.type || "string"));
+    const compoundSummary = buildCompoundTypeSummary(f, { primaryType, normalizedTypes });
     const typeTooltip = (() => {
+      if (compoundSummary) {
+        return compoundSummary;
+      }
       if (isEnum) {
         return `enum[${f.enum.join("|")}]`;
       }
@@ -1376,6 +1384,385 @@ function renderMergedFormTree() {
 
   // Attach blur/change handlers for instant field validation
   attachPerFieldValidation();
+}
+
+function buildCompoundTypeSummary(field, { primaryType, normalizedTypes } = {}) {
+  if (!field) return null;
+  try {
+    const typeSet = new Set();
+    const directType = field.type;
+    if (Array.isArray(directType)) {
+      directType.forEach((t) => {
+        if (typeof t === "string") typeSet.add(t.toLowerCase());
+        else if (t && typeof t.type === "string") typeSet.add(t.type.toLowerCase());
+      });
+    } else if (directType) {
+      typeSet.add(String(directType).toLowerCase());
+    }
+    if (primaryType) typeSet.add(String(primaryType).toLowerCase());
+    if (Array.isArray(normalizedTypes)) {
+      normalizedTypes.forEach((t) => {
+        if (t) typeSet.add(String(t).toLowerCase());
+      });
+    }
+    const hasCompoundType = Array.from(typeSet).some((t) => COMPOUND_TYPE_NAMES.has(t));
+    if (!hasCompoundType) return null;
+
+    const path = field.path || field.name || "";
+    if (!path) return null;
+
+    const schemaKind = typeof CURRENT.kind === "string" ? CURRENT.kind.toLowerCase() : "";
+
+    if (schemaKind === "avro" && CURRENT.ast) {
+      const node = findAvroAstNode(CURRENT.ast, path);
+      if (!node) return null;
+      const summary = summarizeAvroNode(node, 0);
+      return typeof summary === "string" && summary.trim() ? summary.trim() : null;
+    }
+
+    if (CURRENT.flattened_schema) {
+      const node = findJsonSchemaNode(CURRENT.flattened_schema, path);
+      if (!node) return null;
+      const summary = summarizeJsonSchemaNode(node, 0);
+      return typeof summary === "string" && summary.trim() ? summary.trim() : null;
+    }
+  } catch (err) {
+    console.warn("Failed to build schema summary", err);
+  }
+  return null;
+}
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function collectJsonTypeTokens(node) {
+  const tokens = [];
+  const seen = new Set();
+
+  const visitType = (value) => {
+    if (!value) return;
+    if (Array.isArray(value)) {
+      value.forEach(visitType);
+      return;
+    }
+    if (typeof value === "string") {
+      const lower = value.toLowerCase();
+      if (!seen.has(lower)) {
+        seen.add(lower);
+        tokens.push(lower);
+      }
+      return;
+    }
+    if (isPlainObject(value)) {
+      visitType(value.type);
+    }
+  };
+
+  if (isPlainObject(node)) {
+    visitType(node.type);
+    ["anyOf", "oneOf", "allOf"].forEach((key) => {
+      const arr = node[key];
+      if (Array.isArray(arr)) {
+        arr.forEach((branch) => {
+          if (isPlainObject(branch)) visitType(branch.type);
+        });
+      }
+    });
+  }
+
+  return tokens;
+}
+
+function fallbackJsonTypeLabel(node) {
+  if (!isPlainObject(node)) {
+    if (Array.isArray(node)) return "array";
+    if (node === null) return "null";
+    if (node === undefined) return "";
+    return typeof node;
+  }
+
+  const tokens = collectJsonTypeTokens(node);
+  if (tokens.length > 0) {
+    const primary = tokens.find((t) => t !== "null") || tokens[0];
+    return primary || "value";
+  }
+
+  if (Array.isArray(node.enum) && node.enum.length > 0) {
+    const preview = node.enum.slice(0, 3).map((val) => String(val)).join("|");
+    const suffix = node.enum.length > 3 ? "|…" : "";
+    return `enum[${preview}${suffix}]`;
+  }
+
+  if (node.const !== undefined) {
+    return `const ${String(node.const)}`;
+  }
+
+  return "value";
+}
+
+function isJsonObjectLike(node) {
+  if (!isPlainObject(node)) return false;
+  const tokens = collectJsonTypeTokens(node);
+  if (tokens.includes("object")) return true;
+  if (isPlainObject(node.properties)) return true;
+  if (isPlainObject(node.patternProperties)) return true;
+  if (Object.prototype.hasOwnProperty.call(node, "additionalProperties")) return true;
+  return false;
+}
+
+function isJsonArrayLike(node) {
+  if (!isPlainObject(node)) return false;
+  const tokens = collectJsonTypeTokens(node);
+  if (tokens.includes("array") || tokens.includes("list")) return true;
+  if (node.items !== undefined) return true;
+  return false;
+}
+
+function findJsonSchemaNode(root, fieldPath) {
+  if (!isPlainObject(root)) return null;
+  const parts = String(fieldPath || "").split(".").filter(Boolean);
+  if (parts.length === 0) return root;
+
+  let current = root;
+  for (const part of parts) {
+    if (!isPlainObject(current)) return null;
+    if (isPlainObject(current.properties) && Object.prototype.hasOwnProperty.call(current.properties, part)) {
+      current = current.properties[part];
+      continue;
+    }
+    if (isPlainObject(current.patternProperties) && Object.prototype.hasOwnProperty.call(current.patternProperties, part)) {
+      current = current.patternProperties[part];
+      continue;
+    }
+    return null;
+  }
+  return current;
+}
+
+function summarizeJsonSchemaNode(node, depth = 0) {
+  if (!isPlainObject(node)) return null;
+  if (depth >= SCHEMA_SUMMARY_MAX_DEPTH) {
+    return fallbackJsonTypeLabel(node);
+  }
+
+  if (isJsonObjectLike(node)) {
+    const props = isPlainObject(node.properties) ? node.properties : null;
+    const propKeys = props ? Object.keys(props) : [];
+    if (propKeys.length > 0) {
+      const entries = [];
+      for (let idx = 0; idx < propKeys.length; idx += 1) {
+        const key = propKeys[idx];
+        const child = props[key];
+        const summary = summarizeJsonSchemaNode(child, depth + 1) || fallbackJsonTypeLabel(child);
+        entries.push(`${key}: ${summary}`);
+        if (entries.length >= SCHEMA_SUMMARY_MAX_CHILDREN) {
+          if (idx < propKeys.length - 1) entries.push("…");
+          break;
+        }
+      }
+      return `object { ${entries.join(", ")} }`;
+    }
+
+    const patterns = isPlainObject(node.patternProperties) ? node.patternProperties : null;
+    const patternKeys = patterns ? Object.keys(patterns) : [];
+    if (patternKeys.length > 0) {
+      const entries = [];
+      for (let idx = 0; idx < patternKeys.length; idx += 1) {
+        const key = patternKeys[idx];
+        const child = patterns[key];
+        const summary = summarizeJsonSchemaNode(child, depth + 1) || fallbackJsonTypeLabel(child);
+        entries.push(`${key}: ${summary}`);
+        if (entries.length >= SCHEMA_SUMMARY_MAX_CHILDREN) {
+          if (idx < patternKeys.length - 1) entries.push("…");
+          break;
+        }
+      }
+      return `object { ${entries.join(", ")} }`;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(node, "additionalProperties")) {
+      const additional = node.additionalProperties;
+      if (additional === true) return "map<any>";
+      if (additional === false) return "object { }";
+      const summary = summarizeJsonSchemaNode(additional, depth + 1) || fallbackJsonTypeLabel(additional);
+      return `map<${summary}>`;
+    }
+
+    return "object";
+  }
+
+  if (isJsonArrayLike(node)) {
+    const items = node.items;
+    if (Array.isArray(items)) {
+      const entries = [];
+      for (let idx = 0; idx < items.length; idx += 1) {
+        const item = items[idx];
+        const summary = summarizeJsonSchemaNode(item, depth + 1) || fallbackJsonTypeLabel(item);
+        if (summary) entries.push(summary);
+        if (entries.length >= SCHEMA_SUMMARY_MAX_CHILDREN) {
+          if (idx < items.length - 1) entries.push("…");
+          break;
+        }
+      }
+      if (entries.length === 0) return "array[]";
+      return `array[${entries.join(", ")}]`;
+    }
+    if (isPlainObject(items)) {
+      const summary = summarizeJsonSchemaNode(items, depth + 1) || fallbackJsonTypeLabel(items);
+      return `array<${summary}>`;
+    }
+    return "array";
+  }
+
+  return null;
+}
+
+function findAvroAstNode(root, fieldPath) {
+  if (!root || !fieldPath) return null;
+  const parts = String(fieldPath || "").split(".").filter(Boolean);
+  if (parts.length === 0) return root;
+
+  let current = root;
+  for (let idx = 0; idx < parts.length; idx += 1) {
+    const part = parts[idx];
+    if (!current) return null;
+
+    if (current.kind === "avro-record") {
+      const fields = Array.isArray(current.fields) ? current.fields : [];
+      const match = fields.find((f) => f && f.name === part);
+      if (!match) return null;
+      current = match.schema;
+      continue;
+    }
+
+    if (current.kind === "avro-union") {
+      const branch = selectAvroUnionBranch(current, part);
+      if (!branch) return null;
+      current = branch;
+      idx -= 1; // reprocess this part against the resolved branch
+      continue;
+    }
+
+    return null;
+  }
+  return current;
+}
+
+function selectAvroUnionBranch(node, fieldName) {
+  if (!node || node.kind !== "avro-union") return null;
+  const options = Array.isArray(node.options) ? node.options : [];
+  for (const option of options) {
+    if (!option) continue;
+    if (option.kind === "avro-record") {
+      const fields = Array.isArray(option.fields) ? option.fields : [];
+      if (fields.some((f) => f && f.name === fieldName)) {
+        return option;
+      }
+    } else if (option.kind === "avro-union") {
+      const nested = selectAvroUnionBranch(option, fieldName);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
+
+function summarizeAvroSchemaDict(schema) {
+  if (!schema || typeof schema !== "object") return null;
+  const type = typeof schema.type === "string" ? schema.type.toLowerCase() : null;
+  if (!type) return null;
+  if (type === "enum" && Array.isArray(schema.symbols)) {
+    const preview = schema.symbols.slice(0, 3).map((val) => String(val)).join("|");
+    const suffix = schema.symbols.length > 3 ? "|…" : "";
+    return `enum[${preview}${suffix}]`;
+  }
+  if (type === "fixed" && typeof schema.size === "number") {
+    return `fixed(${schema.size})`;
+  }
+  if (type === "record") return "object";
+  if (type === "array") return "array";
+  if (type === "map") return "map";
+  return type;
+}
+
+function fallbackAvroLabel(node) {
+  if (!node) return "";
+  switch (node.kind) {
+    case "avro-record":
+      return "object";
+    case "avro-array":
+      return "array";
+    case "avro-map":
+      return "map";
+    case "avro-union":
+      return "union";
+    case "avro-primitive":
+      return node.type || "unknown";
+    case "avro-type":
+      return summarizeAvroSchemaDict(node.schema) || "unknown";
+    default:
+      if (typeof node === "string") return node;
+      if (node && typeof node.type === "string") return node.type;
+      return "unknown";
+  }
+}
+
+function summarizeAvroNode(node, depth = 0) {
+  if (!node) return null;
+  if (depth >= SCHEMA_SUMMARY_MAX_DEPTH) {
+    return fallbackAvroLabel(node);
+  }
+
+  switch (node.kind) {
+    case "avro-record": {
+      const fields = Array.isArray(node.fields) ? node.fields : [];
+      if (fields.length === 0) return "object { }";
+      const entries = [];
+      for (let idx = 0; idx < fields.length; idx += 1) {
+        const field = fields[idx];
+        if (!field || typeof field.name !== "string") continue;
+        const summary = summarizeAvroNode(field.schema, depth + 1) || fallbackAvroLabel(field.schema);
+        entries.push(`${field.name}: ${summary}`);
+        if (entries.length >= SCHEMA_SUMMARY_MAX_CHILDREN) {
+          if (idx < fields.length - 1) entries.push("…");
+          break;
+        }
+      }
+      return `object { ${entries.join(", ")} }`;
+    }
+    case "avro-array": {
+      const summary = summarizeAvroNode(node.items, depth + 1) || fallbackAvroLabel(node.items);
+      return summary ? `array<${summary}>` : "array";
+    }
+    case "avro-map": {
+      const summary = summarizeAvroNode(node.values, depth + 1) || fallbackAvroLabel(node.values);
+      return summary ? `map<${summary}>` : "map";
+    }
+    case "avro-union": {
+      const options = Array.isArray(node.options) ? node.options : [];
+      if (options.length === 0) return "union";
+      const pieces = [];
+      for (const option of options) {
+        const summary = summarizeAvroNode(option, depth + 1) || fallbackAvroLabel(option);
+        if (summary) pieces.push(summary);
+      }
+      const unique = [];
+      const seen = new Set();
+      for (const piece of pieces) {
+        if (!seen.has(piece)) {
+          seen.add(piece);
+          unique.push(piece);
+        }
+      }
+      return unique.join(" | ") || "union";
+    }
+    case "avro-type":
+      return summarizeAvroSchemaDict(node.schema);
+    case "avro-primitive":
+      return node.type || null;
+    default:
+      return null;
+  }
 }
 
 function groupControlsByPath() {
