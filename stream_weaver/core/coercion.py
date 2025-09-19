@@ -1,6 +1,6 @@
 """Helpers for coercing instances based on field specifications."""
 from __future__ import annotations
-
+import base64
 from typing import Any, Dict
 
 from server.field_spec import build_json_field_specs, build_avro_field_specs
@@ -47,6 +47,24 @@ def _coerce_value(value: Any, spec: Dict[str, Any] | None) -> Any:
 
     if spec.get("enum"):
         return str(value)
+
+    if t == "bytes":
+        if isinstance(value, (bytes, bytearray, memoryview)):
+            return bytes(value)
+        if isinstance(value, str):
+            stripped = value.strip()
+            if stripped == "":
+                return b""
+            try:
+                return base64.b64decode(stripped, validate=True)
+            except Exception:  # pragma: no cover - defensive fallback
+                return b""
+        if isinstance(value, (list, tuple)):
+            try:
+                return bytes(int(v) & 0xFF for v in value)
+            except Exception:  # pragma: no cover - defensive fallback
+                return b""
+        return bytes(str(value), "utf-8", errors="ignore")
 
     if t == "fixed" and isinstance(spec.get("size"), int) and spec["size"] > 0:
         s = "" if value is None else str(value)

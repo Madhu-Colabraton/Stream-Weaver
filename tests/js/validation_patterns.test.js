@@ -69,6 +69,7 @@ function loadAppSandbox() {
     window: {},
     URL,
     Blob: BlobCtor,
+    Buffer,
   };
   sandbox.window = sandbox;
   if (typeof sandbox.URL.createObjectURL !== 'function') {
@@ -83,7 +84,7 @@ function loadAppSandbox() {
   return sandbox;
 }
 
-const { validateValueAgainstSpec } = loadAppSandbox();
+const { validateValueAgainstSpec, coerceBySpec } = loadAppSandbox();
 
 function assertValid(spec, value, label) {
   const result = validateValueAgainstSpec(value, { ...spec });
@@ -344,6 +345,16 @@ test('validateValueAgainstSpec enforces default regexes', () => {
     invalid.forEach((value) => assertInvalid(spec, value, label));
   });
 });
+
+test('coerceBySpec decodes bytes values into numeric arrays', () => {
+  const spec = { name: 'payload', type: 'bytes' };
+  assert.deepEqual(Array.from(coerceBySpec('QUJD', spec)), [65, 66, 67]);
+  assert.deepEqual(Array.from(coerceBySpec('', spec)), []);
+});
+
+test('coerceBySpec surfaces invalid base64 for bytes fields', () => {
+  const spec = { name: 'payload', type: 'bytes' };
+  assert.throws(() => coerceBySpec('@@@=', spec), /base64-encoded/);
 
 test('renderMergedFormTree reflects schema metadata name', () => {
   const sandbox = loadAppSandbox();

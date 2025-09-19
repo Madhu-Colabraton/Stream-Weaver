@@ -8,6 +8,7 @@ if str(ROOT) not in sys.path:
 
 
 from server.validate_export import validate_and_render_export
+from stream_weaver.core.coercion import coerce_instance_by_fields
 
 
 def test_avro_null_field_allows_nullish_string():
@@ -38,3 +39,63 @@ def test_avro_union_null_branch_accepts_nullish_literal():
     cleaned = validate_and_render_export("avro", schema, dict(instance))
 
     assert cleaned["maybe"] is None
+
+
+def test_avro_bytes_field_coercion_yields_binary_data():
+    schema = {
+        "type": "record",
+        "name": "BinaryRecord",
+        "fields": [
+            {"name": "payload", "type": "bytes"},
+        ],
+    }
+
+    raw_instance = {"payload": "QUJD"}
+    coerced = coerce_instance_by_fields("avro", schema, dict(raw_instance))
+
+    assert coerced["payload"] == b"ABC"
+
+    cleaned = validate_and_render_export("avro", schema, dict(coerced))
+    assert cleaned["payload"] == b"ABC"
+
+
+def test_avro_bytes_field_accepts_integer_sequences():
+    schema = {
+        "type": "record",
+        "name": "BinarySequenceRecord",
+        "fields": [
+            {"name": "payload", "type": "bytes"},
+        ],
+    }
+
+    raw_instance = {"payload": [0, 255, 1, 2]}
+    coerced = coerce_instance_by_fields("avro", schema, dict(raw_instance))
+
+    assert coerced["payload"] == bytes([0, 255, 1, 2])
+
+    cleaned = validate_and_render_export("avro", schema, dict(coerced))
+    assert cleaned["payload"] == bytes([0, 255, 1, 2])
+
+
+def test_avro_bytes_logical_duration_round_trip():
+    schema = {
+        "type": "record",
+        "name": "DurationRecord",
+        "fields": [
+            {
+                "name": "duration",
+                "type": {
+                    "type": "bytes",
+                    "logicalType": "duration",
+                },
+            },
+        ],
+    }
+
+    raw_instance = {"duration": "AAAAAAAAAAAAAAAA"}
+    coerced = coerce_instance_by_fields("avro", schema, dict(raw_instance))
+
+    assert coerced["duration"] == b"\x00" * 12
+
+    cleaned = validate_and_render_export("avro", schema, dict(coerced))
+    assert cleaned["duration"] == b"\x00" * 12
