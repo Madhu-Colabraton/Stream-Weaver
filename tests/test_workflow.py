@@ -1,6 +1,8 @@
+import io
 import json
 import pathlib
 import sys
+import zipfile
 
 import pytest
 
@@ -149,3 +151,70 @@ def test_format_size_limit_representation():
     assert format_size_limit(5 * 1024 * 1024) == "5MB"
     assert format_size_limit(2048) == "2KB"
     assert format_size_limit(123) == "123B"
+
+
+def test_export_returns_debug_zip_when_deliver_crashes():
+    class BrokenWorkflow(SchemaWorkflow):
+        def deliver(self, kind, schema, instance):  # type: ignore[override]
+            raise RuntimeError("kaboom")
+
+    schema = {
+        "type": "object",
+        "properties": {
+            "order_id": {"type": "string"},
+            "amount": {"type": "number"},
+        },
+        "required": ["order_id", "amount"],
+    }
+
+    workflow = BrokenWorkflow()
+    load_result = workflow.load(SchemaSource(inline=json.dumps(schema)))
+    export_result = workflow.export(
+        load_result.kind,
+        load_result.flattened_schema,
+        {"order_id": "abc-123", "amount": "42.5"},
+    )
+
+    assert export_result.delivery.mimetype == "application/zip"
+    assert export_result.delivery.filename == "export_debug.zip"
+    header = export_result.delivery.headers.get("X-Validation-Error", "")
+    assert header.startswith("RuntimeError: kaboom")
+
+    with zipfile.ZipFile(io.BytesIO(export_result.delivery.payload)) as archive:
+        names = sorted(archive.namelist())
+        assert names == ["error.txt", "instance.json", "schema.avsc"]
+        error_text = archive.read("error.txt").decode("utf-8")
+        assert "RuntimeError: kaboom" in error_text
+        assert "Traceback" in error_text
+        instance = json.loads(archive.read("instance.json").decode("utf-8"))
+        assert instance["amount"] == 42.5
+
+
+def test_export_returns_debug_zip_when_prepare_crashes():
+    class BrokenWorkflow(SchemaWorkflow):
+        def prepare_instance(self, kind, schema, instance):  # type: ignore[override]
+            raise RuntimeError("prepare fail")
+
+    schema = {
+        "type": "object",
+        "properties": {
+            "order_id": {"type": "string"},
+        },
+    }
+
+    workflow = BrokenWorkflow()
+    load_result = workflow.load(SchemaSource(inline=json.dumps(schema)))
+    export_result = workflow.export(
+        load_result.kind,
+        load_result.flattened_schema,
+        {"order_id": "abc-123"},
+    )
+
+    assert export_result.validated_instance == {"order_id": "abc-123"}
+    assert export_result.delivery.mimetype == "application/zip"
+    header = export_result.delivery.headers.get("X-Validation-Error", "")
+    assert header.startswith("RuntimeError: prepare fail")
+
+    with zipfile.ZipFile(io.BytesIO(export_result.delivery.payload)) as archive:
+        error_text = archive.read("error.txt").decode("utf-8")
+        assert "RuntimeError: prepare fail" in error_text
