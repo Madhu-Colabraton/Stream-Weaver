@@ -148,8 +148,8 @@ const CASES = [
   {
     label: 'bytes base64 type',
     spec: { name: 'bytesField', type: 'bytes' },
-    valid: ['QUJD', 'YWJjZA=='],
-    invalid: ['abc', '***='],
+    valid: ['41 42 43', 'AA BB CC'],
+    invalid: ['QUJD', '***='],
   },
   {
     label: 'string byte format',
@@ -322,14 +322,14 @@ const CASES = [
   {
     label: 'logical duration bytes',
     spec: { name: 'logicalDurationBytes', type: 'bytes', logicalType: 'duration' },
-    valid: ['AAAAAAAAAAAAAAAA', 'AQIDBAUGBwgJCgsMDQ4='],
-    invalid: ['not-base64', ' AAAAAAAAAAAAAAAA'],
+    valid: ['00 00 00 00 00 00 00 00 00 00 00 00', '01 02 03 04 05 06 07 08 09 0A 0B 0C'],
+    invalid: ['GG 00 00 00 00 00 00 00 00 00 00 00', '00 00 00 00 00 00 00 00 00 00 00'],
   },
   {
     label: 'logical duration fixed',
     spec: { name: 'logicalDurationFixed', type: 'fixed', size: 12, logicalType: 'duration' },
-    valid: ['AAAAAAAAAAAAAAAA'],
-    invalid: ['AAAAAAAAAAAAAAA=', 'AAAAAAAAAAAAAAAAAA=='],
+    valid: ['00 00 00 00 00 00 00 00 00 00 00 00'],
+    invalid: ['GG 00 00 00 00 00 00 00 00 00 00 00', '00 00 00 00 00 00 00 00 00 00 00'],
   },
   {
     label: 'logical uuid string',
@@ -348,13 +348,13 @@ test('validateValueAgainstSpec enforces default regexes', () => {
 
 test('coerceBySpec decodes bytes values into numeric arrays', () => {
   const spec = { name: 'payload', type: 'bytes' };
-  assert.deepEqual(Array.from(coerceBySpec('QUJD', spec)), [65, 66, 67]);
+  assert.deepEqual(Array.from(coerceBySpec('41 42 43', spec)), [65, 66, 67]);
   assert.deepEqual(Array.from(coerceBySpec('', spec)), []);
 });
 
-test('coerceBySpec surfaces invalid base64 for bytes fields', () => {
+test('coerceBySpec surfaces invalid hex for bytes fields', () => {
   const spec = { name: 'payload', type: 'bytes' };
-  assert.throws(() => coerceBySpec('@@@=', spec), /base64-encoded/);
+  assert.throws(() => coerceBySpec('GG', spec), /hexadecimal/);
 });
 
 test('renderMergedFormTree reflects schema metadata name', () => {

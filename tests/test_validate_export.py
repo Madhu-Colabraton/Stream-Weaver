@@ -92,7 +92,7 @@ def test_avro_bytes_logical_duration_round_trip():
         ],
     }
 
-    raw_instance = {"duration": "AAAAAAAAAAAAAAAA"}
+    raw_instance = {"duration": "00 00 00 00 00 00 00 00 00 00 00 00"}
     coerced = coerce_instance_by_fields("avro", schema, dict(raw_instance))
 
     assert coerced["duration"] == b"\x00" * 12

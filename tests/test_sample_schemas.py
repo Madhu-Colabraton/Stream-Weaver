@@ -99,7 +99,7 @@ def test_avro_schema_sample_prefill_and_prepare(workflow):
 
     assert flat["price_decimal_bytes"] == "0.00"
     assert flat["price_decimal_fixed"] == "0.00"
-    assert flat["duration"] == "AAAAAAAAAAAAAAAA"
+    assert flat["duration"] == "00 00 00 00 00 00 00 00 00 00 00 00"
     assert typed["nullable_string"] is None
     assert isinstance(typed["price_decimal_bytes"], str)
     assert typed["price_decimal_bytes"] == "0.00"
