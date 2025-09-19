@@ -1203,7 +1203,10 @@ function renderMergedFormTree() {
       const txt = `${label}:${displayValue}`;
       const c = document.createElement("span");
       c.className = "chip has-tip";
-      c.textContent = txt;
+      const chipLabel = document.createElement("span");
+      chipLabel.className = "chip-label";
+      chipLabel.textContent = txt;
+      c.appendChild(chipLabel);
       const tipParts = [`${label}:${rawValue}`];
       if (opts.description) tipParts.push(opts.description);
       if (opts.example) tipParts.push(`e.g. ${opts.example}`);
