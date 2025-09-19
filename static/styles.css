@@ -245,24 +245,8 @@ body.landing {
   border: 1px solid var(--border);
   border-radius: 8px;
   min-width: 220px;
-}
-
-.boolean-control {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.boolean-control .boolean-option {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-
-.boolean-control input[type="radio"] {
-  margin: 0;
+  background: #fff;
+  color: inherit;
 }
 
 /* Trailing: required star + compact meta chips */

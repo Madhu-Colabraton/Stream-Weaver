@@ -903,15 +903,9 @@ function renderMergedFormTree() {
       select.value = (pre !== undefined && pre !== null && pre !== "") ? String(pre) : f.enum[0];
       control = select;
     } else if (isBooleanType) {
-      const boolGroup = document.createElement("div");
-      boolGroup.className = "boolean-control";
-      const pre = prefilled;
-      let normalizedPre = null;
-      if (pre === null) {
-        normalizedPre = "null";
-      } else if (pre !== undefined && pre !== "") {
-        normalizedPre = String(pre).trim().toLowerCase();
-      }
+      const select = document.createElement("select");
+      select.dataset.path = path;
+      select.setAttribute("aria-label", f.name);
 
       const options = [
         { value: "true", label: "True" },
@@ -921,41 +915,29 @@ function renderMergedFormTree() {
         options.push({ value: "null", label: "Null" });
       }
 
-      const radios = [];
-      let anyChecked = false;
-      const sanitized = (path || `field_${idx}`).replace(/[^a-zA-Z0-9_-]+/g, "_");
-      const groupName = `bool-${idx}-${sanitized}`;
-
       options.forEach(opt => {
-        const label = document.createElement("label");
-        label.className = "boolean-option";
-
-        const radio = document.createElement("input");
-        radio.type = "radio";
-        radio.name = groupName;
-        radio.value = opt.value;
-        radio.dataset.path = path;
-        radio.setAttribute("aria-label", `${f.name} ${opt.label}`);
-
-        if (normalizedPre && normalizedPre === opt.value) {
-          radio.checked = true;
-          anyChecked = true;
-        }
-
-        const text = document.createElement("span");
-        text.textContent = opt.label;
-
-        label.appendChild(radio);
-        label.appendChild(text);
-        boolGroup.appendChild(label);
-        radios.push(radio);
+        const optionEl = document.createElement("option");
+        optionEl.value = opt.value;
+        optionEl.textContent = opt.label;
+        select.appendChild(optionEl);
       });
 
-      if (!anyChecked && radios.length > 0) {
-        radios[0].checked = true;
+      const pre = prefilled;
+      let normalizedPre = null;
+      if (pre === null) {
+        normalizedPre = "null";
+      } else if (pre !== undefined && pre !== "") {
+        normalizedPre = String(pre).trim().toLowerCase();
       }
 
-      control = boolGroup;
+      const validValues = new Set(options.map(opt => opt.value));
+      if (normalizedPre && validValues.has(normalizedPre)) {
+        select.value = normalizedPre;
+      } else {
+        select.value = options[0].value;
+      }
+
+      control = select;
     } else {
       const input = document.createElement("input");
       input.type = "text";
