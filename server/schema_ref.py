@@ -7,7 +7,7 @@ from server.utils import fetch_text_limit
 
 MAX_DEPTH = 3
 MAX_PASSES = 3
-FETCH_LIMIT = 300 * 1024  # 300 KB
+FETCH_LIMIT = 5 * 1024 * 1024  # 5 MB
 
 # ---------- Public ----------
 

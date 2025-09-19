@@ -2,11 +2,13 @@ import json
 import pathlib
 import sys
 
+import pytest
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from stream_weaver.core import SchemaSource, SchemaWorkflow
+from stream_weaver.core import FetchError, SchemaSource, SchemaWorkflow
 
 
 def test_workflow_load_and_export_json():
@@ -124,3 +126,26 @@ def test_workflow_load_avro_with_comments():
     fields = result.flattened_schema["fields"]
     assert any(field["name"] == "order_id" for field in fields)
     assert any(field["name"] == "amount" for field in fields)
+
+
+def test_schema_workflow_default_limit_is_5mb():
+    workflow = SchemaWorkflow()
+    assert workflow.max_bytes == 5 * 1024 * 1024
+
+
+def test_fetch_schema_raises_when_file_bytes_exceed_limit():
+    workflow = SchemaWorkflow()
+    workflow.max_bytes = 16
+
+    with pytest.raises(FetchError) as excinfo:
+        workflow.fetch_schema(SchemaSource(file_bytes=b"{" * (workflow.max_bytes + 1)))
+
+    assert "16B limit" in str(excinfo.value)
+
+
+def test_format_size_limit_representation():
+    from server.utils import format_size_limit
+
+    assert format_size_limit(5 * 1024 * 1024) == "5MB"
+    assert format_size_limit(2048) == "2KB"
+    assert format_size_limit(123) == "123B"
