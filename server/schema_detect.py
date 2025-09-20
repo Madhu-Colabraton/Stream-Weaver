@@ -70,6 +70,12 @@ AVRO_COMPLEX_TYPES = {"record", "enum", "fixed", "array", "map"}
 def detect_schema_kind_or_fail(data: OrderedDict) -> str:
     """Best-effort schema kind detector for JSON Schema vs. Avro."""
 
+    # JSON Schema permits boolean schemas (``true`` / ``false``). Treat these as
+    # JSON without attempting heuristic scoring so they do not raise an
+    # ``Unrecognized schema`` error.
+    if isinstance(data, bool):
+        return "json"
+
     json_score = _score_json_schema(data)
     avro_score = _score_avro_schema(data)
 
