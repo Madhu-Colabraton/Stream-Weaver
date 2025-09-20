@@ -1550,6 +1550,16 @@ function updateClientLoadButtonState() {
   btnClientLoad.disabled = !hasFile;
 }
 
+function updateAppPropsUseButtonState({ isLoading = false } = {}) {
+  if (!btnAppPropsUse) return;
+  if (isLoading) {
+    btnAppPropsUse.disabled = true;
+    return;
+  }
+  const hasFile = !!(appPropsFileInput && appPropsFileInput.files && appPropsFileInput.files.length > 0);
+  btnAppPropsUse.disabled = !hasFile;
+}
+
 async function readClientPropertiesFile(file) {
   return new Promise((resolve, reject) => {
     if (!file) {
@@ -1664,9 +1674,7 @@ async function handleClientPropsLoadClick() {
     if (btnConnect) btnConnect.disabled = true;
     setStatus("Failed to read client properties file.", "err");
   } finally {
-    if (btnClientLoad) {
-      btnClientLoad.disabled = false;
-    }
+    updateClientLoadButtonState();
   }
 }
 
@@ -2574,6 +2582,7 @@ function clearAppPropertiesState() {
   if (appPropsKafkaCheckbox) {
     appPropsKafkaCheckbox.checked = false;
   }
+  updateAppPropsUseButtonState();
   updateAppPropsCheckboxState();
 }
 
@@ -2736,11 +2745,18 @@ function refreshAppPropertiesBindings({ silent = false } = {}) {
   }
 }
 
+function handleAppPropsFileSelectionChange() {
+  updateAppPropsUseButtonState();
+}
+
 async function handleAppPropsUseClick() {
   if (!appPropsFileInput || !appPropsFileInput.files || appPropsFileInput.files.length === 0) {
     setStatus("Select an app-properties JSON file before clicking Use.", "err");
+    updateAppPropsUseButtonState();
     return;
   }
+
+  updateAppPropsUseButtonState({ isLoading: true });
 
   const file = appPropsFileInput.files[0];
   const label = file && file.name ? file.name : "app-properties.json";
@@ -2781,6 +2797,8 @@ async function handleAppPropsUseClick() {
     console.error("Failed to read app-properties file:", err);
     clearAppPropertiesState();
     setStatus("Failed to read app-properties file.", "err");
+  } finally {
+    updateAppPropsUseButtonState();
   }
 }
 
@@ -5545,6 +5563,10 @@ async function handleSendClick() {
   }
 }
 
+if (appPropsFileInput) {
+  appPropsFileInput.addEventListener("change", handleAppPropsFileSelectionChange);
+}
+
 if (btnAppPropsUse) {
   btnAppPropsUse.addEventListener("click", handleAppPropsUseClick);
 }
@@ -5562,5 +5584,6 @@ if (btnSend) {
   btnSend.disabled = true;
 }
 
+updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
 
