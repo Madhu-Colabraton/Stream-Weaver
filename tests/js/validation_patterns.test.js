@@ -182,6 +182,12 @@ const CASES = [
     invalid: ['example.com', 'http://'],
   },
   {
+    label: 'string ulid format',
+    spec: { name: 'ulidField', type: 'string', format: 'ulid' },
+    valid: ['01HZY8ZK3X5Q9V7G6T8J4K9W2A'],
+    invalid: ['01HZY8ZK3X5Q9V7G6T8J4K9W2', 'not-a-ulid', '01hzy8zk3x5q9v7g6t8j4k9w2a'],
+  },
+  {
     label: 'string date-time format',
     spec: { name: 'timestampField', type: 'string', format: 'date-time' },
     valid: ['2024-01-02T03:04:05Z', '2024-01-02T03:04:05+02:00'],
@@ -344,6 +350,18 @@ test('validateValueAgainstSpec enforces default regexes', () => {
     valid.forEach((value) => assertValid(spec, value, label));
     invalid.forEach((value) => assertInvalid(spec, value, label));
   });
+});
+
+test('validateValueAgainstSpec enforces const equality', () => {
+  const spec = { name: 'group', type: 'string', const: 'phb.group' };
+  assertValid(spec, 'phb.group', 'const string');
+  assertInvalid(spec, 'phb.other', 'const string');
+});
+
+test('coerceBySpec returns constant literal values', () => {
+  const spec = { name: 'region', type: 'string', const: 'us-west-2' };
+  const coerced = coerceBySpec('ignored', spec);
+  assert.equal(coerced, 'us-west-2');
 });
 
 test('coerceBySpec decodes bytes values into numeric arrays', () => {

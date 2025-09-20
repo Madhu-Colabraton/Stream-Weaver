@@ -1,6 +1,7 @@
 """Stream-Weaver Kafka-Registry-Schema-Viewer (App B)."""
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict, Tuple
 
 from flask import Blueprint, jsonify, render_template, request
@@ -22,6 +23,7 @@ from .registry import (
     SchemaRegistrySessionProtocol,
     build_registry_settings,
     parse_properties,
+    extract_schema_display_name,
 )
 from .utils import send_delivery
 from .workflows import RegistryWorkflow
@@ -30,6 +32,7 @@ kafka_registry_schema_viewer = Blueprint(
     "kafka_registry_schema_viewer", __name__, url_prefix="/kafka-registry-schema-viewer"
 )
 workflow = RegistryWorkflow(session_store=SESSION_STORE)
+logger = logging.getLogger(__name__)
 
 
 def _resolve_session_from_request(payload: Dict[str, Any] | None = None) -> Tuple[str, SchemaRegistrySessionProtocol]:
@@ -136,7 +139,62 @@ def list_subject_versions(subject: str):
     except SchemaRegistryError as exc:
         return jsonify(error=str(exc)), 502
 
-    return jsonify(session=session_id, subject=subject, versions=versions)
+    normalized_versions = []
+    seen = set()
+    for value in versions:
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            continue
+        if number not in seen:
+            seen.add(number)
+            normalized_versions.append(number)
+    normalized_versions.sort()
+
+    version_details = []
+    for version_number in normalized_versions:
+        entry: Dict[str, Any] = {"version": version_number}
+        try:
+            payload = session.get_schema(subject, version=version_number)
+        except SchemaRegistryNotFound:
+            version_details.append(entry)
+            continue
+        except SchemaRegistryError as exc:
+            logger.warning(
+                "Failed to fetch schema metadata for subject %s version %s: %s",
+                subject,
+                version_number,
+                exc,
+            )
+            version_details.append(entry)
+            continue
+
+        schema_name = extract_schema_display_name(
+            payload.get("schema"), payload.get("schemaType")
+        )
+        if schema_name:
+            entry["schema_name"] = schema_name
+
+        schema_id = payload.get("id")
+        if schema_id is not None:
+            entry["schema_id"] = schema_id
+
+        schema_type = payload.get("schemaType")
+        if schema_type:
+            entry["schema_type"] = schema_type
+
+        if payload.get("references"):
+            entry["references"] = payload.get("references")
+
+        entry["subject"] = payload.get("subject", subject)
+        version_details.append(entry)
+
+    return jsonify(
+        session=session_id,
+        subject=subject,
+        versions=normalized_versions,
+        version_details=version_details,
+    )
 
 
 @kafka_registry_schema_viewer.get("/api/subjects/<path:subject>/versions/<version>")

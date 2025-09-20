@@ -13,6 +13,7 @@ from .registry import (
     SchemaRegistryError,
     SchemaRegistryNotFound,
     SchemaRegistrySessionStore,
+    extract_schema_display_name,
 )
 from .transports import TRANSPORT, InMemoryTransport
 
@@ -51,6 +52,9 @@ class RegistryWorkflow(SchemaWorkflow):
                 "subject": registry_info.get("subject", subject),
                 "session": session_id,
             }
+            client_id = getattr(session, "client_id", None)
+            if client_id:
+                enriched_metadata["client_id"] = client_id
             if registry_info.get("version") is not None:
                 enriched_metadata["version"] = registry_info.get("version")
             if registry_info.get("id") is not None:
@@ -59,6 +63,12 @@ class RegistryWorkflow(SchemaWorkflow):
                 enriched_metadata["schema_type"] = registry_info.get("schemaType")
             if registry_info.get("references"):
                 enriched_metadata["references"] = registry_info.get("references")
+
+            schema_name = extract_schema_display_name(
+                schema_text, registry_info.get("schemaType")
+            )
+            if schema_name:
+                enriched_metadata["name"] = schema_name
 
             inline_source = SchemaSource(inline=schema_text, metadata=enriched_metadata)
             result = super().load(inline_source)

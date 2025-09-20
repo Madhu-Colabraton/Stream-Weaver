@@ -1,5 +1,5 @@
 /* app.js loaded */
-console.log("app.js loaded v13 (registry viewer enhancements)");
+console.log("app.js loaded v14 (registry viewer enhancements)");
 
 // ---------- State ----------
 let CURRENT = {
@@ -43,6 +43,7 @@ const registryState = {
   selectedSubject: "",
   selectedVersion: "",
   availableVersions: [],
+  versionDetails: [],
 };
 
 const STATUS_READY_TEXT = "Ready.";
@@ -77,6 +78,7 @@ const CHIP_ICON_MAP = Object.freeze({
   pat: "wave",
   lt: "layers",
   null: "slashCircle",
+  const: "tag",
 });
 
 const CHIP_LABEL_MAP = Object.freeze({
@@ -89,6 +91,7 @@ const CHIP_LABEL_MAP = Object.freeze({
   pat: "Pattern",
   lt: "Logical type",
   null: "Nullable",
+  const: "Constant value",
 });
 
 const COMPOUND_TYPE_NAMES = new Set(["object", "array", "map", "list", "record"]);
@@ -159,6 +162,7 @@ const RX_URI = /^[A-Za-z][A-Za-z0-9+.-]*:[^\s]+$/;
 const RX_IRI_REFERENCE = /^(?:[A-Za-z][A-Za-z0-9+.-]*:)?(?:\/\/[^\u0000-\u001F\s/?#]*)?[^\u0000-\u001F\s?#]*(?:\?[^\u0000-\u001F\s#]*)?(?:#[^\u0000-\u001F\s]*)?$/u;
 const RX_DURATION = /^[-+]?P(?=.*\d)(?:\d+W|(?:(\d+Y)?(\d+M)?(\d+D)?(?:T(\d+H)?(\d+M)?(\d+(?:\.\d+)?S)?)?))$/i;
 const RX_UPPER_SNAKE = /^[A-Z]+(?:_[A-Z]+)*$/;
+const RX_ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 
 const SUPPORTS_REGEX_V_FLAG = (() => {
   try {
@@ -198,6 +202,7 @@ const INFO_HOSTNAME = { regex: RX_HOSTNAME, description: "a valid hostname" };
 const INFO_URI = { regex: RX_URI, description: "a valid URI" };
 const INFO_URL = { regex: RX_URI, description: "a valid URL" };
 const INFO_IRI_REFERENCE = { regex: RX_IRI_REFERENCE, description: "a valid IRI reference" };
+const INFO_ULID = { regex: RX_ULID, description: "a valid ULID (26 Crockford base32 characters)" };
 const INFO_DURATION = { regex: RX_DURATION, description: "a valid ISO 8601 duration" };
 const INFO_INTEGER_TS_MILLIS = { regex: RX_INTEGER, description: "an integer timestamp (milliseconds since epoch)" };
 const INFO_INTEGER_TS_MICROS = { regex: RX_INTEGER, description: "an integer timestamp (microseconds since epoch)" };
@@ -238,6 +243,7 @@ const DEFAULT_PATTERN_CATALOG = Object.freeze({
     "string:ipv4": INFO_IPV4,
     "string:ipv6": INFO_IPV6,
     "string:uuid": INFO_UUID,
+    "string:ulid": INFO_ULID,
     "string:iri": INFO_IRI_REFERENCE,
     "string:iri-reference": INFO_IRI_REFERENCE,
   },
@@ -811,6 +817,36 @@ function generateUUIDv4(rnd) {
   });
 }
 
+const ULID_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+function generateULID(rnd) {
+  const alphabet = ULID_ALPHABET;
+  const alphabetLength = alphabet.length;
+
+  const encodeTime = (time, length) => {
+    let remaining = Math.max(0, Math.trunc(time));
+    const chars = Array(length);
+    for (let i = length - 1; i >= 0; i -= 1) {
+      chars[i] = alphabet[remaining % alphabetLength];
+      remaining = Math.floor(remaining / alphabetLength);
+    }
+    return chars.join("");
+  };
+
+  const encodeRandom = (length) => {
+    let out = "";
+    for (let i = 0; i < length; i += 1) {
+      const index = Math.floor(rnd() * alphabetLength);
+      out += alphabet[index];
+    }
+    return out;
+  };
+
+  const timestampPart = encodeTime(Date.now(), 10);
+  const randomPart = encodeRandom(16);
+  return `${timestampPart}${randomPart}`;
+}
+
 function isFiniteNumber(value) {
   return typeof value === "number" && Number.isFinite(value);
 }
@@ -1236,16 +1272,104 @@ function normalizeRegistryVersions(raw) {
   return results;
 }
 
-function populateRegistrySchemaSelectWithVersions(versions, { selected, defaultToLatest = false } = {}) {
+function normalizeVersionDetailEntry(detail) {
+  if (!detail || typeof detail !== "object") return null;
+  const rawVersion = detail.version ?? detail.schema_version ?? detail.schemaVersion ?? detail.id;
+  if (rawVersion === undefined || rawVersion === null || rawVersion === "") return null;
+  const versionNumber = parseInt(String(rawVersion), 10);
+  if (Number.isNaN(versionNumber)) return null;
+
+  const normalized = {
+    version: versionNumber,
+    schemaId: null,
+    schemaType: null,
+    name: null,
+  };
+
+  const idCandidate = detail.schemaId ?? detail.schema_id ?? detail.id;
+  if (idCandidate !== undefined && idCandidate !== null && idCandidate !== "") {
+    normalized.schemaId = idCandidate;
+  }
+
+  const typeCandidate = detail.schemaType ?? detail.schema_type;
+  if (typeof typeCandidate === "string" && typeCandidate.trim()) {
+    normalized.schemaType = typeCandidate;
+  }
+
+  const nameCandidate = detail.schemaName ?? detail.schema_name ?? detail.name;
+  if (typeof nameCandidate === "string" && nameCandidate.trim()) {
+    normalized.name = nameCandidate.trim();
+  }
+
+  return normalized;
+}
+
+function mergeRegistryVersionDetails(base, updates) {
+  const map = new Map();
+  const register = (entry) => {
+    const normalized = normalizeVersionDetailEntry(entry);
+    if (!normalized) return;
+    const key = normalized.version;
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, { ...normalized });
+      return;
+    }
+    if (!existing.name && normalized.name) {
+      existing.name = normalized.name;
+    }
+    if (normalized.schemaId !== undefined && normalized.schemaId !== null) {
+      existing.schemaId = normalized.schemaId;
+    }
+    if (normalized.schemaType) {
+      existing.schemaType = normalized.schemaType;
+    }
+  };
+
+  (Array.isArray(base) ? base : []).forEach(register);
+  (Array.isArray(updates) ? updates : []).forEach(register);
+
+  const merged = Array.from(map.values());
+  merged.sort((a, b) => a.version - b.version);
+  return merged;
+}
+
+function normalizeRegistryVersionDetails(raw, fallbackVersions = []) {
+  let entries = [];
+  if (Array.isArray(raw)) {
+    entries = raw.slice();
+  } else if (raw && typeof raw === "object") {
+    entries = Object.values(raw);
+  }
+
+  const merged = mergeRegistryVersionDetails([], entries);
+  const fallback = Array.isArray(fallbackVersions)
+    ? fallbackVersions.map((version) => ({ version }))
+    : [];
+  return mergeRegistryVersionDetails(merged, fallback);
+}
+
+function populateRegistrySchemaSelectWithVersions(
+  versions,
+  { selected, defaultToLatest = false, details } = {},
+) {
   if (!registrySchemaSelect) return;
   const normalized = normalizeRegistryVersions(versions);
   registryState.availableVersions = normalized.slice();
+
+  const incomingDetails = normalizeRegistryVersionDetails(details, normalized);
+  const merged = mergeRegistryVersionDetails(registryState.versionDetails, incomingDetails);
+  const fallbackDetails = normalized.map((versionNumber) => ({ version: versionNumber }));
+  const finalDetails = mergeRegistryVersionDetails(merged, fallbackDetails).filter((detail) => (
+    normalized.includes(detail.version)
+  ));
+  registryState.versionDetails = finalDetails;
 
   registrySchemaSelect.innerHTML = "";
   const placeholder = document.createElement("option");
   placeholder.value = "";
   placeholder.disabled = true;
-  placeholder.textContent = normalized.length > 0 ? "Select schema version…" : "No schema versions available";
+  placeholder.textContent = normalized.length > 0 ? "Select schema…" : "No schemas available";
   placeholder.selected = true;
   registrySchemaSelect.appendChild(placeholder);
 
@@ -1255,16 +1379,44 @@ function populateRegistrySchemaSelectWithVersions(versions, { selected, defaultT
     return;
   }
 
+  const detailMap = new Map();
+  finalDetails.forEach((detail) => {
+    detailMap.set(String(detail.version), detail);
+  });
+
   const latestVersion = normalized[normalized.length - 1];
+  const latestDetail = detailMap.get(String(latestVersion));
+  const latestLabel = latestDetail && latestDetail.name
+    ? `Latest – ${latestDetail.name} (v${latestVersion})`
+    : `Latest (v${latestVersion})`;
   const latestOption = document.createElement("option");
   latestOption.value = "latest";
-  latestOption.textContent = `Latest (v${latestVersion})`;
+  latestOption.textContent = latestLabel;
+  if (latestDetail) {
+    if (latestDetail.name) latestOption.dataset.schemaName = latestDetail.name;
+    if (latestDetail.schemaId !== undefined && latestDetail.schemaId !== null) {
+      latestOption.dataset.schemaId = String(latestDetail.schemaId);
+    }
+    if (latestDetail.schemaType) {
+      latestOption.dataset.schemaType = String(latestDetail.schemaType);
+    }
+  }
   registrySchemaSelect.appendChild(latestOption);
 
   normalized.forEach((versionNumber) => {
+    const key = String(versionNumber);
+    const detail = detailMap.get(key);
     const opt = document.createElement("option");
-    opt.value = String(versionNumber);
-    opt.textContent = `v${versionNumber}`;
+    opt.value = key;
+    const schemaName = detail && detail.name ? detail.name : "";
+    opt.textContent = schemaName ? `${schemaName} (v${versionNumber})` : `v${versionNumber}`;
+    if (schemaName) opt.dataset.schemaName = schemaName;
+    if (detail && detail.schemaId !== undefined && detail.schemaId !== null) {
+      opt.dataset.schemaId = String(detail.schemaId);
+    }
+    if (detail && detail.schemaType) {
+      opt.dataset.schemaType = String(detail.schemaType);
+    }
     registrySchemaSelect.appendChild(opt);
   });
 
@@ -1304,14 +1456,14 @@ function setRegistrySchemaSelectValue(value) {
 
 async function fetchRegistrySubjectVersions(subject) {
   if (!subject) {
-    return { ok: false, versions: [], error: "Select a subject to list versions." };
+    return { ok: false, versions: [], details: [], error: "Select a subject to list versions." };
   }
   if (!hasRegistrySession()) {
-    return { ok: false, versions: [], error: "Connect to the Schema Registry before listing versions." };
+    return { ok: false, versions: [], details: [], error: "Connect to the Schema Registry before listing versions." };
   }
   const endpointBase = buildSubjectVersionsEndpoint(subject);
   if (!endpointBase) {
-    return { ok: false, versions: [], error: "Schema versions endpoint is unavailable." };
+    return { ok: false, versions: [], details: [], error: "Schema versions endpoint is unavailable." };
   }
   const endpoint = buildUrlWithParams(endpointBase, { session: registryState.sessionId });
   try {
@@ -1322,26 +1474,34 @@ async function fetchRegistrySubjectVersions(subject) {
     } catch (err) {
       console.error("Failed to parse schema versions response:", err);
       setStatus("Invalid response while listing schema versions.", "err");
-      return { ok: false, versions: [], error: err };
+      return { ok: false, versions: [], details: [], error: err };
     }
 
     if (!res.ok) {
       const message = data && typeof data === "object" && data.error
         ? data.error
-        : `Failed to list schema versions for “${subject}”.`;
+        : `Failed to list schema metadata for “${subject}”.`;
       setStatus(message, "err");
-      return { ok: false, versions: [], error: message };
+      return { ok: false, versions: [], details: [], error: message };
     }
 
     const versions = normalizeRegistryVersions(data && data.versions);
+    const detailSource = data && (
+      data.version_details
+      ?? data.versionDetails
+      ?? data.version_metadata
+      ?? data.versionMetadata
+      ?? data.schemas
+    );
+    const details = normalizeRegistryVersionDetails(detailSource, versions);
     if (versions.length === 0) {
-      setStatus(`No schema versions available for “${subject}”.`, "info");
+      setStatus(`No schemas available for “${subject}”.`, "info");
     }
-    return { ok: true, versions };
+    return { ok: true, versions, details };
   } catch (err) {
     console.error("Failed to fetch schema versions:", err);
-    setStatus(`Network error while fetching schema versions for “${subject}”.`, "err");
-    return { ok: false, versions: [], error: err };
+    setStatus(`Network error while fetching schema metadata for “${subject}”.`, "err");
+    return { ok: false, versions: [], details: [], error: err };
   }
 }
 
@@ -1355,6 +1515,7 @@ function resetRegistryWorkflow({ keepProperties = false } = {}) {
   registryState.selectedSubject = "";
   registryState.selectedVersion = "";
   registryState.availableVersions = [];
+  registryState.versionDetails = [];
   populateRegistrySubjects([]);
   resetRegistrySchemaSelect();
   clearUI();
@@ -1408,8 +1569,9 @@ function resetRegistrySchemaSelect(placeholderText) {
   if (!registrySchemaSelect) return;
   registryState.availableVersions = [];
   registryState.selectedVersion = "";
+  registryState.versionDetails = [];
   const resolvedPlaceholder = placeholderText
-    || (hasRegistrySession() ? "Select schema version…" : "Connect to load schema…");
+    || (hasRegistrySession() ? "Select schema…" : "Connect to load schema…");
   registrySchemaSelect.innerHTML = "";
   const option = document.createElement("option");
   option.value = "";
@@ -1540,7 +1702,11 @@ async function handleRegistryConnectClick() {
 
     if (registryState.sessionId) {
       const label = (session && session.url) ? session.url : "Schema Registry";
-      setStatus(`Connected to ${label}. Select a subject to load its schema.`, "ok");
+      const clientLabel = (() => {
+        const raw = session && typeof session.client_id === "string" ? session.client_id.trim() : "";
+        return raw ? ` (client: ${raw})` : "";
+      })();
+      setStatus(`Connected to ${label}${clientLabel}. Select a subject to load its schema.`, "ok");
     } else {
       setStatus("Connected. Select a subject to load its schema.", "ok");
     }
@@ -1643,6 +1809,33 @@ async function refreshRegistrySubjects() {
   }
 }
 
+function buildVersionDetailFromMetadata(metadata) {
+  if (!metadata || typeof metadata !== "object") return null;
+  const rawVersion = metadata.version ?? metadata.schema_version ?? metadata.schemaVersion;
+  if (rawVersion === undefined || rawVersion === null || rawVersion === "") return null;
+  const versionNumber = parseInt(String(rawVersion), 10);
+  if (Number.isNaN(versionNumber)) return null;
+
+  const detail = { version: versionNumber };
+
+  const idCandidate = metadata.schema_id ?? metadata.schemaId ?? metadata.id;
+  if (idCandidate !== undefined && idCandidate !== null && idCandidate !== "") {
+    detail.schemaId = idCandidate;
+  }
+
+  const typeCandidate = metadata.schema_type ?? metadata.schemaType;
+  if (typeof typeCandidate === "string" && typeCandidate.trim()) {
+    detail.schemaType = typeCandidate;
+  }
+
+  const nameCandidate = metadata.name;
+  if (typeof nameCandidate === "string" && nameCandidate.trim()) {
+    detail.name = nameCandidate.trim();
+  }
+
+  return detail;
+}
+
 function updateRegistrySchemaSelect(loadData, requestedVersion) {
   if (!registrySchemaSelect) return;
   const metadata = loadData && typeof loadData.metadata === "object" ? loadData.metadata : {};
@@ -1654,12 +1847,20 @@ function updateRegistrySchemaSelect(loadData, requestedVersion) {
     ? String(resolvedRaw)
     : "";
 
+  const detailFromMetadata = buildVersionDetailFromMetadata(metadata);
+
   if (resolvedVersion) {
     const current = registryState.availableVersions.slice();
     const asNumber = Number.parseInt(resolvedVersion, 10);
+    const detailUpdates = detailFromMetadata ? [detailFromMetadata] : [];
     if (!Number.isNaN(asNumber) && !current.includes(asNumber)) {
       current.push(asNumber);
-      populateRegistrySchemaSelectWithVersions(current, { selected: resolvedVersion });
+      current.sort((a, b) => a - b);
+      populateRegistrySchemaSelectWithVersions(current, { selected: resolvedVersion, details: detailUpdates });
+      return;
+    }
+    if (detailUpdates.length > 0) {
+      populateRegistrySchemaSelectWithVersions(current, { selected: resolvedVersion, details: detailUpdates });
       return;
     }
     setRegistrySchemaSelectValue(resolvedVersion);
@@ -1668,11 +1869,28 @@ function updateRegistrySchemaSelect(loadData, requestedVersion) {
 
   if (requestedVersion) {
     const desired = String(requestedVersion);
+    if (detailFromMetadata) {
+      populateRegistrySchemaSelectWithVersions(
+        registryState.availableVersions.slice(),
+        { selected: desired, details: [detailFromMetadata] },
+      );
+      return;
+    }
     if (desired && Array.from(registrySchemaSelect.options).some((opt) => opt.value === desired)) {
       setRegistrySchemaSelectValue(desired);
-    } else if (desired === "latest" && registryState.availableVersions.length > 0) {
+      return;
+    }
+    if (desired === "latest" && registryState.availableVersions.length > 0) {
       setRegistrySchemaSelectValue("latest");
     }
+    return;
+  }
+
+  if (detailFromMetadata) {
+    populateRegistrySchemaSelectWithVersions(
+      registryState.availableVersions.slice(),
+      { details: [detailFromMetadata] },
+    );
   }
 }
 
@@ -1789,7 +2007,10 @@ function initializeRegistryViewer() {
         return;
       }
 
-      populateRegistrySchemaSelectWithVersions(result.versions, { defaultToLatest: true });
+      populateRegistrySchemaSelectWithVersions(result.versions, {
+        defaultToLatest: true,
+        details: result.details,
+      });
 
       if (!registrySchemaSelect || registrySchemaSelect.disabled) {
         return;
@@ -2394,6 +2615,7 @@ function renderMergedFormTree() {
       metaCount += 1;
     };
     // Show constraints next to field (always try both JSON/Avro facet names)
+    pushChip("const", f.const);
     pushChip("def", f.default);
     pushChip("fmt", f.format, {
       description: formatInfo?.description,
@@ -3265,6 +3487,17 @@ function prefillValue(f, ctx) {
   }
   if (visitKey) context.visitedPrefill.add(visitKey);
 
+  if (f && Object.prototype.hasOwnProperty.call(f, "const")) {
+    const formattedConst = formatValueForSpec(f.const, f);
+    if (formattedConst !== undefined) {
+      return formattedConst;
+    }
+    if (f.const === null) {
+      return "";
+    }
+    return String(f.const);
+  }
+
   try {
   const logicalType = (f && f.logicalType !== undefined && f.logicalType !== null)
     ? String(f.logicalType).toLowerCase()
@@ -3379,6 +3612,11 @@ function prefillValue(f, ctx) {
       if (wantsUUID) {
         const uuid = generateUUIDv4(rnd);
         pushCandidate(fitLength(uuid, stringLengthOpts));
+      }
+
+      if (fmt === "ulid") {
+        const ulid = generateULID(rnd);
+        pushCandidate(fitLength(ulid, stringLengthOpts));
       }
 
       if (expectsBase64) {
@@ -4091,6 +4329,50 @@ function validateValueAgainstSpec(raw, spec) {
     return { ok: false, msg: `“${name}” is required.` };
   }
 
+  if (spec && Object.prototype.hasOwnProperty.call(spec, "const")) {
+    const constValue = spec.const;
+    const formattedConst = formatValueForSpec(constValue, spec);
+    const expectedString = formattedConst !== undefined
+      ? String(formattedConst)
+      : (constValue === null ? "" : String(constValue));
+
+    if (constValue === null) {
+      if (trimmed === "" || isNullLiteral(s)) {
+        return { ok: true };
+      }
+      return { ok: false, msg: `“${name}” must be null.` };
+    }
+
+    if (typeof constValue === "boolean") {
+      const normalizedInput = trimmed.toLowerCase();
+      if (normalizedInput === String(constValue)) {
+        return { ok: true };
+      }
+      return { ok: false, msg: `“${name}” must equal “${String(constValue)}”.` };
+    }
+
+    if (typeof constValue === "object") {
+      try {
+        const parsedInput = JSON.parse(s);
+        if (JSON.stringify(parsedInput) === JSON.stringify(constValue)) {
+          return { ok: true };
+        }
+      } catch {
+        // Fall back to string comparison
+      }
+    }
+
+    if (s === expectedString || trimmed === expectedString) {
+      return { ok: true };
+    }
+    if (typeof constValue === "string" && trimmed === constValue) {
+      return { ok: true };
+    }
+
+    const expectation = expectedString === "" ? "be empty" : `equal “${expectedString}”`;
+    return { ok: false, msg: `“${name}” must ${expectation}.` };
+  }
+
   if (allowNull && trimmed === "") {
     return { ok: true };
   }
@@ -4389,6 +4671,10 @@ function buildInstanceFromForm() {
 function coerceBySpec(raw, spec) {
   let t = (spec && spec.type ? String(spec.type).toLowerCase() : "");
   if (Array.isArray(spec?.enum) && spec.enum.length > 0) return String(raw);
+
+  if (spec && Object.prototype.hasOwnProperty.call(spec, "const")) {
+    return spec.const;
+  }
 
   // normalize aliases
   if (t === "list") t = "array";
