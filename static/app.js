@@ -19,6 +19,16 @@ const btnRegenerate = document.getElementById("btnRegenerate");
 const btnExport     = document.getElementById("btnExport");
 const statusMsg     = document.getElementById("statusMsg");
 const treePane      = document.getElementById("treePane");
+const appRoot       = document.body || document.documentElement;
+const dataset       = appRoot && appRoot.dataset ? appRoot.dataset : {};
+const API_ENDPOINTS = {
+  load: dataset.endpointLoad || "/api/load",
+  export: dataset.endpointExport || "/api/export",
+  subjects: dataset.endpointSubjects || "",
+};
+const isRegistryViewer = dataset.app === "registry-viewer";
+const registrySubjectSelect = document.getElementById("registrySubject");
+const registrySchemaSelect  = document.getElementById("registrySchema");
 
 const STATUS_READY_TEXT = "Ready.";
 
@@ -722,8 +732,9 @@ function showReadyStatus() {
 
 // ---------- Enable Load only if file OR URL present ----------
 function toggleLoadEnabled() {
-  const hasFile = !!(fileInput.files && fileInput.files.length > 0);
-  const hasURL  = schemaUrl.value.trim().length > 0;
+  if (!btnLoad) return;
+  const hasFile = !!(fileInput && fileInput.files && fileInput.files.length > 0);
+  const hasURL  = schemaUrl ? schemaUrl.value.trim().length > 0 : false;
   btnLoad.disabled = !(hasFile || hasURL);
 }
 function handleSchemaSourceInput() {
@@ -731,8 +742,12 @@ function handleSchemaSourceInput() {
   showReadyStatus();
 }
 
-fileInput.addEventListener("change", handleSchemaSourceInput);
-schemaUrl.addEventListener("input", handleSchemaSourceInput);
+if (fileInput) {
+  fileInput.addEventListener("change", handleSchemaSourceInput);
+}
+if (schemaUrl) {
+  schemaUrl.addEventListener("input", handleSchemaSourceInput);
+}
 
 // ---------- Deterministic RNG ----------
 function hashString(s) {
@@ -1013,12 +1028,16 @@ function boundedNumber(rnd, minNum, maxNum, isInt = false) {
 }
 
 // ---------- Load triggers ----------
-btnLoad.addEventListener("click", () => doLoad());
-schemaUrl.addEventListener("keyup", (e) => { if (e.key === "Enter") doLoad(); });
+if (btnLoad) {
+  btnLoad.addEventListener("click", () => doLoad());
+}
+if (schemaUrl) {
+  schemaUrl.addEventListener("keyup", (e) => { if (e.key === "Enter") doLoad(); });
+}
 
 async function doLoad() {
-  const file = fileInput.files && fileInput.files[0];
-  const url  = schemaUrl.value.trim();
+  const file = fileInput && fileInput.files && fileInput.files[0];
+  const url  = schemaUrl ? schemaUrl.value.trim() : "";
 
   try {
     if (file) {
@@ -1031,8 +1050,8 @@ async function doLoad() {
     }
 
     // After SUCCESSFUL load: clear both inputs to allow new loads cleanly
-    fileInput.value = "";
-    schemaUrl.value = "";
+    if (fileInput) fileInput.value = "";
+    if (schemaUrl) schemaUrl.value = "";
     toggleLoadEnabled(); // will disable Load until user provides one again
   } catch (err) {
     setStatus("Network error while loading schema.", "err");
@@ -1043,7 +1062,7 @@ async function doLoad() {
 async function loadFromURL(url) {
   clearUI();
   setStatus("Loading schema from URL…", "info");
-  const res = await fetch("/api/load", {
+  const res = await fetch(API_ENDPOINTS.load, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ url })
@@ -1056,15 +1075,24 @@ async function loadFromFile(file) {
   setStatus(`Loading schema from file “${file.name}”…`, "info");
   const fd = new FormData();
   fd.append("file", file, file.name);
-  const res = await fetch("/api/load", { method: "POST", body: fd });
+  const res = await fetch(API_ENDPOINTS.load, { method: "POST", body: fd });
   await handleLoadResponse(res);
 }
 
 async function handleLoadResponse(res) {
-  const data = await res.json();
+  let data = null;
+  try {
+    data = await res.json();
+  } catch (err) {
+    console.error("Failed to parse load response JSON:", err);
+  }
+
   if (!res.ok) {
-    setStatus(data.error || "Failed to load schema.", "err");
-    return;
+    const message = data && typeof data === "object" && data.error
+      ? data.error
+      : "Failed to load schema.";
+    setStatus(message, "err");
+    return { ok: false, data };
   }
 
   CURRENT.kind = data.kind;
@@ -1103,7 +1131,183 @@ async function handleLoadResponse(res) {
   }
 
   setStatus(statusMessage, statusKind);
+  return { ok: true, data };
 }
+
+function resetRegistrySchemaSelect(placeholderText = "Select schema…") {
+  if (!registrySchemaSelect) return;
+  registrySchemaSelect.innerHTML = "";
+  const option = document.createElement("option");
+  option.value = "";
+  option.textContent = placeholderText;
+  option.disabled = true;
+  option.selected = true;
+  registrySchemaSelect.appendChild(option);
+  registrySchemaSelect.disabled = true;
+}
+
+function populateRegistrySubjects(subjects) {
+  if (!registrySubjectSelect) return;
+  const previous = registrySubjectSelect.value;
+  const candidates = Array.isArray(subjects) ? subjects : [];
+  const unique = Array.from(new Set(candidates
+    .filter((s) => typeof s === "string")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0)));
+  unique.sort((a, b) => a.localeCompare(b));
+
+  registrySubjectSelect.innerHTML = "";
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.disabled = true;
+  placeholder.selected = true;
+  placeholder.textContent = unique.length === 0 ? "No subjects available" : "Select subject…";
+  registrySubjectSelect.appendChild(placeholder);
+
+  let matched = "";
+  unique.forEach((subject) => {
+    const opt = document.createElement("option");
+    opt.value = subject;
+    opt.textContent = subject;
+    registrySubjectSelect.appendChild(opt);
+    if (!matched && subject === previous) {
+      matched = subject;
+    }
+  });
+
+  if (matched) {
+    placeholder.selected = false;
+    registrySubjectSelect.value = matched;
+  }
+
+  registrySubjectSelect.disabled = unique.length === 0;
+  if (unique.length === 0) {
+    resetRegistrySchemaSelect("No schema available");
+  }
+}
+
+async function refreshRegistrySubjects() {
+  if (!isRegistryViewer || !API_ENDPOINTS.subjects) return;
+  try {
+    const res = await fetch(API_ENDPOINTS.subjects, { headers: { "Accept": "application/json" } });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (err) {
+      console.error("Failed to parse subjects response JSON:", err);
+      setStatus("Invalid response while listing registry subjects.", "err");
+      return;
+    }
+
+    if (!res.ok) {
+      const message = data && typeof data === "object" && data.error
+        ? data.error
+        : "Failed to list registry subjects.";
+      setStatus(message, "err");
+      return;
+    }
+
+    if (data && Array.isArray(data.subjects)) {
+      populateRegistrySubjects(data.subjects);
+    } else {
+      setStatus("Registry subjects response missing list.", "err");
+    }
+  } catch (err) {
+    console.error("Failed to fetch registry subjects:", err);
+    setStatus("Network error while fetching registry subjects.", "err");
+  }
+}
+
+function updateRegistrySchemaSelect(loadData) {
+  if (!registrySchemaSelect) return;
+  const metadata = loadData && typeof loadData.metadata === "object" ? loadData.metadata : {};
+  const subject = (metadata && typeof metadata.subject === "string" && metadata.subject.trim())
+    ? metadata.subject.trim()
+    : (registrySubjectSelect && registrySubjectSelect.value ? registrySubjectSelect.value : "");
+  const nameCandidates = ["name", "title", "schema", "label"];
+  let schemaLabel = "";
+  for (const key of nameCandidates) {
+    const value = metadata && typeof metadata[key] === "string" ? metadata[key].trim() : "";
+    if (value) { schemaLabel = value; break; }
+  }
+  if (!schemaLabel) {
+    schemaLabel = subject || "Loaded schema";
+  }
+  const kindLabel = loadData && loadData.kind ? String(loadData.kind).toUpperCase() : "";
+
+  registrySchemaSelect.innerHTML = "";
+  const option = document.createElement("option");
+  option.value = subject || schemaLabel || "latest";
+  option.textContent = kindLabel ? `${schemaLabel} (${kindLabel})` : schemaLabel;
+  option.selected = true;
+  registrySchemaSelect.appendChild(option);
+  registrySchemaSelect.disabled = false;
+}
+
+async function loadRegistrySubject(subject) {
+  if (!subject) {
+    clearUI();
+    if (!CURRENT.kind) {
+      setStatus("Select a subject to load its schema.", "info");
+    }
+    resetRegistrySchemaSelect();
+    return { ok: false };
+  }
+
+  resetRegistrySchemaSelect("Loading schema…");
+  clearUI();
+  setStatus(`Loading schema for “${subject}”…`, "info");
+  try {
+    const res = await fetch(API_ENDPOINTS.load, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subject })
+    });
+    const outcome = await handleLoadResponse(res);
+    if (!outcome || !outcome.ok) {
+      resetRegistrySchemaSelect();
+      return outcome || { ok: false };
+    }
+    updateRegistrySchemaSelect(outcome.data);
+    return outcome;
+  } catch (err) {
+    console.error(`Failed to load registry subject ${subject}:`, err);
+    setStatus(`Network error while loading subject “${subject}”.`, "err");
+    resetRegistrySchemaSelect();
+    return { ok: false, error: err };
+  }
+}
+
+function initializeRegistryViewer() {
+  if (!isRegistryViewer) return;
+
+  resetRegistrySchemaSelect();
+
+  if (registrySubjectSelect) {
+    registrySubjectSelect.addEventListener("change", (event) => {
+      const subject = event.target && event.target.value ? event.target.value.trim() : "";
+      if (!subject) {
+        clearUI();
+        resetRegistrySchemaSelect();
+        if (!CURRENT.kind) {
+          setStatus("Select a subject to load its schema.", "info");
+        }
+        return;
+      }
+      loadRegistrySubject(subject);
+    });
+  }
+
+  if (API_ENDPOINTS.subjects) {
+    refreshRegistrySubjects();
+  }
+
+  if (!CURRENT.kind) {
+    setStatus("Select a subject to load its schema.", "info");
+  }
+}
+
+initializeRegistryViewer();
 
 function clearUI() {
   treePane.innerHTML = "";
@@ -3853,7 +4057,8 @@ btnExport.addEventListener("click", async () => {
   console.log("Export payload ->", { kind: CURRENT.kind, schema: CURRENT.flattened_schema, instance });
 
   try {
-    const res = await fetch("/api/export", {
+    const exportUrl = API_ENDPOINTS.export;
+    const res = await fetch(exportUrl, {
       method: "POST",
       headers: {"Content-Type":"application/json"},
       body: JSON.stringify({
@@ -3896,8 +4101,9 @@ btnExport.addEventListener("click", async () => {
     URL.revokeObjectURL(url);
 
   } catch (err) {
-    setStatus("Network error calling /api/export", "err");
-    console.error("Network error calling /api/export:", err);
+    const exportUrl = API_ENDPOINTS.export;
+    setStatus(`Network error calling ${exportUrl}`, "err");
+    console.error(`Network error calling ${exportUrl}:`, err);
   }
 });
 
