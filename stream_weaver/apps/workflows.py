@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 
 from stream_weaver.core import DeliveryResult, FetchError, SchemaSource, SchemaWorkflow
 from stream_weaver.core.types import WorkflowLoadResult
@@ -92,19 +92,34 @@ class ProducerWorkflow(RegistryWorkflow):
         super().__init__(session_store=session_store)
         self.transport = transport or TRANSPORT
 
-    def deliver(self, kind: str, schema: Dict[str, object], instance: Dict[str, object]) -> DeliveryResult:
-        ack = self.transport.send({
+    def deliver(
+        self,
+        kind: str,
+        schema: Dict[str, object],
+        instance: Dict[str, object],
+        *,
+        app_properties: Optional[Dict[str, object]] = None,
+    ) -> DeliveryResult:
+        kafka_headers: Dict[str, Any] = {}
+        if app_properties:
+            kafka_headers.update(app_properties)
+
+        record = {
             "kind": kind,
             "schema": schema,
             "instance": instance,
-        })
+            "headers": {"kafka": kafka_headers},
+        }
+
+        ack = self.transport.send(record)
+        headers_metadata = {"kafka": dict(kafka_headers)}
         payload = json.dumps({"status": "queued", "ack": ack}).encode("utf-8")
         return DeliveryResult(
             payload=payload,
             mimetype="application/json",
             filename=None,
             inline=True,
-            metadata={"ack": ack},
+            metadata={"ack": ack, "headers": headers_metadata},
         )
 
 

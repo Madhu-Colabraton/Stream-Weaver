@@ -41,6 +41,7 @@ def api_send():
     payload = request.get_json(force=True, silent=False)
     subject = (payload.get("subject") or "").strip()
     instance = payload.get("instance") or {}
+    app_properties = payload.get("app_properties")
 
     if not subject:
         return jsonify(error="Provide a registry subject."), 400
@@ -50,6 +51,9 @@ def api_send():
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
+    if app_properties is not None and not isinstance(app_properties, dict):
+        return jsonify(error="app_properties must be a JSON object."), 400
+
     version = payload.get("version")
     metadata: Dict[str, Any] = {"subject": subject, "session": session_id}
     if version is not None:
@@ -58,7 +62,12 @@ def api_send():
     try:
         load_result = workflow.load(SchemaSource(metadata=metadata))
         validated = workflow.prepare_instance(load_result.kind, load_result.flattened_schema, instance)
-        delivery = workflow.deliver(load_result.kind, load_result.flattened_schema, validated)
+        delivery = workflow.deliver(
+            load_result.kind,
+            load_result.flattened_schema,
+            validated,
+            app_properties=app_properties,
+        )
     except (FetchError, SchemaProcessingError) as exc:
         return jsonify(error=str(exc)), 400
     except FieldValidationError as exc:
