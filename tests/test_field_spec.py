@@ -160,6 +160,15 @@ def test_json_field_specs_include_common_facets():
                                 ]
                             ),
                         ),
+                        (
+                            "group",
+                            OrderedDict(
+                                [
+                                    ("type", "string"),
+                                    ("const", "phb.group"),
+                                ]
+                            ),
+                        ),
                     ]
                 ),
             ),
@@ -187,4 +196,7 @@ def test_json_field_specs_include_common_facets():
     lucky = by_name["luckyNumber"]
     assert lucky["minimum"] == 5
     assert lucky["maximum"] == 99
+
+    group = by_name["group"]
+    assert group["const"] == "phb.group"
 

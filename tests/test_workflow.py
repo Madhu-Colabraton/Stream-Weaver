@@ -44,6 +44,25 @@ def test_workflow_load_and_export_json():
     assert export_result.delivery.mimetype == "application/json"
 
 
+def test_workflow_preserves_json_const_fields():
+    schema = {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string", "const": "locked"},
+            "count": {"type": "integer"},
+        },
+    }
+
+    workflow = SchemaWorkflow()
+    load_result = workflow.load(SchemaSource(inline=json.dumps(schema)))
+
+    fields = {field["name"]: field for field in load_result.fields}
+    status_field = fields["status"]
+
+    assert "const" in status_field
+    assert status_field["const"] == "locked"
+
+
 def test_workflow_load_json_with_comments():
     raw_schema = """
     {
