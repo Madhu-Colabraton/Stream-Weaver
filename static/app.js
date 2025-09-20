@@ -41,6 +41,7 @@ const API_ENDPOINTS = {
 const appFlavor = (dataset.app || "").toString().toLowerCase();
 const isRegistryViewer = appFlavor === "registry-viewer";
 const isSchemaStudio = appFlavor === "schema-studio";
+const usesRegistryIntegration = isRegistryViewer || appFlavor === "kafka-producer";
 const usesLegacyExport = isRegistryViewer || isSchemaStudio;
 const primaryActionButton = usesLegacyExport
   ? (btnExport || btnSend || null)
@@ -1808,7 +1809,7 @@ function populateRegistrySubjects(subjects) {
 }
 
 async function refreshRegistrySubjects() {
-  if (!isRegistryViewer || !API_ENDPOINTS.subjects || !hasRegistrySession()) return;
+  if (!usesRegistryIntegration || !API_ENDPOINTS.subjects || !hasRegistrySession()) return;
   try {
     const endpoint = buildUrlWithParams(API_ENDPOINTS.subjects, { session: registryState.sessionId });
     const res = await fetch(endpoint, { headers: { "Accept": "application/json" } });
@@ -1997,8 +1998,8 @@ async function loadRegistrySubject(subject, version) {
   }
 }
 
-function initializeRegistryViewer() {
-  if (!isRegistryViewer) return;
+function initializeRegistryIntegration() {
+  if (!usesRegistryIntegration) return;
 
   resetRegistrySchemaSelect();
   populateRegistrySubjects([]);
@@ -2083,7 +2084,7 @@ function initializeRegistryViewer() {
   }
 }
 
-initializeRegistryViewer();
+initializeRegistryIntegration();
 
 function clearUI() {
   releaseAppPropsMessageHeaderLocks({ silent: true });
