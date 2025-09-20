@@ -2340,36 +2340,93 @@ function setControlGroupValue(controls, value, spec) {
 }
 
 function populateFieldsFromProvided(raw) {
-  const valueMap = buildPopulatedValueMap(raw);
-  if (!valueMap || valueMap.size === 0) return null;
+  const builtMap = buildPopulatedValueMap(raw);
+  const valueMap = builtMap instanceof Map ? builtMap : new Map();
 
   const controlsByPath = groupControlsByPath();
   const specByPath = {};
-  (CURRENT.fields || []).forEach(f => {
-    const key = f && (f.path || f.name);
-    if (key) specByPath[key] = f;
+  (CURRENT.fields || []).forEach((f) => {
+    if (!f) return;
+    const key = f.path || f.name;
+    if (!key) return;
+    const canonical = canonicalizePathKey(key);
+    if (canonical) {
+      specByPath[canonical.escaped] = f;
+    } else {
+      specByPath[key] = f;
+    }
   });
 
   const missing = [];
   let applied = 0;
   let total = 0;
+  const assigned = new Set();
+
+  const applyCandidate = (path, rawValue, spec, displayPath, options = {}) => {
+    const { force = false, count = true } = options;
+    if (!force && assigned.has(path)) {
+      return;
+    }
+    const label = displayPath || path;
+    if (count) total += 1;
+
+    const controls = controlsByPath.get(path);
+    if (!controls) {
+      if (count) missing.push(label);
+      return;
+    }
+
+    const formatted = formatValueForSpec(rawValue, spec);
+    if (formatted === undefined) {
+      if (count) missing.push(label);
+      return;
+    }
+
+    const ok = setControlGroupValue(controls, formatted, spec);
+    if (ok) {
+      assigned.add(path);
+      if (count) applied += 1;
+    } else if (count) {
+      missing.push(label);
+    }
+  };
 
   valueMap.forEach((entry, path) => {
-    total += 1;
-    const controls = controlsByPath.get(path);
     const spec = specByPath[path];
-    const formatted = formatValueForSpec(entry.value, spec);
-    if (!controls || formatted === undefined) {
-      missing.push(entry.displayPath || (entry.originalKeys && entry.originalKeys[0]) || path);
-      return;
-    }
-    const ok = setControlGroupValue(controls, formatted, spec);
-    if (!ok) {
-      missing.push(entry.displayPath || (entry.originalKeys && entry.originalKeys[0]) || path);
-      return;
-    }
-    applied += 1;
+    const label = entry.displayPath || (entry.originalKeys && entry.originalKeys[0]) || path;
+    applyCandidate(path, entry.value, spec, label, { force: false, count: true });
   });
+
+  const fields = Array.isArray(CURRENT.fields) ? CURRENT.fields : [];
+  const prefillContext = {};
+  fields.forEach((field) => {
+    if (!field) return;
+    const rawPath = field.path || field.name;
+    if (!rawPath) return;
+    const canonical = canonicalizePathKey(rawPath);
+    const path = canonical ? canonical.escaped : rawPath;
+    const display = canonical ? canonical.display : rawPath;
+    const spec = specByPath[path] || field;
+
+    if (Object.prototype.hasOwnProperty.call(field, "const")) {
+      const shouldCount = !assigned.has(path);
+      applyCandidate(path, field.const, spec, display, { force: true, count: shouldCount });
+      return;
+    }
+
+    if (assigned.has(path)) return;
+
+    if (typeof field.pattern === "string" && field.pattern !== "") {
+      const sample = prefillValue(field, prefillContext);
+      if (sample !== undefined && sample !== null) {
+        applyCandidate(path, sample, spec, display, { force: true, count: true });
+      }
+    }
+  });
+
+  if (total === 0) {
+    return null;
+  }
 
   return { total, applied, missing };
 }

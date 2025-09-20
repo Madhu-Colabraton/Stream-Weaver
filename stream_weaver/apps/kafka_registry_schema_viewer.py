@@ -1,4 +1,4 @@
-"""Stream-Weaver Kafka-Registry-Schema-Viewer (App B)."""
+"""Stream-Weaver Kafka-Schema-Registry-Viewer (App B)."""
 from __future__ import annotations
 
 import logging
@@ -78,7 +78,7 @@ def _load_properties_payload() -> str:
 def index():
     return render_template(
         "apps/kafka_registry_schema_viewer.html",
-        app_title="Stream-Weaver Kafka-Registry-Schema-Viewer",
+        app_title="Stream-Weaver Kafka-Schema-Registry-Viewer",
         subjects=[],
     )
 

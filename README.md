@@ -7,7 +7,7 @@ Stream-Weaver is a multi-application platform for exploring JSON/Avro schemas an
 | App | Name | Purpose | Key Overrides |
 | --- | ---- | ------- | ------------- |
 | A | **Stream-Weaver Schema-Studio** | Upload or link to a schema, inspect the normalized AST, and export validated data to JSON or Avro. | Baseline workflow. |
-| B | **Stream-Weaver Kafka-Registry-Schema-Viewer** | Pull schemas from a registry-like source and render the same AST/field specs without allowing file uploads. | Overrides **A1** (schema fetch) to read by subject from the registry. |
+| B | **Stream-Weaver Kafka-Schema-Registry-Viewer** | Pull schemas from a registry-like source and render the same AST/field specs without allowing file uploads. | Overrides **A1** (schema fetch) to read by subject from the registry. |
 | C | **Stream-Weaver Kafka-Producer** | Validate producer payloads using the shared pipeline before handing them to an intermediary transport. | Inherits B’s fetch logic and overrides **A6** to push validated records to the transport. |
 | D | **Stream-Weaver Kafka-Consumer** | Validate incoming records, reuse the shared renderer for observability, and forward the payload via the producer delivery stage. | Extends C by consuming data directly (**D1**) and reusing C’s delivery (**D6**). |
 
@@ -39,6 +39,14 @@ The default `app.py` entry point registers all four blueprints. Start the server
 ```bash
 flask --app app run
 ```
+
+Or start it directly while choosing a port for multi-instance development:
+
+```bash
+python app.py --port 7000
+```
+
+Omit the `--port` flag to stick with the default of `5000`.
 
 - Visit `http://localhost:5000/` to choose from all four applications.
 - `http://localhost:5000/schema-studio/` launches Schema-Studio (App A).
