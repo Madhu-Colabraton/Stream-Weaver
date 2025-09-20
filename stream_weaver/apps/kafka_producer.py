@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict
+from typing import Any, Dict, List, Set
 
-from flask import Blueprint, jsonify, render_template, request
+from flask import Blueprint, jsonify, render_template, request, url_for
 
 from stream_weaver.core import (
     FetchError,
@@ -13,7 +13,7 @@ from stream_weaver.core import (
     SchemaSource,
 )
 
-from .registry import SESSION_STORE
+from .registry import SESSION_STORE, SchemaRegistryError
 from .workflows import ProducerWorkflow
 
 kafka_producer = Blueprint("kafka_producer", __name__, url_prefix="/kafka-producer")
@@ -29,10 +29,44 @@ def _extract_session(payload: Dict[str, Any]) -> str:
 
 @kafka_producer.get("/")
 def index():
+    seen: Set[str] = set()
+    subjects: List[str] = []
+    for _session_id, session in SESSION_STORE.items():
+        try:
+            entries = session.list_subjects()
+        except SchemaRegistryError:
+            continue
+        except Exception:
+            continue
+
+        for entry in entries or []:
+            if not isinstance(entry, str):
+                continue
+            candidate = entry.strip()
+            if not candidate or candidate in seen:
+                continue
+            seen.add(candidate)
+            subjects.append(candidate)
+
+    subjects.sort()
+
+    endpoints = {
+        "load": url_for("kafka_registry_schema_viewer.api_load"),
+        "export": url_for("kafka_registry_schema_viewer.api_export"),
+        "session": url_for("kafka_registry_schema_viewer.create_session"),
+        "subjects": url_for("kafka_registry_schema_viewer.list_subjects"),
+        "versions": url_for(
+            "kafka_registry_schema_viewer.list_subject_versions",
+            subject="__SUBJECT__",
+        ),
+        "send": url_for("kafka_producer.api_send"),
+    }
+
     return render_template(
         "apps/kafka_producer.html",
         app_title="Stream-Weaver Kafka-Producer",
-        subjects=[],
+        subjects=subjects,
+        endpoints=endpoints,
     )
 
 

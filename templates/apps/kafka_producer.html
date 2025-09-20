@@ -6,28 +6,87 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
 </head>
-<body class="info">
+<body class="info"
+      data-app="kafka-producer"
+      data-endpoint-load="{{ endpoints.load }}"
+      data-endpoint-export="{{ endpoints.export }}"
+      data-endpoint-session="{{ endpoints.session }}"
+      data-endpoint-subjects="{{ endpoints.subjects }}"
+      data-endpoint-versions="{{ endpoints.versions }}"
+      data-endpoint-send="{{ endpoints.send }}">
   <header class="app-header">
     <h1>{{ app_title }}</h1>
   </header>
 
   <section class="topbar">
     <div class="leftcluster">
-      <p>This producer validates messages against registry schemas before handing them to the in-memory transport.</p>
-      <p>POST <code>{{ url_for('kafka_producer.api_send') }}</code> with JSON <code>{"subject": "stream-weaver.customer-value", "instance": {...}}</code>.</p>
+      <span class="bar-label">Load Schema</span>
+      <input id="fileInput" type="file" accept=".json,.avsc,application/json" />
+      <label for="schemaUrl" class="url-label">URL</label>
+      <input id="schemaUrl" type="url" placeholder="https://example.com/schema.json or .avsc" />
+      <button id="btnLoad" class="secondary" disabled>Load</button>
+    </div>
+  </section>
+
+  <section class="statusbar">
+    <div id="statusMsg" class="status msg">Ready.</div>
+    <div class="status-actions">
+      <button id="btnRegenerate" title="Generate a fresh deterministic set of values" disabled>Regenerate</button>
+      <button id="btnExport" class="primary" disabled>Export</button>
+    </div>
+  </section>
+
+  <section class="topbar">
+    <div class="leftcluster">
+      <span class="bar-label">Client Properties</span>
+      <input id="clientPropsFile" type="file" accept=".properties,.txt,.json" />
+      <button id="btnClientLoad" class="secondary" disabled>Load</button>
+      <button id="btnConnect" class="secondary" disabled>Connect</button>
+    </div>
+    <div class="leftcluster">
+      <span class="bar-label">My App Properties</span>
+      <button id="btnUseAppProperties" class="secondary" disabled>Use</button>
+      <label for="chkAppPropsMessageHeader">
+        <input type="checkbox" id="chkAppPropsMessageHeader" />
+        in Message Header
+      </label>
+      <label for="chkAppPropsKafkaHeader">
+        <input type="checkbox" id="chkAppPropsKafkaHeader" />
+        in Kafka header
+      </label>
+    </div>
+  </section>
+
+  <section class="topbar">
+    <div class="leftcluster">
+      <span class="bar-label">Schema Registry ⇒ Subjects:</span>
+      <label for="registrySubject" class="visually-hidden">Subject</label>
+      <select id="registrySubject" disabled>
+        <option value="" selected disabled>Connect to list subjects…</option>
+        {% for subject in subjects %}
+        <option value="{{ subject }}">{{ subject }}</option>
+        {% endfor %}
+      </select>
+      <span class="bar-label">Topics/Schemas:</span>
+      <label for="registrySchema" class="visually-hidden">Schema</label>
+      <select id="registrySchema" disabled>
+        <option value="" selected disabled>Select schema…</option>
+      </select>
+      <span id="registrySchemaMeta" class="schema-meta">
+        <span class="schema-meta-id">ID: Not available</span>
+        <span class="schema-meta-version">Version: Not available</span>
+      </span>
     </div>
   </section>
 
   <section class="main single">
-    <div class="pane">
-      <h2>Available subjects</h2>
-      <ul>
-        {% for subject in subjects %}
-        <li><code>{{ subject }}</code></li>
-        {% endfor %}
-      </ul>
-      <p>The response echoes the validated instance and the transport acknowledgement returned from the shared delivery stage.</p>
-    </div>
+    <p class="schema-hint">
+      Inputs tinted blue &mdash; the ones using the <code>.byte-input</code> style &mdash; represent byte fields that
+      Stream-Weaver handles with special processing.
+    </p>
+    <div id="treePane" class="pane"></div>
   </section>
+
+  <script src="{{ url_for('static', filename='app.js', v=14) }}"></script>
 </body>
 </html>
