@@ -365,6 +365,20 @@ body.landing {
   color: inherit;
 }
 
+.merged-control input.app-props-locked,
+.merged-control select.app-props-locked,
+.merged-control textarea.app-props-locked {
+  background: #fef3c7;
+  border-color: #fbbf24;
+  color: #111827;
+}
+.merged-control input.app-props-locked:disabled,
+.merged-control select.app-props-locked:disabled,
+.merged-control textarea.app-props-locked:disabled {
+  opacity: 1;
+  cursor: not-allowed;
+}
+
 .merged-control input.byte-input {
   background: #dbe8ff;
   color: #0f172a;

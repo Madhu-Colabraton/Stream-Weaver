@@ -1,5 +1,5 @@
 /* app.js loaded */
-console.log("app.js loaded v15 (producer send support)");
+console.log("app.js loaded v15 (app properties integration)");
 
 // ---------- State ----------
 let CURRENT = {
@@ -8,7 +8,8 @@ let CURRENT = {
   flattened_schema: null,
   fields: null,
   seedBase: 0,
-  metadata: {}
+  metadata: {},
+  appProperties: null,
 };
 
 // ---------- DOM ----------
@@ -23,6 +24,10 @@ const treePane         = document.getElementById("treePane");
 const clientPropsInput = document.getElementById("clientPropsFile");
 const btnClientLoad    = document.getElementById("btnClientLoad");
 const btnConnect       = document.getElementById("btnConnect");
+const appPropsFileInput   = document.getElementById("appPropsFile");
+const btnAppPropsUse      = document.getElementById("btnAppPropsUse");
+const appPropsMessageCheckbox = document.getElementById("appPropsMessageHeader");
+const appPropsKafkaCheckbox   = document.getElementById("appPropsKafkaHeader");
 const appRoot       = document.body || document.documentElement;
 const dataset       = appRoot && appRoot.dataset ? appRoot.dataset : {};
 const API_ENDPOINTS = {
@@ -52,6 +57,13 @@ const registryState = {
   selectedVersion: "",
   availableVersions: [],
   versionDetails: [],
+};
+
+const appPropsState = {
+  raw: null,
+  index: new Map(),
+  fileName: "",
+  savedValues: new Map(),
 };
 
 const STATUS_READY_TEXT = "Ready.";
@@ -1192,6 +1204,7 @@ async function handleLoadResponse(res) {
   }
 
   setStatus(statusMessage, statusKind);
+  refreshAppPropertiesBindings({ silent: true });
   return { ok: true, data };
 }
 
@@ -2065,6 +2078,7 @@ function initializeRegistryViewer() {
 initializeRegistryViewer();
 
 function clearUI() {
+  releaseAppPropsMessageHeaderLocks({ silent: true });
   treePane.innerHTML = "";
   CURRENT.kind = null; CURRENT.fields = null; CURRENT.ast = null;
   CURRENT.metadata = {};
@@ -2443,6 +2457,370 @@ function populateFieldsFromProvided(raw) {
   return { total, applied, missing };
 }
 
+function normalizeAppPropKey(key) {
+  if (key === undefined || key === null) return "";
+  return String(key).trim().toLowerCase();
+}
+
+function buildFieldKeyCandidates(field, path) {
+  const candidates = new Set();
+  if (path) {
+    candidates.add(String(path));
+    const canonical = canonicalizePathKey(path);
+    if (canonical) {
+      candidates.add(canonical.display);
+      candidates.add(canonical.escaped);
+    }
+    const segments = splitPathSegments(path);
+    if (segments.length > 0) {
+      candidates.add(segments[segments.length - 1]);
+    }
+  }
+  if (field && field.name) {
+    candidates.add(field.name);
+  }
+  return Array.from(candidates);
+}
+
+function buildAppPropertiesIndex(raw) {
+  const index = new Map();
+  if (!isPlainObject(raw)) {
+    return index;
+  }
+
+  const register = (variantKey, sourceKey, value) => {
+    if (value === undefined) return;
+    const normalized = normalizeAppPropKey(variantKey);
+    if (!normalized) return;
+    if (!index.has(normalized)) {
+      index.set(normalized, { value, sourceKey });
+    }
+  };
+
+  const registerForKey = (key, value) => {
+    if (value === undefined) return;
+    const keyString = String(key || "");
+    if (!keyString) return;
+    const canonical = canonicalizePathKey(keyString);
+    const candidates = new Set([keyString]);
+    if (canonical) {
+      candidates.add(canonical.display);
+      candidates.add(canonical.escaped);
+    }
+    const segments = splitPathSegments(keyString);
+    if (segments.length > 0) {
+      candidates.add(segments[segments.length - 1]);
+    }
+    candidates.forEach((candidate) => register(candidate, keyString, value));
+  };
+
+  const visit = (value, segments) => {
+    if (value === undefined) return;
+    if (isPlainObject(value)) {
+      const entries = Object.entries(value);
+      if (entries.length === 0) {
+        const pathKey = segments.join(".");
+        registerForKey(pathKey, value);
+        return;
+      }
+      entries.forEach(([childKey, childValue]) => {
+        visit(childValue, segments.concat(String(childKey)));
+      });
+      return;
+    }
+    const pathKey = segments.join(".");
+    registerForKey(pathKey, value);
+  };
+
+  Object.entries(raw).forEach(([key, value]) => {
+    registerForKey(key, value);
+    if (isPlainObject(value)) {
+      visit(value, [key]);
+    }
+  });
+
+  return index;
+}
+
+function cloneAppProperties(raw) {
+  if (!isPlainObject(raw)) {
+    return null;
+  }
+  if (typeof structuredClone === "function") {
+    try {
+      return structuredClone(raw);
+    } catch (err) {
+      console.warn("structuredClone failed for app properties; falling back to JSON copy.", err);
+    }
+  }
+  try {
+    return JSON.parse(JSON.stringify(raw));
+  } catch (err) {
+    console.warn("Failed to JSON-clone app properties; returning shallow copy.", err);
+    return { ...raw };
+  }
+}
+
+function clearAppPropertiesState() {
+  releaseAppPropsMessageHeaderLocks({ silent: true });
+  appPropsState.raw = null;
+  appPropsState.index = new Map();
+  appPropsState.fileName = "";
+  appPropsState.savedValues.clear();
+  CURRENT.appProperties = null;
+  if (appPropsMessageCheckbox) {
+    appPropsMessageCheckbox.checked = false;
+  }
+  if (appPropsKafkaCheckbox) {
+    appPropsKafkaCheckbox.checked = false;
+  }
+  updateAppPropsCheckboxState();
+}
+
+function setAppProperties(raw, { fileName = "" } = {}) {
+  appPropsState.raw = raw;
+  appPropsState.index = buildAppPropertiesIndex(raw);
+  appPropsState.fileName = fileName;
+  appPropsState.savedValues.clear();
+  CURRENT.appProperties = raw;
+  updateAppPropsCheckboxState();
+  refreshAppPropertiesBindings({ silent: true });
+}
+
+function updateAppPropsCheckboxState() {
+  const hasEntries = appPropsState.index instanceof Map && appPropsState.index.size > 0;
+  if (appPropsMessageCheckbox) {
+    appPropsMessageCheckbox.disabled = !hasEntries;
+    if (!hasEntries) {
+      appPropsMessageCheckbox.checked = false;
+    }
+  }
+  if (appPropsKafkaCheckbox) {
+    appPropsKafkaCheckbox.disabled = !hasEntries;
+    if (!hasEntries) {
+      appPropsKafkaCheckbox.checked = false;
+    }
+  }
+  if (!hasEntries) {
+    releaseAppPropsMessageHeaderLocks({ silent: true });
+  }
+}
+
+function releaseAppPropsMessageHeaderLocks({ silent = false } = {}) {
+  if (!(appPropsState.savedValues instanceof Map) || appPropsState.savedValues.size === 0) {
+    appPropsState.savedValues.clear();
+    return;
+  }
+  const controlsByPath = groupControlsByPath();
+  appPropsState.savedValues.forEach((record, path) => {
+    const controls = controlsByPath.get(path);
+    if (!controls || controls.length === 0) {
+      return;
+    }
+    if (record && Object.prototype.hasOwnProperty.call(record, "value")) {
+      const spec = record.spec || null;
+      setControlGroupValue(controls, record.value, spec);
+    }
+    controls.forEach((ctrl, index) => {
+      if (!ctrl) return;
+      const state = record && record.controlStates ? record.controlStates[index] : null;
+      if (state && Object.prototype.hasOwnProperty.call(state, "disabled")) {
+        ctrl.disabled = state.disabled;
+      } else {
+        ctrl.disabled = false;
+      }
+      if (ctrl.dataset && Object.prototype.hasOwnProperty.call(ctrl.dataset, "appPropsLocked")) {
+        delete ctrl.dataset.appPropsLocked;
+      }
+      ctrl.classList.remove("app-props-locked");
+    });
+  });
+  appPropsState.savedValues.clear();
+  if (!silent) {
+    setStatus("Message header overrides disabled.", "info");
+  }
+}
+
+function applyAppPropsMessageHeader({ silent = false } = {}) {
+  if (!appPropsMessageCheckbox || !appPropsMessageCheckbox.checked) {
+    return { applied: 0 };
+  }
+  if (!(appPropsState.index instanceof Map) || appPropsState.index.size === 0) {
+    if (!silent) {
+      setStatus("Load app-properties before applying them to the message header.", "err");
+    }
+    return { applied: 0 };
+  }
+  const fields = Array.isArray(CURRENT.fields) ? CURRENT.fields : [];
+  if (fields.length === 0) {
+    if (!silent) {
+      setStatus("Load a schema before applying app-properties to the message header.", "err");
+    }
+    return { applied: 0 };
+  }
+
+  releaseAppPropsMessageHeaderLocks({ silent: true });
+
+  const controlsByPath = groupControlsByPath();
+  let applied = 0;
+
+  fields.forEach((field) => {
+    if (!field) return;
+    const path = field.path || field.name;
+    if (!path) return;
+    const candidates = buildFieldKeyCandidates(field, path);
+    let matchedEntry = null;
+    for (const candidate of candidates) {
+      const normalized = normalizeAppPropKey(candidate);
+      if (!normalized) continue;
+      const entry = appPropsState.index.get(normalized);
+      if (entry) {
+        matchedEntry = entry;
+        break;
+      }
+    }
+    if (!matchedEntry) return;
+
+    const controls = controlsByPath.get(path);
+    if (!controls || controls.length === 0) return;
+    const formatted = formatValueForSpec(matchedEntry.value, field);
+    if (formatted === undefined) return;
+
+    const previousValue = valueFromControlGroup(controls);
+    const controlStates = controls.map((ctrl) => ({ disabled: Boolean(ctrl && ctrl.disabled) }));
+
+    const ok = setControlGroupValue(controls, formatted, field);
+    if (!ok) {
+      return;
+    }
+
+    controls.forEach((ctrl) => {
+      if (!ctrl) return;
+      ctrl.disabled = true;
+      ctrl.classList.add("app-props-locked");
+      if (ctrl.dataset) {
+        ctrl.dataset.appPropsLocked = "true";
+      }
+    });
+
+    appPropsState.savedValues.set(path, {
+      value: previousValue,
+      spec: field,
+      controlStates,
+    });
+    applied += 1;
+  });
+
+  if (!silent) {
+    if (applied > 0) {
+      const label = appPropsState.fileName || "app-properties.json";
+      const plural = applied === 1 ? "" : "s";
+      setStatus(`Applied app-properties to ${applied} message header field${plural} from ${label}.`, "ok");
+    } else {
+      setStatus("No message header fields matched the loaded app-properties.", "info");
+    }
+  }
+
+  return { applied };
+}
+
+function refreshAppPropertiesBindings({ silent = false } = {}) {
+  if (!appPropsMessageCheckbox) {
+    releaseAppPropsMessageHeaderLocks({ silent: true });
+    return;
+  }
+  if (appPropsMessageCheckbox.checked) {
+    applyAppPropsMessageHeader({ silent });
+  } else {
+    releaseAppPropsMessageHeaderLocks({ silent: true });
+  }
+}
+
+async function handleAppPropsUseClick() {
+  if (!appPropsFileInput || !appPropsFileInput.files || appPropsFileInput.files.length === 0) {
+    setStatus("Select an app-properties JSON file before clicking Use.", "err");
+    return;
+  }
+
+  const file = appPropsFileInput.files[0];
+  const label = file && file.name ? file.name : "app-properties.json";
+  setStatus(`Reading ${label}…`, "info");
+
+  try {
+    const text = await readClientPropertiesFile(file);
+    if (!text || !text.trim()) {
+      clearAppPropertiesState();
+      setStatus("App-properties file was empty.", "err");
+      return;
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch (err) {
+      clearAppPropertiesState();
+      setStatus("Failed to parse app-properties JSON.", "err");
+      return;
+    }
+
+    if (!isPlainObject(parsed)) {
+      clearAppPropertiesState();
+      setStatus("App-properties JSON must contain an object of key/value pairs.", "err");
+      return;
+    }
+
+    setAppProperties(parsed, { fileName: label });
+    const entryCount = appPropsState.index.size;
+    if (entryCount === 0) {
+      setStatus(`Loaded ${label}, but no usable entries were found.`, "info");
+    } else {
+      const plural = entryCount === 1 ? "" : "s";
+      setStatus(`Loaded ${label}. ${entryCount} app-propert${plural === "" ? "y" : "ies"} available.`, "ok");
+    }
+  } catch (err) {
+    console.error("Failed to read app-properties file:", err);
+    clearAppPropertiesState();
+    setStatus("Failed to read app-properties file.", "err");
+  }
+}
+
+function handleAppPropsMessageHeaderChange(event) {
+  const checked = Boolean(event && event.target && event.target.checked);
+  if (!checked) {
+    releaseAppPropsMessageHeaderLocks({ silent: false });
+    return;
+  }
+  if (!(appPropsState.index instanceof Map) || appPropsState.index.size === 0) {
+    if (appPropsMessageCheckbox) {
+      appPropsMessageCheckbox.checked = false;
+    }
+    setStatus("Load app-properties before applying them to the message header.", "err");
+    return;
+  }
+  applyAppPropsMessageHeader({ silent: false });
+}
+
+function handleAppPropsKafkaHeaderChange(event) {
+  const checked = Boolean(event && event.target && event.target.checked);
+  if (checked && (!(appPropsState.index instanceof Map) || appPropsState.index.size === 0)) {
+    if (appPropsKafkaCheckbox) {
+      appPropsKafkaCheckbox.checked = false;
+    }
+    setStatus("Load app-properties before including them in the Kafka headers.", "err");
+    return;
+  }
+  if (checked) {
+    setStatus("Kafka headers will include the loaded app-properties.", "info");
+  } else {
+    setStatus("Kafka header app-properties disabled.", "info");
+  }
+}
+
+function getKafkaHeaderAppProperties() {
+  if (!appPropsKafkaCheckbox || !appPropsKafkaCheckbox.checked) return null;
+  return appPropsState.raw;
+}
+
 // ---------- Single-line merged renderer (with tooltips) ----------
 function renderMergedFormTree() {
   let schemaName = "";
@@ -2732,6 +3110,7 @@ function renderMergedFormTree() {
 
   // Attach blur/change handlers for instant field validation
   attachPerFieldValidation();
+  refreshAppPropertiesBindings({ silent: true });
 }
 
 function buildCompoundTypeSummary(field, { primaryType, normalizedTypes } = {}) {
@@ -4697,6 +5076,62 @@ function validateValueAgainstSpec(raw, spec) {
   }
 }
 
+function validateMergedFormInputs() {
+  const specByPath = {};
+  (CURRENT.fields || []).forEach((field) => {
+    if (!field) return;
+    const key = field.path || field.name;
+    if (!key) return;
+    specByPath[key] = field;
+  });
+
+  const controlsByPath = groupControlsByPath();
+  for (const [path, controls] of controlsByPath.entries()) {
+    const spec = specByPath[path] || null;
+    const value = valueFromControlGroup(controls);
+    const validation = validateValueAgainstSpec(value, spec) || {};
+    const ok = validation.ok === true;
+    if (!ok) {
+      const message = validation.msg || `“${spec?.name ?? path ?? "field"}” is invalid.`;
+      return { ok: false, message, path, controls };
+    }
+  }
+
+  return { ok: true };
+}
+
+function enforceFormValidity() {
+  const validation = validateMergedFormInputs();
+  if (validation.ok) {
+    return { ok: true };
+  }
+
+  const message = validation.message || "Please correct the highlighted fields.";
+  setStatus(message, "err");
+
+  const controls = Array.isArray(validation.controls)
+    ? validation.controls
+    : (validation.controls ? [validation.controls] : []);
+
+  controls.forEach((ctrl) => {
+    if (ctrl && ctrl.classList) {
+      ctrl.classList.add("invalid");
+    }
+  });
+
+  const first = controls[0];
+  if (first) {
+    setTimeout(() => {
+      first.focus();
+      if (typeof first.select === "function") {
+        first.select();
+      }
+    }, 0);
+  }
+
+  return { ok: false, validation };
+}
+
 // ---------- Build instance (type-safe) ----------
 function buildInstanceFromForm() {
   const controlsByPath = groupControlsByPath();
@@ -5065,4 +5500,154 @@ if (primaryActionButton) {
     }
   });
 }
+
+// ---------- Send ----------
+async function handleSendClick() {
+  if (!API_ENDPOINTS.send) {
+    setStatus("Send endpoint is unavailable.", "err");
+    return;
+  }
+
+  if (!CURRENT.kind) {
+    setStatus("Load a schema first.", "err");
+    return;
+  }
+
+  const subjectSource = CURRENT.metadata?.subject || registryState.selectedSubject || "";
+  const subject = typeof subjectSource === "string" ? subjectSource.trim() : String(subjectSource || "").trim();
+  if (!subject) {
+    setStatus("Select a subject before sending a message.", "err");
+    return;
+  }
+
+  const sessionSource = CURRENT.metadata?.session || registryState.sessionId || "";
+  const sessionId = typeof sessionSource === "string" ? sessionSource.trim() : String(sessionSource || "").trim();
+  if (!sessionId) {
+    setStatus("Connect to the Schema Registry before sending.", "err");
+    return;
+  }
+
+  const validity = enforceFormValidity();
+  if (!validity.ok) {
+    return;
+  }
+
+  let instance;
+  try {
+    instance = buildInstanceFromForm();
+  } catch (err) {
+    if (err?.coercionErrors?.length) {
+      const first = err.coercionErrors[0];
+      setStatus(first.message, "err");
+      const target = Array.from(treePane.querySelectorAll("[data-path]")).find((el) => el.dataset.path === first.path);
+      if (target) {
+        target.classList.add("invalid");
+        setTimeout(() => {
+          target.focus();
+          if (typeof target.select === "function") {
+            target.select();
+          }
+        }, 0);
+      }
+      return;
+    }
+    console.error("Failed to build send payload:", err);
+    setStatus("Failed to prepare message payload.", "err");
+    return;
+  }
+
+  const payload = {
+    subject,
+    instance,
+    session: sessionId,
+  };
+
+  const versionSource = CURRENT.metadata?.version ?? registryState.selectedVersion;
+  if (versionSource !== undefined && versionSource !== null && versionSource !== "") {
+    payload.version = versionSource;
+  }
+
+  const kafkaHeaderProps = getKafkaHeaderAppProperties();
+  if (kafkaHeaderProps && typeof kafkaHeaderProps === "object") {
+    const cloned = cloneAppProperties(kafkaHeaderProps);
+    if (cloned && Object.keys(cloned).length > 0) {
+      payload.app_properties = cloned;
+    }
+  }
+
+  try {
+    if (btnSend) {
+      btnSend.disabled = true;
+    }
+    setStatus("Sending message…", "info");
+
+    const res = await fetch(API_ENDPOINTS.send, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (err) {
+      console.error("Failed to parse send response JSON:", err);
+    }
+
+    if (!res.ok) {
+      const message = data && typeof data === "object" && data.error
+        ? data.error
+        : `Producer send failed (${res.status}).`;
+      setStatus(message, "err");
+      return;
+    }
+
+    const statusLabel = data && typeof data === "object" && data.status ? data.status : "queued";
+    const ackValue = data && typeof data === "object" ? data.ack : null;
+    let ackLabel = "";
+    if (ackValue !== undefined && ackValue !== null) {
+      if (typeof ackValue === "string") {
+        ackLabel = ackValue;
+      } else {
+        try {
+          ackLabel = JSON.stringify(ackValue);
+        } catch {
+          ackLabel = String(ackValue);
+        }
+      }
+    }
+
+    if (ackLabel) {
+      setStatus(`Message ${statusLabel}. Ack: ${ackLabel}.`, "ok");
+    } else {
+      setStatus(`Message ${statusLabel}.`, "ok");
+    }
+  } catch (err) {
+    console.error("Failed to send message:", err);
+    setStatus("Network error while sending message.", "err");
+  } finally {
+    if (btnSend) {
+      btnSend.disabled = false;
+    }
+  }
+}
+
+if (btnAppPropsUse) {
+  btnAppPropsUse.addEventListener("click", handleAppPropsUseClick);
+}
+
+if (appPropsMessageCheckbox) {
+  appPropsMessageCheckbox.addEventListener("change", handleAppPropsMessageHeaderChange);
+}
+
+if (appPropsKafkaCheckbox) {
+  appPropsKafkaCheckbox.addEventListener("change", handleAppPropsKafkaHeaderChange);
+}
+
+if (btnSend) {
+  btnSend.addEventListener("click", handleSendClick);
+  btnSend.disabled = true;
+}
+
+updateAppPropsCheckboxState();
 
