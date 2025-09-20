@@ -146,21 +146,22 @@ function renderWithFields(fields) {
   return { sandbox, treePane, controlsForPath };
 }
 
-test('boolean fields render radio inputs with true/false values', () => {
+test('boolean fields render a select input with true/false options', () => {
   const { treePane, controlsForPath } = renderWithFields([
     { name: 'flag', path: 'flag', type: 'boolean' },
   ]);
 
   assert.ok(treePane, 'treePane should exist');
   const controls = controlsForPath('flag');
-  assert.equal(controls.length, 2, 'boolean field should render two controls');
-  const controlTypes = new Set(controls.map((el) => `${el.tagName}:${el.type}`));
-  assert.deepEqual(Array.from(controlTypes), ['INPUT:radio']);
-  const values = controls.map((el) => el.value).sort();
+  assert.equal(controls.length, 1, 'boolean field should render a single control');
+  const [control] = controls;
+  assert.equal(control.tagName, 'SELECT');
+  assert.equal(control.dataset.path, 'flag');
+
+  const options = control.children.filter((child) => child.tagName === 'OPTION');
+  assert.equal(options.length, 2, 'boolean field should expose two options');
+  const values = options.map((el) => el.value).sort();
   assert.deepEqual(values, ['false', 'true']);
-  controls.forEach((el) => {
-    assert.equal(el.dataset.path, 'flag');
-  });
 });
 
 test('nullable boolean fields expose a null option', () => {
@@ -169,21 +170,24 @@ test('nullable boolean fields expose a null option', () => {
   ]);
 
   const controls = controlsForPath('maybe');
-  assert.equal(controls.length, 3, 'nullable boolean should expose three options');
-  const values = controls.map((el) => el.value).sort();
+  assert.equal(controls.length, 1, 'nullable boolean should render a single control');
+  const [control] = controls;
+  assert.equal(control.tagName, 'SELECT');
+  const options = control.children.filter((child) => child.tagName === 'OPTION');
+  assert.equal(options.length, 3, 'nullable boolean should expose three options');
+  const values = options.map((el) => el.value).sort();
   assert.deepEqual(values, ['false', 'null', 'true']);
 });
 
-test('buildInstanceFromForm uses the selected radio value', () => {
+test('buildInstanceFromForm uses the selected boolean value', () => {
   const { sandbox, controlsForPath } = renderWithFields([
     { name: 'flag', path: 'flag', type: 'boolean', nullable: true },
   ]);
 
   const controls = controlsForPath('flag');
+  const [control] = controls;
   const selectValue = (value) => {
-    controls.forEach((el) => {
-      el.checked = el.value === value;
-    });
+    control.value = value;
   };
 
   selectValue('false');
