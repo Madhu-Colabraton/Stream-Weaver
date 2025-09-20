@@ -290,3 +290,73 @@ test('populateFieldsFromProvided applies escaped paths and surfaces missing entr
   assert.deepEqual(Array.from(result.missing), ['unknown.field']);
 });
 
+test('populateFieldsFromProvided fills const-constrained fields when values are absent', () => {
+  const sandbox = loadAppSandbox();
+  const { document } = sandbox;
+  const treePane = document.getElementById('treePane');
+
+  const constInput = document.createElement('input');
+  constInput.dataset.path = 'dmGeoTag.businessLine';
+
+  treePane.querySelectorAll = (selector) => {
+    if (selector === '[data-path]') {
+      return [constInput];
+    }
+    if (selector === '[data-path].invalid' || selector === '.invalid') {
+      return [constInput].filter((el) => el.classList.contains('invalid'));
+    }
+    return [];
+  };
+
+  sandbox.__TEST_FIELDS__ = [
+    { name: 'businessLine', path: 'dmGeoTag.businessLine', type: 'string', const: 'personal-banking' },
+  ];
+  vm.runInContext('CURRENT.fields = __TEST_FIELDS__;', sandbox);
+  vm.runInContext('CURRENT.kind = CURRENT.kind || "json";', sandbox);
+  delete sandbox.__TEST_FIELDS__;
+
+  const result = sandbox.populateFieldsFromProvided({});
+
+  assert.equal(constInput.value, 'personal-banking');
+  assert.equal(result.total, 1);
+  assert.equal(result.applied, 1);
+  assert.equal(Array.isArray(result.missing), true);
+  assert.equal(result.missing.length, 0);
+});
+
+test('populateFieldsFromProvided samples pattern-compatible values when missing', () => {
+  const sandbox = loadAppSandbox();
+  const { document } = sandbox;
+  const treePane = document.getElementById('treePane');
+
+  const patternInput = document.createElement('input');
+  patternInput.dataset.path = 'account.code';
+
+  treePane.querySelectorAll = (selector) => {
+    if (selector === '[data-path]') {
+      return [patternInput];
+    }
+    if (selector === '[data-path].invalid' || selector === '.invalid') {
+      return [patternInput].filter((el) => el.classList.contains('invalid'));
+    }
+    return [];
+  };
+
+  sandbox.__TEST_FIELDS__ = [
+    { name: 'account.code', path: 'account.code', type: 'string', pattern: '^[A-Z]{3}$' },
+  ];
+  vm.runInContext('CURRENT.fields = __TEST_FIELDS__;', sandbox);
+  vm.runInContext('CURRENT.kind = CURRENT.kind || "json";', sandbox);
+  delete sandbox.__TEST_FIELDS__;
+
+  const result = sandbox.populateFieldsFromProvided({});
+
+  assert.equal(typeof patternInput.value, 'string');
+  assert.notEqual(patternInput.value.length, 0);
+  assert.match(patternInput.value, /^[A-Z]{3}$/);
+  assert.equal(result.total, 1);
+  assert.equal(result.applied, 1);
+  assert.equal(Array.isArray(result.missing), true);
+  assert.equal(result.missing.length, 0);
+});
+
