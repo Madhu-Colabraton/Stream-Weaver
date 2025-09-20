@@ -3688,7 +3688,7 @@ function sampleStringForPattern(patternRegex, { stringLengthOpts = {}, path = ""
   }
 
   if (hasDigits && hasDot) {
-    ["0.0", "0.00", "000.00", "1.23", "-1.23", "123.45", "1234.56"].forEach(addCandidate);
+    ["0.0", "0.00", "000.00", "1.23", "-1.23", "123.45", "1234.56", "1.2.3", "1.0.0", "0.1.0"].forEach(addCandidate);
   }
 
   if (hasHex) {
@@ -3957,7 +3957,10 @@ function prefillValue(f, ctx) {
       if (f.nullable === true) return "";
     } else if (def === "") {
       if (!f.required) {
-        return "";
+        const validation = validateValueAgainstSpec("", f);
+        if (validation && validation.ok) {
+          return "";
+        }
       }
     } else if (def !== undefined) {
       const primitiveDefault = (typeof def === "string" || typeof def === "number" || typeof def === "boolean")
