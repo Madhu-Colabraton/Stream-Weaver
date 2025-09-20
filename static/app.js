@@ -44,7 +44,7 @@ const isSchemaStudio = appFlavor === "schema-studio";
 const usesLegacyExport = isRegistryViewer || isSchemaStudio;
 const primaryActionButton = usesLegacyExport
   ? (btnExport || btnSend || null)
-  : (btnSend || btnExport || null);
+  : (btnSend || null);
 const registrySubjectSelect = document.getElementById("registrySubject");
 const registrySchemaSelect  = document.getElementById("registrySchema");
 const registrySchemaMeta    = document.getElementById("registrySchemaMeta");
@@ -5322,7 +5322,7 @@ btnRegenerate.addEventListener("click", () => {
 });
 
 // ---------- Primary action ----------
-if (primaryActionButton) {
+if (primaryActionButton && usesLegacyExport) {
   primaryActionButton.addEventListener("click", async () => {
     if (!CURRENT.kind) { setStatus("Load a schema first.", "err"); return; }
 
@@ -5360,146 +5360,56 @@ if (primaryActionButton) {
       return;
     }
 
-    if (usesLegacyExport) {
-      console.log("Export payload ->", { kind: CURRENT.kind, schema: CURRENT.flattened_schema, instance });
+    console.log("Export payload ->", { kind: CURRENT.kind, schema: CURRENT.flattened_schema, instance });
 
-      try {
-        const exportUrl = API_ENDPOINTS.export;
-        const res = await fetch(exportUrl, {
-          method: "POST",
-          headers: {"Content-Type":"application/json"},
-          body: JSON.stringify({
-            kind: CURRENT.kind,
-            flattened_schema: CURRENT.flattened_schema,
-            instance
-          })
-        });
-
-        if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
-          setStatus(data.error || `Export failed (${res.status})`, "err");
-          console.error("Export failed:", res.status, data);
-          return;
-        }
-
-        const ctype = (res.headers.get("Content-Type") || "").toLowerCase();
-        const blob = await res.blob();
-
-        let filename;
-        if (ctype.includes("application/zip")) {
-          filename = "export_debug.zip";
-          const errHdr = res.headers.get("X-Validation-Error");
-          setStatus(errHdr
-            ? `Validation failed — ${errHdr}. Downloaded debug ZIP (see error.txt).`
-            : `Validation failed. Downloaded debug ZIP (see error.txt).`, "err");
-        } else if (ctype.includes("application/avro")) {
-          filename = "export.avro";
-          setStatus("Avro export complete.", "ok");
-        } else {
-          filename = "export.json";
-          setStatus("JSON export complete.", "ok");
-        }
-
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = filename;
-        a.click();
-        URL.revokeObjectURL(url);
-
-      } catch (err) {
-        const exportUrl = API_ENDPOINTS.export;
-        setStatus(`Network error calling ${exportUrl}`, "err");
-        console.error(`Network error calling ${exportUrl}:`, err);
-      }
-
-      return;
-    }
-
-    const metadata = (CURRENT.metadata && typeof CURRENT.metadata === "object") ? CURRENT.metadata : {};
-    let subject = "";
-    if (metadata.subject !== undefined && metadata.subject !== null) {
-      subject = String(metadata.subject).trim();
-    } else if (registryState && registryState.selectedSubject) {
-      subject = String(registryState.selectedSubject).trim();
-    }
-
-    const sessionCandidates = [
-      metadata.session,
-      registryState ? registryState.sessionId : null,
-      dataset.session,
-      dataset.sessionId,
-    ];
-    let sessionId = "";
-    for (const candidate of sessionCandidates) {
-      if (candidate === undefined || candidate === null) continue;
-      const value = String(candidate).trim();
-      if (value) { sessionId = value; break; }
-    }
-
-    if (!subject) {
-      setStatus("Load a Schema Registry subject before sending.", "err");
-      return;
-    }
-    if (!sessionId) {
-      setStatus("Connect to a Schema Registry session before sending.", "err");
-      return;
-    }
-
-    const version = metadata.version ?? metadata.schema_version ?? metadata.schemaVersion;
-    const payload = {
-      subject,
-      session: sessionId,
-      instance,
-    };
-    if (version !== undefined && version !== null && version !== "") {
-      payload.version = version;
-    }
-
-    console.log("Send payload ->", {
-      subject,
-      session: sessionId,
-      version: payload.version,
-      kind: CURRENT.kind,
-      instance,
-    });
-
-    const sendUrl = API_ENDPOINTS.send;
-    setStatus("Sending record…", "info");
     try {
-      const res = await fetch(sendUrl, {
+      const exportUrl = API_ENDPOINTS.export;
+      const res = await fetch(exportUrl, {
         method: "POST",
         headers: {"Content-Type":"application/json"},
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          kind: CURRENT.kind,
+          flattened_schema: CURRENT.flattened_schema,
+          instance
+        })
       });
 
-      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setStatus(data.error || `Send failed (${res.status})`, "err");
-        console.error("Send failed:", res.status, data);
+        const data = await res.json().catch(() => ({}));
+        setStatus(data.error || `Export failed (${res.status})`, "err");
+        console.error("Export failed:", res.status, data);
         return;
       }
 
-      const statusLabel = data.status ? String(data.status) : "queued";
-      const ackValue = data.ack;
-      let ackLabel = "";
-      if (ackValue !== undefined) {
-        try {
-          ackLabel = typeof ackValue === "string" ? ackValue : JSON.stringify(ackValue);
-        } catch (jsonErr) {
-          console.warn("Failed to serialize ack:", jsonErr);
-          ackLabel = String(ackValue);
-        }
+      const ctype = (res.headers.get("Content-Type") || "").toLowerCase();
+      const blob = await res.blob();
+
+      let filename;
+      if (ctype.includes("application/zip")) {
+        filename = "export_debug.zip";
+        const errHdr = res.headers.get("X-Validation-Error");
+        setStatus(errHdr
+          ? `Validation failed — ${errHdr}. Downloaded debug ZIP (see error.txt).`
+          : `Validation failed. Downloaded debug ZIP (see error.txt).`, "err");
+      } else if (ctype.includes("application/avro")) {
+        filename = "export.avro";
+        setStatus("Avro export complete.", "ok");
+      } else {
+        filename = "export.json";
+        setStatus("JSON export complete.", "ok");
       }
-      const detailParts = [`status: ${statusLabel}`];
-      if (ackLabel) {
-        detailParts.push(`ack: ${ackLabel}`);
-      }
-      setStatus(`Send succeeded (${detailParts.join(", ")}).`, "ok");
-      console.log("Send response:", data);
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+
     } catch (err) {
-      setStatus(`Network error calling ${sendUrl}`, "err");
-      console.error(`Network error calling ${sendUrl}:`, err);
+      const exportUrl = API_ENDPOINTS.export;
+      setStatus(`Network error calling ${exportUrl}`, "err");
+      console.error(`Network error calling ${exportUrl}:`, err);
     }
   });
 }
