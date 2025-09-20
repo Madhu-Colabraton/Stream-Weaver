@@ -20,24 +20,6 @@
 
   <section class="topbar">
     <div class="leftcluster">
-      <span class="bar-label">Load Schema</span>
-      <input id="fileInput" type="file" accept=".json,.avsc,application/json" />
-      <label for="schemaUrl" class="url-label">URL</label>
-      <input id="schemaUrl" type="url" placeholder="https://example.com/schema.json or .avsc" />
-      <button id="btnLoad" class="secondary" disabled>Load</button>
-    </div>
-  </section>
-
-  <section class="statusbar">
-    <div id="statusMsg" class="status msg">Ready.</div>
-    <div class="status-actions">
-      <button id="btnRegenerate" title="Generate a fresh deterministic set of values" disabled>Regenerate</button>
-      <button id="btnExport" class="primary" disabled>Export</button>
-    </div>
-  </section>
-
-  <section class="topbar">
-    <div class="leftcluster">
       <span class="bar-label">Client Properties</span>
       <input id="clientPropsFile" type="file" accept=".properties,.txt,.json" />
       <button id="btnClientLoad" class="secondary" disabled>Load</button>
@@ -45,15 +27,24 @@
     </div>
     <div class="leftcluster">
       <span class="bar-label">My App Properties</span>
-      <button id="btnUseAppProperties" class="secondary" disabled>Use</button>
+      <input id="appPropsFile" type="file" accept=".json,application/json" />
+      <button id="btnAppPropsUse" class="secondary">Use</button>
       <label for="chkAppPropsMessageHeader">
-        <input type="checkbox" id="chkAppPropsMessageHeader" />
+        <input type="checkbox" id="chkAppPropsMessageHeader" disabled />
         in Message Header
       </label>
       <label for="chkAppPropsKafkaHeader">
-        <input type="checkbox" id="chkAppPropsKafkaHeader" />
+        <input type="checkbox" id="chkAppPropsKafkaHeader" disabled />
         in Kafka header
       </label>
+    </div>
+  </section>
+
+  <section class="statusbar">
+    <div id="statusMsg" class="status msg">Ready.</div>
+    <div class="status-actions">
+      <button id="btnRegenerate" title="Generate a fresh deterministic set of values" disabled>Regenerate</button>
+      <button id="btnSend" class="primary" disabled>Send</button>
     </div>
   </section>
 
