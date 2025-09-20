@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
 </head>
-<body>
+<body data-app="schema-studio">
   <header class="app-header">
     <h1>{{ app_title or "Stream-Weaver Schema-Studio" }}</h1>
   </header>
@@ -27,7 +27,7 @@
     <div id="statusMsg" class="status msg">Ready.</div>
     <div class="status-actions">
       <button id="btnRegenerate" title="Generate a fresh deterministic set of values" disabled>Regenerate</button>
-      <button id="btnExport" class="primary" disabled>Export</button>
+      <button id="btnSend" class="primary" disabled>{{ primary_action_label or "Send" }}</button>
     </div>
   </section>
 
