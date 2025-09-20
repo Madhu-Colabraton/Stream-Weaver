@@ -12,23 +12,33 @@ let CURRENT = {
 };
 
 // ---------- DOM ----------
-const fileInput     = document.getElementById("fileInput");
-const schemaUrl     = document.getElementById("schemaUrl");
-const btnLoad       = document.getElementById("btnLoad");
-const btnRegenerate = document.getElementById("btnRegenerate");
-const btnExport     = document.getElementById("btnExport");
-const statusMsg     = document.getElementById("statusMsg");
-const treePane      = document.getElementById("treePane");
+const fileInput        = document.getElementById("fileInput");
+const schemaUrl        = document.getElementById("schemaUrl");
+const btnLoad          = document.getElementById("btnLoad");
+const btnRegenerate    = document.getElementById("btnRegenerate");
+const btnExport        = document.getElementById("btnExport");
+const statusMsg        = document.getElementById("statusMsg");
+const treePane         = document.getElementById("treePane");
+const clientPropsInput = document.getElementById("clientPropsFile");
+const btnClientLoad    = document.getElementById("btnClientLoad");
+const btnConnect       = document.getElementById("btnConnect");
 const appRoot       = document.body || document.documentElement;
 const dataset       = appRoot && appRoot.dataset ? appRoot.dataset : {};
 const API_ENDPOINTS = {
   load: dataset.endpointLoad || "/api/load",
   export: dataset.endpointExport || "/api/export",
   subjects: dataset.endpointSubjects || "",
+  session: dataset.endpointSession || "",
 };
 const isRegistryViewer = dataset.app === "registry-viewer";
 const registrySubjectSelect = document.getElementById("registrySubject");
 const registrySchemaSelect  = document.getElementById("registrySchema");
+const registryState = {
+  sessionId: null,
+  sessionMeta: null,
+  propertiesText: null,
+  lastLoadedFileName: "",
+};
 
 const STATUS_READY_TEXT = "Ready.";
 
@@ -1134,16 +1144,222 @@ async function handleLoadResponse(res) {
   return { ok: true, data };
 }
 
-function resetRegistrySchemaSelect(placeholderText = "Select schema…") {
+function hasRegistrySession() {
+  return Boolean(registryState.sessionId);
+}
+
+function buildUrlWithParams(base, params) {
+  if (!base) return "";
+  const search = new URLSearchParams();
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value === undefined || value === null || value === "") return;
+    search.append(key, value);
+  });
+  const query = search.toString();
+  if (!query) return base;
+  return `${base}${base.includes("?") ? "&" : "?"}${query}`;
+}
+
+function resetRegistryWorkflow({ keepProperties = false } = {}) {
+  registryState.sessionId = null;
+  registryState.sessionMeta = null;
+  if (!keepProperties) {
+    registryState.propertiesText = null;
+    registryState.lastLoadedFileName = "";
+  }
+  populateRegistrySubjects([]);
+  resetRegistrySchemaSelect();
+  clearUI();
+}
+
+function updateClientLoadButtonState() {
+  if (!btnClientLoad) return;
+  const hasFile = !!(clientPropsInput && clientPropsInput.files && clientPropsInput.files.length > 0);
+  btnClientLoad.disabled = !hasFile;
+}
+
+async function readClientPropertiesFile(file) {
+  return new Promise((resolve, reject) => {
+    if (!file) {
+      reject(new Error("No client properties file selected."));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result;
+      if (typeof result === "string") {
+        resolve(result);
+      } else if (result instanceof ArrayBuffer) {
+        try {
+          if (typeof TextDecoder === "function") {
+            const decoder = new TextDecoder("utf-8");
+            resolve(decoder.decode(result));
+          } else {
+            const bytes = new Uint8Array(result);
+            let text = "";
+            for (let i = 0; i < bytes.length; i += 1) {
+              text += String.fromCharCode(bytes[i]);
+            }
+            resolve(text);
+          }
+        } catch (err) {
+          reject(err);
+        }
+      } else {
+        resolve(String(result || ""));
+      }
+    };
+    reader.onerror = () => {
+      reject(reader.error || new Error("Failed to read client properties file."));
+    };
+    reader.readAsText(file);
+  });
+}
+
+function resetRegistrySchemaSelect(placeholderText) {
   if (!registrySchemaSelect) return;
+  const resolvedPlaceholder = placeholderText
+    || (hasRegistrySession() ? "Select schema…" : "Connect to load schema…");
   registrySchemaSelect.innerHTML = "";
   const option = document.createElement("option");
   option.value = "";
-  option.textContent = placeholderText;
+  option.textContent = resolvedPlaceholder;
   option.disabled = true;
   option.selected = true;
   registrySchemaSelect.appendChild(option);
   registrySchemaSelect.disabled = true;
+}
+
+function handleClientPropsFileChange() {
+  updateClientLoadButtonState();
+  resetRegistryWorkflow();
+  if (btnConnect) {
+    btnConnect.disabled = true;
+  }
+
+  const file = clientPropsInput && clientPropsInput.files && clientPropsInput.files[0];
+  if (!file) {
+    setStatus("Upload Schema Registry client properties to get started.", "info");
+    return;
+  }
+
+  registryState.lastLoadedFileName = file.name || "";
+  setStatus(`Ready to load ${registryState.lastLoadedFileName}. Click Load.`, "info");
+}
+
+async function handleClientPropsLoadClick() {
+  if (!clientPropsInput || !clientPropsInput.files || clientPropsInput.files.length === 0) {
+    setStatus("Pick a client properties file before clicking Load.", "err");
+    return;
+  }
+
+  const file = clientPropsInput.files[0];
+  resetRegistryWorkflow({ keepProperties: true });
+  registryState.propertiesText = null;
+  registryState.lastLoadedFileName = file.name || "";
+  if (btnClientLoad) {
+    btnClientLoad.disabled = true;
+  }
+
+  if (btnConnect) {
+    btnConnect.disabled = true;
+  }
+
+  setStatus(`Reading ${file.name || "client.properties"}…`, "info");
+
+  try {
+    const text = await readClientPropertiesFile(file);
+    if (!text || !text.trim()) {
+      registryState.propertiesText = null;
+      if (btnConnect) btnConnect.disabled = true;
+      setStatus("Client properties file was empty.", "err");
+      return;
+    }
+
+    registryState.propertiesText = text;
+    registryState.sessionId = null;
+    registryState.sessionMeta = null;
+    if (btnConnect) btnConnect.disabled = false;
+    setStatus(`Loaded client properties from ${registryState.lastLoadedFileName}. Click Connect to continue.`, "info");
+  } catch (err) {
+    console.error("Failed to read client properties file:", err);
+    registryState.propertiesText = null;
+    registryState.lastLoadedFileName = "";
+    if (btnConnect) btnConnect.disabled = true;
+    setStatus("Failed to read client properties file.", "err");
+  } finally {
+    if (btnClientLoad) {
+      btnClientLoad.disabled = false;
+    }
+  }
+}
+
+async function handleRegistryConnectClick() {
+  if (!API_ENDPOINTS.session) {
+    setStatus("Schema Registry session endpoint is unavailable.", "err");
+    return;
+  }
+
+  const propertiesText = registryState.propertiesText;
+  if (!propertiesText || !propertiesText.trim()) {
+    setStatus("Load a client properties file before connecting.", "err");
+    return;
+  }
+
+  if (btnConnect) {
+    btnConnect.disabled = true;
+  }
+
+  clearUI();
+  resetRegistrySchemaSelect();
+  setStatus("Connecting to Schema Registry…", "info");
+
+  try {
+    const response = await fetch(API_ENDPOINTS.session, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ properties: propertiesText }),
+    });
+
+    let payload = null;
+    try {
+      payload = await response.json();
+    } catch (err) {
+      console.error("Failed to parse session response JSON:", err);
+      setStatus("Invalid response from Schema Registry session endpoint.", "err");
+      return;
+    }
+
+    if (!response.ok) {
+      const message = payload && typeof payload === "object" && payload.error
+        ? payload.error
+        : "Failed to create Schema Registry session.";
+      setStatus(message, "err");
+      return;
+    }
+
+    const session = payload && typeof payload === "object" ? payload.session : null;
+    const subjects = payload && Array.isArray(payload.subjects) ? payload.subjects : [];
+    registryState.sessionId = session && typeof session.id === "string" ? session.id : null;
+    registryState.sessionMeta = session || null;
+
+    populateRegistrySubjects(subjects);
+    resetRegistrySchemaSelect();
+
+    if (registryState.sessionId) {
+      const label = (session && session.url) ? session.url : "Schema Registry";
+      setStatus(`Connected to ${label}. Select a subject to load its schema.`, "ok");
+    } else {
+      setStatus("Connected. Select a subject to load its schema.", "ok");
+    }
+  } catch (err) {
+    console.error("Failed to create Schema Registry session:", err);
+    setStatus("Network error while creating Schema Registry session.", "err");
+  } finally {
+    if (btnConnect) {
+      btnConnect.disabled = false;
+    }
+  }
 }
 
 function populateRegistrySubjects(subjects) {
@@ -1156,40 +1372,53 @@ function populateRegistrySubjects(subjects) {
     .filter((s) => s.length > 0)));
   unique.sort((a, b) => a.localeCompare(b));
 
+  const sessionActive = hasRegistrySession();
+
   registrySubjectSelect.innerHTML = "";
   const placeholder = document.createElement("option");
   placeholder.value = "";
   placeholder.disabled = true;
   placeholder.selected = true;
-  placeholder.textContent = unique.length === 0 ? "No subjects available" : "Select subject…";
+  if (!sessionActive) {
+    placeholder.textContent = "Connect to list subjects…";
+  } else if (unique.length === 0) {
+    placeholder.textContent = "No subjects available";
+  } else {
+    placeholder.textContent = "Select subject…";
+  }
   registrySubjectSelect.appendChild(placeholder);
 
   let matched = "";
-  unique.forEach((subject) => {
-    const opt = document.createElement("option");
-    opt.value = subject;
-    opt.textContent = subject;
-    registrySubjectSelect.appendChild(opt);
-    if (!matched && subject === previous) {
-      matched = subject;
-    }
-  });
+  if (sessionActive) {
+    unique.forEach((subject) => {
+      const opt = document.createElement("option");
+      opt.value = subject;
+      opt.textContent = subject;
+      registrySubjectSelect.appendChild(opt);
+      if (!matched && subject === previous) {
+        matched = subject;
+      }
+    });
+  }
 
   if (matched) {
     placeholder.selected = false;
     registrySubjectSelect.value = matched;
   }
 
-  registrySubjectSelect.disabled = unique.length === 0;
-  if (unique.length === 0) {
+  registrySubjectSelect.disabled = !sessionActive || unique.length === 0;
+  if (!sessionActive) {
+    resetRegistrySchemaSelect();
+  } else if (unique.length === 0) {
     resetRegistrySchemaSelect("No schema available");
   }
 }
 
 async function refreshRegistrySubjects() {
-  if (!isRegistryViewer || !API_ENDPOINTS.subjects) return;
+  if (!isRegistryViewer || !API_ENDPOINTS.subjects || !hasRegistrySession()) return;
   try {
-    const res = await fetch(API_ENDPOINTS.subjects, { headers: { "Accept": "application/json" } });
+    const endpoint = buildUrlWithParams(API_ENDPOINTS.subjects, { session: registryState.sessionId });
+    const res = await fetch(endpoint, { headers: { "Accept": "application/json" } });
     let data = null;
     try {
       data = await res.json();
@@ -1254,6 +1483,12 @@ async function loadRegistrySubject(subject) {
     return { ok: false };
   }
 
+  if (!hasRegistrySession()) {
+    setStatus("Connect to the Schema Registry before selecting a subject.", "err");
+    resetRegistrySchemaSelect();
+    return { ok: false };
+  }
+
   resetRegistrySchemaSelect("Loading schema…");
   clearUI();
   setStatus(`Loading schema for “${subject}”…`, "info");
@@ -1261,7 +1496,7 @@ async function loadRegistrySubject(subject) {
     const res = await fetch(API_ENDPOINTS.load, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ subject })
+      body: JSON.stringify({ subject, session: registryState.sessionId })
     });
     const outcome = await handleLoadResponse(res);
     if (!outcome || !outcome.ok) {
@@ -1282,6 +1517,18 @@ function initializeRegistryViewer() {
   if (!isRegistryViewer) return;
 
   resetRegistrySchemaSelect();
+  populateRegistrySubjects([]);
+  updateClientLoadButtonState();
+
+  if (clientPropsInput) {
+    clientPropsInput.addEventListener("change", handleClientPropsFileChange);
+  }
+  if (btnClientLoad) {
+    btnClientLoad.addEventListener("click", handleClientPropsLoadClick);
+  }
+  if (btnConnect) {
+    btnConnect.addEventListener("click", handleRegistryConnectClick);
+  }
 
   if (registrySubjectSelect) {
     registrySubjectSelect.addEventListener("change", (event) => {
@@ -1289,7 +1536,7 @@ function initializeRegistryViewer() {
       if (!subject) {
         clearUI();
         resetRegistrySchemaSelect();
-        if (!CURRENT.kind) {
+        if (!CURRENT.kind && hasRegistrySession()) {
           setStatus("Select a subject to load its schema.", "info");
         }
         return;
@@ -1298,12 +1545,8 @@ function initializeRegistryViewer() {
     });
   }
 
-  if (API_ENDPOINTS.subjects) {
-    refreshRegistrySubjects();
-  }
-
   if (!CURRENT.kind) {
-    setStatus("Select a subject to load its schema.", "info");
+    setStatus("Upload Schema Registry client properties to get started.", "info");
   }
 }
 
