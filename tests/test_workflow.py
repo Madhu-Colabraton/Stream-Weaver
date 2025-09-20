@@ -95,6 +95,19 @@ def test_workflow_load_json_with_comments():
     assert properties["amount"]["type"] == "number"
 
 
+@pytest.mark.parametrize("literal", [True, False])
+def test_workflow_load_json_boolean_schema(literal):
+    workflow = SchemaWorkflow()
+    result = workflow.load(SchemaSource(inline=json.dumps(literal)))
+
+    assert result.kind == "json"
+    assert result.flattened_schema is literal
+    assert result.fields == []
+    assert isinstance(result.ast, dict)
+    assert result.ast.get("kind") == "value"
+    assert result.ast.get("value") is literal
+
+
 def test_workflow_load_json_with_local_ref():
     schema = {
         "$defs": {
