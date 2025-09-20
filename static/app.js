@@ -1756,34 +1756,19 @@ function renderMergedFormTree() {
         ? normalizedPre
         : options[0].value;
 
-      const group = document.createElement("div");
-      group.className = "boolean-radio-group";
-      const radioName = `bool-${hashString(path || String(idx))}-${idx}`;
+      const select = document.createElement("select");
+      select.dataset.path = path;
+      select.setAttribute("aria-label", f.name);
 
       options.forEach(opt => {
-        const labelEl = document.createElement("label");
-        labelEl.className = "radio-option";
-
-        const inputEl = document.createElement("input");
-        inputEl.type = "radio";
-        inputEl.name = radioName;
-        inputEl.value = opt.value;
-        inputEl.dataset.path = path;
-        inputEl.setAttribute("aria-label", `${f.name} (${opt.label})`);
-        if (opt.value === defaultValue) {
-          inputEl.checked = true;
-        }
-
-        const spanEl = document.createElement("span");
-        spanEl.className = "radio-label";
-        spanEl.textContent = opt.label;
-
-        labelEl.appendChild(inputEl);
-        labelEl.appendChild(spanEl);
-        group.appendChild(labelEl);
+        const optionEl = document.createElement("option");
+        optionEl.value = opt.value;
+        optionEl.textContent = opt.label;
+        select.appendChild(optionEl);
       });
 
-      control = group;
+      select.value = defaultValue;
+      control = select;
     } else if (isByteField || isFixedBinary) {
       const input = document.createElement("input");
       input.type = "text";
