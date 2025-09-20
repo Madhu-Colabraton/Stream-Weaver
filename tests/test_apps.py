@@ -146,9 +146,10 @@ def test_schema_studio_load_uses_filename_when_title_missing(client):
 
 def test_registry_session_upload(client, monkeypatch):
     class DummySession:
-        def __init__(self, settings):
+        def __init__(self, settings, *, client_properties=None):
             self.settings = settings
             self.base_url = settings.url
+            self.client_properties = dict(client_properties or {})
 
         def list_subjects(self):
             return ["stream-weaver.customer-value", "stream-weaver.order-json"]
@@ -209,7 +210,15 @@ def test_producer_send_validates_and_enqueues(client, registry_session_id):
     assert response.status_code == 200
     payload = response.get_json()
     assert payload["status"] == "queued"
-    assert payload["ack"]["stored"] == 1
+    ack = payload["ack"]
+    assert ack["stored"] == 1
+    kafka_ack = ack.get("kafka")
+    if kafka_ack is not None:
+        assert isinstance(kafka_ack, dict)
+        assert kafka_ack.get("status") in {"skipped", "delivered", "error", "timeout"}
+    transport_meta = payload.get("transport")
+    assert transport_meta["session"] == registry_session_id
+    assert transport_meta["subject"] == subject
 
 
 def test_consumer_validates_and_reuses_delivery(client, registry_session_id):
@@ -229,4 +238,8 @@ def test_consumer_validates_and_reuses_delivery(client, registry_session_id):
     assert response.status_code == 200
     payload = response.get_json()
     assert payload["kind"] == "avro"
-    assert payload["transport_ack"]["stored"] >= 1
+    transport_ack = payload["transport_ack"]
+    assert transport_ack["stored"] >= 1
+    kafka_ack = transport_ack.get("kafka")
+    if kafka_ack is not None:
+        assert kafka_ack.get("status") in {"skipped", "delivered", "error", "timeout"}

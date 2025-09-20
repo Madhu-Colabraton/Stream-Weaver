@@ -15,7 +15,7 @@ from .registry import (
     SchemaRegistrySessionStore,
     extract_schema_display_name,
 )
-from .transports import TRANSPORT, InMemoryTransport
+from .transports import KAFKA_TRANSPORT, TRANSPORT, InMemoryTransport, KafkaTransport
 
 
 class RegistryWorkflow(SchemaWorkflow):
@@ -88,9 +88,11 @@ class ProducerWorkflow(RegistryWorkflow):
         self,
         transport: InMemoryTransport | None = None,
         session_store: SchemaRegistrySessionStore | None = None,
+        kafka_transport: KafkaTransport | None = None,
     ):
         super().__init__(session_store=session_store)
         self.transport = transport or TRANSPORT
+        self.kafka_transport = kafka_transport or KAFKA_TRANSPORT
 
     def deliver(
         self,
@@ -99,27 +101,84 @@ class ProducerWorkflow(RegistryWorkflow):
         instance: Dict[str, object],
         *,
         app_properties: Optional[Dict[str, object]] = None,
+        transport_options: Optional[Dict[str, Any]] = None,
     ) -> DeliveryResult:
         kafka_headers: Dict[str, Any] = {}
         if app_properties:
             kafka_headers.update(app_properties)
+
+        options = dict(transport_options or {})
+        session_id = options.get("session_id")
+        subject = options.get("subject")
+        topic = options.get("topic")
+        partition = options.get("partition")
+        key = options.get("key")
 
         record = {
             "kind": kind,
             "schema": schema,
             "instance": instance,
             "headers": {"kafka": kafka_headers},
+            "transport": {
+                "session": session_id,
+                "subject": subject,
+                "topic": topic,
+                "partition": partition,
+                "key": key,
+            },
         }
 
-        ack = self.transport.send(record)
+        ack: Dict[str, Any] = {}
+
+        memory_ack = self.transport.send(record)
+        if isinstance(memory_ack, dict):
+            ack.update(memory_ack)
+
+        client_properties = None
+        if isinstance(session_id, str) and session_id:
+            try:
+                session = self.session_store.get(session_id)
+            except KeyError:
+                session = None
+            if session is not None:
+                client_properties = getattr(session, "client_properties", None)
+
+        kafka_ack = None
+        if self.kafka_transport is not None:
+            kafka_ack = self.kafka_transport.send(
+                record,
+                client_properties=client_properties,
+                topic=topic,
+                partition=partition,
+                key=key,
+                subject=subject,
+                session_id=session_id,
+            )
+        if kafka_ack:
+            ack["kafka"] = kafka_ack
+
         headers_metadata = {"kafka": dict(kafka_headers)}
         payload = json.dumps({"status": "queued", "ack": ack}).encode("utf-8")
+
+        transport_metadata = {
+            "session": session_id,
+            "subject": subject,
+            "topic": topic,
+            "partition": partition,
+            "key": key,
+        }
+        transport_metadata = {
+            key: value
+            for key, value in transport_metadata.items()
+            if value not in (None, "")
+        }
+
         return DeliveryResult(
             payload=payload,
             mimetype="application/json",
             filename=None,
             inline=True,
-            metadata={"ack": ack, "headers": headers_metadata},
+            metadata={"ack": ack, "headers": headers_metadata, "transport": transport_metadata},
         )
 
 
@@ -142,7 +201,16 @@ class ConsumerWorkflow(ProducerWorkflow):
 
         load_result = self.load(SchemaSource(metadata=metadata))
         validated = self.prepare_instance(load_result.kind, load_result.flattened_schema, record)
-        delivery = super().deliver(load_result.kind, load_result.flattened_schema, validated)
+        transport_options = {
+            "session_id": session,
+            "subject": subject,
+        }
+        delivery = super().deliver(
+            load_result.kind,
+            load_result.flattened_schema,
+            validated,
+            transport_options=transport_options,
+        )
         ack = (delivery.metadata or {}).get("ack") if isinstance(delivery.metadata, dict) else None
         return {
             "kind": load_result.kind,

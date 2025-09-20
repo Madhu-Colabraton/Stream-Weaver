@@ -241,6 +241,7 @@ class SchemaRegistrySessionProtocol:
 
     base_url: str
     client_id: Optional[str]
+    client_properties: Optional[Mapping[str, str]]
 
     def list_subjects(self) -> Sequence[str]:  # pragma: no cover - structural typing
         raise NotImplementedError
@@ -262,11 +263,18 @@ class SchemaRegistrySessionProtocol:
 class SchemaRegistrySession(SchemaRegistrySessionProtocol):
     """Session that talks to a remote Schema Registry over HTTP."""
 
-    def __init__(self, settings: RegistrySettings, *, timeout: int = 15) -> None:
+    def __init__(
+        self,
+        settings: RegistrySettings,
+        *,
+        timeout: int = 15,
+        client_properties: Optional[Mapping[str, str]] = None,
+    ) -> None:
         self._settings = settings
         self.base_url = settings.url.rstrip("/")
         self.client_id = settings.client_id
         self._timeout = timeout
+        self.client_properties = dict(client_properties or {})
 
     # ----------------- HTTP helpers -----------------
     def _request(self, method: str, path: str) -> Response:
@@ -396,9 +404,15 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
 class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
     """Test helper that mimics a Schema Registry in memory."""
 
-    def __init__(self, subjects: Mapping[str, Sequence[str]]):
+    def __init__(
+        self,
+        subjects: Mapping[str, Sequence[str]],
+        *,
+        client_properties: Optional[Mapping[str, str]] = None,
+    ):
         self.base_url = "inmemory://schema-registry"
         self.client_id: Optional[str] = None
+        self.client_properties = dict(client_properties or {})
         self._subjects: Dict[str, list[str]] = {
             subject: list(versions) for subject, versions in subjects.items()
         }

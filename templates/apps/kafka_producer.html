@@ -50,6 +50,18 @@
 
   <section class="topbar">
     <div class="leftcluster">
+      <span class="bar-label">Kafka Target</span>
+      <label for="kafkaTopic" class="visually-hidden">Kafka topic</label>
+      <input id="kafkaTopic" type="text" placeholder="Topic (optional)" autocomplete="off" />
+      <label for="kafkaPartition" class="visually-hidden">Kafka partition</label>
+      <input id="kafkaPartition" type="number" min="0" step="1" placeholder="Partition" autocomplete="off" />
+      <label for="kafkaKey" class="visually-hidden">Kafka message key</label>
+      <input id="kafkaKey" type="text" placeholder="Message key (optional)" autocomplete="off" />
+    </div>
+  </section>
+
+  <section class="topbar">
+    <div class="leftcluster">
       <span class="bar-label">Schema Registry ⇒ Subjects:</span>
       <label for="registrySubject" class="visually-hidden">Subject</label>
       <select id="registrySubject" disabled>
