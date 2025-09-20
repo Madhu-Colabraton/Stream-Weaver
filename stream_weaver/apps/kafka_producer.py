@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Set
+from typing import Any, Dict, List, Optional, Set
 
 from flask import Blueprint, jsonify, render_template, request, url_for
 
@@ -76,6 +76,7 @@ def api_send():
     subject = (payload.get("subject") or "").strip()
     instance = payload.get("instance") or {}
     app_properties = payload.get("app_properties")
+    kafka_payload = payload.get("kafka")
 
     if not subject:
         return jsonify(error="Provide a registry subject."), 400
@@ -87,6 +88,40 @@ def api_send():
 
     if app_properties is not None and not isinstance(app_properties, dict):
         return jsonify(error="app_properties must be a JSON object."), 400
+
+    kafka_topic: Optional[str] = None
+    kafka_partition: Optional[int] = None
+    kafka_key: Optional[str] = None
+
+    if kafka_payload is not None:
+        if not isinstance(kafka_payload, dict):
+            return jsonify(error="kafka must be a JSON object."), 400
+
+        topic_value = kafka_payload.get("topic")
+        if topic_value is not None:
+            if not isinstance(topic_value, str):
+                return jsonify(error="Kafka topic must be a string."), 400
+            topic_value = topic_value.strip()
+            if topic_value:
+                kafka_topic = topic_value
+
+        partition_value = kafka_payload.get("partition")
+        if partition_value not in (None, ""):
+            try:
+                kafka_partition_candidate = int(partition_value)
+            except (TypeError, ValueError):
+                return jsonify(error="Kafka partition must be a non-negative integer."), 400
+            if kafka_partition_candidate < 0:
+                return jsonify(error="Kafka partition must be a non-negative integer."), 400
+            kafka_partition = kafka_partition_candidate
+
+        key_value = kafka_payload.get("key")
+        if key_value is not None:
+            if not isinstance(key_value, str):
+                key_value = str(key_value)
+            kafka_key_candidate = key_value.strip()
+            if kafka_key_candidate:
+                kafka_key = kafka_key_candidate
 
     version = payload.get("version")
     metadata: Dict[str, Any] = {"subject": subject, "session": session_id}
@@ -101,6 +136,13 @@ def api_send():
             load_result.flattened_schema,
             validated,
             app_properties=app_properties,
+            transport_options={
+                "session_id": session_id,
+                "subject": subject,
+                "topic": kafka_topic,
+                "partition": kafka_partition,
+                "key": kafka_key,
+            },
         )
     except (FetchError, SchemaProcessingError) as exc:
         return jsonify(error=str(exc)), 400
@@ -108,6 +150,9 @@ def api_send():
         return jsonify(error=str(exc)), 400
 
     ack = (delivery.metadata or {}).get("ack") if isinstance(delivery.metadata, dict) else None
+    transport_meta = (
+        (delivery.metadata or {}).get("transport") if isinstance(delivery.metadata, dict) else None
+    )
     payload_json = json.loads(delivery.payload.decode("utf-8")) if delivery.payload else {}
 
     return jsonify(
@@ -115,4 +160,5 @@ def api_send():
         ack=ack or payload_json.get("ack"),
         validated_instance=validated,
         kind=load_result.kind,
+        transport=transport_meta,
     )

@@ -28,6 +28,9 @@ const appPropsFileInput   = document.getElementById("appPropsFile");
 const btnAppPropsUse      = document.getElementById("btnAppPropsUse");
 const appPropsMessageCheckbox = document.getElementById("appPropsMessageHeader");
 const appPropsKafkaCheckbox   = document.getElementById("appPropsKafkaHeader");
+const kafkaTopicInput   = document.getElementById("kafkaTopic");
+const kafkaPartitionInput = document.getElementById("kafkaPartition");
+const kafkaKeyInput     = document.getElementById("kafkaKey");
 const appRoot       = document.body || document.documentElement;
 const dataset       = appRoot && appRoot.dataset ? appRoot.dataset : {};
 const API_ENDPOINTS = {
@@ -67,6 +70,83 @@ const appPropsState = {
 };
 
 const STATUS_READY_TEXT = "Ready.";
+
+function buildMemoryAckMessage(ack) {
+  if (!ack || typeof ack !== "object") return "";
+
+  if (Number.isInteger(ack.message_id)) {
+    const total = Number.isInteger(ack.stored) ? Math.trunc(ack.stored) : null;
+    if (total !== null) {
+      const plural = total === 1 ? "" : "s";
+      return `Stored in in-memory transport as message #${ack.message_id} (${total} message${plural} queued).`;
+    }
+    return `Stored in in-memory transport as message #${ack.message_id}.`;
+  }
+
+  if (Number.isInteger(ack.stored)) {
+    const count = Math.trunc(ack.stored);
+    const plural = count === 1 ? "" : "s";
+    return `Stored in in-memory transport (${count} message${plural} queued).`;
+  }
+
+  return "";
+}
+
+function summarizeKafkaAck(kafkaAck) {
+  if (!kafkaAck || typeof kafkaAck !== "object") return "";
+
+  const status = typeof kafkaAck.status === "string" ? kafkaAck.status.toLowerCase() : "";
+  const topic = typeof kafkaAck.topic === "string" && kafkaAck.topic ? kafkaAck.topic : "";
+  let partition = null;
+  if (Number.isInteger(kafkaAck.partition)) {
+    partition = Math.trunc(kafkaAck.partition);
+  } else if (typeof kafkaAck.partition === "number" && Number.isFinite(kafkaAck.partition)) {
+    partition = Math.trunc(kafkaAck.partition);
+  }
+  const offset = typeof kafkaAck.offset === "number" && Number.isFinite(kafkaAck.offset)
+    ? kafkaAck.offset
+    : null;
+  const reason = typeof kafkaAck.reason === "string" ? kafkaAck.reason : "";
+  const backend = typeof kafkaAck.backend === "string" && kafkaAck.backend ? kafkaAck.backend : "";
+
+  const detailParts = [];
+  if (topic) detailParts.push(`topic “${topic}”`);
+  if (partition !== null) detailParts.push(`partition ${partition}`);
+  if (offset !== null) detailParts.push(`offset ${offset}`);
+  const details = detailParts.join(", ");
+  const backendText = backend ? ` via ${backend}` : "";
+
+  switch (status) {
+    case "delivered":
+      if (details) return `Kafka delivery${backendText} to ${details}.`;
+      return `Kafka delivery${backendText} succeeded.`;
+    case "timeout":
+      return `Kafka delivery${backendText} timed out${reason ? ` (${reason})` : ""}.`;
+    case "skipped":
+    case "disabled":
+      return `Kafka delivery skipped${reason ? ` (${reason})` : ""}.`;
+    case "error":
+      return `Kafka delivery failed${reason ? ` (${reason})` : ""}.`;
+    default:
+      if (details) return `Kafka delivery details: ${details}.`;
+      if (status) return `Kafka delivery status: ${status}.`;
+      return "";
+  }
+}
+
+function buildAckMessages(ack) {
+  const messages = [];
+  if (!ack || typeof ack !== "object") return messages;
+
+  const memoryMessage = buildMemoryAckMessage(ack);
+  if (memoryMessage) messages.push(memoryMessage);
+
+  const kafkaAck = ack && typeof ack === "object" ? ack.kafka : null;
+  const kafkaMessage = summarizeKafkaAck(kafkaAck);
+  if (kafkaMessage) messages.push(kafkaMessage);
+
+  return messages;
+}
 
 const SVG_ICON_LIBRARY = Object.freeze({
   text: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 4h10M3 8h8M3 12h6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
@@ -5506,6 +5586,37 @@ async function handleSendClick() {
     }
   }
 
+  const kafkaOptions = {};
+  const topicValue = kafkaTopicInput && typeof kafkaTopicInput.value === "string"
+    ? kafkaTopicInput.value.trim()
+    : "";
+  if (topicValue) {
+    kafkaOptions.topic = topicValue;
+  }
+
+  const partitionValueRaw = kafkaPartitionInput && typeof kafkaPartitionInput.value === "string"
+    ? kafkaPartitionInput.value.trim()
+    : "";
+  if (partitionValueRaw !== "") {
+    const parsedPartition = Number(partitionValueRaw);
+    if (!Number.isInteger(parsedPartition) || parsedPartition < 0) {
+      setStatus("Kafka partition must be a non-negative integer.", "err");
+      return;
+    }
+    kafkaOptions.partition = parsedPartition;
+  }
+
+  const keyValue = kafkaKeyInput && typeof kafkaKeyInput.value === "string"
+    ? kafkaKeyInput.value.trim()
+    : "";
+  if (keyValue) {
+    kafkaOptions.key = keyValue;
+  }
+
+  if (Object.keys(kafkaOptions).length > 0) {
+    payload.kafka = kafkaOptions;
+  }
+
   try {
     if (btnSend) {
       btnSend.disabled = true;
@@ -5535,21 +5646,53 @@ async function handleSendClick() {
 
     const statusLabel = data && typeof data === "object" && data.status ? data.status : "queued";
     const ackValue = data && typeof data === "object" ? data.ack : null;
-    let ackLabel = "";
-    if (ackValue !== undefined && ackValue !== null) {
-      if (typeof ackValue === "string") {
-        ackLabel = ackValue;
-      } else {
-        try {
-          ackLabel = JSON.stringify(ackValue);
-        } catch {
-          ackLabel = String(ackValue);
-        }
+    const transportDetails = data && typeof data === "object" ? data.transport : null;
+    const ackMessages = buildAckMessages(ackValue);
+
+    if (
+      Array.isArray(ackMessages)
+      && ackMessages.length === 0
+      && transportDetails
+      && typeof transportDetails === "object"
+    ) {
+      const extraMessages = [];
+      const transportTopic = typeof transportDetails.topic === "string" ? transportDetails.topic.trim() : "";
+      if (transportTopic) {
+        extraMessages.push(`Kafka target topic “${transportTopic}”.`);
+      }
+      const transportPartition = Number.isInteger(transportDetails.partition)
+        ? Math.trunc(transportDetails.partition)
+        : null;
+      if (transportPartition !== null) {
+        extraMessages.push(`Kafka target partition ${transportPartition}.`);
+      }
+      if (extraMessages.length > 0) {
+        ackMessages.push(...extraMessages);
       }
     }
 
-    if (ackLabel) {
-      setStatus(`Message ${statusLabel}. Ack: ${ackLabel}.`, "ok");
+    let suffix = "";
+    if (Array.isArray(ackMessages) && ackMessages.length > 0) {
+      suffix = ackMessages.join(" ");
+    } else if (ackValue !== undefined && ackValue !== null) {
+      let fallback = "";
+      if (typeof ackValue === "string") {
+        fallback = ackValue;
+      } else {
+        try {
+          fallback = JSON.stringify(ackValue);
+        } catch {
+          fallback = String(ackValue);
+        }
+      }
+      if (fallback) {
+        suffix = `Ack: ${fallback}.`;
+      }
+    }
+
+    if (suffix) {
+      const finalMessage = `Message ${statusLabel}. ${suffix}`.trim();
+      setStatus(finalMessage, "ok");
     } else {
       setStatus(`Message ${statusLabel}.`, "ok");
     }
