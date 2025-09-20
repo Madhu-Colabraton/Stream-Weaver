@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any, Dict
 
 from flask import Blueprint, jsonify, render_template, request
 
@@ -12,20 +13,26 @@ from stream_weaver.core import (
     SchemaSource,
 )
 
-from .registry import REGISTRY_SCHEMAS
+from .registry import SESSION_STORE
 from .workflows import ProducerWorkflow
 
 kafka_producer = Blueprint("kafka_producer", __name__, url_prefix="/kafka-producer")
-workflow = ProducerWorkflow()
+workflow = ProducerWorkflow(session_store=SESSION_STORE)
+
+
+def _extract_session(payload: Dict[str, Any]) -> str:
+    session_id = (payload.get("session") or request.args.get("session") or "").strip()
+    if not session_id:
+        raise ValueError("Provide a Schema Registry session identifier using 'session'.")
+    return session_id
 
 
 @kafka_producer.get("/")
 def index():
-    subjects = sorted(REGISTRY_SCHEMAS.keys())
     return render_template(
         "apps/kafka_producer.html",
         app_title="Stream-Weaver Kafka-Producer",
-        subjects=subjects,
+        subjects=[],
     )
 
 
@@ -39,7 +46,17 @@ def api_send():
         return jsonify(error="Provide a registry subject."), 400
 
     try:
-        load_result = workflow.load(SchemaSource(metadata={"subject": subject}))
+        session_id = _extract_session(payload)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+    version = payload.get("version")
+    metadata: Dict[str, Any] = {"subject": subject, "session": session_id}
+    if version is not None:
+        metadata["version"] = version
+
+    try:
+        load_result = workflow.load(SchemaSource(metadata=metadata))
         validated = workflow.prepare_instance(load_result.kind, load_result.flattened_schema, instance)
         delivery = workflow.deliver(load_result.kind, load_result.flattened_schema, validated)
     except (FetchError, SchemaProcessingError) as exc:

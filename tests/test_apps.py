@@ -10,8 +10,36 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from stream_weaver import create_app
-from stream_weaver.apps.registry import REGISTRY_SCHEMAS
+from stream_weaver.apps.registry import InMemorySchemaRegistrySession, SESSION_STORE
 from stream_weaver.apps.transports import TRANSPORT
+
+CUSTOMER_AVRO_SCHEMA = {
+    "type": "record",
+    "name": "Customer",
+    "namespace": "stream_weaver.sample",
+    "fields": [
+        {"name": "customer_id", "type": "string"},
+        {"name": "email", "type": "string"},
+        {"name": "is_premium", "type": ["null", "boolean"], "default": None},
+    ],
+}
+
+ORDER_JSON_SCHEMA = {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Order",
+    "type": "object",
+    "properties": {
+        "order_id": {"type": "string"},
+        "amount": {"type": "number", "minimum": 0},
+        "currency": {"type": "string", "enum": ["USD", "EUR", "GBP"]},
+    },
+    "required": ["order_id", "amount", "currency"],
+}
+
+SAMPLE_REGISTRY_SCHEMAS = {
+    "stream-weaver.customer-value": [json.dumps(CUSTOMER_AVRO_SCHEMA)],
+    "stream-weaver.order-json": [json.dumps(ORDER_JSON_SCHEMA)],
+}
 
 
 @pytest.fixture
@@ -23,10 +51,23 @@ def client():
 
 
 @pytest.fixture(autouse=True)
+def clear_registry_sessions():
+    SESSION_STORE.clear()
+    yield
+    SESSION_STORE.clear()
+
+
+@pytest.fixture(autouse=True)
 def clear_transport():
     TRANSPORT.drain()
     yield
     TRANSPORT.drain()
+
+
+@pytest.fixture
+def registry_session_id():
+    session = InMemorySchemaRegistrySession(SAMPLE_REGISTRY_SCHEMAS)
+    return SESSION_STORE.create(session, session_id="test-session")
 
 
 def test_homepage_lists_all_apps(client):
@@ -103,26 +144,61 @@ def test_schema_studio_load_uses_filename_when_title_missing(client):
     assert payload["metadata"]["name"] == "fallback.avsc"
 
 
-def test_registry_viewer_load(client):
+def test_registry_session_upload(client, monkeypatch):
+    class DummySession:
+        def __init__(self, settings):
+            self.settings = settings
+            self.base_url = settings.url
+
+        def list_subjects(self):
+            return ["stream-weaver.customer-value", "stream-weaver.order-json"]
+
+    import importlib
+
+    registry_module = importlib.import_module("stream_weaver.apps.kafka_registry_schema_viewer")
+    monkeypatch.setattr(registry_module, "SchemaRegistrySession", DummySession)
+
+    properties = (
+        "schema.registry.url=https://example.com\n"
+        "basic.auth.user.info=key:secret\n"
+    )
+
+    response = client.post(
+        "/kafka-registry-schema-viewer/api/session",
+        json={"properties": properties},
+    )
+
+    assert response.status_code == 201
+    payload = response.get_json()
+    assert payload["session"]["url"] == "https://example.com"
+    assert payload["session"]["credentials_source"] == "USER_INFO"
+    assert payload["subjects"] == [
+        "stream-weaver.customer-value",
+        "stream-weaver.order-json",
+    ]
+
+
+def test_registry_viewer_load(client, registry_session_id):
     subject = "stream-weaver.customer-value"
-    assert subject in REGISTRY_SCHEMAS
 
     response = client.post(
         "/kafka-registry-schema-viewer/api/load",
-        json={"subject": subject},
+        json={"subject": subject, "session": registry_session_id},
     )
     assert response.status_code == 200
     payload = response.get_json()
     assert payload["kind"] == "avro"
     assert payload["metadata"]["subject"] == subject
+    assert payload["metadata"]["session"] == registry_session_id
 
 
-def test_producer_send_validates_and_enqueues(client):
+def test_producer_send_validates_and_enqueues(client, registry_session_id):
     subject = "stream-weaver.customer-value"
     response = client.post(
         "/kafka-producer/api/send",
         json={
             "subject": subject,
+            "session": registry_session_id,
             "instance": {
                 "customer_id": "c-1",
                 "email": "ada@example.com",
@@ -136,12 +212,13 @@ def test_producer_send_validates_and_enqueues(client):
     assert payload["ack"]["stored"] == 1
 
 
-def test_consumer_validates_and_reuses_delivery(client):
+def test_consumer_validates_and_reuses_delivery(client, registry_session_id):
     subject = "stream-weaver.customer-value"
     response = client.post(
         "/kafka-consumer/api/consume",
         json={
             "subject": subject,
+            "session": registry_session_id,
             "instance": {
                 "customer_id": "c-99",
                 "email": "grace@example.com",
