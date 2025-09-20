@@ -185,6 +185,8 @@ def _walk_json_properties(node, prefix_display, prefix_escaped, out):
                     "required": name in req,
                     "nullable": nullable
                 }
+                if isinstance(subschema_dict, dict) and "const" in subschema_dict:
+                    field["const"] = subschema_dict["const"]
                 field.update(_collect_json_facets(subschema_dict))
                 out.append(field)
 

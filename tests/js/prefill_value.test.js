@@ -112,6 +112,19 @@ test('prefillValue honours JSON Schema const literals', () => {
   assert.equal(badResult.ok, false, 'different value should fail const validation');
 });
 
+test('prefillValue prefers const over other defaults', () => {
+  resetSeed();
+  const spec = {
+    name: 'mode',
+    path: 'mode',
+    type: 'string',
+    const: 'locked',
+    default: 'open',
+  };
+  const value = prefillValue(spec);
+  assert.equal(value, 'locked', 'const literal should override other default-based prefills');
+});
+
 test('prefillValue produces ULID samples for ulid format', () => {
   resetSeed();
   const spec = { name: 'recordId', path: 'recordId', type: 'string', format: 'ulid' };
