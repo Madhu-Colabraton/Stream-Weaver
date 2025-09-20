@@ -68,6 +68,42 @@ body {
   color: #111827;
 }
 
+#registrySubject {
+  flex: 0 1 260px;
+  min-width: 220px;
+  max-width: 320px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+#registrySchema {
+  flex: 0 1 220px;
+  min-width: 200px;
+  max-width: 280px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.schema-meta {
+  font-size: 14px;
+  color: #111827;
+  white-space: nowrap;
+  display: inline-flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.schema-meta span {
+  white-space: nowrap;
+}
+
+.schema-meta.missing-metadata {
+  color: var(--muted);
+  font-style: italic;
+}
+
 /* Bigger URL textbox */
 #schemaUrl {
   width: 720px;         /* wider per request */
@@ -125,6 +161,8 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   .leftcluster { flex: 1 1 100%; flex-wrap: wrap; }
   #schemaUrl { max-width: 100%; flex: 1 1 420px; }
   #fileInput { flex: 0 1 auto; }
+  #registrySubject, #registrySchema { flex: 1 1 260px; max-width: 100%; }
+  .schema-meta { flex: 1 1 100%; white-space: normal; }
   .statusbar { flex-wrap: wrap; gap: 8px 12px; }
   .status-actions { width: 100%; justify-content: flex-end; }
 }

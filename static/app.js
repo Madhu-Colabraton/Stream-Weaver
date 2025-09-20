@@ -1,5 +1,5 @@
 /* app.js loaded */
-console.log("app.js loaded v12 (field blur validation)");
+console.log("app.js loaded v13 (registry viewer enhancements)");
 
 // ---------- State ----------
 let CURRENT = {
@@ -29,15 +29,20 @@ const API_ENDPOINTS = {
   export: dataset.endpointExport || "/api/export",
   subjects: dataset.endpointSubjects || "",
   session: dataset.endpointSession || "",
+  subjectVersions: dataset.endpointVersions || "",
 };
 const isRegistryViewer = dataset.app === "registry-viewer";
 const registrySubjectSelect = document.getElementById("registrySubject");
 const registrySchemaSelect  = document.getElementById("registrySchema");
+const registrySchemaMeta    = document.getElementById("registrySchemaMeta");
 const registryState = {
   sessionId: null,
   sessionMeta: null,
   propertiesText: null,
   lastLoadedFileName: "",
+  selectedSubject: "",
+  selectedVersion: "",
+  availableVersions: [],
 };
 
 const STATUS_READY_TEXT = "Ready.";
@@ -1160,6 +1165,186 @@ function buildUrlWithParams(base, params) {
   return `${base}${base.includes("?") ? "&" : "?"}${query}`;
 }
 
+function updateSchemaMetadataDisplay(metadata) {
+  if (!registrySchemaMeta) return;
+  const meta = metadata && typeof metadata === "object" ? metadata : null;
+  const rawId = meta && (meta.schema_id ?? meta.schemaId ?? meta.id);
+  const rawVersion = meta && (meta.version ?? meta.schema_version ?? meta.schemaVersion);
+  const hasId = rawId !== undefined && rawId !== null && rawId !== "";
+  const hasVersion = rawVersion !== undefined && rawVersion !== null && rawVersion !== "";
+  const idLabel = hasId ? rawId : "Not available";
+  const versionLabel = hasVersion ? rawVersion : "Not available";
+
+  const idHtml = `<span class="schema-meta-id">ID: ${escapeHtml(String(idLabel))}</span>`;
+  const versionHtml = `<span class="schema-meta-version">Version: ${escapeHtml(String(versionLabel))}</span>`;
+  registrySchemaMeta.innerHTML = `${idHtml}${versionHtml}`;
+
+  if (meta) {
+    try {
+      registrySchemaMeta.dataset.metadata = JSON.stringify(meta);
+    } catch (err) {
+      console.warn("Failed to serialize schema metadata for dataset attribute:", err);
+      registrySchemaMeta.dataset.metadata = "";
+    }
+  } else {
+    delete registrySchemaMeta.dataset.metadata;
+  }
+
+  if (!hasId || !hasVersion) {
+    registrySchemaMeta.classList.add("missing-metadata");
+    registrySchemaMeta.title = meta
+      ? `Schema metadata received: ${JSON.stringify(meta)}`
+      : "Schema metadata is unavailable. Load a schema to view details.";
+    if (meta) {
+      console.warn("Schema metadata missing ID or version:", meta);
+    }
+  } else {
+    registrySchemaMeta.classList.remove("missing-metadata");
+    registrySchemaMeta.title = `Schema ID ${idLabel}, version ${versionLabel}`;
+  }
+}
+
+function buildSubjectVersionsEndpoint(subject) {
+  if (!subject || !API_ENDPOINTS.subjectVersions) return "";
+  const template = API_ENDPOINTS.subjectVersions;
+  const encoded = encodeURIComponent(subject);
+  if (template.includes("__SUBJECT__")) {
+    return template.replace("__SUBJECT__", encoded);
+  }
+  if (template.includes("{subject}")) {
+    return template.replace("{subject}", encoded);
+  }
+  const trimmed = template.endsWith("/") ? template.slice(0, -1) : template;
+  return `${trimmed}/${encoded}/versions`;
+}
+
+function normalizeRegistryVersions(raw) {
+  if (!Array.isArray(raw)) return [];
+  const results = [];
+  const seen = new Set();
+  raw.forEach((value) => {
+    if (value === null || value === undefined) return;
+    const num = typeof value === "number" && Number.isFinite(value)
+      ? Math.trunc(value)
+      : parseInt(String(value), 10);
+    if (!Number.isNaN(num) && !seen.has(num)) {
+      seen.add(num);
+      results.push(num);
+    }
+  });
+  results.sort((a, b) => a - b);
+  return results;
+}
+
+function populateRegistrySchemaSelectWithVersions(versions, { selected, defaultToLatest = false } = {}) {
+  if (!registrySchemaSelect) return;
+  const normalized = normalizeRegistryVersions(versions);
+  registryState.availableVersions = normalized.slice();
+
+  registrySchemaSelect.innerHTML = "";
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.disabled = true;
+  placeholder.textContent = normalized.length > 0 ? "Select schema version…" : "No schema versions available";
+  placeholder.selected = true;
+  registrySchemaSelect.appendChild(placeholder);
+
+  if (normalized.length === 0) {
+    registrySchemaSelect.disabled = true;
+    registryState.selectedVersion = "";
+    return;
+  }
+
+  const latestVersion = normalized[normalized.length - 1];
+  const latestOption = document.createElement("option");
+  latestOption.value = "latest";
+  latestOption.textContent = `Latest (v${latestVersion})`;
+  registrySchemaSelect.appendChild(latestOption);
+
+  normalized.forEach((versionNumber) => {
+    const opt = document.createElement("option");
+    opt.value = String(versionNumber);
+    opt.textContent = `v${versionNumber}`;
+    registrySchemaSelect.appendChild(opt);
+  });
+
+  registrySchemaSelect.disabled = false;
+
+  const desired = (() => {
+    if (selected !== undefined && selected !== null) {
+      return String(selected);
+    }
+    if (registryState.selectedVersion) {
+      return registryState.selectedVersion;
+    }
+    return defaultToLatest ? "latest" : "";
+  })();
+
+  if (desired && Array.from(registrySchemaSelect.options).some((opt) => opt.value === desired)) {
+    placeholder.selected = false;
+    registrySchemaSelect.value = desired;
+    registryState.selectedVersion = desired;
+  } else {
+    registryState.selectedVersion = "";
+  }
+}
+
+function setRegistrySchemaSelectValue(value) {
+  if (!registrySchemaSelect) return;
+  const desired = value === undefined || value === null ? "" : String(value);
+  const options = Array.from(registrySchemaSelect.options || []);
+  if (desired && options.some((opt) => opt.value === desired)) {
+    options.forEach((opt) => {
+      opt.selected = opt.value === desired;
+    });
+    registrySchemaSelect.value = desired;
+    registryState.selectedVersion = desired;
+  }
+}
+
+async function fetchRegistrySubjectVersions(subject) {
+  if (!subject) {
+    return { ok: false, versions: [], error: "Select a subject to list versions." };
+  }
+  if (!hasRegistrySession()) {
+    return { ok: false, versions: [], error: "Connect to the Schema Registry before listing versions." };
+  }
+  const endpointBase = buildSubjectVersionsEndpoint(subject);
+  if (!endpointBase) {
+    return { ok: false, versions: [], error: "Schema versions endpoint is unavailable." };
+  }
+  const endpoint = buildUrlWithParams(endpointBase, { session: registryState.sessionId });
+  try {
+    const res = await fetch(endpoint, { headers: { "Accept": "application/json" } });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (err) {
+      console.error("Failed to parse schema versions response:", err);
+      setStatus("Invalid response while listing schema versions.", "err");
+      return { ok: false, versions: [], error: err };
+    }
+
+    if (!res.ok) {
+      const message = data && typeof data === "object" && data.error
+        ? data.error
+        : `Failed to list schema versions for “${subject}”.`;
+      setStatus(message, "err");
+      return { ok: false, versions: [], error: message };
+    }
+
+    const versions = normalizeRegistryVersions(data && data.versions);
+    if (versions.length === 0) {
+      setStatus(`No schema versions available for “${subject}”.`, "info");
+    }
+    return { ok: true, versions };
+  } catch (err) {
+    console.error("Failed to fetch schema versions:", err);
+    setStatus(`Network error while fetching schema versions for “${subject}”.`, "err");
+    return { ok: false, versions: [], error: err };
+  }
+}
+
 function resetRegistryWorkflow({ keepProperties = false } = {}) {
   registryState.sessionId = null;
   registryState.sessionMeta = null;
@@ -1167,6 +1352,9 @@ function resetRegistryWorkflow({ keepProperties = false } = {}) {
     registryState.propertiesText = null;
     registryState.lastLoadedFileName = "";
   }
+  registryState.selectedSubject = "";
+  registryState.selectedVersion = "";
+  registryState.availableVersions = [];
   populateRegistrySubjects([]);
   resetRegistrySchemaSelect();
   clearUI();
@@ -1218,8 +1406,10 @@ async function readClientPropertiesFile(file) {
 
 function resetRegistrySchemaSelect(placeholderText) {
   if (!registrySchemaSelect) return;
+  registryState.availableVersions = [];
+  registryState.selectedVersion = "";
   const resolvedPlaceholder = placeholderText
-    || (hasRegistrySession() ? "Select schema…" : "Connect to load schema…");
+    || (hasRegistrySession() ? "Select schema version…" : "Connect to load schema…");
   registrySchemaSelect.innerHTML = "";
   const option = document.createElement("option");
   option.value = "";
@@ -1228,6 +1418,7 @@ function resetRegistrySchemaSelect(placeholderText) {
   option.selected = true;
   registrySchemaSelect.appendChild(option);
   registrySchemaSelect.disabled = true;
+  updateSchemaMetadataDisplay(null);
 }
 
 function handleClientPropsFileChange() {
@@ -1312,6 +1503,7 @@ async function handleRegistryConnectClick() {
 
   clearUI();
   resetRegistrySchemaSelect();
+  registryState.selectedSubject = "";
   setStatus("Connecting to Schema Registry…", "info");
 
   try {
@@ -1409,8 +1601,12 @@ function populateRegistrySubjects(subjects) {
   registrySubjectSelect.disabled = !sessionActive || unique.length === 0;
   if (!sessionActive) {
     resetRegistrySchemaSelect();
+    registryState.selectedSubject = "";
   } else if (unique.length === 0) {
     resetRegistrySchemaSelect("No schema available");
+    registryState.selectedSubject = "";
+  } else if (matched) {
+    registryState.selectedSubject = matched;
   }
 }
 
@@ -1447,39 +1643,47 @@ async function refreshRegistrySubjects() {
   }
 }
 
-function updateRegistrySchemaSelect(loadData) {
+function updateRegistrySchemaSelect(loadData, requestedVersion) {
   if (!registrySchemaSelect) return;
   const metadata = loadData && typeof loadData.metadata === "object" ? loadData.metadata : {};
-  const subject = (metadata && typeof metadata.subject === "string" && metadata.subject.trim())
-    ? metadata.subject.trim()
-    : (registrySubjectSelect && registrySubjectSelect.value ? registrySubjectSelect.value : "");
-  const nameCandidates = ["name", "title", "schema", "label"];
-  let schemaLabel = "";
-  for (const key of nameCandidates) {
-    const value = metadata && typeof metadata[key] === "string" ? metadata[key].trim() : "";
-    if (value) { schemaLabel = value; break; }
-  }
-  if (!schemaLabel) {
-    schemaLabel = subject || "Loaded schema";
-  }
-  const kindLabel = loadData && loadData.kind ? String(loadData.kind).toUpperCase() : "";
+  updateSchemaMetadataDisplay(metadata);
 
-  registrySchemaSelect.innerHTML = "";
-  const option = document.createElement("option");
-  option.value = subject || schemaLabel || "latest";
-  option.textContent = kindLabel ? `${schemaLabel} (${kindLabel})` : schemaLabel;
-  option.selected = true;
-  registrySchemaSelect.appendChild(option);
-  registrySchemaSelect.disabled = false;
+  const resolvedRaw = metadata && metadata.version !== undefined ? metadata.version
+    : (metadata && metadata.schema_version !== undefined ? metadata.schema_version : null);
+  const resolvedVersion = (resolvedRaw !== undefined && resolvedRaw !== null && resolvedRaw !== "")
+    ? String(resolvedRaw)
+    : "";
+
+  if (resolvedVersion) {
+    const current = registryState.availableVersions.slice();
+    const asNumber = Number.parseInt(resolvedVersion, 10);
+    if (!Number.isNaN(asNumber) && !current.includes(asNumber)) {
+      current.push(asNumber);
+      populateRegistrySchemaSelectWithVersions(current, { selected: resolvedVersion });
+      return;
+    }
+    setRegistrySchemaSelectValue(resolvedVersion);
+    return;
+  }
+
+  if (requestedVersion) {
+    const desired = String(requestedVersion);
+    if (desired && Array.from(registrySchemaSelect.options).some((opt) => opt.value === desired)) {
+      setRegistrySchemaSelectValue(desired);
+    } else if (desired === "latest" && registryState.availableVersions.length > 0) {
+      setRegistrySchemaSelectValue("latest");
+    }
+  }
 }
 
-async function loadRegistrySubject(subject) {
+async function loadRegistrySubject(subject, version) {
   if (!subject) {
     clearUI();
     if (!CURRENT.kind) {
       setStatus("Select a subject to load its schema.", "info");
     }
     resetRegistrySchemaSelect();
+    registryState.selectedSubject = "";
     return { ok: false };
   }
 
@@ -1489,27 +1693,58 @@ async function loadRegistrySubject(subject) {
     return { ok: false };
   }
 
-  resetRegistrySchemaSelect("Loading schema…");
+  const requestedVersion = version !== undefined && version !== null
+    ? String(version)
+    : (registryState.selectedVersion || "");
+  if (requestedVersion) {
+    registryState.selectedVersion = requestedVersion;
+  }
+
   clearUI();
-  setStatus(`Loading schema for “${subject}”…`, "info");
+  if (registrySchemaSelect) {
+    registrySchemaSelect.disabled = true;
+  }
+  const versionLabel = requestedVersion
+    ? (requestedVersion === "latest" ? " (latest version)" : ` (version ${requestedVersion})`)
+    : "";
+  setStatus(`Loading schema for “${subject}”${versionLabel}…`, "info");
   try {
+    const payload = {
+      subject,
+      session: registryState.sessionId,
+    };
+    if (requestedVersion) {
+      payload.version = requestedVersion;
+    }
     const res = await fetch(API_ENDPOINTS.load, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ subject, session: registryState.sessionId })
+      body: JSON.stringify(payload)
     });
     const outcome = await handleLoadResponse(res);
     if (!outcome || !outcome.ok) {
-      resetRegistrySchemaSelect();
+      if (!registryState.availableVersions.length) {
+        resetRegistrySchemaSelect();
+      }
       return outcome || { ok: false };
     }
-    updateRegistrySchemaSelect(outcome.data);
+    updateRegistrySchemaSelect(outcome.data, requestedVersion);
+    registryState.selectedSubject = subject;
     return outcome;
   } catch (err) {
     console.error(`Failed to load registry subject ${subject}:`, err);
     setStatus(`Network error while loading subject “${subject}”.`, "err");
-    resetRegistrySchemaSelect();
+    if (!registryState.availableVersions.length) {
+      resetRegistrySchemaSelect();
+    }
     return { ok: false, error: err };
+  } finally {
+    if (registrySchemaSelect) {
+      registrySchemaSelect.disabled = false;
+      if (registryState.selectedVersion) {
+        setRegistrySchemaSelectValue(registryState.selectedVersion);
+      }
+    }
   }
 }
 
@@ -1531,8 +1766,10 @@ function initializeRegistryViewer() {
   }
 
   if (registrySubjectSelect) {
-    registrySubjectSelect.addEventListener("change", (event) => {
+    registrySubjectSelect.addEventListener("change", async (event) => {
       const subject = event.target && event.target.value ? event.target.value.trim() : "";
+      registryState.selectedSubject = subject;
+      registryState.selectedVersion = "";
       if (!subject) {
         clearUI();
         resetRegistrySchemaSelect();
@@ -1541,7 +1778,51 @@ function initializeRegistryViewer() {
         }
         return;
       }
-      loadRegistrySubject(subject);
+
+      clearUI();
+      resetRegistrySchemaSelect("Loading schema versions…");
+      setStatus(`Loading schema versions for “${subject}”…`, "info");
+
+      const result = await fetchRegistrySubjectVersions(subject);
+      if (!result || !result.ok) {
+        resetRegistrySchemaSelect();
+        return;
+      }
+
+      populateRegistrySchemaSelectWithVersions(result.versions, { defaultToLatest: true });
+
+      if (!registrySchemaSelect || registrySchemaSelect.disabled) {
+        return;
+      }
+
+      const selectedVersion = registrySchemaSelect.value || (result.versions.length > 0 ? "latest" : "");
+      if (!selectedVersion) {
+        return;
+      }
+
+      registryState.selectedVersion = selectedVersion;
+      await loadRegistrySubject(subject, selectedVersion);
+    });
+  }
+
+  if (registrySchemaSelect) {
+    registrySchemaSelect.addEventListener("change", async (event) => {
+      const versionValue = event.target && event.target.value ? event.target.value : "";
+      if (!versionValue) {
+        return;
+      }
+      if (!registryState.selectedSubject) {
+        setStatus("Select a subject to load its schema.", "err");
+        return;
+      }
+      if (versionValue === registryState.selectedVersion && CURRENT.metadata && CURRENT.metadata.version !== undefined) {
+        const currentVersion = String(CURRENT.metadata.version);
+        if (currentVersion === versionValue) {
+          return;
+        }
+      }
+      registryState.selectedVersion = versionValue;
+      await loadRegistrySubject(registryState.selectedSubject, versionValue);
     });
   }
 
@@ -1558,6 +1839,7 @@ function clearUI() {
   CURRENT.metadata = {};
   btnRegenerate.disabled = true;
   btnExport.disabled = true;
+  updateSchemaMetadataDisplay(null);
 }
 
 function escapeHtml(value) {
