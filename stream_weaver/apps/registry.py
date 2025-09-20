@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import secrets
+import json
 import threading
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, Mapping, Optional, Sequence, Tuple
@@ -23,6 +24,7 @@ __all__ = [
     "InMemorySchemaRegistrySession",
     "SchemaRegistrySessionStore",
     "SESSION_STORE",
+    "extract_schema_display_name",
 ]
 
 
@@ -49,15 +51,18 @@ class RegistrySettings:
     url: str
     auth: Optional[Tuple[str, str]]
     credentials_source: str
+    client_id: Optional[str] = None
 
     def describe(self) -> Dict[str, Any]:
         """Return a serialisable description of the configuration."""
 
-        return {
+        description = {
             "url": self.url,
             "credentials_source": self.credentials_source,
             "has_auth": bool(self.auth),
         }
+        description["client_id"] = self.client_id
+        return description
 
 
 def parse_properties(raw_text: str) -> Dict[str, str]:
@@ -134,15 +139,108 @@ def build_registry_settings(properties: Mapping[str, str]) -> RegistrySettings:
     if not username or not password:
         raise SchemaRegistryConfigError("Schema Registry credentials must not be empty.")
 
+    client_id = properties.get("client.id")
+    if client_id is not None:
+        client_id = client_id.strip() or None
+
     auth = (username, password)
 
-    return RegistrySettings(url=url, auth=auth, credentials_source=credentials_source_upper)
+    return RegistrySettings(
+        url=url,
+        auth=auth,
+        credentials_source=credentials_source_upper,
+        client_id=client_id,
+    )
+
+
+def extract_schema_display_name(
+    schema_text: Any, schema_type: Optional[str] = None
+) -> Optional[str]:
+    """Attempt to derive a human-friendly name from a registry schema payload."""
+
+    if not schema_text:
+        return None
+
+    if isinstance(schema_text, bytes):
+        try:
+            text = schema_text.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+    else:
+        text = str(schema_text)
+
+    try:
+        document = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+
+    if not isinstance(document, Mapping):
+        return None
+
+    schema_type_label = (schema_type or "").strip().lower()
+
+    name = _extract_avro_schema_name(document) if schema_type_label == "avro" else None
+    if not name:
+        name = _extract_avro_schema_name(document)
+    if not name:
+        name = _extract_json_schema_name(document)
+    return name
+
+
+def _extract_avro_schema_name(document: Mapping[str, Any]) -> Optional[str]:
+    type_value = document.get("type")
+    name_value = document.get("name")
+
+    if isinstance(type_value, str):
+        lowered = type_value.lower()
+        if lowered in {"record", "enum", "fixed"}:
+            if isinstance(name_value, str) and name_value.strip():
+                namespace = document.get("namespace")
+                if isinstance(namespace, str) and namespace.strip():
+                    simple = name_value.strip()
+                    ns = namespace.strip()
+                    if simple.startswith(f"{ns}."):
+                        return simple
+                    if "." in simple:
+                        return simple
+                    return f"{ns}.{simple}"
+                return name_value.strip()
+        if lowered in {"array", "map"}:
+            branch_key = "items" if lowered == "array" else "values"
+            branch = document.get(branch_key)
+            if isinstance(branch, Mapping):
+                nested = _extract_avro_schema_name(branch)
+                if nested:
+                    return nested
+
+    if isinstance(name_value, str) and name_value.strip():
+        namespace = document.get("namespace")
+        simple = name_value.strip()
+        if isinstance(namespace, str) and namespace.strip():
+            ns = namespace.strip()
+            if simple.startswith(f"{ns}."):
+                return simple
+            if "." in simple:
+                return simple
+            return f"{ns}.{simple}"
+        return simple
+
+    return None
+
+
+def _extract_json_schema_name(document: Mapping[str, Any]) -> Optional[str]:
+    for key in ("title", "name", "$id", "id"):
+        value = document.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
 
 
 class SchemaRegistrySessionProtocol:
     """Structural protocol implemented by registry session implementations."""
 
     base_url: str
+    client_id: Optional[str]
 
     def list_subjects(self) -> Sequence[str]:  # pragma: no cover - structural typing
         raise NotImplementedError
@@ -167,6 +265,7 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
     def __init__(self, settings: RegistrySettings, *, timeout: int = 15) -> None:
         self._settings = settings
         self.base_url = settings.url.rstrip("/")
+        self.client_id = settings.client_id
         self._timeout = timeout
 
     # ----------------- HTTP helpers -----------------
@@ -299,6 +398,7 @@ class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
 
     def __init__(self, subjects: Mapping[str, Sequence[str]]):
         self.base_url = "inmemory://schema-registry"
+        self.client_id: Optional[str] = None
         self._subjects: Dict[str, list[str]] = {
             subject: list(versions) for subject, versions in subjects.items()
         }

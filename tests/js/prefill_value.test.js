@@ -101,6 +101,26 @@ test('prefillValue generates ISO 8601 durations for duration format', () => {
   assert.equal(result.ok, true, `prefill should satisfy validation: ${result.msg || ''}`);
 });
 
+test('prefillValue honours JSON Schema const literals', () => {
+  resetSeed();
+  const spec = { name: 'group', path: 'group', type: 'string', const: 'phb.group' };
+  const value = prefillValue(spec);
+  assert.equal(value, 'phb.group', 'const fields should be prefilled with the declared literal');
+  const okResult = validateValueAgainstSpec(value, { ...spec });
+  assert.equal(okResult.ok, true, `const literal should validate: ${okResult.msg || ''}`);
+  const badResult = validateValueAgainstSpec('phb.other', { ...spec });
+  assert.equal(badResult.ok, false, 'different value should fail const validation');
+});
+
+test('prefillValue produces ULID samples for ulid format', () => {
+  resetSeed();
+  const spec = { name: 'recordId', path: 'recordId', type: 'string', format: 'ulid' };
+  const value = prefillValue(spec);
+  assert.match(value, /^[0-9A-HJKMNP-TV-Z]{26}$/, 'ULID samples should match the ULID pattern');
+  const result = validateValueAgainstSpec(value, { ...spec });
+  assert.equal(result.ok, true, `ULID sample should validate: ${result.msg || ''}`);
+});
+
 test('prefillValue produces base64 for byte string format', () => {
   resetSeed();
   const spec = { name: 'payload', path: 'payload', type: 'string', format: 'byte' };
