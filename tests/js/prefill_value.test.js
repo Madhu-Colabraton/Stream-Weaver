@@ -186,6 +186,25 @@ test('prefillValue samples optional decimal cent patterns', () => {
   assert.equal(result.ok, true, `decimal cents sample should validate: ${result.msg || ''}`);
 });
 
+test('prefillValue replaces empty defaults with semantic versions when required by pattern', () => {
+  resetSeed();
+  const semverPattern = '^(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$';
+  const spec = {
+    name: 'schemaVersion',
+    path: 'schemaVersion',
+    type: 'string',
+    default: '',
+    pattern: semverPattern,
+  };
+  const value = prefillValue(spec);
+  assert.equal(typeof value, 'string', 'prefill should yield a string value');
+  assert.notEqual(value, '', 'prefill should not keep an empty default when the pattern is more specific');
+  const versionRegex = new RegExp(semverPattern);
+  assert.ok(versionRegex.test(value), 'prefill should satisfy the semantic version pattern');
+  const result = validateValueAgainstSpec(value, { ...spec });
+  assert.equal(result.ok, true, `semantic version sample should validate: ${result.msg || ''}`);
+});
+
 test('prefillValue produces literal alternatives for simple pattern choices', () => {
   resetSeed();
   const spec = {
