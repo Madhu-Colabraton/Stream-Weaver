@@ -33,12 +33,18 @@ const dataset       = appRoot && appRoot.dataset ? appRoot.dataset : {};
 const API_ENDPOINTS = {
   load: dataset.endpointLoad || "/api/load",
   export: dataset.endpointExport || "/api/export",
-  send: dataset.endpointSend || "",
+  send: dataset.endpointSend || "/kafka-producer/api/send",
   subjects: dataset.endpointSubjects || "",
   session: dataset.endpointSession || "",
   subjectVersions: dataset.endpointVersions || "",
 };
-const isRegistryViewer = dataset.app === "registry-viewer";
+const appFlavor = (dataset.app || "").toString().toLowerCase();
+const isRegistryViewer = appFlavor === "registry-viewer";
+const isSchemaStudio = appFlavor === "schema-studio";
+const usesLegacyExport = isRegistryViewer || isSchemaStudio;
+const primaryActionButton = usesLegacyExport
+  ? (btnExport || btnSend || null)
+  : (btnSend || btnExport || null);
 const registrySubjectSelect = document.getElementById("registrySubject");
 const registrySchemaSelect  = document.getElementById("registrySchema");
 const registrySchemaMeta    = document.getElementById("registrySchemaMeta");
@@ -1169,9 +1175,8 @@ async function handleLoadResponse(res) {
   CURRENT.seedBase = hashString(JSON.stringify(CURRENT.flattened_schema));
 
   btnRegenerate.disabled = false;
-  btnExport.disabled = false;
-  if (btnSend) {
-    btnSend.disabled = false;
+  if (primaryActionButton) {
+    primaryActionButton.disabled = false;
   }
 
   renderMergedFormTree();  // compact single-line rows
@@ -2078,9 +2083,8 @@ function clearUI() {
   CURRENT.kind = null; CURRENT.fields = null; CURRENT.ast = null;
   CURRENT.metadata = {};
   btnRegenerate.disabled = true;
-  btnExport.disabled = true;
-  if (btnSend) {
-    btnSend.disabled = true;
+  if (primaryActionButton) {
+    primaryActionButton.disabled = true;
   }
   updateSchemaMetadataDisplay(null);
 }
@@ -4725,18 +4729,20 @@ function attachPerFieldValidation() {
   });
 
   // Hook export button to block on any invalid fields
-  btnExport.addEventListener("click", (e) => {
-    const allInputs = treePane.querySelectorAll("[data-path]");
-    let allOk = true;
-    for (const el of allInputs) {
-      const ok = validateAndReport(el);
-      if (!ok) { allOk = false; break; }
-    }
-    if (!allOk) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-    }
-  }, { capture: true });
+  if (primaryActionButton) {
+    primaryActionButton.addEventListener("click", (e) => {
+      const allInputs = treePane.querySelectorAll("[data-path]");
+      let allOk = true;
+      for (const el of allInputs) {
+        const ok = validateAndReport(el);
+        if (!ok) { allOk = false; break; }
+      }
+      if (!allOk) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    }, { capture: true });
+  }
 }
 
 // Core single-field validation
@@ -5312,87 +5318,188 @@ btnRegenerate.addEventListener("click", () => {
   setStatus("Values regenerated.", "ok");
 });
 
-// ---------- Export ----------
-btnExport.addEventListener("click", async () => {
-  if (!CURRENT.kind) { setStatus("Load a schema first.", "err"); return; }
+// ---------- Primary action ----------
+if (primaryActionButton) {
+  primaryActionButton.addEventListener("click", async () => {
+    if (!CURRENT.kind) { setStatus("Load a schema first.", "err"); return; }
 
-  // Block export if any field invalid (safety; blur handlers already enforce)
-  const validity = enforceFormValidity();
-  if (!validity.ok) {
-    return;
-  }
+    // Block action if any field invalid (safety; blur handlers already enforce)
+    const inputs = treePane.querySelectorAll("[data-path]");
+    const specByPath = {};
+    (CURRENT.fields || []).forEach(f => { specByPath[f.path || f.name] = f; });
 
-  let instance;
-  try {
-    instance = buildInstanceFromForm();
-  } catch (err) {
-    if (err?.coercionErrors?.length) {
-      const first = err.coercionErrors[0];
-      setStatus(first.message, "err");
-      const target = Array.from(treePane.querySelectorAll("[data-path]")).find((el) => el.dataset.path === first.path);
-      if (target) {
-        target.classList.add("invalid");
-        setTimeout(() => { target.focus(); target.select && target.select(); }, 0);
+    for (const el of inputs) {
+      const { ok, msg } = validateValueAgainstSpec(el.value, specByPath[el.dataset.path]);
+      if (!ok) {
+        setStatus(msg, "err");
+        el.classList.add("invalid");
+        el.focus(); el.select && el.select();
+        return;
       }
+    }
+
+    let instance;
+    try {
+      instance = buildInstanceFromForm();
+    } catch (err) {
+      if (err?.coercionErrors?.length) {
+        const first = err.coercionErrors[0];
+        setStatus(first.message, "err");
+        const target = Array.from(treePane.querySelectorAll("[data-path]")).find((el) => el.dataset.path === first.path);
+        if (target) {
+          target.classList.add("invalid");
+          setTimeout(() => { target.focus(); target.select && target.select(); }, 0);
+        }
+        return;
+      }
+      console.error("Failed to build instance:", err);
+      setStatus("Failed to prepare payload.", "err");
       return;
     }
-    console.error("Failed to build export instance:", err);
-    setStatus("Failed to prepare export payload.", "err");
-    return;
-  }
 
-  console.log("Export payload ->", { kind: CURRENT.kind, schema: CURRENT.flattened_schema, instance });
+    if (usesLegacyExport) {
+      console.log("Export payload ->", { kind: CURRENT.kind, schema: CURRENT.flattened_schema, instance });
 
-  try {
-    const exportUrl = API_ENDPOINTS.export;
-    const res = await fetch(exportUrl, {
-      method: "POST",
-      headers: {"Content-Type":"application/json"},
-      body: JSON.stringify({
-        kind: CURRENT.kind,
-        flattened_schema: CURRENT.flattened_schema,
-        instance
-      })
+      try {
+        const exportUrl = API_ENDPOINTS.export;
+        const res = await fetch(exportUrl, {
+          method: "POST",
+          headers: {"Content-Type":"application/json"},
+          body: JSON.stringify({
+            kind: CURRENT.kind,
+            flattened_schema: CURRENT.flattened_schema,
+            instance
+          })
+        });
+
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          setStatus(data.error || `Export failed (${res.status})`, "err");
+          console.error("Export failed:", res.status, data);
+          return;
+        }
+
+        const ctype = (res.headers.get("Content-Type") || "").toLowerCase();
+        const blob = await res.blob();
+
+        let filename;
+        if (ctype.includes("application/zip")) {
+          filename = "export_debug.zip";
+          const errHdr = res.headers.get("X-Validation-Error");
+          setStatus(errHdr
+            ? `Validation failed — ${errHdr}. Downloaded debug ZIP (see error.txt).`
+            : `Validation failed. Downloaded debug ZIP (see error.txt).`, "err");
+        } else if (ctype.includes("application/avro")) {
+          filename = "export.avro";
+          setStatus("Avro export complete.", "ok");
+        } else {
+          filename = "export.json";
+          setStatus("JSON export complete.", "ok");
+        }
+
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        a.click();
+        URL.revokeObjectURL(url);
+
+      } catch (err) {
+        const exportUrl = API_ENDPOINTS.export;
+        setStatus(`Network error calling ${exportUrl}`, "err");
+        console.error(`Network error calling ${exportUrl}:`, err);
+      }
+
+      return;
+    }
+
+    const metadata = (CURRENT.metadata && typeof CURRENT.metadata === "object") ? CURRENT.metadata : {};
+    let subject = "";
+    if (metadata.subject !== undefined && metadata.subject !== null) {
+      subject = String(metadata.subject).trim();
+    } else if (registryState && registryState.selectedSubject) {
+      subject = String(registryState.selectedSubject).trim();
+    }
+
+    const sessionCandidates = [
+      metadata.session,
+      registryState ? registryState.sessionId : null,
+      dataset.session,
+      dataset.sessionId,
+    ];
+    let sessionId = "";
+    for (const candidate of sessionCandidates) {
+      if (candidate === undefined || candidate === null) continue;
+      const value = String(candidate).trim();
+      if (value) { sessionId = value; break; }
+    }
+
+    if (!subject) {
+      setStatus("Load a Schema Registry subject before sending.", "err");
+      return;
+    }
+    if (!sessionId) {
+      setStatus("Connect to a Schema Registry session before sending.", "err");
+      return;
+    }
+
+    const version = metadata.version ?? metadata.schema_version ?? metadata.schemaVersion;
+    const payload = {
+      subject,
+      session: sessionId,
+      instance,
+    };
+    if (version !== undefined && version !== null && version !== "") {
+      payload.version = version;
+    }
+
+    console.log("Send payload ->", {
+      subject,
+      session: sessionId,
+      version: payload.version,
+      kind: CURRENT.kind,
+      instance,
     });
 
-    if (!res.ok) {
+    const sendUrl = API_ENDPOINTS.send;
+    setStatus("Sending record…", "info");
+    try {
+      const res = await fetch(sendUrl, {
+        method: "POST",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify(payload),
+      });
+
       const data = await res.json().catch(() => ({}));
-      setStatus(data.error || `Export failed (${res.status})`, "err");
-      console.error("Export failed:", res.status, data);
-      return;
+      if (!res.ok) {
+        setStatus(data.error || `Send failed (${res.status})`, "err");
+        console.error("Send failed:", res.status, data);
+        return;
+      }
+
+      const statusLabel = data.status ? String(data.status) : "queued";
+      const ackValue = data.ack;
+      let ackLabel = "";
+      if (ackValue !== undefined) {
+        try {
+          ackLabel = typeof ackValue === "string" ? ackValue : JSON.stringify(ackValue);
+        } catch (jsonErr) {
+          console.warn("Failed to serialize ack:", jsonErr);
+          ackLabel = String(ackValue);
+        }
+      }
+      const detailParts = [`status: ${statusLabel}`];
+      if (ackLabel) {
+        detailParts.push(`ack: ${ackLabel}`);
+      }
+      setStatus(`Send succeeded (${detailParts.join(", ")}).`, "ok");
+      console.log("Send response:", data);
+    } catch (err) {
+      setStatus(`Network error calling ${sendUrl}`, "err");
+      console.error(`Network error calling ${sendUrl}:`, err);
     }
-
-    const ctype = (res.headers.get("Content-Type") || "").toLowerCase();
-    const blob = await res.blob();
-
-    let filename;
-    if (ctype.includes("application/zip")) {
-      filename = "export_debug.zip";
-      const errHdr = res.headers.get("X-Validation-Error");
-      setStatus(errHdr
-        ? `Validation failed — ${errHdr}. Downloaded debug ZIP (see error.txt).`
-        : `Validation failed. Downloaded debug ZIP (see error.txt).`, "err");
-    } else if (ctype.includes("application/avro")) {
-      filename = "export.avro";
-      setStatus("Avro export complete.", "ok");
-    } else {
-      filename = "export.json";
-      setStatus("JSON export complete.", "ok");
-    }
-
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
-
-  } catch (err) {
-    const exportUrl = API_ENDPOINTS.export;
-    setStatus(`Network error calling ${exportUrl}`, "err");
-    console.error(`Network error calling ${exportUrl}:`, err);
-  }
-});
+  });
+}
 
 // ---------- Send ----------
 async function handleSendClick() {

@@ -95,7 +95,7 @@ function createDocumentStub() {
       if (cache[id]) return cache[id];
       let tag = 'div';
       if (id === 'fileInput' || id === 'schemaUrl') tag = 'input';
-      else if (id === 'btnLoad' || id === 'btnRegenerate' || id === 'btnExport') tag = 'button';
+      else if (id === 'btnLoad' || id === 'btnRegenerate' || id === 'btnSend' || id === 'btnExport') tag = 'button';
       cache[id] = new StubElement(tag);
       return cache[id];
     },
