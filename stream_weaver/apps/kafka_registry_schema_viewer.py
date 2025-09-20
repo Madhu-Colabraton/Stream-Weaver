@@ -92,7 +92,7 @@ def create_session():
     except SchemaRegistryConfigError as exc:
         return jsonify(error=str(exc)), 400
 
-    session = SchemaRegistrySession(settings)
+    session = SchemaRegistrySession(settings, client_properties=properties)
     try:
         subjects = session.list_subjects()
     except SchemaRegistryAuthError as exc:

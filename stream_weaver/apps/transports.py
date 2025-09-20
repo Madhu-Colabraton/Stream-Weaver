@@ -1,8 +1,15 @@
-"""In-memory transport used by the producer/consumer sample apps."""
+"""Transport helpers for the producer/consumer sample apps."""
 from __future__ import annotations
 
+import json
+import logging
+import os
+import re
+import threading
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+
+LOGGER = logging.getLogger(__name__)
 
 
 @dataclass
@@ -23,4 +30,527 @@ class InMemoryTransport:
         return drained
 
 
+class KafkaTransport:
+    """Thin wrapper around a Kafka producer implementation."""
+
+    _ENV_KEY_MAP: Mapping[str, str] = {
+        "bootstrap.servers": "STREAM_WEAVER_KAFKA_BOOTSTRAP_SERVERS",
+        "security.protocol": "STREAM_WEAVER_KAFKA_SECURITY_PROTOCOL",
+        "sasl.mechanism": "STREAM_WEAVER_KAFKA_SASL_MECHANISM",
+        "sasl.username": "STREAM_WEAVER_KAFKA_SASL_USERNAME",
+        "sasl.password": "STREAM_WEAVER_KAFKA_SASL_PASSWORD",
+        "sasl.jaas.config": "STREAM_WEAVER_KAFKA_SASL_JAAS_CONFIG",
+        "client.id": "STREAM_WEAVER_KAFKA_CLIENT_ID",
+        "ssl.ca.location": "STREAM_WEAVER_KAFKA_SSL_CA_LOCATION",
+        "ssl.endpoint.identification.algorithm": "STREAM_WEAVER_KAFKA_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM",
+    }
+
+    def __init__(
+        self,
+        *,
+        env: Mapping[str, str] | None = None,
+        producer_factory: Callable[[Mapping[str, Any]], Any] | None = None,
+        delivery_timeout: float = 5.0,
+    ) -> None:
+        self._env = env or os.environ
+        self._producer_factory = producer_factory
+        self._delivery_timeout = max(0.5, float(delivery_timeout))
+        self._producer_cache: Dict[Tuple[Tuple[str, str], ...], Any] = {}
+        self._producer_lock = threading.RLock()
+        self._backend_name: Optional[str] = None
+        self._load_error: Optional[str] = None
+
+    # ------------------------------------------------------------------
+    # Configuration helpers
+    # ------------------------------------------------------------------
+    def _build_producer_config(
+        self, client_properties: Mapping[str, str] | None
+    ) -> Optional[Dict[str, str]]:
+        properties = dict(client_properties or {})
+        config: Dict[str, str] = {}
+
+        for key, env_key in self._ENV_KEY_MAP.items():
+            value = properties.get(key)
+            if value is None or str(value).strip() == "":
+                env_value = self._env.get(env_key)
+                value = env_value if env_value not in (None, "") else value
+            if value is None:
+                continue
+            config[key] = str(value).strip()
+
+        bootstrap = config.get("bootstrap.servers")
+        if not bootstrap:
+            return None
+
+        jaas = config.get("sasl.jaas.config")
+        if jaas:
+            username, password = self._parse_jaas_credentials(jaas)
+            if username and not config.get("sasl.username"):
+                config["sasl.username"] = username
+            if password and not config.get("sasl.password"):
+                config["sasl.password"] = password
+
+        return config
+
+    @staticmethod
+    def _parse_jaas_credentials(text: str) -> Tuple[Optional[str], Optional[str]]:
+        username: Optional[str] = None
+        password: Optional[str] = None
+        username_match = re.search(r"username\s*=\s*\"([^\"]*)\"", text)
+        if username_match:
+            username = username_match.group(1)
+        password_match = re.search(r"password\s*=\s*\"([^\"]*)\"", text)
+        if password_match:
+            password = password_match.group(1)
+        return username, password
+
+    def _resolve_topic(
+        self,
+        explicit_topic: Optional[str],
+        subject: Optional[str],
+        client_properties: Mapping[str, str] | None,
+    ) -> Optional[str]:
+        if isinstance(explicit_topic, str) and explicit_topic.strip():
+            return explicit_topic.strip()
+
+        properties = client_properties or {}
+
+        subject_key_candidates: List[str] = []
+        if isinstance(subject, str) and subject.strip():
+            subject_key = subject.strip()
+            subject_key_candidates.append(f"streamweaver.producer.topic.{subject_key}")
+            env_key = f"STREAM_WEAVER_KAFKA_TOPIC_{self._normalise_subject_for_env(subject_key)}"
+            env_topic = self._env.get(env_key)
+            if env_topic and env_topic.strip():
+                return env_topic.strip()
+
+        for candidate in subject_key_candidates:
+            topic_value = properties.get(candidate)
+            if isinstance(topic_value, str) and topic_value.strip():
+                return topic_value.strip()
+
+        default_topic = properties.get("streamweaver.producer.topic") or properties.get("topic")
+        if isinstance(default_topic, str) and default_topic.strip():
+            return default_topic.strip()
+
+        env_default = self._env.get("STREAM_WEAVER_KAFKA_TOPIC")
+        if isinstance(env_default, str) and env_default.strip():
+            return env_default.strip()
+
+        prefix = properties.get("streamweaver.producer.topic_prefix")
+        if not prefix:
+            prefix = self._env.get("STREAM_WEAVER_KAFKA_TOPIC_PREFIX")
+        if prefix and isinstance(subject, str) and subject.strip():
+            return f"{prefix}{self._normalise_subject_for_topic(subject)}"
+
+        return None
+
+    @staticmethod
+    def _normalise_subject_for_env(subject: str) -> str:
+        return re.sub(r"[^A-Z0-9]+", "_", subject.upper())
+
+    @staticmethod
+    def _normalise_subject_for_topic(subject: str) -> str:
+        return re.sub(r"[^A-Za-z0-9._-]+", "-", subject)
+
+    def _get_producer(self, config: Mapping[str, str]) -> Any | None:
+        key = tuple(sorted((k, v) for k, v in config.items()))
+        with self._producer_lock:
+            producer = self._producer_cache.get(key)
+            if producer is not None:
+                return producer
+
+            factory = self._producer_factory or self._load_default_factory()
+            if factory is None:
+                return None
+
+            try:
+                producer = factory(dict(config))
+            except Exception as exc:  # pragma: no cover - defensive
+                self._load_error = str(exc) or exc.__class__.__name__
+                LOGGER.debug("Kafka producer factory failed: %s", exc)
+                return None
+
+            self._producer_cache[key] = producer
+            return producer
+
+    def _load_default_factory(self) -> Callable[[Mapping[str, Any]], Any] | None:
+        if self._producer_factory is not None:
+            return self._producer_factory
+
+        try:  # pragma: no cover - import guarded for optional dependency
+            from confluent_kafka import Producer as ConfluentProducer  # type: ignore
+
+            def factory(config: Mapping[str, Any]) -> Any:
+                self._backend_name = "confluent-kafka"
+                return ConfluentProducer(dict(config))
+
+            self._producer_factory = factory
+            return factory
+        except ImportError:  # pragma: no cover - optional dependency
+            ConfluentProducer = None  # noqa: F841
+
+        try:  # pragma: no cover - import guarded for optional dependency
+            from kafka import KafkaProducer as KafkaPythonProducer  # type: ignore
+
+            def factory(config: Mapping[str, Any]) -> Any:
+                self._backend_name = "kafka-python"
+                kwargs = self._translate_for_kafka_python(config)
+                return KafkaPythonProducer(**kwargs)
+
+            self._producer_factory = factory
+            return factory
+        except ImportError:  # pragma: no cover - optional dependency
+            self._load_error = "No Kafka producer backend is available."
+            LOGGER.info("Kafka transport disabled: no producer backend available")
+            return None
+
+    @staticmethod
+    def _translate_for_kafka_python(config: Mapping[str, Any]) -> Dict[str, Any]:
+        kwargs: Dict[str, Any] = {}
+        if config.get("bootstrap.servers"):
+            kwargs["bootstrap_servers"] = config["bootstrap.servers"]
+        if config.get("security.protocol"):
+            kwargs["security_protocol"] = config["security.protocol"]
+        if config.get("sasl.mechanism"):
+            kwargs["sasl_mechanism"] = config["sasl.mechanism"]
+        if config.get("sasl.username"):
+            kwargs["sasl_plain_username"] = config["sasl.username"]
+        if config.get("sasl.password"):
+            kwargs["sasl_plain_password"] = config["sasl.password"]
+        if config.get("ssl.ca.location"):
+            kwargs["ssl_cafile"] = config["ssl.ca.location"]
+        if config.get("client.id"):
+            kwargs["client_id"] = config["client.id"]
+        return kwargs
+
+    # ------------------------------------------------------------------
+    # Delivery helpers
+    # ------------------------------------------------------------------
+    def send(
+        self,
+        record: Mapping[str, Any],
+        *,
+        client_properties: Mapping[str, str] | None = None,
+        topic: Optional[str] = None,
+        partition: Any = None,
+        key: Any = None,
+        subject: Optional[str] = None,
+        session_id: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        config = self._build_producer_config(client_properties)
+        resolved_topic = self._resolve_topic(topic, subject, client_properties)
+
+        base_ack: Dict[str, Any] = {}
+        if session_id:
+            base_ack["session"] = session_id
+        if resolved_topic:
+            base_ack["topic"] = resolved_topic
+
+        if not config:
+            if resolved_topic:
+                base_ack["topic"] = resolved_topic
+            base_ack.update(
+                {
+                    "status": "skipped",
+                    "reason": "Kafka bootstrap servers not configured.",
+                }
+            )
+            return base_ack
+
+        if not resolved_topic:
+            base_ack.update(
+                {
+                    "status": "skipped",
+                    "reason": "Kafka topic not configured.",
+                }
+            )
+            return base_ack
+
+        producer = self._get_producer(config)
+        if producer is None:
+            base_ack.update(
+                {
+                    "status": "skipped",
+                    "reason": self._load_error or "Kafka producer unavailable.",
+                }
+            )
+            return base_ack
+
+        headers = self._normalise_headers(record)
+        partition_value = self._coerce_partition(partition)
+        key_bytes = self._coerce_key(key)
+        payload = self._serialise(record)
+
+        delivery = self._dispatch(
+            producer,
+            topic=resolved_topic,
+            value=payload,
+            headers=headers,
+            partition=partition_value,
+            key=key_bytes,
+        )
+
+        delivery.setdefault("topic", resolved_topic)
+        if partition_value is not None and delivery.get("partition") is None:
+            delivery["partition"] = partition_value
+        if self._backend_name:
+            delivery.setdefault("backend", self._backend_name)
+        if session_id:
+            delivery.setdefault("session", session_id)
+        return delivery
+
+    def _serialise(self, record: Mapping[str, Any]) -> bytes:
+        def _default(value: Any) -> Any:
+            if isinstance(value, (bytes, bytearray)):
+                return value.decode("utf-8", errors="replace")
+            return str(value)
+
+        return json.dumps(record, default=_default, ensure_ascii=False).encode("utf-8")
+
+    def _normalise_headers(self, record: Mapping[str, Any]) -> List[Tuple[str, Optional[bytes]]]:
+        headers_container = record.get("headers") if isinstance(record, Mapping) else None
+        kafka_headers: Mapping[str, Any] = {}
+        if isinstance(headers_container, Mapping):
+            candidate = headers_container.get("kafka")
+            if isinstance(candidate, Mapping):
+                kafka_headers = candidate
+
+        normalised: List[Tuple[str, Optional[bytes]]] = []
+        for key, value in kafka_headers.items():
+            if not isinstance(key, str):
+                continue
+            if value is None:
+                normalised.append((key, None))
+                continue
+            if isinstance(value, bytes):
+                normalised.append((key, value))
+                continue
+            if isinstance(value, str):
+                normalised.append((key, value.encode("utf-8")))
+                continue
+            try:
+                serialised = json.dumps(value, separators=(",", ":"))
+            except (TypeError, ValueError):
+                serialised = str(value)
+            normalised.append((key, serialised.encode("utf-8")))
+        return normalised
+
+    @staticmethod
+    def _coerce_partition(value: Any) -> Optional[int]:
+        if value in (None, ""):
+            return None
+        try:
+            partition = int(value)
+        except (TypeError, ValueError):
+            return None
+        if partition < 0:
+            return None
+        return partition
+
+    @staticmethod
+    def _coerce_key(value: Any) -> Optional[bytes]:
+        if value in (None, ""):
+            return None
+        if isinstance(value, bytes):
+            return value
+        if isinstance(value, bytearray):
+            return bytes(value)
+        return str(value).encode("utf-8")
+
+    def _dispatch(
+        self,
+        producer: Any,
+        *,
+        topic: str,
+        value: bytes,
+        headers: Sequence[Tuple[str, Optional[bytes]]],
+        partition: Optional[int],
+        key: Optional[bytes],
+    ) -> Dict[str, Any]:
+        if hasattr(producer, "produce"):
+            return self._dispatch_confluent(
+                producer,
+                topic=topic,
+                value=value,
+                headers=headers,
+                partition=partition,
+                key=key,
+            )
+        if hasattr(producer, "send"):
+            return self._dispatch_kafka_python(
+                producer,
+                topic=topic,
+                value=value,
+                headers=headers,
+                partition=partition,
+                key=key,
+            )
+        return {
+            "status": "skipped",
+            "reason": "Unsupported Kafka producer implementation.",
+            "topic": topic,
+            "partition": partition,
+        }
+
+    def _dispatch_confluent(
+        self,
+        producer: Any,
+        *,
+        topic: str,
+        value: bytes,
+        headers: Sequence[Tuple[str, Optional[bytes]]],
+        partition: Optional[int],
+        key: Optional[bytes],
+    ) -> Dict[str, Any]:
+        delivery_event = threading.Event()
+        result: Dict[str, Any] = {"status": "pending"}
+
+        def callback(err: Any, message: Any) -> None:
+            nonlocal result
+            if err is not None:
+                result = {
+                    "status": "error",
+                    "reason": str(err),
+                    "topic": getattr(message, "topic", lambda: topic)(),
+                    "partition": getattr(message, "partition", lambda: partition)(),
+                }
+            else:
+                ack_topic = getattr(message, "topic", lambda: topic)()
+                ack_partition = getattr(message, "partition", lambda: partition)()
+                ack_offset = getattr(message, "offset", lambda: None)()
+                result = {
+                    "status": "delivered",
+                    "topic": ack_topic,
+                    "partition": ack_partition,
+                    "offset": ack_offset,
+                }
+                timestamp_accessor = getattr(message, "timestamp", None)
+                if callable(timestamp_accessor):
+                    try:
+                        timestamp_info = timestamp_accessor()
+                    except Exception:  # pragma: no cover - defensive
+                        timestamp_info = None
+                    if isinstance(timestamp_info, tuple) and len(timestamp_info) == 2:
+                        _, ts_value = timestamp_info
+                        result["timestamp"] = ts_value
+            delivery_event.set()
+
+        produce_kwargs: Dict[str, Any] = {"topic": topic, "value": value}
+        if headers:
+            produce_kwargs["headers"] = list(headers)
+        if partition is not None:
+            produce_kwargs["partition"] = partition
+        if key is not None:
+            produce_kwargs["key"] = key
+
+        try:
+            produce_kwargs["on_delivery"] = callback
+            producer.produce(**produce_kwargs)
+        except TypeError:
+            produce_kwargs.pop("on_delivery", None)
+            produce_kwargs["callback"] = callback
+            producer.produce(**produce_kwargs)
+        except Exception as exc:  # pragma: no cover - defensive
+            return {
+                "status": "error",
+                "reason": str(exc),
+                "topic": topic,
+                "partition": partition,
+            }
+
+        poll = getattr(producer, "poll", None)
+        if callable(poll):
+            try:
+                poll(0)
+            except Exception:  # pragma: no cover - defensive
+                LOGGER.debug("Kafka producer poll failed", exc_info=True)
+
+        delivery_event.wait(self._delivery_timeout)
+        if result.get("status") == "pending":
+            result = {
+                "status": "timeout",
+                "topic": topic,
+                "partition": partition,
+            }
+
+        flush = getattr(producer, "flush", None)
+        if callable(flush):
+            try:
+                flush(0)
+            except TypeError:
+                try:
+                    flush(self._delivery_timeout)
+                except Exception:  # pragma: no cover - defensive
+                    LOGGER.debug("Kafka producer flush failed", exc_info=True)
+            except Exception:  # pragma: no cover - defensive
+                LOGGER.debug("Kafka producer flush failed", exc_info=True)
+
+        return result
+
+    def _dispatch_kafka_python(
+        self,
+        producer: Any,
+        *,
+        topic: str,
+        value: bytes,
+        headers: Sequence[Tuple[str, Optional[bytes]]],
+        partition: Optional[int],
+        key: Optional[bytes],
+    ) -> Dict[str, Any]:
+        send_kwargs: Dict[str, Any] = {"value": value}
+        if headers:
+            send_kwargs["headers"] = list(headers)
+        if partition is not None:
+            send_kwargs["partition"] = partition
+        if key is not None:
+            send_kwargs["key"] = key
+
+        try:
+            future = producer.send(topic, **send_kwargs)
+        except Exception as exc:  # pragma: no cover - defensive
+            return {
+                "status": "error",
+                "reason": str(exc),
+                "topic": topic,
+                "partition": partition,
+            }
+
+        try:
+            metadata = future.get(timeout=self._delivery_timeout)
+        except Exception as exc:  # pragma: no cover - defensive
+            return {
+                "status": "error",
+                "reason": str(exc),
+                "topic": topic,
+                "partition": partition,
+            }
+
+        topic_accessor = getattr(metadata, "topic", None)
+        partition_accessor = getattr(metadata, "partition", None)
+        offset_accessor = getattr(metadata, "offset", None)
+        timestamp_accessor = getattr(metadata, "timestamp", None)
+
+        ack_topic = topic_accessor() if callable(topic_accessor) else topic
+        ack_partition = partition_accessor() if callable(partition_accessor) else partition
+        ack_offset = offset_accessor() if callable(offset_accessor) else None
+
+        result: Dict[str, Any] = {
+            "status": "delivered",
+            "topic": ack_topic,
+            "partition": ack_partition,
+            "offset": ack_offset,
+        }
+
+        if callable(timestamp_accessor):
+            try:
+                result["timestamp"] = timestamp_accessor()
+            except Exception:  # pragma: no cover - defensive
+                LOGGER.debug("Kafka metadata timestamp extraction failed", exc_info=True)
+
+        return result
+
+
 TRANSPORT = InMemoryTransport()
+KAFKA_TRANSPORT = KafkaTransport()
+
