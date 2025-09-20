@@ -68,6 +68,7 @@ function createDocumentStub() {
     ['btnLoad', 'button'],
     ['btnRegenerate', 'button'],
     ['btnSend', 'button'],
+    ['btnExport', 'button'],
     ['statusMsg', 'div'],
     ['treePane', 'div'],
   ]);

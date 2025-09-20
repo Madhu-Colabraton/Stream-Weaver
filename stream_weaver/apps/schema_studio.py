@@ -116,7 +116,6 @@ def schema_studio_home():
     return render_template(
         "apps/schema_studio.html",
         app_title="Stream-Weaver Schema-Studio",
-        primary_action_label="Export",
     )
 
 

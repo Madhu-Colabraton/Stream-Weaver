@@ -80,7 +80,6 @@ def index():
         "apps/kafka_registry_schema_viewer.html",
         app_title="Stream-Weaver Kafka-Schema-Registry-Viewer",
         subjects=[],
-        primary_action_label="Export",
     )
 
 

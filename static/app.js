@@ -16,6 +16,7 @@ const fileInput        = document.getElementById("fileInput");
 const schemaUrl        = document.getElementById("schemaUrl");
 const btnLoad          = document.getElementById("btnLoad");
 const btnRegenerate    = document.getElementById("btnRegenerate");
+const btnExport        = document.getElementById("btnExport");
 const btnSend          = document.getElementById("btnSend");
 const statusMsg        = document.getElementById("statusMsg");
 const treePane         = document.getElementById("treePane");
@@ -36,6 +37,9 @@ const appFlavor = (dataset.app || "").toString().toLowerCase();
 const isRegistryViewer = appFlavor === "registry-viewer";
 const isSchemaStudio = appFlavor === "schema-studio";
 const usesLegacyExport = isRegistryViewer || isSchemaStudio;
+const primaryActionButton = usesLegacyExport
+  ? (btnExport || btnSend || null)
+  : (btnSend || btnExport || null);
 const registrySubjectSelect = document.getElementById("registrySubject");
 const registrySchemaSelect  = document.getElementById("registrySchema");
 const registrySchemaMeta    = document.getElementById("registrySchemaMeta");
@@ -1159,8 +1163,8 @@ async function handleLoadResponse(res) {
   CURRENT.seedBase = hashString(JSON.stringify(CURRENT.flattened_schema));
 
   btnRegenerate.disabled = false;
-  if (btnSend) {
-    btnSend.disabled = false;
+  if (primaryActionButton) {
+    primaryActionButton.disabled = false;
   }
 
   renderMergedFormTree();  // compact single-line rows
@@ -2065,8 +2069,8 @@ function clearUI() {
   CURRENT.kind = null; CURRENT.fields = null; CURRENT.ast = null;
   CURRENT.metadata = {};
   btnRegenerate.disabled = true;
-  if (btnSend) {
-    btnSend.disabled = true;
+  if (primaryActionButton) {
+    primaryActionButton.disabled = true;
   }
   updateSchemaMetadataDisplay(null);
 }
@@ -4346,8 +4350,8 @@ function attachPerFieldValidation() {
   });
 
   // Hook export button to block on any invalid fields
-  if (btnSend) {
-    btnSend.addEventListener("click", (e) => {
+  if (primaryActionButton) {
+    primaryActionButton.addEventListener("click", (e) => {
       const allInputs = treePane.querySelectorAll("[data-path]");
       let allOk = true;
       for (const el of allInputs) {
@@ -4880,8 +4884,8 @@ btnRegenerate.addEventListener("click", () => {
 });
 
 // ---------- Primary action ----------
-if (btnSend) {
-  btnSend.addEventListener("click", async () => {
+if (primaryActionButton) {
+  primaryActionButton.addEventListener("click", async () => {
     if (!CURRENT.kind) { setStatus("Load a schema first.", "err"); return; }
 
     // Block action if any field invalid (safety; blur handlers already enforce)
