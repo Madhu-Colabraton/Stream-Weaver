@@ -1,6 +1,8 @@
 """Stream-Weaver Kafka-Registry-Schema-Viewer (App B)."""
 from __future__ import annotations
 
+from typing import Any, Dict, Tuple
+
 from flask import Blueprint, jsonify, render_template, request
 
 from stream_weaver.core import (
@@ -10,29 +12,150 @@ from stream_weaver.core import (
     SchemaSource,
 )
 
-from .registry import REGISTRY_SCHEMAS
+from .registry import (
+    SESSION_STORE,
+    SchemaRegistryAuthError,
+    SchemaRegistryConfigError,
+    SchemaRegistryError,
+    SchemaRegistryNotFound,
+    SchemaRegistrySession,
+    SchemaRegistrySessionProtocol,
+    build_registry_settings,
+    parse_properties,
+)
 from .utils import send_delivery
 from .workflows import RegistryWorkflow
 
 kafka_registry_schema_viewer = Blueprint(
     "kafka_registry_schema_viewer", __name__, url_prefix="/kafka-registry-schema-viewer"
 )
-workflow = RegistryWorkflow()
+workflow = RegistryWorkflow(session_store=SESSION_STORE)
+
+
+def _resolve_session_from_request(payload: Dict[str, Any] | None = None) -> Tuple[str, SchemaRegistrySessionProtocol]:
+    session_id = (request.args.get("session") or "").strip()
+    if not session_id and payload:
+        maybe = payload.get("session")
+        if isinstance(maybe, str):
+            session_id = maybe.strip()
+
+    if not session_id:
+        raise ValueError("Provide a Schema Registry session identifier using 'session'.")
+
+    try:
+        session = SESSION_STORE.get(session_id)
+    except KeyError as exc:
+        raise ValueError("Unknown Schema Registry session identifier.") from exc
+
+    return session_id, session
+
+
+def _load_properties_payload() -> str:
+    file_storage = request.files.get("file")
+    if file_storage:
+        raw_bytes = file_storage.read()
+        if not raw_bytes:
+            raise SchemaRegistryConfigError("Uploaded client properties file was empty.")
+        try:
+            return raw_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise SchemaRegistryConfigError("Client properties file must be UTF-8 encoded.") from exc
+
+    json_payload = request.get_json(silent=True) or {}
+    properties_text = json_payload.get("properties")
+    if isinstance(properties_text, str) and properties_text.strip():
+        return properties_text
+
+    raise SchemaRegistryConfigError(
+        "Upload a client properties file using 'file' or provide a 'properties' string."
+    )
 
 
 @kafka_registry_schema_viewer.get("/")
 def index():
-    subjects = sorted(REGISTRY_SCHEMAS.keys())
     return render_template(
         "apps/kafka_registry_schema_viewer.html",
         app_title="Stream-Weaver Kafka-Registry-Schema-Viewer",
-        subjects=subjects,
+        subjects=[],
+    )
+
+
+@kafka_registry_schema_viewer.post("/api/session")
+def create_session():
+    try:
+        raw_properties = _load_properties_payload()
+        properties = parse_properties(raw_properties)
+        settings = build_registry_settings(properties)
+    except SchemaRegistryConfigError as exc:
+        return jsonify(error=str(exc)), 400
+
+    session = SchemaRegistrySession(settings)
+    try:
+        subjects = session.list_subjects()
+    except SchemaRegistryAuthError as exc:
+        return jsonify(error=str(exc)), 401
+    except SchemaRegistryError as exc:
+        return jsonify(error=str(exc)), 502
+
+    session_id = SESSION_STORE.create(session)
+    return (
+        jsonify(
+            session={"id": session_id, **settings.describe()},
+            subjects=subjects,
+        ),
+        201,
     )
 
 
 @kafka_registry_schema_viewer.get("/api/subjects")
 def list_subjects():
-    return jsonify(subjects=sorted(REGISTRY_SCHEMAS.keys()))
+    try:
+        session_id, session = _resolve_session_from_request()
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+    try:
+        subjects = session.list_subjects()
+    except SchemaRegistryError as exc:
+        return jsonify(error=str(exc)), 502
+
+    return jsonify(session=session_id, subjects=subjects)
+
+
+@kafka_registry_schema_viewer.get("/api/subjects/<path:subject>/versions")
+def list_subject_versions(subject: str):
+    try:
+        session_id, session = _resolve_session_from_request()
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+    try:
+        versions = session.list_versions(subject)
+    except SchemaRegistryNotFound as exc:
+        return jsonify(error=str(exc)), 404
+    except SchemaRegistryError as exc:
+        return jsonify(error=str(exc)), 502
+
+    return jsonify(session=session_id, subject=subject, versions=versions)
+
+
+@kafka_registry_schema_viewer.get("/api/subjects/<path:subject>/versions/<version>")
+def fetch_subject_version(subject: str, version: str):
+    try:
+        session_id, session = _resolve_session_from_request()
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+    try:
+        payload = session.get_schema(subject, version=version)
+    except SchemaRegistryNotFound as exc:
+        return jsonify(error=str(exc)), 404
+    except SchemaRegistryAuthError as exc:
+        return jsonify(error=str(exc)), 401
+    except SchemaRegistryError as exc:
+        return jsonify(error=str(exc)), 502
+
+    return jsonify(session=session_id, **payload)
 
 
 @kafka_registry_schema_viewer.post("/api/load")
@@ -42,9 +165,21 @@ def api_load():
     if not subject:
         return jsonify(error="Provide a registry subject."), 400
 
+    version = payload.get("version")
     try:
-        result = workflow.load(SchemaSource(metadata={"subject": subject}))
-        return jsonify(result.as_dict())
+        session_id, _session = _resolve_session_from_request(payload)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+    metadata: Dict[str, Any] = {"subject": subject, "session": session_id}
+    if version is not None:
+        metadata["version"] = version
+
+    try:
+        result = workflow.load(SchemaSource(metadata=metadata))
+        data = result.as_dict()
+        data.setdefault("metadata", {}).setdefault("session", session_id)
+        return jsonify(data)
     except (FetchError, SchemaProcessingError) as exc:
         return jsonify(error=str(exc)), 400
 

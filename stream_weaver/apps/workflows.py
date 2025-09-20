@@ -2,36 +2,84 @@
 from __future__ import annotations
 
 import json
-from typing import Dict
+from typing import Dict, Optional
 
 from stream_weaver.core import DeliveryResult, FetchError, SchemaSource, SchemaWorkflow
+from stream_weaver.core.types import WorkflowLoadResult
 
-from .registry import REGISTRY_SCHEMAS
+from .registry import (
+    SESSION_STORE,
+    SchemaRegistryAuthError,
+    SchemaRegistryError,
+    SchemaRegistryNotFound,
+    SchemaRegistrySessionStore,
+)
 from .transports import TRANSPORT, InMemoryTransport
 
 
 class RegistryWorkflow(SchemaWorkflow):
-    """App B workflow overriding A1 (fetch) to use a registry source."""
+    """Workflow that fetches schemas from a live Schema Registry."""
 
-    def __init__(self, registry: Dict[str, str] | None = None):
+    def __init__(self, session_store: SchemaRegistrySessionStore | None = None):
         super().__init__()
-        self.registry = registry or REGISTRY_SCHEMAS
+        self.session_store = session_store or SESSION_STORE
 
-    def fetch_schema(self, source: SchemaSource) -> str:
-        subject = (source.metadata or {}).get("subject")
-        if subject:
+    def load(self, source: SchemaSource) -> WorkflowLoadResult:
+        metadata = dict(source.metadata or {})
+        subject = metadata.get("subject")
+        session_id = metadata.get("session")
+        version = metadata.get("version")
+
+        if subject and session_id:
             try:
-                return self.registry[subject]
-            except KeyError as exc:  # pragma: no cover - defensive
-                raise FetchError(f"Subject '{subject}' not found in registry.") from exc
-        return super().fetch_schema(source)
+                session = self.session_store.get(session_id)
+            except KeyError as exc:
+                raise FetchError("Unknown or expired Schema Registry session identifier.") from exc
+
+            try:
+                schema_text, registry_info = session.get_schema_text(subject, version=version)
+            except SchemaRegistryNotFound as exc:
+                raise FetchError(str(exc)) from exc
+            except SchemaRegistryAuthError as exc:
+                raise FetchError(str(exc)) from exc
+            except SchemaRegistryError as exc:
+                raise FetchError(
+                    f"Failed to fetch schema for subject '{subject}': {exc}"
+                ) from exc
+
+            enriched_metadata = {
+                "subject": registry_info.get("subject", subject),
+                "session": session_id,
+            }
+            if registry_info.get("version") is not None:
+                enriched_metadata["version"] = registry_info.get("version")
+            if registry_info.get("id") is not None:
+                enriched_metadata["schema_id"] = registry_info.get("id")
+            if registry_info.get("schemaType"):
+                enriched_metadata["schema_type"] = registry_info.get("schemaType")
+            if registry_info.get("references"):
+                enriched_metadata["references"] = registry_info.get("references")
+
+            inline_source = SchemaSource(inline=schema_text, metadata=enriched_metadata)
+            result = super().load(inline_source)
+            result.metadata.update(enriched_metadata)
+            return result
+
+        if subject and not session_id:
+            raise FetchError("Provide a Schema Registry session identifier.")
+
+        return super().load(source)
 
 
 class ProducerWorkflow(RegistryWorkflow):
     """App C workflow that overrides delivery to push to a transport."""
 
-    def __init__(self, transport: InMemoryTransport | None = None, registry: Dict[str, str] | None = None):
-        super().__init__(registry=registry)
+    def __init__(
+        self,
+        transport: InMemoryTransport | None = None,
+        session_store: SchemaRegistrySessionStore | None = None,
+    ):
+        super().__init__(session_store=session_store)
         self.transport = transport or TRANSPORT
 
     def deliver(self, kind: str, schema: Dict[str, object], instance: Dict[str, object]) -> DeliveryResult:
@@ -53,8 +101,21 @@ class ProducerWorkflow(RegistryWorkflow):
 class ConsumerWorkflow(ProducerWorkflow):
     """App D workflow that validates incoming records and reuses delivery."""
 
-    def consume(self, subject: str, record: Dict[str, object]):
-        load_result = self.load(SchemaSource(metadata={"subject": subject}))
+    def consume(
+        self,
+        subject: str,
+        record: Dict[str, object],
+        *,
+        session: Optional[str] = None,
+        version: Optional[str | int] = None,
+    ):
+        metadata = {"subject": subject}
+        if session is not None:
+            metadata["session"] = session
+        if version is not None:
+            metadata["version"] = version
+
+        load_result = self.load(SchemaSource(metadata=metadata))
         validated = self.prepare_instance(load_result.kind, load_result.flattened_schema, record)
         delivery = super().deliver(load_result.kind, load_result.flattened_schema, validated)
         ack = (delivery.metadata or {}).get("ack") if isinstance(delivery.metadata, dict) else None
