@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -521,31 +522,49 @@ class KafkaTransport:
             }
 
         poll = getattr(producer, "poll", None)
+        deadline = time.monotonic() + self._delivery_timeout
         if callable(poll):
-            try:
-                poll(0)
-            except Exception:  # pragma: no cover - defensive
-                LOGGER.debug("Kafka producer poll failed", exc_info=True)
+            while not delivery_event.is_set():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                wait_for = max(0.0, min(0.2, remaining))
+                try:
+                    poll(wait_for)
+                except TypeError:
+                    try:
+                        poll()
+                    except Exception:  # pragma: no cover - defensive
+                        LOGGER.debug("Kafka producer poll failed", exc_info=True)
+                        break
+                except Exception:  # pragma: no cover - defensive
+                    LOGGER.debug("Kafka producer poll failed", exc_info=True)
+                    break
 
-        delivery_event.wait(self._delivery_timeout)
-        if result.get("status") == "pending":
+        if not delivery_event.is_set():
+            remaining = max(0.0, deadline - time.monotonic())
+            if remaining > 0:
+                delivery_event.wait(remaining)
+
+        flush = getattr(producer, "flush", None)
+        flush_timeout = 0.0 if delivery_event.is_set() else self._delivery_timeout
+        if callable(flush):
+            try:
+                flush(flush_timeout)
+            except TypeError:
+                try:
+                    flush()
+                except Exception:  # pragma: no cover - defensive
+                    LOGGER.debug("Kafka producer flush failed", exc_info=True)
+            except Exception:  # pragma: no cover - defensive
+                LOGGER.debug("Kafka producer flush failed", exc_info=True)
+
+        if result.get("status") == "pending" and not delivery_event.is_set():
             result = {
                 "status": "timeout",
                 "topic": topic,
                 "partition": partition,
             }
-
-        flush = getattr(producer, "flush", None)
-        if callable(flush):
-            try:
-                flush(0)
-            except TypeError:
-                try:
-                    flush(self._delivery_timeout)
-                except Exception:  # pragma: no cover - defensive
-                    LOGGER.debug("Kafka producer flush failed", exc_info=True)
-            except Exception:  # pragma: no cover - defensive
-                LOGGER.debug("Kafka producer flush failed", exc_info=True)
 
         return result
 
