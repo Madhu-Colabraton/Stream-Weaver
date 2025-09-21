@@ -19,7 +19,7 @@ APP_CARDS = [
         "name": "Stream-Weaver Kafka-Schema-Registry-Viewer",
         "description": "Pull schemas from a registry-like source and explore the rendered AST without uploads.",
         "endpoint": "kafka_registry_schema_viewer.index",
-        "cta": "Open Registry Schema Viewer",
+        "cta": "Open Schema Registry Viewer",
     },
     {
         "code": "C",

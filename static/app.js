@@ -172,6 +172,16 @@ function buildAckMessages(ack) {
   return messages;
 }
 
+function assessKafkaAckStatus(kafkaAck) {
+  if (!kafkaAck || typeof kafkaAck !== "object") return "ok";
+
+  const status = typeof kafkaAck.status === "string" ? kafkaAck.status.toLowerCase() : "";
+  if (["error", "timeout", "skipped", "disabled"].includes(status)) {
+    return "err";
+  }
+  return "ok";
+}
+
 const SVG_ICON_LIBRARY = Object.freeze({
   text: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 4h10M3 8h8M3 12h6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
   hash: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3.2v9.6M10 3.2v9.6M3.2 6.4h9.6M3.2 9.6h9.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
@@ -1276,6 +1286,43 @@ async function handleLoadResponse(res) {
   CURRENT.fields = data.fields || [];
   const meta = (data.metadata && typeof data.metadata === "object") ? data.metadata : {};
   CURRENT.metadata = { ...meta };
+  if (isKafkaProducer) {
+    const metadataSession = typeof meta.session === "string" ? meta.session.trim() : "";
+    const metadataSubject = typeof meta.subject === "string" ? meta.subject.trim() : "";
+    const previousSessionId = registryState.sessionId;
+
+    if (metadataSession && metadataSession !== registryState.sessionId) {
+      registryState.sessionId = metadataSession;
+    }
+
+    if (metadataSubject) {
+      registryState.selectedSubject = metadataSubject;
+    }
+
+    const topicMap = registryState.topicBySubject instanceof Map
+      ? registryState.topicBySubject
+      : new Map();
+    const knownTopics = Array.isArray(registryState.availableTopics)
+      ? registryState.availableTopics
+      : [];
+    const hasMappingForSubject = Boolean(metadataSubject && topicMap.has(metadataSubject));
+    const shouldRefreshTopics = Boolean(
+      metadataSession
+      && (
+        metadataSession !== previousSessionId
+        || !hasMappingForSubject
+        || knownTopics.length === 0
+      )
+    );
+
+    if (shouldRefreshTopics) {
+      refreshKafkaTopics(metadataSubject ? [metadataSubject] : undefined).catch((err) => {
+        console.error("Failed to refresh Kafka topics:", err);
+      });
+    } else if (metadataSubject) {
+      applyKafkaTopicSuggestionForSubject(metadataSubject);
+    }
+  }
   CURRENT.seedBase = hashString(JSON.stringify(CURRENT.flattened_schema));
 
   btnRegenerate.disabled = false;
@@ -5799,6 +5846,13 @@ async function handleSendClick() {
   const topicValue = kafkaTopicInput && typeof kafkaTopicInput.value === "string"
     ? kafkaTopicInput.value.trim()
     : "";
+  if (isKafkaProducer && !topicValue) {
+    setStatus("Select or enter a Kafka topic before sending.", "err");
+    if (kafkaTopicInput) {
+      kafkaTopicInput.focus();
+    }
+    return;
+  }
   if (topicValue) {
     kafkaOptions.topic = topicValue;
   }
@@ -5880,6 +5934,9 @@ async function handleSendClick() {
       }
     }
 
+    const kafkaAck = ackValue && typeof ackValue === "object" ? ackValue.kafka : null;
+    const statusKind = assessKafkaAckStatus(kafkaAck);
+
     let suffix = "";
     if (Array.isArray(ackMessages) && ackMessages.length > 0) {
       suffix = ackMessages.join(" ");
@@ -5899,12 +5956,11 @@ async function handleSendClick() {
       }
     }
 
-    if (suffix) {
-      const finalMessage = `Message ${statusLabel}. ${suffix}`.trim();
-      setStatus(finalMessage, "ok");
-    } else {
-      setStatus(`Message ${statusLabel}.`, "ok");
-    }
+    const baseMessage = statusKind === "err"
+      ? `Message ${statusLabel}, but delivery failed.`
+      : `Message ${statusLabel}.`;
+    const finalMessage = suffix ? `${baseMessage} ${suffix}`.trim() : baseMessage;
+    setStatus(finalMessage, statusKind);
   } catch (err) {
     console.error("Failed to send message:", err);
     setStatus("Network error while sending message.", "err");
