@@ -31,13 +31,29 @@ def flatten_refs_or_fail(schema: OrderedDict, kind: str) -> OrderedDict:
 
     # avro
     passes = 0
+    resolved_names: set[str] = set()
     while passes < MAX_PASSES:
-        progress, work = _resolve_avro_named_once(work)
+        progress, work, expanded_names = _resolve_avro_named_once(work)
+        if expanded_names:
+            resolved_names.update(expanded_names)
         if not progress:
             break
         passes += 1
     if _contains_avro_refs(work):
-        raise ValueError("Unresolved Avro named references remain after 3 passes.")
+        unresolved = _gather_avro_unresolved_refs(work)
+        if unresolved:
+            defined = _collect_defined_avro_names(work)
+            missing = sorted({name for name in unresolved if name not in defined})
+            if missing:
+                detail = ", ".join(missing)
+                raise ValueError(f"Unresolved Avro named references: {detail}.")
+            remaining = sorted({name for name in unresolved if name not in resolved_names})
+            if remaining:
+                detail = ", ".join(remaining)
+                raise ValueError(
+                    "Unresolved Avro named references remain after 3 passes: "
+                    f"{detail}."
+                )
     return work
 
 # ---------- JSON Schema ----------
@@ -242,6 +258,91 @@ def _contains_avro_refs(node) -> bool:
 
     return False
 
+
+def _collect_defined_avro_names(schema) -> set[str]:
+    names: set[str] = set()
+    for node, full_name, _ in _index_named_types(schema).values():
+        if isinstance(full_name, str) and full_name:
+            names.add(full_name)
+            names.add(full_name.rsplit(".", 1)[-1])
+        if isinstance(node, dict):
+            raw = node.get("name")
+            if isinstance(raw, str) and raw:
+                names.add(raw)
+                names.add(raw.rsplit(".", 1)[-1])
+    return names
+
+
+def _gather_avro_unresolved_refs(node, enclosing_namespace: str | None = None) -> set[str]:
+    refs: set[str] = set()
+
+    def visit(current, namespace: str | None):
+        if isinstance(current, dict):
+            node_type = current.get("type")
+            is_named = (
+                isinstance(node_type, str)
+                and node_type in ("record", "enum", "fixed")
+                and isinstance(current.get("name"), str)
+                and current["name"] != ""
+            )
+            child_namespace = namespace
+            if is_named:
+                full_name = _resolve_avro_fullname(current["name"], current.get("namespace"), namespace)
+                child_namespace = _namespace_for_children(current, full_name, namespace)
+
+            if isinstance(node_type, str):
+                if node_type not in PRIMITIVES:
+                    normalized = _normalize_avro_fullname(node_type, namespace)
+                    if isinstance(normalized, str) and normalized:
+                        refs.add(normalized)
+                elif node_type == "array":
+                    visit(current.get("items"), child_namespace)
+                elif node_type == "map":
+                    visit(current.get("values"), child_namespace)
+                elif node_type == "record":
+                    fields = current.get("fields")
+                    if isinstance(fields, list):
+                        for field in fields:
+                            visit(field, child_namespace)
+            elif isinstance(node_type, dict):
+                visit(node_type, namespace)
+            elif isinstance(node_type, list):
+                for branch in node_type:
+                    visit(branch, namespace)
+
+            fields = current.get("fields")
+            if isinstance(fields, list) and not (
+                isinstance(node_type, str) and node_type == "record"
+            ):
+                for field in fields:
+                    visit(field, child_namespace)
+
+            if "items" in current and not (
+                isinstance(node_type, str) and node_type == "array"
+            ):
+                visit(current.get("items"), child_namespace)
+            if "values" in current and not (
+                isinstance(node_type, str) and node_type == "map"
+            ):
+                visit(current.get("values"), child_namespace)
+            if "type" in current and not isinstance(node_type, (str, dict, list)):
+                visit(current.get("type"), namespace)
+            return
+
+        if isinstance(current, list):
+            for item in current:
+                visit(item, namespace)
+            return
+
+        if isinstance(current, str):
+            if current not in PRIMITIVES:
+                normalized = _normalize_avro_fullname(current, namespace)
+                if isinstance(normalized, str) and normalized:
+                    refs.add(normalized)
+
+    visit(node, enclosing_namespace)
+    return {name for name in refs if isinstance(name, str) and name}
+
 def _index_named_types(schema):
     idx: dict[str, tuple[dict, str | None, str | None]] = {}
 
@@ -274,6 +375,7 @@ def _index_named_types(schema):
 def _resolve_avro_named_once(schema: OrderedDict):
     idx = _index_named_types(schema)
     progress = False
+    resolved: set[str] = set()
 
     def resolve_type(value, depth: int, enclosing_namespace: str | None):
         nonlocal progress
@@ -290,8 +392,12 @@ def _resolve_avro_named_once(schema: OrderedDict):
                 entry = idx.get(value.rsplit(".", 1)[-1])
             if entry is None:
                 return value
-            node_def, _, child_ns = entry
+            node_def, full_name, child_ns = entry
             progress = True
+            if isinstance(full_name, str) and full_name:
+                resolved.add(full_name)
+            if isinstance(normalized, str) and normalized:
+                resolved.add(normalized)
             return deref(node_def, depth + 1, child_ns)
         if isinstance(value, list):
             return [resolve_type(branch, depth + 1, enclosing_namespace) for branch in value]
@@ -340,5 +446,5 @@ def _resolve_avro_named_once(schema: OrderedDict):
         return node
 
     out = deref(schema, 0, None)
-    return progress, out
+    return progress, out, resolved
 
