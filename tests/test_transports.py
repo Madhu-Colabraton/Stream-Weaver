@@ -184,6 +184,42 @@ def test_kafka_transport_excludes_kerberos_env_for_plain_mechanism():
     assert "sasl.kerberos.kinit.cmd" not in config
 
 
+def test_kafka_transport_supports_sasl_mechanisms_alias():
+    produced = []
+    captured_configs = []
+
+    def factory(config):
+        captured_configs.append(dict(config))
+        return StubProducer(config, produced)
+
+    env = {
+        "STREAM_WEAVER_KAFKA_BOOTSTRAP_SERVERS": "kafka:9092",
+    }
+
+    transport = KafkaTransport(env=env, producer_factory=factory)
+
+    ack = transport.send(
+        {"headers": {}},
+        client_properties={
+            "security.protocol": "SASL_SSL",
+            "sasl.mechanisms": "PLAIN",
+            "sasl.username": "svc",
+            "sasl.password": "secret",
+            "streamweaver.producer.topic": "alias-orders",
+        },
+        subject="stream-weaver.order-json",
+        session_id="sess-alias",
+    )
+
+    assert ack["status"] == "delivered"
+
+    assert captured_configs
+    config = captured_configs[0]
+    assert config["bootstrap.servers"] == "kafka:9092"
+    assert config["sasl.mechanism"] == "PLAIN"
+    assert config["sasl.mechanisms"] == "PLAIN"
+
+
 def test_kafka_transport_skips_without_bootstrap():
     transport = KafkaTransport(env={})
     ack = transport.send({"headers": {}}, client_properties={}, subject="orders", session_id="sess-2")
@@ -213,3 +249,17 @@ def test_kafka_transport_resolves_subject_specific_topic():
 
     assert ack["topic"] == "orders-topic"
     assert produced[0]["topic"] == "orders-topic"
+
+
+def test_translate_for_kafka_python_handles_sasl_mechanisms_alias():
+    kwargs = KafkaTransport._translate_for_kafka_python(
+        {
+            "bootstrap.servers": "kafka:9092",
+            "sasl.mechanisms": "PLAIN",
+            "security.protocol": "SASL_SSL",
+        }
+    )
+
+    assert kwargs["bootstrap_servers"] == "kafka:9092"
+    assert kwargs["security_protocol"] == "SASL_SSL"
+    assert kwargs["sasl_mechanism"] == "PLAIN"
