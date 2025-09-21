@@ -44,7 +44,7 @@
         <option value="{{ subject }}">{{ subject }}</option>
         {% endfor %}
       </select>
-      <span class="bar-label">Topics/Schemas:</span>
+      <span class="bar-label">Schemas:</span>
       <label for="registrySchema" class="visually-hidden">Schema</label>
       <select id="registrySchema" disabled>
         <option value="" selected disabled>Select schema…</option>
@@ -60,6 +60,6 @@
     <div id="treePane" class="pane"></div>
   </section>
 
-  <script src="{{ url_for('static', filename='app.js', v=14) }}"></script>
+  <script src="{{ url_for('static', filename='app.js', v=16) }}"></script>
 </body>
 </html>

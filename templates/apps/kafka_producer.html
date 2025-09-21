@@ -12,6 +12,7 @@
       data-endpoint-export="{{ endpoints.export }}"
       data-endpoint-session="{{ endpoints.session }}"
       data-endpoint-subjects="{{ endpoints.subjects }}"
+      data-endpoint-topics="{{ endpoints.topics }}"
       data-endpoint-versions="{{ endpoints.versions }}"
       data-endpoint-send="{{ endpoints.send }}">
   <header class="app-header">
@@ -50,18 +51,6 @@
 
   <section class="topbar">
     <div class="leftcluster">
-      <span class="bar-label">Kafka Target</span>
-      <label for="kafkaTopic" class="visually-hidden">Kafka topic</label>
-      <input id="kafkaTopic" type="text" placeholder="Topic (optional)" autocomplete="off" />
-      <label for="kafkaPartition" class="visually-hidden">Kafka partition</label>
-      <input id="kafkaPartition" type="number" min="0" step="1" placeholder="Partition" autocomplete="off" />
-      <label for="kafkaKey" class="visually-hidden">Kafka message key</label>
-      <input id="kafkaKey" type="text" placeholder="Message key (optional)" autocomplete="off" />
-    </div>
-  </section>
-
-  <section class="topbar">
-    <div class="leftcluster">
       <span class="bar-label">Schema Registry ⇒ Subjects:</span>
       <label for="registrySubject" class="visually-hidden">Subject</label>
       <select id="registrySubject" disabled>
@@ -70,7 +59,7 @@
         <option value="{{ subject }}">{{ subject }}</option>
         {% endfor %}
       </select>
-      <span class="bar-label">Topics/Schemas:</span>
+      <span class="bar-label">Schemas:</span>
       <label for="registrySchema" class="visually-hidden">Schema</label>
       <select id="registrySchema" disabled>
         <option value="" selected disabled>Select schema…</option>
@@ -82,6 +71,19 @@
     </div>
   </section>
 
+  <section class="topbar">
+    <div class="leftcluster">
+      <span class="bar-label">Kafka Target</span>
+      <label for="kafkaTopic" class="visually-hidden">Kafka topic</label>
+      <input id="kafkaTopic" type="text" placeholder="Topic (optional)" autocomplete="off" list="kafkaTopicList" />
+      <datalist id="kafkaTopicList"></datalist>
+      <label for="kafkaPartition" class="visually-hidden">Kafka partition</label>
+      <input id="kafkaPartition" type="number" min="0" step="1" placeholder="Partition" autocomplete="off" />
+      <label for="kafkaKey" class="visually-hidden">Kafka message key</label>
+      <input id="kafkaKey" type="text" placeholder="Message key (optional)" autocomplete="off" />
+    </div>
+  </section>
+
   <section class="main single">
     <p class="schema-hint">
       Inputs tinted blue &mdash; the ones using the <code>.byte-input</code> style &mdash; represent byte fields that
@@ -90,6 +92,6 @@
     <div id="treePane" class="pane"></div>
   </section>
 
-  <script src="{{ url_for('static', filename='app.js', v=14) }}"></script>
+  <script src="{{ url_for('static', filename='app.js', v=16) }}"></script>
 </body>
 </html>

@@ -40,6 +40,11 @@ class KafkaTransport:
         "sasl.username": "STREAM_WEAVER_KAFKA_SASL_USERNAME",
         "sasl.password": "STREAM_WEAVER_KAFKA_SASL_PASSWORD",
         "sasl.jaas.config": "STREAM_WEAVER_KAFKA_SASL_JAAS_CONFIG",
+        "sasl.kerberos.keytab": "STREAM_WEAVER_KAFKA_SASL_KERBEROS_KEYTAB",
+        "sasl.kerberos.principal": "STREAM_WEAVER_KAFKA_SASL_KERBEROS_PRINCIPAL",
+        "sasl.kerberos.service.name": "STREAM_WEAVER_KAFKA_SASL_KERBEROS_SERVICE_NAME",
+        "sasl.kerberos.kinit.cmd": "STREAM_WEAVER_KAFKA_SASL_KERBEROS_KINIT_CMD",
+        "sasl.kerberos.min.time.before.relogin": "STREAM_WEAVER_KAFKA_SASL_KERBEROS_MIN_TIME_BEFORE_RELOGIN",
         "client.id": "STREAM_WEAVER_KAFKA_CLIENT_ID",
         "ssl.ca.location": "STREAM_WEAVER_KAFKA_SSL_CA_LOCATION",
         "ssl.endpoint.identification.algorithm": "STREAM_WEAVER_KAFKA_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM",
@@ -144,6 +149,17 @@ class KafkaTransport:
             return f"{prefix}{self._normalise_subject_for_topic(subject)}"
 
         return None
+
+    def resolve_topic(
+        self,
+        *,
+        explicit_topic: Optional[str] = None,
+        subject: Optional[str] = None,
+        client_properties: Mapping[str, str] | None = None,
+    ) -> Optional[str]:
+        """Public wrapper around :meth:`_resolve_topic` for reuse in helpers."""
+
+        return self._resolve_topic(explicit_topic, subject, client_properties)
 
     @staticmethod
     def _normalise_subject_for_env(subject: str) -> str:

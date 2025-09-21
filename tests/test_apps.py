@@ -193,6 +193,50 @@ def test_registry_viewer_load(client, registry_session_id):
     assert payload["metadata"]["session"] == registry_session_id
 
 
+def test_kafka_producer_topics_endpoint_returns_subject_topics(client):
+    properties = {
+        "streamweaver.producer.topic.stream-weaver.customer-value": "customers-topic",
+        "streamweaver.producer.topic": "default-topic",
+    }
+    session = InMemorySchemaRegistrySession(
+        SAMPLE_REGISTRY_SCHEMAS,
+        client_properties=properties,
+    )
+    session_id = SESSION_STORE.create(session, session_id="topics-session")
+
+    response = client.get(
+        f"/kafka-producer/api/topics?session={session_id}"
+    )
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["session"] == session_id
+    assert payload["topics"] == ["customers-topic", "default-topic"]
+    assert payload["subject_topics"]["stream-weaver.customer-value"] == "customers-topic"
+    assert payload["subject_topics"]["stream-weaver.order-json"] == "default-topic"
+
+
+def test_kafka_consumer_topics_endpoint_returns_subject_topics(client):
+    properties = {
+        "streamweaver.producer.topic.stream-weaver.customer-value": "customers-topic",
+        "streamweaver.producer.topic": "default-topic",
+    }
+    session = InMemorySchemaRegistrySession(
+        SAMPLE_REGISTRY_SCHEMAS,
+        client_properties=properties,
+    )
+    session_id = SESSION_STORE.create(session, session_id="consumer-topics-session")
+
+    response = client.get(
+        f"/kafka-consumer/api/topics?session={session_id}"
+    )
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["session"] == session_id
+    assert payload["topics"] == ["customers-topic", "default-topic"]
+    assert payload["subject_topics"]["stream-weaver.customer-value"] == "customers-topic"
+    assert payload["subject_topics"]["stream-weaver.order-json"] == "default-topic"
+
+
 def test_producer_send_validates_and_enqueues(client, registry_session_id):
     subject = "stream-weaver.customer-value"
     response = client.post(

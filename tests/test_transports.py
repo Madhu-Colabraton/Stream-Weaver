@@ -101,6 +101,50 @@ def test_kafka_transport_uses_properties_for_configuration():
     assert payload["transport"]["session"] == "sess-1"
 
 
+def test_kafka_transport_includes_kerberos_configuration():
+    produced = []
+    captured_configs = []
+
+    def factory(config):
+        captured_configs.append(dict(config))
+        return StubProducer(config, produced)
+
+    transport = KafkaTransport(env={}, producer_factory=factory)
+
+    kerberos_properties = {
+        "bootstrap.servers": "kafka:19092",
+        "security.protocol": "SASL_PLAINTEXT",
+        "sasl.mechanism": "GSSAPI",
+        "sasl.kerberos.keytab": "/etc/security/keytabs/app.keytab",
+        "sasl.kerberos.principal": "svc/app@EXAMPLE.COM",
+        "sasl.kerberos.service.name": "kafka",
+        "sasl.kerberos.kinit.cmd": "/usr/bin/kinit -R",
+        "sasl.kerberos.min.time.before.relogin": "60000",
+        "streamweaver.producer.topic": "kerberos-orders",
+    }
+
+    ack = transport.send(
+        {"headers": {}},
+        client_properties=kerberos_properties,
+        subject="stream-weaver.order-json",
+        session_id="sess-kerberos",
+    )
+
+    assert ack["status"] == "delivered"
+    assert ack["topic"] == "kerberos-orders"
+    assert captured_configs
+
+    config = captured_configs[0]
+    for key in [
+        "sasl.kerberos.keytab",
+        "sasl.kerberos.principal",
+        "sasl.kerberos.service.name",
+        "sasl.kerberos.kinit.cmd",
+        "sasl.kerberos.min.time.before.relogin",
+    ]:
+        assert config[key] == kerberos_properties[key]
+
+
 def test_kafka_transport_skips_without_bootstrap():
     transport = KafkaTransport(env={})
     ack = transport.send({"headers": {}}, client_properties={}, subject="orders", session_id="sess-2")
