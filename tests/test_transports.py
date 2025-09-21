@@ -145,6 +145,45 @@ def test_kafka_transport_includes_kerberos_configuration():
         assert config[key] == kerberos_properties[key]
 
 
+def test_kafka_transport_excludes_kerberos_env_for_plain_mechanism():
+    produced = []
+    captured_configs = []
+
+    def factory(config):
+        captured_configs.append(dict(config))
+        return StubProducer(config, produced)
+
+    env = {
+        "STREAM_WEAVER_KAFKA_BOOTSTRAP_SERVERS": "kafka:9092",
+        "STREAM_WEAVER_KAFKA_SASL_KERBEROS_KEYTAB": "/etc/security/keytabs/app.keytab",
+        "STREAM_WEAVER_KAFKA_SASL_KERBEROS_KINIT_CMD": "/usr/bin/kinit -R",
+    }
+
+    transport = KafkaTransport(env=env, producer_factory=factory)
+
+    ack = transport.send(
+        {"headers": {}},
+        client_properties={
+            "security.protocol": "SASL_SSL",
+            "sasl.mechanism": "PLAIN",
+            "sasl.username": "svc",
+            "sasl.password": "secret",
+            "streamweaver.producer.topic": "plain-orders",
+        },
+        subject="stream-weaver.order-json",
+        session_id="sess-plain",
+    )
+
+    assert ack["status"] == "delivered"
+
+    assert captured_configs
+    config = captured_configs[0]
+    assert config["bootstrap.servers"] == "kafka:9092"
+    assert config["sasl.mechanism"] == "PLAIN"
+    assert "sasl.kerberos.keytab" not in config
+    assert "sasl.kerberos.kinit.cmd" not in config
+
+
 def test_kafka_transport_skips_without_bootstrap():
     transport = KafkaTransport(env={})
     ack = transport.send({"headers": {}}, client_properties={}, subject="orders", session_id="sess-2")
