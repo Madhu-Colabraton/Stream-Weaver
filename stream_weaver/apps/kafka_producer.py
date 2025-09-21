@@ -14,6 +14,7 @@ from stream_weaver.core import (
 )
 
 from .registry import SESSION_STORE, SchemaRegistryError
+from .topics import collect_subject_topics
 from .workflows import ProducerWorkflow
 
 kafka_producer = Blueprint("kafka_producer", __name__, url_prefix="/kafka-producer")
@@ -25,6 +26,17 @@ def _extract_session(payload: Dict[str, Any]) -> str:
     if not session_id:
         raise ValueError("Provide a Schema Registry session identifier using 'session'.")
     return session_id
+
+
+def _resolve_session_from_query() -> tuple[str, Any]:
+    session_id = (request.args.get("session") or "").strip()
+    if not session_id:
+        raise ValueError("Provide a Schema Registry session identifier using 'session'.")
+    try:
+        session = SESSION_STORE.get(session_id)
+    except KeyError as exc:
+        raise ValueError("Unknown Schema Registry session identifier.") from exc
+    return session_id, session
 
 
 @kafka_producer.get("/")
@@ -55,7 +67,7 @@ def index():
         "export": url_for("kafka_registry_schema_viewer.api_export"),
         "session": url_for("kafka_registry_schema_viewer.create_session"),
         "subjects": url_for("kafka_registry_schema_viewer.list_subjects"),
-        "topics": url_for("kafka_registry_schema_viewer.list_topics"),
+        "topics": url_for("kafka_producer.list_topics"),
         "versions": url_for(
             "kafka_registry_schema_viewer.list_subject_versions",
             subject="__SUBJECT__",
@@ -69,6 +81,30 @@ def index():
         subjects=subjects,
         endpoints=endpoints,
     )
+
+
+@kafka_producer.get("/api/topics")
+def list_topics():
+    try:
+        session_id, session = _resolve_session_from_query()
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+    raw_subjects = request.args.getlist("subject")
+    requested_subjects: List[str] = []
+    for entry in raw_subjects:
+        candidate = (entry or "").strip()
+        if candidate:
+            requested_subjects.append(candidate)
+
+    try:
+        topics, subject_topics = collect_subject_topics(
+            session, subjects=requested_subjects if requested_subjects else None
+        )
+    except SchemaRegistryError as exc:
+        return jsonify(error=str(exc)), 502
+
+    return jsonify(session=session_id, topics=topics, subject_topics=subject_topics)
 
 
 @kafka_producer.post("/api/send")

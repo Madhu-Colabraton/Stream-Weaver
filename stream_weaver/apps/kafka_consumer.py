@@ -1,13 +1,14 @@
 """Stream-Weaver Kafka-Consumer (App D)."""
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from flask import Blueprint, jsonify, render_template, request
 
 from stream_weaver.core import FetchError, FieldValidationError, SchemaProcessingError
 
-from .registry import SESSION_STORE
+from .registry import SESSION_STORE, SchemaRegistryError
+from .topics import collect_subject_topics
 from .workflows import ConsumerWorkflow
 
 kafka_consumer = Blueprint("kafka_consumer", __name__, url_prefix="/kafka-consumer")
@@ -21,6 +22,17 @@ def _extract_session(payload: Dict[str, Any]) -> str:
     return session_id
 
 
+def _resolve_session_from_query() -> tuple[str, Any]:
+    session_id = (request.args.get("session") or "").strip()
+    if not session_id:
+        raise ValueError("Provide a Schema Registry session identifier using 'session'.")
+    try:
+        session = SESSION_STORE.get(session_id)
+    except KeyError as exc:
+        raise ValueError("Unknown Schema Registry session identifier.") from exc
+    return session_id, session
+
+
 @kafka_consumer.get("/")
 def index():
     return render_template(
@@ -28,6 +40,30 @@ def index():
         app_title="Stream-Weaver Kafka-Consumer",
         subjects=[],
     )
+
+
+@kafka_consumer.get("/api/topics")
+def list_topics():
+    try:
+        session_id, session = _resolve_session_from_query()
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+    raw_subjects = request.args.getlist("subject")
+    requested_subjects: List[str] = []
+    for entry in raw_subjects:
+        candidate = (entry or "").strip()
+        if candidate:
+            requested_subjects.append(candidate)
+
+    try:
+        topics, subject_topics = collect_subject_topics(
+            session, subjects=requested_subjects if requested_subjects else None
+        )
+    except SchemaRegistryError as exc:
+        return jsonify(error=str(exc)), 502
+
+    return jsonify(session=session_id, topics=topics, subject_topics=subject_topics)
 
 
 @kafka_consumer.post("/api/consume")

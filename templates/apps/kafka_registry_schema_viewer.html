@@ -12,7 +12,6 @@
       data-endpoint-export="{{ url_for('kafka_registry_schema_viewer.api_export') }}"
       data-endpoint-session="{{ url_for('kafka_registry_schema_viewer.create_session') }}"
       data-endpoint-subjects="{{ url_for('kafka_registry_schema_viewer.list_subjects') }}"
-      data-endpoint-topics="{{ url_for('kafka_registry_schema_viewer.list_topics') }}"
       data-endpoint-versions="{{ url_for('kafka_registry_schema_viewer.list_subject_versions', subject='__SUBJECT__') }}">
   <header class="app-header">
     <h1>{{ app_title }}</h1>

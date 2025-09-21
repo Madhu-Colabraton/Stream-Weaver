@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, Tuple
 
 from flask import Blueprint, jsonify, render_template, request
 
@@ -25,7 +25,6 @@ from .registry import (
     parse_properties,
     extract_schema_display_name,
 )
-from .transports import KafkaTransport
 from .utils import send_delivery
 from .workflows import RegistryWorkflow
 
@@ -124,53 +123,6 @@ def list_subjects():
         return jsonify(error=str(exc)), 502
 
     return jsonify(session=session_id, subjects=subjects)
-
-
-@kafka_registry_schema_viewer.get("/api/topics")
-def list_topics():
-    try:
-        session_id, session = _resolve_session_from_request()
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
-
-    raw_subjects = request.args.getlist("subject")
-    requested_subjects: List[str] = []
-    for entry in raw_subjects:
-        candidate = (entry or "").strip()
-        if candidate:
-            requested_subjects.append(candidate)
-
-    subjects: List[str]
-    if requested_subjects:
-        subjects = requested_subjects
-    else:
-        try:
-            subjects = list(session.list_subjects())
-        except SchemaRegistryError as exc:
-            return jsonify(error=str(exc)), 502
-
-    transport = KafkaTransport()
-    client_properties = getattr(session, "client_properties", None)
-
-    subject_topics: Dict[str, str] = {}
-    seen_topics: Set[str] = set()
-    topics: List[str] = []
-
-    for subject in subjects:
-        resolved = transport.resolve_topic(subject=subject, client_properties=client_properties)
-        if not resolved:
-            continue
-        topic = resolved.strip()
-        if not topic:
-            continue
-        subject_topics[subject] = topic
-        if topic not in seen_topics:
-            seen_topics.add(topic)
-            topics.append(topic)
-
-    topics.sort()
-
-    return jsonify(session=session_id, topics=topics, subject_topics=subject_topics)
 
 
 @kafka_registry_schema_viewer.get("/api/subjects/<path:subject>/versions")
