@@ -194,7 +194,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .preview-section {
   margin-top: 16px;
-  width: 95vw;
+  width: 100%;
   max-width: 1600px;
   display: flex;
   flex-direction: column;
