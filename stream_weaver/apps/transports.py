@@ -75,6 +75,7 @@ class KafkaTransport:
         properties = dict(client_properties or {})
         config: Dict[str, str] = {}
         env_overrides: set[str] = set()
+        property_overrides: set[str] = set()
 
         for key, env_key in self._ENV_KEY_MAP.items():
             value = properties.get(key)
@@ -82,6 +83,7 @@ class KafkaTransport:
                 value_str = str(value).strip()
                 if value_str:
                     config[key] = value_str
+                    property_overrides.add(key)
                     continue
 
             env_value = self._env.get(env_key)
@@ -97,14 +99,27 @@ class KafkaTransport:
         for primary, alias in alias_pairs:
             primary_value = config.get(primary)
             alias_value = config.get(alias)
-            if primary_value and not alias_value:
+            primary_from_props = primary in property_overrides
+            alias_from_props = alias in property_overrides
+
+            if alias_from_props and alias_value is not None:
+                config[primary] = alias_value
+                property_overrides.add(primary)
+                continue
+
+            if primary_from_props and primary_value is not None:
                 config[alias] = primary_value
-            elif alias_value and not primary_value:
+                property_overrides.add(alias)
+                continue
+
+            if primary_value is not None and alias_value is None:
+                config[alias] = primary_value
+            elif alias_value is not None and primary_value is None:
                 config[primary] = alias_value
 
         protocol_raw = config.get("security.protocol")
         protocol = str(protocol_raw).strip().upper() if protocol_raw is not None else ""
-        mechanism_raw = config.get("sasl.mechanism")
+        mechanism_raw = config.get("sasl.mechanisms") or config.get("sasl.mechanism")
         mechanism = str(mechanism_raw).strip().upper() if mechanism_raw is not None else ""
 
         if "SASL" not in protocol or (mechanism and mechanism not in {"GSSAPI", "KERBEROS"}):
@@ -257,7 +272,7 @@ class KafkaTransport:
             kwargs["bootstrap_servers"] = config["bootstrap.servers"]
         if config.get("security.protocol"):
             kwargs["security_protocol"] = config["security.protocol"]
-        mechanism = config.get("sasl.mechanism") or config.get("sasl.mechanisms")
+        mechanism = config.get("sasl.mechanisms") or config.get("sasl.mechanism")
         if mechanism:
             kwargs["sasl_mechanism"] = mechanism
         if config.get("sasl.username"):

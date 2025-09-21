@@ -1,4 +1,5 @@
 import json
+from typing import Any, Mapping
 
 from stream_weaver.apps.transports import KafkaTransport
 
@@ -184,16 +185,17 @@ def test_kafka_transport_excludes_kerberos_env_for_plain_mechanism():
     assert "sasl.kerberos.kinit.cmd" not in config
 
 
-def test_kafka_transport_supports_sasl_mechanisms_alias():
-    produced = []
-    captured_configs = []
+def test_kafka_transport_supports_sasl_mechanisms_alias() -> None:
+    produced: list[dict[str, Any]] = []
+    captured_configs: list[dict[str, str]] = []
 
-    def factory(config):
+    def factory(config: Mapping[str, str]) -> StubProducer:
         captured_configs.append(dict(config))
         return StubProducer(config, produced)
 
     env = {
         "STREAM_WEAVER_KAFKA_BOOTSTRAP_SERVERS": "kafka:9092",
+        "STREAM_WEAVER_KAFKA_SASL_MECHANISM": "GSSAPI",
     }
 
     transport = KafkaTransport(env=env, producer_factory=factory)
@@ -251,7 +253,7 @@ def test_kafka_transport_resolves_subject_specific_topic():
     assert produced[0]["topic"] == "orders-topic"
 
 
-def test_translate_for_kafka_python_handles_sasl_mechanisms_alias():
+def test_translate_for_kafka_python_handles_sasl_mechanisms_alias() -> None:
     kwargs = KafkaTransport._translate_for_kafka_python(
         {
             "bootstrap.servers": "kafka:9092",
