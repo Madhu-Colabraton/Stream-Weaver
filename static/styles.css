@@ -146,9 +146,10 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   margin: 0;
   font-size: 14px;
   color: #444;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .status.msg.ok { color: #127c19; }
 .status.msg.err { color: #b00020; }
