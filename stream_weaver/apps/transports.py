@@ -73,15 +73,32 @@ class KafkaTransport:
     ) -> Optional[Dict[str, str]]:
         properties = dict(client_properties or {})
         config: Dict[str, str] = {}
+        env_overrides: set[str] = set()
 
         for key, env_key in self._ENV_KEY_MAP.items():
             value = properties.get(key)
-            if value is None or str(value).strip() == "":
-                env_value = self._env.get(env_key)
-                value = env_value if env_value not in (None, "") else value
-            if value is None:
+            if value is not None:
+                value_str = str(value).strip()
+                if value_str:
+                    config[key] = value_str
+                    continue
+
+            env_value = self._env.get(env_key)
+            if env_value in (None, ""):
                 continue
-            config[key] = str(value).strip()
+
+            config[key] = str(env_value).strip()
+            env_overrides.add(key)
+
+        protocol_raw = config.get("security.protocol")
+        protocol = str(protocol_raw).strip().upper() if protocol_raw is not None else ""
+        mechanism_raw = config.get("sasl.mechanism")
+        mechanism = str(mechanism_raw).strip().upper() if mechanism_raw is not None else ""
+
+        if "SASL" not in protocol or (mechanism and mechanism not in {"GSSAPI", "KERBEROS"}):
+            for key in list(config):
+                if key.startswith("sasl.kerberos.") and key in env_overrides:
+                    config.pop(key, None)
 
         bootstrap = config.get("bootstrap.servers")
         if not bootstrap:
