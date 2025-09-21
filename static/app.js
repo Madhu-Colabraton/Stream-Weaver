@@ -1,5 +1,5 @@
 /* app.js loaded */
-console.log("app.js loaded v15 (app properties integration)");
+console.log("app.js loaded v16 (registry topics integration)");
 
 // ---------- State ----------
 let CURRENT = {
@@ -29,6 +29,7 @@ const btnAppPropsUse      = document.getElementById("btnAppPropsUse");
 const appPropsMessageCheckbox = document.getElementById("chkAppPropsMessageHeader");
 const appPropsKafkaCheckbox   = document.getElementById("chkAppPropsKafkaHeader");
 const kafkaTopicInput   = document.getElementById("kafkaTopic");
+const kafkaTopicList    = document.getElementById("kafkaTopicList");
 const kafkaPartitionInput = document.getElementById("kafkaPartition");
 const kafkaKeyInput     = document.getElementById("kafkaKey");
 const appRoot       = document.body || document.documentElement;
@@ -39,9 +40,11 @@ const API_ENDPOINTS = {
   send: dataset.endpointSend || "/kafka-producer/api/send",
   subjects: dataset.endpointSubjects || "",
   session: dataset.endpointSession || "",
+  topics: dataset.endpointTopics || "",
   subjectVersions: dataset.endpointVersions || "",
 };
 const appFlavor = (dataset.app || "").toString().toLowerCase();
+const isKafkaProducer = appFlavor === "kafka-producer";
 const isRegistryViewer = appFlavor === "registry-viewer";
 const isSchemaStudio = appFlavor === "schema-studio";
 const usesRegistryIntegration = isRegistryViewer || appFlavor === "kafka-producer";
@@ -61,6 +64,8 @@ const registryState = {
   selectedVersion: "",
   availableVersions: [],
   versionDetails: [],
+  topicBySubject: new Map(),
+  availableTopics: [],
 };
 
 const appPropsState = {
@@ -71,6 +76,24 @@ const appPropsState = {
 };
 
 const STATUS_READY_TEXT = "Ready.";
+
+if (kafkaTopicInput && kafkaTopicInput.dataset) {
+  if (kafkaTopicInput.dataset.autoTopic === undefined) {
+    kafkaTopicInput.dataset.autoTopic = "";
+  }
+  kafkaTopicInput.addEventListener("input", () => {
+    const autoValue = kafkaTopicInput.dataset.autoTopic || "";
+    if (!autoValue) {
+      return;
+    }
+    const currentValue = typeof kafkaTopicInput.value === "string"
+      ? kafkaTopicInput.value.trim()
+      : "";
+    if (!currentValue || currentValue !== autoValue) {
+      kafkaTopicInput.dataset.autoTopic = "";
+    }
+  });
+}
 
 function buildMemoryAckMessage(ack) {
   if (!ack || typeof ack !== "object") return "";
@@ -1296,9 +1319,22 @@ function hasRegistrySession() {
 function buildUrlWithParams(base, params) {
   if (!base) return "";
   const search = new URLSearchParams();
+  const appendValue = (key, raw) => {
+    if (raw === undefined || raw === null) return;
+    const text = String(raw).trim();
+    if (!text) return;
+    search.append(key, text);
+  };
   Object.entries(params || {}).forEach(([key, value]) => {
-    if (value === undefined || value === null || value === "") return;
-    search.append(key, value);
+    if (Array.isArray(value)) {
+      value.forEach((entry) => appendValue(key, entry));
+      return;
+    }
+    if (value instanceof Set) {
+      value.forEach((entry) => appendValue(key, entry));
+      return;
+    }
+    appendValue(key, value);
   });
   const query = search.toString();
   if (!query) return base;
@@ -1623,6 +1659,161 @@ function resetRegistryWorkflow({ keepProperties = false } = {}) {
   populateRegistrySubjects([]);
   resetRegistrySchemaSelect();
   clearUI();
+  resetKafkaTopicSuggestions({ clearInput: true });
+}
+
+function populateKafkaTopicDatalist(topics) {
+  if (!isKafkaProducer || !kafkaTopicList) return;
+  kafkaTopicList.innerHTML = "";
+  const entries = Array.isArray(topics) ? topics : [];
+  entries.forEach((topic) => {
+    if (typeof topic !== "string") return;
+    const value = topic.trim();
+    if (!value) return;
+    const option = document.createElement("option");
+    option.value = value;
+    kafkaTopicList.appendChild(option);
+  });
+}
+
+function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
+  if (!isKafkaProducer) return;
+  registryState.topicBySubject = new Map();
+  registryState.availableTopics = [];
+  populateKafkaTopicDatalist([]);
+  if (!kafkaTopicInput) return;
+  const dataset = kafkaTopicInput.dataset || {};
+  if (clearInput) {
+    kafkaTopicInput.value = "";
+  }
+  if (dataset) {
+    dataset.autoTopic = "";
+  }
+}
+
+function applyKafkaTopicSuggestionForSubject(subject) {
+  if (!isKafkaProducer || !kafkaTopicInput) return;
+  const target = typeof subject === "string" ? subject.trim() : "";
+  const mapping = registryState.topicBySubject instanceof Map
+    ? registryState.topicBySubject
+    : new Map();
+  const suggested = target && mapping.has(target) ? mapping.get(target) : "";
+  const dataset = kafkaTopicInput.dataset || {};
+  const autoValue = dataset.autoTopic || "";
+  const currentValue = typeof kafkaTopicInput.value === "string"
+    ? kafkaTopicInput.value.trim()
+    : "";
+  if (suggested) {
+    if (!currentValue || currentValue === autoValue) {
+      kafkaTopicInput.value = suggested;
+    }
+    if (dataset) {
+      dataset.autoTopic = suggested;
+    }
+    return;
+  }
+
+  if (autoValue && currentValue === autoValue) {
+    kafkaTopicInput.value = "";
+  }
+  if (dataset) {
+    dataset.autoTopic = "";
+  }
+}
+
+function storeRegistryTopicsFromResponse(payload) {
+  if (!isKafkaProducer) return;
+  const mappingSource = payload && typeof payload === "object"
+    ? (payload.subject_topics || payload.subjectTopics)
+    : null;
+  const topicMap = new Map();
+  if (mappingSource && typeof mappingSource === "object") {
+    Object.entries(mappingSource).forEach(([subject, topic]) => {
+      if (typeof subject !== "string") return;
+      const subjectKey = subject.trim();
+      if (!subjectKey) return;
+      const topicValue = typeof topic === "string"
+        ? topic.trim()
+        : String(topic || "").trim();
+      if (!topicValue) return;
+      topicMap.set(subjectKey, topicValue);
+    });
+  }
+
+  registryState.topicBySubject = topicMap;
+
+  const uniqueTopics = [];
+  const seenTopics = new Set();
+  const addTopicCandidate = (candidate) => {
+    if (typeof candidate !== "string") return;
+    const topicValue = candidate.trim();
+    if (!topicValue || seenTopics.has(topicValue)) return;
+    seenTopics.add(topicValue);
+    uniqueTopics.push(topicValue);
+  };
+
+  const topicsList = payload && typeof payload === "object"
+    ? (payload.topics || payload.topic_list || payload.topicList)
+    : null;
+
+  if (Array.isArray(topicsList)) {
+    topicsList.forEach((entry) => addTopicCandidate(entry));
+  }
+
+  topicMap.forEach((topic) => addTopicCandidate(topic));
+
+  uniqueTopics.sort((a, b) => a.localeCompare(b));
+  registryState.availableTopics = uniqueTopics;
+  populateKafkaTopicDatalist(uniqueTopics);
+  applyKafkaTopicSuggestionForSubject(registryState.selectedSubject);
+}
+
+async function refreshKafkaTopics(subjects) {
+  if (!isKafkaProducer || !API_ENDPOINTS.topics) return;
+  if (!hasRegistrySession()) {
+    resetKafkaTopicSuggestions({ clearInput: true });
+    return;
+  }
+
+  const subjectList = Array.isArray(subjects) ? subjects : [];
+  const normalizedSubjects = subjectList
+    .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
+    .filter((entry) => entry.length > 0);
+
+  resetKafkaTopicSuggestions({ clearInput: false });
+
+  const params = { session: registryState.sessionId };
+  if (normalizedSubjects.length > 0) {
+    params.subject = normalizedSubjects;
+  }
+
+  const endpoint = buildUrlWithParams(API_ENDPOINTS.topics, params);
+  if (!endpoint) {
+    return;
+  }
+
+  try {
+    const res = await fetch(endpoint, { headers: { "Accept": "application/json" } });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (err) {
+      console.error("Failed to parse Kafka topics response JSON:", err);
+      return;
+    }
+
+    if (!res.ok) {
+      const message = data && typeof data === "object" && data.error
+        ? data.error
+        : "Failed to list Kafka topics.";
+      console.error(message);
+      return;
+    }
+
+    storeRegistryTopicsFromResponse(data);
+  } catch (err) {
+    console.error("Failed to fetch Kafka topics:", err);
+  }
 }
 
 function updateClientLoadButtonState() {
@@ -1885,6 +2076,20 @@ function populateRegistrySubjects(subjects) {
     registryState.selectedSubject = "";
   } else if (matched) {
     registryState.selectedSubject = matched;
+  } else {
+    registryState.selectedSubject = "";
+  }
+
+  if (isKafkaProducer) {
+    if (!sessionActive || unique.length === 0) {
+      resetKafkaTopicSuggestions({ clearInput: true });
+      applyKafkaTopicSuggestionForSubject("");
+    } else {
+      applyKafkaTopicSuggestionForSubject(registryState.selectedSubject);
+      refreshKafkaTopics(unique).catch((err) => {
+        console.error("Failed to refresh Kafka topics:", err);
+      });
+    }
   }
 }
 
@@ -2100,6 +2305,9 @@ function initializeRegistryIntegration() {
       const subject = event.target && event.target.value ? event.target.value.trim() : "";
       registryState.selectedSubject = subject;
       registryState.selectedVersion = "";
+      if (isKafkaProducer) {
+        applyKafkaTopicSuggestionForSubject(subject);
+      }
       if (!subject) {
         clearUI();
         resetRegistrySchemaSelect();

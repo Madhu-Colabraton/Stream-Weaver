@@ -150,6 +150,17 @@ class KafkaTransport:
 
         return None
 
+    def resolve_topic(
+        self,
+        *,
+        explicit_topic: Optional[str] = None,
+        subject: Optional[str] = None,
+        client_properties: Mapping[str, str] | None = None,
+    ) -> Optional[str]:
+        """Public wrapper around :meth:`_resolve_topic` for reuse in helpers."""
+
+        return self._resolve_topic(explicit_topic, subject, client_properties)
+
     @staticmethod
     def _normalise_subject_for_env(subject: str) -> str:
         return re.sub(r"[^A-Z0-9]+", "_", subject.upper())

@@ -55,6 +55,7 @@ def index():
         "export": url_for("kafka_registry_schema_viewer.api_export"),
         "session": url_for("kafka_registry_schema_viewer.create_session"),
         "subjects": url_for("kafka_registry_schema_viewer.list_subjects"),
+        "topics": url_for("kafka_registry_schema_viewer.list_topics"),
         "versions": url_for(
             "kafka_registry_schema_viewer.list_subject_versions",
             subject="__SUBJECT__",
