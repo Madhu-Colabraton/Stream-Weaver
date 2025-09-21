@@ -21,6 +21,7 @@ const btnExport        = document.getElementById("btnExport");
 const btnSend          = document.getElementById("btnSend");
 const statusMsg        = document.getElementById("statusMsg");
 const treePane         = document.getElementById("treePane");
+const kafkaMessagePreview = document.getElementById("kafkaMessagePreview");
 const clientPropsInput = document.getElementById("clientPropsFile");
 const btnClientLoad    = document.getElementById("btnClientLoad");
 const btnConnect       = document.getElementById("btnConnect");
@@ -5878,6 +5879,16 @@ async function handleSendClick() {
 
   if (Object.keys(kafkaOptions).length > 0) {
     payload.kafka = kafkaOptions;
+  }
+
+  if (kafkaMessagePreview) {
+    try {
+      kafkaMessagePreview.textContent = JSON.stringify(payload, null, 2);
+      kafkaMessagePreview.scrollTop = 0;
+    } catch (err) {
+      kafkaMessagePreview.textContent = "Unable to render payload preview.";
+      console.error("Failed to render payload preview:", err);
+    }
   }
 
   try {

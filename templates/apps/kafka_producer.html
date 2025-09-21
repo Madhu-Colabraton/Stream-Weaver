@@ -90,6 +90,10 @@
       Stream-Weaver handles with special processing.
     </p>
     <div id="treePane" class="pane"></div>
+    <section class="preview-section" aria-labelledby="kafkaPreviewHeading">
+      <h2 id="kafkaPreviewHeading" class="preview-title">Outgoing message preview</h2>
+      <pre id="kafkaMessagePreview" class="preview-output" aria-live="polite">// Kafka payload preview will appear here.</pre>
+    </section>
   </section>
 
   <script src="{{ url_for('static', filename='app.js', v=16) }}"></script>
