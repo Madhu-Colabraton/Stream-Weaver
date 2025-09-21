@@ -46,14 +46,16 @@ def flatten_refs_or_fail(schema: OrderedDict, kind: str) -> OrderedDict:
             missing = sorted({name for name in unresolved if name not in defined})
             if missing:
                 detail = ", ".join(missing)
-                raise ValueError(f"Unresolved Avro named references: {detail}.")
+                error_msg = f"Unresolved Avro named references: {detail}."
+                raise ValueError(error_msg)
             remaining = sorted({name for name in unresolved if name not in resolved_names})
             if remaining:
                 detail = ", ".join(remaining)
-                raise ValueError(
+                error_msg = (
                     "Unresolved Avro named references remain after 3 passes: "
                     f"{detail}."
                 )
+                raise ValueError(error_msg)
     return work
 
 # ---------- JSON Schema ----------

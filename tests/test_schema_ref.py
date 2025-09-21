@@ -63,7 +63,7 @@ def test_flatten_avro_missing_named_type_raises():
         )
     )
 
-    with pytest.raises(ValueError) as excinfo:
+    with pytest.raises(ValueError, match="Unknown") as excinfo:
         flatten_refs_or_fail(schema, "avro")
 
     assert "Unknown" in str(excinfo.value)
