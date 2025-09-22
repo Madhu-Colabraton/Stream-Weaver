@@ -6,7 +6,6 @@ import pytest
 from stream_weaver.apps import transports
 
 KafkaTransport = transports.KafkaTransport
-KafkaTransport._RECORD_NAME_PATTERN = transports._RECORD_NAME_PATTERN
 
 
 @pytest.mark.parametrize(

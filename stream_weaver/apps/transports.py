@@ -194,6 +194,7 @@ class KafkaTransport:
 
     _ROLE_PREFIXES: Tuple[Tuple[str, str], ...] = DEFAULT_ROLE_PREFIXES
     _ROLE_SUFFIXES: Tuple[Tuple[str, str], ...] = DEFAULT_ROLE_SUFFIXES
+    _RECORD_NAME_PATTERN = _RECORD_NAME_PATTERN
     _SUBJECT_STRATEGIES: Tuple[SubjectStrategy, ...] = DEFAULT_SUBJECT_STRATEGIES
 
     def _derive_topic_from_subject(
