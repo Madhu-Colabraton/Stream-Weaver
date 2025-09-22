@@ -1,6 +1,8 @@
 import json
 from typing import Any, Mapping
 
+import pytest
+
 from stream_weaver.apps.transports import KafkaTransport
 
 
@@ -265,3 +267,52 @@ def test_translate_for_kafka_python_handles_sasl_mechanisms_alias() -> None:
     assert kwargs["bootstrap_servers"] == "kafka:9092"
     assert kwargs["security_protocol"] == "SASL_SSL"
     assert kwargs["sasl_mechanism"] == "PLAIN"
+
+
+@pytest.mark.parametrize(
+    "subject, expected_topic, expected_strategy, expected_role",
+    [
+        ("orders", "orders", "TopicNameStrategy", None),
+        ("orders-value", "orders", "TopicNameStrategy", "value"),
+        ("orders-key", "orders", "TopicNameStrategy", "key"),
+        (
+            "orders-com.example.Order-value",
+            "orders",
+            "TopicRecordNameStrategy",
+            "value",
+        ),
+        (
+            "orders-com.example.Order-key",
+            "orders",
+            "TopicRecordNameStrategy",
+            "key",
+        ),
+        ("com.example.Order", None, "RecordNameStrategy", None),
+        ("com.example.Order-key", None, "RecordNameStrategy", "key"),
+    ],
+)
+def test_derive_topic_from_subject_variants(
+    subject: str, expected_topic: str | None, expected_strategy: str | None, expected_role: str | None
+) -> None:
+    topic, details = KafkaTransport._derive_topic_from_subject(subject)
+
+    assert topic == expected_topic
+    assert details["strategy"] == expected_strategy
+    assert details["role"] == expected_role
+
+
+@pytest.mark.parametrize(
+    "subject, expected",
+    [
+        ("orders", "orders"),
+        ("orders-value", "orders"),
+        ("orders-key", "orders"),
+        ("orders-com.example.Order-value", "orders"),
+        ("orders-com.example.Order-key", "orders"),
+        ("com.example.Order", None),
+    ],
+)
+def test_resolve_topic_uses_subject_derivation(subject: str, expected: str | None) -> None:
+    transport = KafkaTransport(env={})
+
+    assert transport._resolve_topic(None, subject, {}) == expected

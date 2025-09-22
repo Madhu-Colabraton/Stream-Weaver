@@ -154,6 +154,71 @@ class KafkaTransport:
             password = password_match.group(1)
         return username, password
 
+    @staticmethod
+    def _derive_topic_from_subject(
+        subject: Optional[str],
+    ) -> Tuple[Optional[str], Dict[str, Optional[str]]]:
+        """Guess a Kafka topic name from a Schema Registry subject."""
+
+        details: Dict[str, Optional[str]] = {"strategy": None, "role": None}
+
+        if not isinstance(subject, str):
+            return None, details
+
+        candidate = subject.strip()
+        if not candidate:
+            return None, details
+
+        working = candidate
+        lowered = working.lower()
+        role: Optional[str] = None
+
+        suffix_map: Tuple[Tuple[str, str], ...] = (
+            ("-value", "value"),
+            ("-key", "key"),
+        )
+        for suffix, suffix_role in suffix_map:
+            if lowered.endswith(suffix):
+                role = suffix_role
+                working = working[: -len(suffix)]
+                lowered = working.lower()
+                break
+
+        working = working.strip()
+        details["role"] = role
+
+        if not working:
+            details["strategy"] = "TopicNameStrategy" if role else None
+            return None, details
+
+        if "-" not in working and "." in working:
+            details["strategy"] = "RecordNameStrategy"
+            return None, details
+
+        topic: Optional[str] = None
+        strategy: Optional[str] = None
+
+        record_match = re.search(r"-(?:[A-Za-z_][\w]*\.)+[A-Za-z_][\w]*$", working)
+        if record_match:
+            topic = working[: record_match.start()]
+            strategy = "TopicRecordNameStrategy"
+        else:
+            simple_match = re.search(r"-[A-Z][A-Za-z0-9_]*$", working)
+            if simple_match:
+                topic = working[: simple_match.start()]
+                strategy = "TopicRecordNameStrategy"
+
+        if topic is None:
+            topic = working
+            strategy = strategy or "TopicNameStrategy"
+
+        topic = topic.rstrip("- ")
+        if not topic:
+            topic = None
+
+        details["strategy"] = strategy
+        return topic, details
+
     def _resolve_topic(
         self,
         explicit_topic: Optional[str],
@@ -192,6 +257,11 @@ class KafkaTransport:
             prefix = self._env.get("STREAM_WEAVER_KAFKA_TOPIC_PREFIX")
         if prefix and isinstance(subject, str) and subject.strip():
             return f"{prefix}{self._normalise_subject_for_topic(subject)}"
+
+        if isinstance(subject, str) and subject.strip():
+            derived_topic, _details = self._derive_topic_from_subject(subject)
+            if derived_topic:
+                return derived_topic
 
         return None
 
