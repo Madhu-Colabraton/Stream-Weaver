@@ -67,3 +67,63 @@ def test_flatten_avro_missing_named_type_raises():
         flatten_refs_or_fail(schema, "avro")
 
     assert "Unknown" in str(excinfo.value)
+
+
+def test_flatten_avro_protocol_types_use_default_namespace():
+    schema = OrderedDict(
+        json.loads(
+            """
+            {
+              "protocol": "DocumentDirectory",
+              "namespace": "document_directory",
+              "types": [
+                {
+                  "type": "record",
+                  "name": "DocumentDirectoryEntry",
+                  "fields": [
+                    {
+                      "name": "service",
+                      "type": ["null", "document_directory.BusinessService"]
+                    }
+                  ]
+                },
+                {
+                  "type": "record",
+                  "name": "BusinessService",
+                  "fields": [
+                    {
+                      "name": "entry",
+                      "type": "document_directory.DocumentDirectoryEntry"
+                    }
+                  ]
+                }
+              ]
+            }
+            """
+        )
+    )
+
+    flattened = flatten_refs_or_fail(schema, "avro")
+
+    types = flattened.get("types")
+    assert isinstance(types, list)
+    assert len(types) >= 2
+
+    entry_record = types[0]
+    assert isinstance(entry_record, dict)
+    entry_fields = entry_record.get("fields")
+    assert isinstance(entry_fields, list)
+    service_field = entry_fields[0]
+    union_type = service_field.get("type")
+    assert isinstance(union_type, list)
+    assert union_type[0] == "null"
+
+    business_service = union_type[1]
+    assert isinstance(business_service, dict)
+    assert business_service.get("name") == "BusinessService"
+
+    nested_fields = business_service.get("fields")
+    assert isinstance(nested_fields, list)
+    nested_type = nested_fields[0].get("type")
+    assert isinstance(nested_type, dict)
+    assert nested_type.get("name") == "DocumentDirectoryEntry"
