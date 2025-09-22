@@ -69,7 +69,7 @@ def test_flatten_avro_missing_named_type_raises():
     assert "Unknown" in str(excinfo.value)
 
 
-def test_flatten_avro_protocol_types_use_default_namespace():
+def test_flatten_avro_protocol_types_use_default_namespace() -> None:
     schema = OrderedDict(
         json.loads(
             """
