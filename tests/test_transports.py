@@ -270,7 +270,7 @@ def test_translate_for_kafka_python_handles_sasl_mechanisms_alias() -> None:
 
 
 @pytest.mark.parametrize(
-    "subject, expected_topic, expected_strategy, expected_role",
+    ("subject", "expected_topic", "expected_strategy", "expected_role"),
     [
         ("orders", "orders", "TopicNameStrategy", None),
         ("orders-value", "orders", "TopicNameStrategy", "value"),
@@ -302,7 +302,7 @@ def test_derive_topic_from_subject_variants(
 
 
 @pytest.mark.parametrize(
-    "subject, expected",
+    ("subject", "expected"),
     [
         ("orders", "orders"),
         ("orders-value", "orders"),
