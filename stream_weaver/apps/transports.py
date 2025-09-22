@@ -216,10 +216,17 @@ class KafkaTransport:
         """
 
         if not isinstance(subject, str):
+            LOGGER.debug(
+                "Subject %r is not a string; skipping topic inference", subject
+            )
             return None, None
 
         subject_key = subject.strip()
         if not subject_key:
+            LOGGER.debug(
+                "Subject %r is empty after stripping; skipping topic inference",
+                subject,
+            )
             return None, None
 
         working = subject_key
@@ -237,6 +244,10 @@ class KafkaTransport:
 
         working = working.strip()
         if not working:
+            LOGGER.debug(
+                "Subject %r is empty after stripping; skipping topic inference",
+                subject_key,
+            )
             return None, role
 
         lowered = working.lower()
@@ -261,6 +272,11 @@ class KafkaTransport:
                 break
             pivot = working.rfind("-", 0, pivot)
 
+        LOGGER.debug(
+            "Topic inference failed for subject %r; detected role=%s",
+            subject_key,
+            role or "unknown",
+        )
         return None, role
 
     def _resolve_topic(
