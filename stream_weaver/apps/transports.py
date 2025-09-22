@@ -216,12 +216,17 @@ class KafkaTransport:
         """
 
         if not isinstance(subject, str):
-            LOGGER.debug("Schema subject is not a string: %r", subject)
+            LOGGER.debug(
+                "Subject %r is not a string; skipping topic inference", subject
+            )
             return None, None
 
         subject_key = subject.strip()
         if not subject_key:
-            LOGGER.debug("Schema subject empty after stripping: %r", subject)
+            LOGGER.debug(
+                "Subject %r is empty after stripping; skipping topic inference",
+                subject,
+            )
             return None, None
 
         working = subject_key
@@ -234,6 +239,10 @@ class KafkaTransport:
 
         working = working.strip()
         if not working:
+            LOGGER.debug(
+                "Subject %r is empty after stripping; skipping topic inference",
+                subject_key,
+            )
             return None, role
 
         suffix_candidate: Optional[str] = None
@@ -261,7 +270,11 @@ class KafkaTransport:
         if suffix_candidate:
             return suffix_candidate, role
 
-        LOGGER.debug("Topic inference failed for subject '%s'", subject_key)
+        LOGGER.debug(
+            "Topic inference failed for subject %r; detected role=%s",
+            subject_key,
+            role or "unknown",
+        )
         return None, role
 
     def _resolve_topic(
