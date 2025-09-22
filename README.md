@@ -71,3 +71,27 @@ pytest
 ```
 
 All apps rely on the same schema core, so any regression in shared code will surface across these tests before shipping.
+
+## Kafka topic resolution
+
+The Kafka producer transport resolves a target topic using the following precedence:
+
+1. **Schema Registry subject heuristics** – Subject names are inspected for
+   ``key.``/``value.`` prefixes, ``-key``/``-value`` suffixes, and
+   record-name fragments (``orders-com.example.Order`` → ``orders``).
+2. **Subject-specific configuration** – Environment variables shaped as
+   ``STREAM_WEAVER_KAFKA_TOPIC_<SUBJECT>`` (where ``<SUBJECT>`` is upper-cased and
+   converted to underscores) or client properties named
+   ``streamweaver.producer.topic.<subject>``.
+3. **Producer defaults** – Client properties (``streamweaver.producer.topic`` or
+   ``topic``) followed by ``STREAM_WEAVER_KAFKA_TOPIC``.
+4. **Topic prefixes** – Property ``streamweaver.producer.topic_prefix`` first,
+   falling back to ``STREAM_WEAVER_KAFKA_TOPIC_PREFIX`` and concatenating the
+   normalised subject (letters/numbers, dots, underscores, and hyphens).
+5. **Explicit override** – A topic supplied by the caller is used only when no
+   other source provides a candidate.
+
+Whenever explicit inputs conflict with higher-precedence candidates, the
+transport emits a warning so existing deployments relying on manual overrides
+can either keep the behaviour (by omitting subjects) or update their
+configuration to the new defaults without silently changing the output topic.

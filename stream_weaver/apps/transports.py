@@ -10,6 +10,44 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+
+SubjectStrategy = Callable[[str], Optional[str]]
+
+
+DEFAULT_ROLE_PREFIXES: Tuple[Tuple[str, str], ...] = (
+    ("key.", "key"),
+    ("Key.", "key"),
+    ("KEY.", "key"),
+    ("value.", "value"),
+    ("Value.", "value"),
+    ("VALUE.", "value"),
+)
+
+DEFAULT_ROLE_SUFFIXES: Tuple[Tuple[str, str], ...] = (
+    ("-key", "key"),
+    ("-value", "value"),
+)
+
+_RECORD_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
+
+
+def _infer_topic_from_record_name(subject: str) -> Optional[str]:
+    pivot = subject.rfind("-")
+    while pivot > 0:
+        record_name = subject[pivot + 1 :]
+        if record_name and _RECORD_NAME_PATTERN.match(record_name):
+            candidate = subject[:pivot].strip()
+            if candidate:
+                return candidate
+            break
+        pivot = subject.rfind("-", 0, pivot)
+    return None
+
+
+DEFAULT_SUBJECT_STRATEGIES: Tuple[SubjectStrategy, ...] = (
+    _infer_topic_from_record_name,
+)
+
 LOGGER = logging.getLogger(__name__)
 
 
@@ -154,44 +192,239 @@ class KafkaTransport:
             password = password_match.group(1)
         return username, password
 
+    _ROLE_PREFIXES: Tuple[Tuple[str, str], ...] = DEFAULT_ROLE_PREFIXES
+    _ROLE_SUFFIXES: Tuple[Tuple[str, str], ...] = DEFAULT_ROLE_SUFFIXES
+    _SUBJECT_STRATEGIES: Tuple[SubjectStrategy, ...] = DEFAULT_SUBJECT_STRATEGIES
+
+    def _derive_topic_from_subject(
+        self, subject: Optional[str]
+    ) -> Tuple[Optional[str], Optional[str]]:
+        """Infer a Kafka topic name from a Schema Registry subject.
+
+        The helper mirrors the subject naming strategies supported by Schema Registry
+        so that the transport can opportunistically pick a topic without requiring
+        additional configuration. It trims the subject, keeps track of any
+        ``key.``/``value.`` prefixes (case-insensitive) for role detection, strips
+        ``-key``/``-value`` suffixes for :class:`~TopicNameStrategy`, and finally
+        evaluates a list of pluggable strategies (defaulting to
+        :class:`~TopicRecordNameStrategy`).
+
+        Examples
+        --------
+        - ``key.orders-key`` → (``orders``, ``key``)
+        - ``payments-com.example.Payment-value`` → (``payments``, ``value``)
+        - ``value.events`` → (``None``, ``value``) when no strategy can infer a topic
+
+        Returns the inferred topic (if any) alongside the detected role so callers
+        may surface the information when useful. Subclasses can extend
+        :attr:`_SUBJECT_STRATEGIES` to support additional naming conventions as new
+        Schema Registry strategies emerge.
+        """
+
+        if not isinstance(subject, str):
+            LOGGER.debug(
+                "Subject is not a string; cannot infer topic (subject=%r)", subject
+            )
+            return None, None
+
+        subject_normalised = subject.strip()
+        if not subject_normalised:
+            LOGGER.debug("Subject %r is empty after stripping; cannot infer topic", subject)
+            return None, None
+
+        subject_working_copy = subject_normalised
+        role: Optional[str] = None
+        for prefix, detected_role in self._ROLE_PREFIXES:
+            if subject_working_copy.startswith(prefix):
+                subject_working_copy = subject_working_copy[len(prefix) :]
+                role = detected_role
+                break
+
+        subject_working_copy = subject_working_copy.strip()
+        if not subject_working_copy:
+            LOGGER.debug(
+                "Subject %r reduced to empty after prefix handling; cannot infer topic",
+                subject,
+            )
+            return None, role
+
+        (
+            subject_working_copy,
+            role,
+            suffix_candidate,
+        ) = self._strip_role_suffix(subject_working_copy, role)
+
+        strategy_candidate = self._infer_topic_via_strategies(subject_working_copy)
+        if strategy_candidate:
+            return strategy_candidate, role
+
+        if suffix_candidate:
+            return suffix_candidate, role
+
+        LOGGER.debug(
+            "Topic inference failed for subject %r after evaluating strategies",
+            subject,
+        )
+        return None, role
+
+    @classmethod
+    def _strip_role_suffix(
+        cls, subject_working_copy: str, role: Optional[str]
+    ) -> Tuple[str, Optional[str], Optional[str]]:
+        subject_lower = subject_working_copy.lower()
+        for suffix, suffix_role in cls._ROLE_SUFFIXES:
+            if subject_lower.endswith(suffix):
+                trimmed = subject_working_copy[: -len(suffix)].strip()
+                if role is None:
+                    role = suffix_role
+                if trimmed:
+                    return trimmed, role, trimmed
+                return subject_working_copy, role, None
+        return subject_working_copy, role, None
+
+    def _infer_topic_via_strategies(self, subject_working_copy: str) -> Optional[str]:
+        for strategy in self._SUBJECT_STRATEGIES:
+            try:
+                candidate = strategy(subject_working_copy)
+            except Exception:  # pragma: no cover - defensive, extensibility hook
+                LOGGER.debug(
+                    "Subject inference strategy %r failed", strategy, exc_info=True
+                )
+                continue
+            if candidate:
+                return candidate
+        return None
+
     def _resolve_topic(
         self,
         explicit_topic: Optional[str],
         subject: Optional[str],
         client_properties: Mapping[str, str] | None,
     ) -> Optional[str]:
+        """Determine the topic a record should be produced to.
+
+        Resolution order is now:
+
+        1. Automatic inference from the Schema Registry subject using
+           :meth:`_derive_topic_from_subject`.
+        2. Subject-specific environment variables and client properties, followed
+           by the generic configuration fallbacks (default topic keys and
+           prefix-based composition).
+        3. An explicit topic provided by the caller when nothing else can produce
+           a candidate.
+        """
+
+        explicit_topic_normalised: Optional[str] = None
         if isinstance(explicit_topic, str) and explicit_topic.strip():
-            return explicit_topic.strip()
+            explicit_topic_normalised = explicit_topic.strip()
+
+        inferred_topic, _role = self._derive_topic_from_subject(subject)
+        if inferred_topic:
+            if (
+                explicit_topic_normalised
+                and explicit_topic_normalised != inferred_topic
+            ):
+                LOGGER.warning(
+                    "Explicit topic %r ignored in favour of inferred topic %r for subject %r",
+                    explicit_topic_normalised,
+                    inferred_topic,
+                    subject,
+                )
+            return inferred_topic
 
         properties = client_properties or {}
 
         subject_key_candidates: List[str] = []
+        subject_normalised: Optional[str] = None
         if isinstance(subject, str) and subject.strip():
-            subject_key = subject.strip()
-            subject_key_candidates.append(f"streamweaver.producer.topic.{subject_key}")
-            env_key = f"STREAM_WEAVER_KAFKA_TOPIC_{self._normalise_subject_for_env(subject_key)}"
-            env_topic = self._env.get(env_key)
-            if env_topic and env_topic.strip():
-                return env_topic.strip()
+            subject_normalised = subject.strip()
+            subject_key_candidates.append(
+                f"streamweaver.producer.topic.{subject_normalised}"
+            )
+            env_key = (
+                f"STREAM_WEAVER_KAFKA_TOPIC_"
+                f"{self._normalise_subject_for_env(subject_normalised)}"
+            )
+            env_topic_raw = self._env.get(env_key)
+            if isinstance(env_topic_raw, str) and env_topic_raw.strip():
+                env_topic = env_topic_raw.strip()
+                if (
+                    explicit_topic_normalised
+                    and explicit_topic_normalised != env_topic
+                ):
+                    LOGGER.warning(
+                        "Explicit topic %r overridden by environment topic %r for subject %r",
+                        explicit_topic_normalised,
+                        env_topic,
+                        subject,
+                    )
+                return env_topic
 
         for candidate in subject_key_candidates:
             topic_value = properties.get(candidate)
             if isinstance(topic_value, str) and topic_value.strip():
-                return topic_value.strip()
+                property_topic = topic_value.strip()
+                if (
+                    explicit_topic_normalised
+                    and explicit_topic_normalised != property_topic
+                ):
+                    LOGGER.warning(
+                        "Explicit topic %r overridden by client property topic %r for subject %r",
+                        explicit_topic_normalised,
+                        property_topic,
+                        subject,
+                    )
+                return property_topic
 
-        default_topic = properties.get("streamweaver.producer.topic") or properties.get("topic")
-        if isinstance(default_topic, str) and default_topic.strip():
-            return default_topic.strip()
+        default_topic_raw = properties.get("streamweaver.producer.topic") or properties.get(
+            "topic"
+        )
+        if isinstance(default_topic_raw, str) and default_topic_raw.strip():
+            default_topic = default_topic_raw.strip()
+            if (
+                explicit_topic_normalised
+                and explicit_topic_normalised != default_topic
+            ):
+                LOGGER.warning(
+                    "Explicit topic %r overridden by producer default topic %r",
+                    explicit_topic_normalised,
+                    default_topic,
+                )
+            return default_topic
 
-        env_default = self._env.get("STREAM_WEAVER_KAFKA_TOPIC")
-        if isinstance(env_default, str) and env_default.strip():
-            return env_default.strip()
+        env_default_raw = self._env.get("STREAM_WEAVER_KAFKA_TOPIC")
+        if isinstance(env_default_raw, str) and env_default_raw.strip():
+            env_default = env_default_raw.strip()
+            if (
+                explicit_topic_normalised
+                and explicit_topic_normalised != env_default
+            ):
+                LOGGER.warning(
+                    "Explicit topic %r overridden by environment default topic %r",
+                    explicit_topic_normalised,
+                    env_default,
+                )
+            return env_default
 
         prefix = properties.get("streamweaver.producer.topic_prefix")
         if not prefix:
             prefix = self._env.get("STREAM_WEAVER_KAFKA_TOPIC_PREFIX")
-        if prefix and isinstance(subject, str) and subject.strip():
-            return f"{prefix}{self._normalise_subject_for_topic(subject)}"
+        if prefix and subject_normalised:
+            prefixed_topic = f"{prefix}{self._normalise_subject_for_topic(subject_normalised)}"
+            if (
+                explicit_topic_normalised
+                and explicit_topic_normalised != prefixed_topic
+            ):
+                LOGGER.warning(
+                    "Explicit topic %r overridden by prefix-derived topic %r for subject %r",
+                    explicit_topic_normalised,
+                    prefixed_topic,
+                    subject,
+                )
+            return prefixed_topic
+
+        if explicit_topic_normalised:
+            return explicit_topic_normalised
 
         return None
 
