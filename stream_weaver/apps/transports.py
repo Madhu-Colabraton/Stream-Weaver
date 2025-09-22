@@ -154,24 +154,115 @@ class KafkaTransport:
             password = password_match.group(1)
         return username, password
 
+    _RECORD_NAME_PATTERN = re.compile(
+        r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$"
+    )
+
+    def _derive_topic_from_subject(
+        self, subject: Optional[str]
+    ) -> Tuple[Optional[str], Optional[str]]:
+        """Infer a Kafka topic name from a Schema Registry subject.
+
+        The helper mirrors the subject naming strategies supported by Schema Registry
+        so that the transport can opportunistically pick a topic without requiring
+        additional configuration. It trims the subject, keeps track of any
+        ``key.``/``value.`` (case-sensitive) prefixes for role detection, then
+        applies the naming strategies in the following order:
+
+        * :class:`~TopicNameStrategy`: remove ``-key``/``-value`` suffixes.
+        * :class:`~TopicRecordNameStrategy`: look for the last hyphen followed by a
+          fully qualified record name (e.g. ``com.example.User``).
+
+        Returns the inferred topic (if any) alongside the detected role so callers
+        may surface the information when useful.
+        """
+
+        if not isinstance(subject, str):
+            return None, None
+
+        subject_key = subject.strip()
+        if not subject_key:
+            return None, None
+
+        working = subject_key
+        role: Optional[str] = None
+        for prefix, detected_role in (
+            ("key.", "key"),
+            ("Key.", "key"),
+            ("value.", "value"),
+            ("Value.", "value"),
+        ):
+            if working.startswith(prefix):
+                working = working[len(prefix) :]
+                role = detected_role
+                break
+
+        working = working.strip()
+        if not working:
+            return None, role
+
+        lowered = working.lower()
+        for suffix, suffix_role in (("-key", "key"), ("-value", "value")):
+            if lowered.endswith(suffix):
+                candidate = working[: -len(suffix)]
+                candidate = candidate.strip()
+                if candidate:
+                    if role is None:
+                        role = suffix_role
+                    return candidate, role
+                break
+
+        pivot = working.rfind("-")
+        while pivot > 0:
+            record_name = working[pivot + 1 :]
+            if record_name and self._RECORD_NAME_PATTERN.match(record_name):
+                candidate = working[:pivot]
+                candidate = candidate.strip()
+                if candidate:
+                    return candidate, role
+                break
+            pivot = working.rfind("-", 0, pivot)
+
+        return None, role
+
     def _resolve_topic(
         self,
         explicit_topic: Optional[str],
         subject: Optional[str],
         client_properties: Mapping[str, str] | None,
     ) -> Optional[str]:
-        if isinstance(explicit_topic, str) and explicit_topic.strip():
-            return explicit_topic.strip()
+        """Determine the topic a record should be produced to.
+
+        Resolution order is now:
+
+        1. Automatic inference from the Schema Registry subject using
+           :meth:`_derive_topic_from_subject`.
+        2. Subject-specific environment variables and client properties, followed
+           by the generic configuration fallbacks (default topic keys and
+           prefix-based composition).
+        3. An explicit topic provided by the caller when nothing else can produce
+           a candidate.
+        """
+
+        inferred_topic, _role = self._derive_topic_from_subject(subject)
+        if inferred_topic:
+            return inferred_topic
 
         properties = client_properties or {}
 
         subject_key_candidates: List[str] = []
+        subject_key: Optional[str] = None
         if isinstance(subject, str) and subject.strip():
             subject_key = subject.strip()
-            subject_key_candidates.append(f"streamweaver.producer.topic.{subject_key}")
-            env_key = f"STREAM_WEAVER_KAFKA_TOPIC_{self._normalise_subject_for_env(subject_key)}"
+            subject_key_candidates.append(
+                f"streamweaver.producer.topic.{subject_key}"
+            )
+            env_key = (
+                f"STREAM_WEAVER_KAFKA_TOPIC_"
+                f"{self._normalise_subject_for_env(subject_key)}"
+            )
             env_topic = self._env.get(env_key)
-            if env_topic and env_topic.strip():
+            if isinstance(env_topic, str) and env_topic.strip():
                 return env_topic.strip()
 
         for candidate in subject_key_candidates:
@@ -179,7 +270,9 @@ class KafkaTransport:
             if isinstance(topic_value, str) and topic_value.strip():
                 return topic_value.strip()
 
-        default_topic = properties.get("streamweaver.producer.topic") or properties.get("topic")
+        default_topic = properties.get("streamweaver.producer.topic") or properties.get(
+            "topic"
+        )
         if isinstance(default_topic, str) and default_topic.strip():
             return default_topic.strip()
 
@@ -190,8 +283,11 @@ class KafkaTransport:
         prefix = properties.get("streamweaver.producer.topic_prefix")
         if not prefix:
             prefix = self._env.get("STREAM_WEAVER_KAFKA_TOPIC_PREFIX")
-        if prefix and isinstance(subject, str) and subject.strip():
-            return f"{prefix}{self._normalise_subject_for_topic(subject)}"
+        if prefix and subject_key:
+            return f"{prefix}{self._normalise_subject_for_topic(subject_key)}"
+
+        if isinstance(explicit_topic, str) and explicit_topic.strip():
+            return explicit_topic.strip()
 
         return None
 
