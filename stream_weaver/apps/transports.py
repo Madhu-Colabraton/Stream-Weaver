@@ -231,12 +231,7 @@ class KafkaTransport:
 
         working = subject_key
         role: Optional[str] = None
-        for prefix, detected_role in (
-            ("key.", "key"),
-            ("Key.", "key"),
-            ("value.", "value"),
-            ("Value.", "value"),
-        ):
+        for prefix, detected_role in self._ROLE_PREFIXES:
             if working.startswith(prefix):
                 working = working[len(prefix) :]
                 role = detected_role
@@ -250,27 +245,30 @@ class KafkaTransport:
             )
             return None, role
 
+        suffix_candidate: Optional[str] = None
         lowered = working.lower()
-        for suffix, suffix_role in (("-key", "key"), ("-value", "value")):
-            if lowered.endswith(suffix):
+        for suffix, suffix_role in self._ROLE_SUFFIXES:
+            suffix_lower = suffix.lower()
+            if lowered.endswith(suffix_lower):
                 candidate = working[: -len(suffix)]
                 candidate = candidate.strip()
                 if candidate:
                     if role is None:
                         role = suffix_role
-                    return candidate, role
+                    working = candidate
+                    suffix_candidate = candidate
                 break
 
-        pivot = working.rfind("-")
-        while pivot > 0:
-            record_name = working[pivot + 1 :]
-            if record_name and self._RECORD_NAME_PATTERN.match(record_name):
-                candidate = working[:pivot]
-                candidate = candidate.strip()
-                if candidate:
-                    return candidate, role
-                break
-            pivot = working.rfind("-", 0, pivot)
+        for strategy in self._SUBJECT_STRATEGIES:
+            try:
+                candidate = strategy(working)
+            except Exception:  # pragma: no cover - defensive against custom hooks
+                continue
+            if candidate:
+                return candidate, role
+
+        if suffix_candidate:
+            return suffix_candidate, role
 
         LOGGER.debug(
             "Topic inference failed for subject %r; detected role=%s",

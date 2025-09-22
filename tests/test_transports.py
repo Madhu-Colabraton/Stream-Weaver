@@ -205,7 +205,6 @@ def test_resolve_topic_configuration_precedence(
     )
     assert not caplog.records
 
-
 def test_kafka_transport_skips_without_bootstrap() -> None:
     transport = KafkaTransport(env={})
     ack = transport.send(
@@ -215,8 +214,21 @@ def test_kafka_transport_skips_without_bootstrap() -> None:
     assert "bootstrap" in ack["reason"].lower()
 
 
-def test_kafka_transport_resolves_subject_specific_topic(
-    caplog: pytest.LogCaptureFixture,
+@pytest.mark.parametrize(
+    ("subject", "expected_topic"),
+    [
+        ("key.orders-key", "orders"),
+        ("Key.orders-key", "orders"),
+        ("KEY.orders-key", "orders"),
+        ("orders-value", "orders"),
+        ("value.orders-value", "orders"),
+        ("VALUE.orders-value", "orders"),
+        ("payments-com.example.Payment", "payments"),
+        ("payments-com.example.Payment-key", "payments"),
+    ],
+)
+def test_resolve_topic_prefers_inference_over_configuration(
+    subject: str, expected_topic: str
 ) -> None:
     produced_messages: List[Dict[str, Any]] = []
     captured_configs: List[Dict[str, str]] = []
