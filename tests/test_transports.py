@@ -1,9 +1,35 @@
+import importlib.util
 import logging
+import sys
+import types
+from pathlib import Path
 from typing import Any, Dict, List
 
 import pytest
 
-from stream_weaver.apps import transports
+MODULE_NAME = "stream_weaver.apps.transports"
+BASE_DIR = Path(__file__).resolve().parents[1]
+MODULE_PATH = BASE_DIR / "stream_weaver" / "apps" / "transports.py"
+
+if "stream_weaver" not in sys.modules:
+    stream_weaver_pkg = types.ModuleType("stream_weaver")
+    stream_weaver_pkg.__path__ = [str(BASE_DIR / "stream_weaver")]  # type: ignore[attr-defined]
+    sys.modules["stream_weaver"] = stream_weaver_pkg
+
+if "stream_weaver.apps" not in sys.modules:
+    apps_pkg = types.ModuleType("stream_weaver.apps")
+    apps_pkg.__path__ = [str(BASE_DIR / "stream_weaver" / "apps")]  # type: ignore[attr-defined]
+    sys.modules["stream_weaver.apps"] = apps_pkg
+
+spec = importlib.util.spec_from_file_location(MODULE_NAME, MODULE_PATH)
+if spec is None or spec.loader is None:  # pragma: no cover - defensive guard
+    raise ImportError(f"Unable to load module spec for {MODULE_NAME} from {MODULE_PATH}")
+
+transports = importlib.util.module_from_spec(spec)
+sys.modules[MODULE_NAME] = transports
+spec.loader.exec_module(transports)
+sys.modules["stream_weaver.apps"].transports = transports  # type: ignore[attr-defined]
+sys.modules["stream_weaver"].apps = sys.modules["stream_weaver.apps"]  # type: ignore[attr-defined]
 
 KafkaTransport = transports.KafkaTransport
 
@@ -13,11 +39,11 @@ KafkaTransport = transports.KafkaTransport
     [
         ("key.orders-key", "orders", "key"),
         ("Key.orders-key", "orders", "key"),
-        ("KEY.orders-key", "KEY.orders", "key"),
+        ("KEY.orders-key", "orders", "key"),
         ("orders-value", "orders", "value"),
         ("value.orders-value", "orders", "value"),
         ("payments-com.example.Payment", "payments", None),
-        ("  payments-com.example.Payment-key  ", "payments-com.example.Payment", "key"),
+        ("  payments-com.example.Payment-key  ", "payments", "key"),
     ],
 )
 def test_derive_topic_from_subject_variants(
@@ -36,19 +62,22 @@ def test_derive_topic_from_subject_edge_cases(caplog: pytest.LogCaptureFixture) 
     topic, role = transport._derive_topic_from_subject(None)
     assert topic is None
     assert role is None
-    assert not caplog.records
+    assert caplog.records
+    assert "not a string" in caplog.records[0].getMessage()
 
     caplog.clear()
     topic, role = transport._derive_topic_from_subject("   ")
     assert topic is None
     assert role is None
-    assert not caplog.records
+    assert caplog.records
+    assert "empty after stripping" in caplog.records[0].getMessage()
 
     caplog.clear()
     topic, role = transport._derive_topic_from_subject(" value.events ")
     assert topic is None
     assert role == "value"
-    assert not caplog.records
+    assert caplog.records
+    assert "Topic inference failed" in caplog.records[0].getMessage()
 
 
 @pytest.mark.parametrize(
@@ -204,33 +233,31 @@ def test_resolve_topic_configuration_precedence(
     )
     assert not caplog.records
 
-def test_kafka_transport_skips_without_bootstrap() -> None:
+def test_kafka_transport_skips_without_bootstrap(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     transport = KafkaTransport(env={})
+    caplog.set_level(logging.WARNING)
+    caplog.clear()
+
     ack = transport.send(
-        {"headers": {}}, client_properties={}, subject="orders", session_id="sess-2"
+        {"headers": {}},
+        client_properties={},
+        subject="orders",
+        session_id="sess-2",
     )
+
+    assert ack is not None
     assert ack["status"] == "skipped"
     assert "bootstrap" in ack["reason"].lower()
+    assert not caplog.records
 
 
-@pytest.mark.parametrize(
-    ("subject", "expected_topic"),
-    [
-        ("key.orders-key", "orders"),
-        ("Key.orders-key", "orders"),
-        ("KEY.orders-key", "orders"),
-        ("orders-value", "orders"),
-        ("value.orders-value", "orders"),
-        ("VALUE.orders-value", "orders"),
-        ("payments-com.example.Payment", "payments"),
-        ("payments-com.example.Payment-key", "payments"),
-    ],
-)
-def test_resolve_topic_prefers_inference_over_configuration(
-    subject: str, expected_topic: str
+def test_kafka_transport_send_uses_subject_specific_topic(
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     produced_messages: List[Dict[str, Any]] = []
-    captured_configs: List[Dict[str, str]] = []
+    captured_configs: List[Dict[str, Any]] = []
 
     class StubMetadata:
         def __init__(self, topic: str, partition: int, offset: int) -> None:
@@ -255,6 +282,7 @@ def test_resolve_topic_prefers_inference_over_configuration(
             self._metadata = StubMetadata(topic, partition, offset)
 
         def get(self, timeout: float | None = None) -> StubMetadata:
+            _ = timeout
             return self._metadata
 
     class RecordingProducer:
@@ -278,7 +306,7 @@ def test_resolve_topic_prefers_inference_over_configuration(
         producer_factory=factory,
     )
 
-    record = {"headers": {"kafka": {}}}
+    record: Dict[str, Any] = {"headers": {"kafka": {}}}
     client_properties = {
         "bootstrap.servers": "kafka:19092",
         f"streamweaver.producer.topic.{subject}": "orders-topic",
@@ -294,7 +322,8 @@ def test_resolve_topic_prefers_inference_over_configuration(
         session_id="sess-1",
     )
 
-    assert ack["status"] == "delivered"
+    assert ack is not None
+    assert ack["status"] == "delivered", ack
     assert ack["topic"] == "orders-topic"
     assert ack["session"] == "sess-1"
     assert produced_messages

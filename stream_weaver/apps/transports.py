@@ -192,6 +192,7 @@ class KafkaTransport:
             password = password_match.group(1)
         return username, password
 
+    _RECORD_NAME_PATTERN = _RECORD_NAME_PATTERN
     _ROLE_PREFIXES: Tuple[Tuple[str, str], ...] = DEFAULT_ROLE_PREFIXES
     _ROLE_SUFFIXES: Tuple[Tuple[str, str], ...] = DEFAULT_ROLE_SUFFIXES
     _RECORD_NAME_PATTERN = _RECORD_NAME_PATTERN
