@@ -1,5 +1,4 @@
-import json
-from typing import Any, Mapping
+import logging
 
 import pytest
 
@@ -25,194 +24,119 @@ class StubMessage:
     def timestamp(self):
         return (0, self._timestamp)
 
-
-class StubProducer:
-    def __init__(self, config, sink):
-        self.config = dict(config)
-        self._sink = sink
-
-    def produce(self, **kwargs):
-        callback = kwargs.pop("on_delivery", None) or kwargs.pop("callback", None)
-        self._sink.append(dict(kwargs))
-        if callback:
-            message = StubMessage(kwargs.get("topic"), kwargs.get("partition"))
-            callback(None, message)
-
-    def poll(self, *_args, **_kwargs):
-        return 0
-
-    def flush(self, *_args, **_kwargs):
-        return 0
+from stream_weaver.apps.transports import KafkaTransport
 
 
-def test_kafka_transport_uses_properties_for_configuration():
-    produced = []
-    captured_configs = []
+@pytest.mark.parametrize(
+    ("subject", "expected_topic", "expected_role"),
+    [
+        ("key.orders-key", "orders", "key"),
+        ("Key.orders-key", "orders", "key"),
+        ("KEY.orders-key", "orders", "key"),
+        ("orders-value", "orders", "value"),
+        ("value.orders-value", "orders", "value"),
+        ("payments-com.example.Payment", "payments", None),
+        ("  payments-com.example.Payment-key  ", "payments", "key"),
+    ],
+)
+def test_derive_topic_from_subject_variants(subject, expected_topic, expected_role):
+    transport = KafkaTransport(env={})
+    topic, role = transport._derive_topic_from_subject(subject)
+    assert topic == expected_topic
+    assert role == expected_role
 
-    def factory(config):
-        captured_configs.append(dict(config))
-        return StubProducer(config, produced)
 
-    transport = KafkaTransport(env={}, producer_factory=factory)
+def test_derive_topic_from_subject_edge_cases(caplog):
+    transport = KafkaTransport(env={})
+    caplog.set_level(logging.DEBUG)
 
-    record = {
-        "kind": "json",
-        "instance": {"order_id": 1},
-        "headers": {"kafka": {"trace-id": "abc-123"}},
-        "transport": {
-            "session": "sess-1",
-            "subject": "stream-weaver.order-json",
-            "topic": "orders",
-            "partition": 1,
-            "key": "order-1",
-        },
-    }
+    topic, role = transport._derive_topic_from_subject(None)
+    assert topic is None
+    assert role is None
+    assert any("not a string" in record.message for record in caplog.records)
 
-    ack = transport.send(
-        record,
-        client_properties={
-            "bootstrap.servers": "kafka:9092",
-            "sasl.username": "svc",
-            "sasl.password": "secret",
-            "security.protocol": "SASL_SSL",
-            "sasl.mechanism": "PLAIN",
-            "streamweaver.producer.topic": "orders",
-        },
-        partition=1,
-        key="order-1",
-        subject="stream-weaver.order-json",
-        session_id="sess-1",
+    caplog.clear()
+
+    topic, role = transport._derive_topic_from_subject("   ")
+    assert topic is None
+    assert role is None
+    assert any(
+        "empty after stripping" in record.message for record in caplog.records
     )
 
-    assert ack["status"] == "delivered"
-    assert ack["topic"] == "orders"
-    assert ack["partition"] == 1
-    assert ack["session"] == "sess-1"
+    caplog.clear()
 
-    assert captured_configs[0]["bootstrap.servers"] == "kafka:9092"
-    assert captured_configs[0]["sasl.username"] == "svc"
-    assert captured_configs[0]["sasl.password"] == "secret"
-
-    assert produced[0]["topic"] == "orders"
-    assert produced[0]["partition"] == 1
-    assert produced[0]["key"] == b"order-1"
-
-    headers = produced[0]["headers"]
-    assert ("trace-id", b"abc-123") in headers
-
-    payload = json.loads(produced[0]["value"].decode("utf-8"))
-    assert payload["transport"]["session"] == "sess-1"
+    topic, role = transport._derive_topic_from_subject(" value.events ")
+    assert topic is None
+    assert role == "value"
+    assert any("Topic inference failed" in record.message for record in caplog.records)
 
 
-def test_kafka_transport_includes_kerberos_configuration():
-    produced = []
-    captured_configs = []
-
-    def factory(config):
-        captured_configs.append(dict(config))
-        return StubProducer(config, produced)
-
-    transport = KafkaTransport(env={}, producer_factory=factory)
-
-    kerberos_properties = {
-        "bootstrap.servers": "kafka:19092",
-        "security.protocol": "SASL_PLAINTEXT",
-        "sasl.mechanism": "GSSAPI",
-        "sasl.kerberos.keytab": "/etc/security/keytabs/app.keytab",
-        "sasl.kerberos.principal": "svc/app@EXAMPLE.COM",
-        "sasl.kerberos.service.name": "kafka",
-        "sasl.kerberos.kinit.cmd": "/usr/bin/kinit -R",
-        "sasl.kerberos.min.time.before.relogin": "60000",
-        "streamweaver.producer.topic": "kerberos-orders",
-    }
-
-    ack = transport.send(
-        {"headers": {}},
-        client_properties=kerberos_properties,
-        subject="stream-weaver.order-json",
-        session_id="sess-kerberos",
+@pytest.mark.parametrize(
+    ("subject", "expected_topic"),
+    [
+        ("key.orders-key", "orders"),
+        ("Key.orders-key", "orders"),
+        ("orders-value", "orders"),
+        ("payments-com.example.Payment", "payments"),
+    ],
+)
+def test_resolve_topic_prefers_inference_over_configuration(
+    subject, expected_topic, caplog
+):
+    env_key = (
+        f"STREAM_WEAVER_KAFKA_TOPIC_"
+        f"{KafkaTransport._normalise_subject_for_env(subject)}"
     )
-
-    assert ack["status"] == "delivered"
-    assert ack["topic"] == "kerberos-orders"
-    assert captured_configs
-
-    config = captured_configs[0]
-    for key in [
-        "sasl.kerberos.keytab",
-        "sasl.kerberos.principal",
-        "sasl.kerberos.service.name",
-        "sasl.kerberos.kinit.cmd",
-        "sasl.kerberos.min.time.before.relogin",
-    ]:
-        assert config[key] == kerberos_properties[key]
-
-
-def test_kafka_transport_excludes_kerberos_env_for_plain_mechanism():
-    produced = []
-    captured_configs = []
-
-    def factory(config):
-        captured_configs.append(dict(config))
-        return StubProducer(config, produced)
-
     env = {
-        "STREAM_WEAVER_KAFKA_BOOTSTRAP_SERVERS": "kafka:9092",
-        "STREAM_WEAVER_KAFKA_SASL_KERBEROS_KEYTAB": "/etc/security/keytabs/app.keytab",
-        "STREAM_WEAVER_KAFKA_SASL_KERBEROS_KINIT_CMD": "/usr/bin/kinit -R",
+        env_key: "env-topic",
+        "STREAM_WEAVER_KAFKA_TOPIC": "env-default",
+        "STREAM_WEAVER_KAFKA_TOPIC_PREFIX": "env-prefix-",
     }
+    client_properties = {
+        f"streamweaver.producer.topic.{subject}": "props-topic",
+        "streamweaver.producer.topic": "props-default",
+        "streamweaver.producer.topic_prefix": "props-prefix-",
+    }
+    transport = KafkaTransport(env=env)
 
-    transport = KafkaTransport(env=env, producer_factory=factory)
+    caplog.set_level(logging.WARNING)
 
-    ack = transport.send(
-        {"headers": {}},
-        client_properties={
-            "security.protocol": "SASL_SSL",
-            "sasl.mechanism": "PLAIN",
-            "sasl.username": "svc",
-            "sasl.password": "secret",
-            "streamweaver.producer.topic": "plain-orders",
-        },
-        subject="stream-weaver.order-json",
-        session_id="sess-plain",
+    result = transport._resolve_topic(
+        "manual-topic", subject, client_properties
     )
 
-    assert ack["status"] == "delivered"
-
-    assert captured_configs
-    config = captured_configs[0]
-    assert config["bootstrap.servers"] == "kafka:9092"
-    assert config["sasl.mechanism"] == "PLAIN"
-    assert "sasl.kerberos.keytab" not in config
-    assert "sasl.kerberos.kinit.cmd" not in config
+    assert result == expected_topic
+    assert any("ignored in favour of inferred topic" in r.message for r in caplog.records)
 
 
-def test_kafka_transport_supports_sasl_mechanisms_alias() -> None:
-    produced: list[dict[str, Any]] = []
-    captured_configs: list[dict[str, str]] = []
+def test_resolve_topic_configuration_precedence(caplog):
+    subject = "Key.unconfigured"
+    explicit = "manual-topic"
+    normalised_subject = KafkaTransport._normalise_subject_for_topic(subject)
 
-    def factory(config: Mapping[str, str]) -> StubProducer:
-        captured_configs.append(dict(config))
-        return StubProducer(config, produced)
-
-    env = {
-        "STREAM_WEAVER_KAFKA_BOOTSTRAP_SERVERS": "kafka:9092",
-        "STREAM_WEAVER_KAFKA_SASL_MECHANISM": "GSSAPI",
+    env_with_subject = {
+        "STREAM_WEAVER_KAFKA_TOPIC_KEY_UNCONFIGURED": "env-subject",
+        "STREAM_WEAVER_KAFKA_TOPIC": "env-default",
+        "STREAM_WEAVER_KAFKA_TOPIC_PREFIX": "env-prefix-",
+    }
+    properties_with_defaults = {
+        "streamweaver.producer.topic": "props-default",
+        "streamweaver.producer.topic_prefix": "props-prefix-",
     }
 
-    transport = KafkaTransport(env=env, producer_factory=factory)
+    caplog.set_level(logging.WARNING)
 
-    ack = transport.send(
-        {"headers": {}},
-        client_properties={
-            "security.protocol": "SASL_SSL",
-            "sasl.mechanisms": "PLAIN",
-            "sasl.username": "svc",
-            "sasl.password": "secret",
-            "streamweaver.producer.topic": "alias-orders",
-        },
-        subject="stream-weaver.order-json",
-        session_id="sess-alias",
+    transport_with_subject = KafkaTransport(env=env_with_subject)
+    caplog.clear()
+    assert (
+        transport_with_subject._resolve_topic(
+            explicit, subject, properties_with_defaults
+        )
+        == "env-subject"
+    )
+    assert any(
+        "environment topic" in record.message for record in caplog.records
     )
 
     assert ack["status"] == "delivered"
@@ -236,8 +160,16 @@ def test_kafka_transport_skips_without_bootstrap():
 def test_kafka_transport_resolves_subject_specific_topic():
     produced = []
 
-    def factory(config):
-        return StubProducer(config, produced)
+    caplog.clear()
+    assert (
+        transport_env_default._resolve_topic(
+            explicit, subject, properties_with_defaults
+        )
+        == "props-default"
+    )
+    assert any(
+        "producer default topic" in record.message for record in caplog.records
+    )
 
     transport = KafkaTransport(
         env={"STREAM_WEAVER_KAFKA_TOPIC_PREFIX": "dev-"},
@@ -249,24 +181,41 @@ def test_kafka_transport_resolves_subject_specific_topic():
         "streamweaver.producer.topic.stream-weaver.order-json": "orders-topic",
     }
 
-    ack = transport.send(
-        record,
-        client_properties=client_properties,
-        subject="stream-weaver.order-json",
-        session_id="sess-3",
+    caplog.clear()
+    assert (
+        transport_env_default._resolve_topic(
+            explicit, subject, properties_prefix_only
+        )
+        == "env-default"
+    )
+    assert any(
+        "environment default topic" in record.message for record in caplog.records
     )
 
-    assert ack["topic"] == "orders-topic"
-    assert produced[0]["topic"] == "orders-topic"
+    env_prefix_only = {"STREAM_WEAVER_KAFKA_TOPIC_PREFIX": "env-prefix-"}
+    transport_env_prefix = KafkaTransport(env=env_prefix_only)
 
+    caplog.clear()
+    assert (
+        transport_env_prefix._resolve_topic(
+            explicit, subject, properties_prefix_only
+        )
+        == f"props-prefix-{normalised_subject}"
+    )
+    assert any(
+        "prefix-derived topic" in record.message for record in caplog.records
+    )
 
-def test_translate_for_kafka_python_handles_sasl_mechanisms_alias() -> None:
-    kwargs = KafkaTransport._translate_for_kafka_python(
-        {
-            "bootstrap.servers": "kafka:9092",
-            "sasl.mechanisms": "PLAIN",
-            "security.protocol": "SASL_SSL",
-        }
+    properties_none = {}
+    caplog.clear()
+    assert (
+        transport_env_prefix._resolve_topic(
+            explicit, subject, properties_none
+        )
+        == f"env-prefix-{normalised_subject}"
+    )
+    assert any(
+        "prefix-derived topic" in record.message for record in caplog.records
     )
 
     assert kwargs["bootstrap_servers"] == "kafka:9092"

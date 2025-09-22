@@ -10,6 +10,44 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+
+SubjectStrategy = Callable[[str], Optional[str]]
+
+
+DEFAULT_ROLE_PREFIXES: Tuple[Tuple[str, str], ...] = (
+    ("key.", "key"),
+    ("Key.", "key"),
+    ("KEY.", "key"),
+    ("value.", "value"),
+    ("Value.", "value"),
+    ("VALUE.", "value"),
+)
+
+DEFAULT_ROLE_SUFFIXES: Tuple[Tuple[str, str], ...] = (
+    ("-key", "key"),
+    ("-value", "value"),
+)
+
+_RECORD_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
+
+
+def _infer_topic_from_record_name(subject: str) -> Optional[str]:
+    pivot = subject.rfind("-")
+    while pivot > 0:
+        record_name = subject[pivot + 1 :]
+        if record_name and _RECORD_NAME_PATTERN.match(record_name):
+            candidate = subject[:pivot].strip()
+            if candidate:
+                return candidate
+            break
+        pivot = subject.rfind("-", 0, pivot)
+    return None
+
+
+DEFAULT_SUBJECT_STRATEGIES: Tuple[SubjectStrategy, ...] = (
+    _infer_topic_from_record_name,
+)
+
 LOGGER = logging.getLogger(__name__)
 
 
@@ -154,9 +192,9 @@ class KafkaTransport:
             password = password_match.group(1)
         return username, password
 
-    _RECORD_NAME_PATTERN = re.compile(
-        r"^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$"
-    )
+    _ROLE_PREFIXES: Tuple[Tuple[str, str], ...] = DEFAULT_ROLE_PREFIXES
+    _ROLE_SUFFIXES: Tuple[Tuple[str, str], ...] = DEFAULT_ROLE_SUFFIXES
+    _SUBJECT_STRATEGIES: Tuple[SubjectStrategy, ...] = DEFAULT_SUBJECT_STRATEGIES
 
     def _derive_topic_from_subject(
         self, subject: Optional[str]
@@ -244,6 +282,7 @@ class KafkaTransport:
            a candidate.
         """
 
+
         inferred_topic, _role = self._derive_topic_from_subject(subject)
         if inferred_topic:
             return inferred_topic
@@ -265,6 +304,7 @@ class KafkaTransport:
             if isinstance(env_topic, str) and env_topic.strip():
                 return env_topic.strip()
 
+
         for candidate in subject_key_candidates:
             topic_value = properties.get(candidate)
             if isinstance(topic_value, str) and topic_value.strip():
@@ -283,6 +323,7 @@ class KafkaTransport:
         prefix = properties.get("streamweaver.producer.topic_prefix")
         if not prefix:
             prefix = self._env.get("STREAM_WEAVER_KAFKA_TOPIC_PREFIX")
+            
         if prefix and subject_key:
             return f"{prefix}{self._normalise_subject_for_topic(subject_key)}"
 
