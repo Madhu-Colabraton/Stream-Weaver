@@ -155,7 +155,7 @@ class KafkaTransport:
         return username, password
 
     _RECORD_NAME_PATTERN = re.compile(
-        r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$"
+        r"^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$"
     )
 
     def _derive_topic_from_subject(
