@@ -228,8 +228,12 @@ def test_kafka_transport_resolves_subject_specific_topic():
     [
         ("key.orders-key", "orders", "key"),
         ("Key.orders-key", "orders", "key"),
+        ("KEY.orders-key", "orders", "key"),
+        ("value.orders-value", "orders", "value"),
+        ("VALUE.orders-value", "orders", "value"),
         ("orders-value", "orders", "value"),
         ("payments-com.example.Payment", "payments", None),
+        ("payments-com.example.Payment-key", "payments", "key"),
     ],
 )
 def test_derive_topic_from_subject_variants(
@@ -246,8 +250,12 @@ def test_derive_topic_from_subject_variants(
     [
         ("key.orders-key", "orders"),
         ("Key.orders-key", "orders"),
+        ("KEY.orders-key", "orders"),
         ("orders-value", "orders"),
+        ("value.orders-value", "orders"),
+        ("VALUE.orders-value", "orders"),
         ("payments-com.example.Payment", "payments"),
+        ("payments-com.example.Payment-key", "payments"),
     ],
 )
 def test_resolve_topic_prefers_inference_over_configuration(
