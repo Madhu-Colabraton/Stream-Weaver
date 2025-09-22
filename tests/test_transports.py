@@ -1,5 +1,5 @@
 import json
-from typing import Any, Mapping
+from typing import Any, Mapping, Optional
 
 import pytest
 
@@ -292,7 +292,10 @@ def test_translate_for_kafka_python_handles_sasl_mechanisms_alias() -> None:
     ],
 )
 def test_derive_topic_from_subject_variants(
-    subject: str, expected_topic: str | None, expected_strategy: str | None, expected_role: str | None
+    subject: str,
+    expected_topic: Optional[str],
+    expected_strategy: Optional[str],
+    expected_role: Optional[str],
 ) -> None:
     topic, details = KafkaTransport._derive_topic_from_subject(subject)
 
@@ -312,7 +315,7 @@ def test_derive_topic_from_subject_variants(
         ("com.example.Order", None),
     ],
 )
-def test_resolve_topic_uses_subject_derivation(subject: str, expected: str | None) -> None:
+def test_resolve_topic_uses_subject_derivation(subject: str, expected: Optional[str]) -> None:
     transport = KafkaTransport(env={})
 
     assert transport._resolve_topic(None, subject, {}) == expected
