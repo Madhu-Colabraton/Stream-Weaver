@@ -164,6 +164,16 @@ def _merge_override(base: OrderedDict, override: OrderedDict) -> OrderedDict:
 PRIMITIVES = {"record","enum","array","map","fixed","string","bytes","int","long","float","double","boolean","null"}
 
 
+def _namespace_hint(node) -> str | None:
+    if isinstance(node, dict):
+        raw = node.get("namespace")
+        if isinstance(raw, str):
+            trimmed = raw.strip()
+            if trimmed:
+                return trimmed
+    return None
+
+
 def _resolve_avro_fullname(name: str, namespace, enclosing_namespace: str | None) -> str:
     if not isinstance(name, str) or name == "":
         return name
@@ -240,6 +250,12 @@ def _contains_avro_refs(node) -> bool:
         if "values" in node and _contains_avro_refs(node.get("values")):
             return True
 
+        type_defs = node.get("types")
+        if isinstance(type_defs, list):
+            return any(_contains_avro_refs(item) for item in type_defs)
+        if isinstance(type_defs, dict):
+            return any(_contains_avro_refs(item) for item in type_defs.values())
+
         fields = node.get("fields")
         if isinstance(fields, list):
             return any(_contains_avro_refs(field) for field in fields)
@@ -291,6 +307,10 @@ def _gather_avro_unresolved_refs(node, enclosing_namespace: str | None = None) -
             if is_named:
                 full_name = _resolve_avro_fullname(current["name"], current.get("namespace"), namespace)
                 child_namespace = _namespace_for_children(current, full_name, namespace)
+            else:
+                hinted = _namespace_hint(current)
+                if hinted is not None:
+                    child_namespace = hinted
 
             if isinstance(node_type, str):
                 if node_type not in PRIMITIVES:
@@ -329,6 +349,14 @@ def _gather_avro_unresolved_refs(node, enclosing_namespace: str | None = None) -
                 visit(current.get("values"), child_namespace)
             if "type" in current and not isinstance(node_type, (str, dict, list)):
                 visit(current.get("type"), namespace)
+
+            type_defs = current.get("types")
+            if isinstance(type_defs, list):
+                for item in type_defs:
+                    visit(item, child_namespace)
+            elif isinstance(type_defs, dict):
+                for item in type_defs.values():
+                    visit(item, child_namespace)
             return
 
         if isinstance(current, list):
@@ -365,6 +393,10 @@ def _index_named_types(schema):
                 idx[simple] = entry
                 if isinstance(full_name, str):
                     idx[full_name] = entry
+            else:
+                hinted = _namespace_hint(node)
+                if hinted is not None:
+                    child_namespace = hinted
             for value in node.values():
                 walk(value, child_namespace)
         elif isinstance(node, list):
@@ -423,6 +455,10 @@ def _resolve_avro_named_once(schema: OrderedDict):
             if is_named:
                 full_name = _resolve_avro_fullname(node["name"], node.get("namespace"), enclosing_namespace)
                 child_namespace = _namespace_for_children(node, full_name, enclosing_namespace)
+            else:
+                hinted = _namespace_hint(node)
+                if hinted is not None:
+                    child_namespace = hinted
 
             out = node.__class__()
             for key, value in node.items():
@@ -440,6 +476,15 @@ def _resolve_avro_named_once(schema: OrderedDict):
                     out[key] = resolve_type(value, depth + 1, child_namespace)
                 elif key == "values":
                     out[key] = resolve_type(value, depth + 1, child_namespace)
+                elif key == "types":
+                    if isinstance(value, list):
+                        out[key] = [deref(x, depth + 1, child_namespace) for x in value]
+                    elif isinstance(value, dict):
+                        out[key] = value.__class__(
+                            (k, deref(v, depth + 1, child_namespace)) for k, v in value.items()
+                        )
+                    else:
+                        out[key] = value
                 else:
                     out[key] = value
             return out
