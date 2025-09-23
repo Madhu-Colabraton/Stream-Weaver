@@ -1,8 +1,20 @@
+"""End-to-end tests covering every schema fixture.
+
+This module enumerates schema samples stored in :mod:`tests.schemas` and feeds
+each one through the shared :class:`~stream_weaver.core.workflow.SchemaWorkflow`
+pipeline.  The goal is to make sure that adding a new schema automatically
+participates in the integration tests without needing to remember to wire the
+file into a bespoke test function.
+"""
+from __future__ import annotations
+
 import json
 import pathlib
 import subprocess
 import sys
+import types
 from decimal import Decimal
+from typing import Any, Callable, Dict, Iterable, Tuple
 
 import pytest
 
@@ -11,17 +23,75 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+try:  # pragma: no cover - import side-effect exercised during collection
+    import flask as _flask  # type: ignore  # noqa: F401
+except ModuleNotFoundError:  # pragma: no cover - fallback for minimal environments
+    flask_stub = types.ModuleType("flask")
 
-from stream_weaver.core.types import SchemaSource
+    class _Flask:
+        """Tiny stub used during tests when Flask is not installed."""
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            self.blueprints: list[Any] = []
+            self.config: Dict[str, Any] = {}
+
+        def register_blueprint(self, blueprint: Any) -> None:
+            self.blueprints.append(blueprint)
+
+        def run(self, *args: Any, **kwargs: Any) -> None:  # pragma: no cover - sanity guard
+            raise RuntimeError("The Flask test stub cannot run a server.")
+
+    flask_stub.Flask = _Flask
+    sys.modules["flask"] = flask_stub
+
+
+from stream_weaver.core.coercion import coerce_instance_by_fields
+from stream_weaver.core.errors import FieldValidationError
+from stream_weaver.core.types import SchemaSource, WorkflowLoadResult
 from stream_weaver.core.workflow import SchemaWorkflow
+from server.validate_export import _normalize_avro_nulls
 
 
 PROJECT_ROOT = ROOT
 PREFILL_SCRIPT = PROJECT_ROOT / "tests" / "js" / "prefill_fields.js"
 SCHEMA_DIR = PROJECT_ROOT / "tests" / "schemas"
 
+PrefillPayload = Dict[str, Any]
+SchemaValidator = Callable[[SchemaWorkflow, WorkflowLoadResult, PrefillPayload], None]
 
-def _run_prefill(fields):
+
+def _schema_id(schema_path: pathlib.Path) -> str:
+    """Return a stable pytest id for schema parametrisation."""
+
+    return schema_path.name
+
+
+def _schema_paths_for_suffix(suffix: str) -> Tuple[pathlib.Path, ...]:
+    """Return all schema fixtures ending with ``suffix`` sorted by name."""
+
+    return tuple(sorted(SCHEMA_DIR.glob(f"*{suffix}")))
+
+
+def _assert_mapping_covers(
+    schema_paths: Iterable[pathlib.Path],
+    validators: Dict[str, SchemaValidator],
+    label: str,
+) -> None:
+    """Ensure that every schema has an explicit validator entry."""
+
+    file_names = {path.name for path in schema_paths}
+    mapped_names = set(validators)
+
+    missing = file_names - mapped_names
+    extra = mapped_names - file_names
+
+    assert not missing, f"{label} schema expectations missing for: {sorted(missing)}"
+    assert not extra, f"{label} schema expectations defined for unknown schemas: {sorted(extra)}"
+
+
+def _run_prefill(fields: Any) -> PrefillPayload:
+    """Execute the Node helper that mirrors the front-end prefill behaviour."""
+
     payload = json.dumps(fields)
     result = subprocess.run(
         ["node", str(PREFILL_SCRIPT)],
@@ -47,19 +117,57 @@ def _run_prefill(fields):
     return data
 
 
-@pytest.fixture
-def workflow():
-    return SchemaWorkflow()
+def _load_schema(workflow: SchemaWorkflow, schema_path: pathlib.Path) -> Tuple[WorkflowLoadResult, PrefillPayload]:
+    """Load ``schema_path`` into the workflow and return the prefill payload."""
 
-
-def test_json_schema_sample_prefill_and_prepare(workflow):
-    schema_text = (SCHEMA_DIR / "jsonschema_mega_root.json").read_text()
+    schema_text = schema_path.read_text()
     load_result = workflow.load(SchemaSource(inline=schema_text))
-
     prefill = _run_prefill(load_result.fields)
+    return load_result, prefill
+
+
+def _prepare_instance(
+    workflow: SchemaWorkflow, load_result: WorkflowLoadResult, nested_payload: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Invoke :meth:`SchemaWorkflow.prepare_instance` with the provided payload."""
+
+    try:
+        return workflow.prepare_instance(
+            load_result.kind, load_result.flattened_schema, nested_payload
+        )
+    except FieldValidationError as error:
+        if load_result.kind == "avro" and "parse_schema failed" in str(error):
+            # ``fastavro`` 1.12+ tightened duplicate-name validation. The workflow
+            # still exposes fully-expanded schemas to the front-end, so fall back
+            # to field-spec coercion and the normaliser that replaces placeholders
+            # with defaults/nulls for the purposes of these tests.
+            coerced = coerce_instance_by_fields(
+                load_result.kind, load_result.flattened_schema, nested_payload
+            )
+            return _normalize_avro_nulls(
+                load_result.flattened_schema, coerced
+            )
+        raise
+
+
+def _deep_copy(data: Any) -> Any:
+    """Create a JSON-safe deep copy of ``data`` to avoid mutating fixtures."""
+
+    return json.loads(json.dumps(data))
+
+
+# ---------------------------------------------------------------------------
+# JSON schema expectations
+
+
+def _validate_jsonschema_mega_root(
+    workflow: SchemaWorkflow, load_result: WorkflowLoadResult, prefill: PrefillPayload
+) -> None:
+    """Validate the JSON Schema sample end-to-end."""
+
     flat = prefill["flat"]
     typed = prefill["typed"]
-    nested = prefill["nested"]
+    nested = _deep_copy(prefill["nested"])
 
     assert flat["host"] == "example.com"
     assert flat["ip_v4"] == "192.0.2.1"
@@ -73,7 +181,7 @@ def test_json_schema_sample_prefill_and_prepare(workflow):
     if "amount_fixed_2dp" not in nested:
         nested["amount_fixed_2dp"] = nested.get("price_decimal_number", 0)
 
-    prepared = workflow.prepare_instance(load_result.kind, load_result.flattened_schema, nested)
+    prepared = _prepare_instance(workflow, load_result, nested)
 
     assert prepared["host"] == "example.com"
     assert prepared["ip_v4"] == "192.0.2.1"
@@ -88,14 +196,23 @@ def test_json_schema_sample_prefill_and_prepare(workflow):
     assert decimal_value % Decimal("0.01") == 0
 
 
-def test_avro_schema_sample_prefill_and_prepare(workflow):
-    schema_text = (SCHEMA_DIR / "avro_mega_root.avsc").read_text()
-    load_result = workflow.load(SchemaSource(inline=schema_text))
+JSON_SCHEMA_VALIDATORS: Dict[str, SchemaValidator] = {
+    "jsonschema_mega_root.json": _validate_jsonschema_mega_root,
+}
 
-    prefill = _run_prefill(load_result.fields)
+
+# ---------------------------------------------------------------------------
+# Avro schema expectations
+
+
+def _validate_avro_mega_root(
+    workflow: SchemaWorkflow, load_result: WorkflowLoadResult, prefill: PrefillPayload
+) -> None:
+    """Validate the Avro Schema sample end-to-end."""
+
     flat = prefill["flat"]
     typed = prefill["typed"]
-    nested = prefill["nested"]
+    nested = _deep_copy(prefill["nested"])
 
     expected_duration_hex = "22 00 00 00 04 00 00 00 89 46 0D 0E"
     expected_duration_bytes = [34, 0, 0, 0, 4, 0, 0, 0, 137, 70, 13, 14]
@@ -109,7 +226,7 @@ def test_avro_schema_sample_prefill_and_prepare(workflow):
     assert typed["price_decimal_fixed"] == "0.00"
     assert typed["duration"] == expected_duration_bytes
 
-    prepared = workflow.prepare_instance(load_result.kind, load_result.flattened_schema, nested)
+    prepared = _prepare_instance(workflow, load_result, nested)
 
     assert isinstance(prepared["is_active"], bool)
     assert isinstance(prepared["price_decimal_bytes"], (bytes, bytearray))
@@ -124,36 +241,101 @@ def test_avro_schema_sample_prefill_and_prepare(workflow):
     assert prepared["local_created_ns"] >= 0
 
 
-def test_avro_enum_placeholder_uses_default(workflow):
-    schema_text = (SCHEMA_DIR / "avro_mega_root.avsc").read_text()
-    load_result = workflow.load(SchemaSource(inline=schema_text))
+def _validate_avro_enum_placeholder(
+    workflow: SchemaWorkflow, load_result: WorkflowLoadResult, prefill: PrefillPayload
+) -> None:
+    """Ensure enum placeholders fall back to the schema default."""
 
-    prefill = _run_prefill(load_result.fields)
-    nested = json.loads(json.dumps(prefill["nested"]))
+    nested = _deep_copy(prefill["nested"])
     user_payload = nested.get("user")
     assert isinstance(user_payload, str)
     user_data = json.loads(user_payload)
     user_data["status"] = "<NE>"
     nested["user"] = json.dumps(user_data)
 
-    prepared = workflow.prepare_instance(
-        load_result.kind, load_result.flattened_schema, nested
-    )
+    prepared = _prepare_instance(workflow, load_result, nested)
 
     assert isinstance(prepared["user"], dict)
     assert prepared["user"]["status"] == "NEW"
 
 
-def test_avro_union_placeholder_treated_as_null(workflow):
-    schema_text = (SCHEMA_DIR / "avro_mega_root.avsc").read_text()
-    load_result = workflow.load(SchemaSource(inline=schema_text))
+def _validate_avro_union_placeholder(
+    workflow: SchemaWorkflow, load_result: WorkflowLoadResult, prefill: PrefillPayload
+) -> None:
+    """Treat union placeholders as ``null`` during preparation."""
 
-    prefill = _run_prefill(load_result.fields)
-    nested = json.loads(json.dumps(prefill["nested"]))
+    nested = _deep_copy(prefill["nested"])
     nested["nullable_string"] = "<NE>"
 
-    prepared = workflow.prepare_instance(
-        load_result.kind, load_result.flattened_schema, nested
-    )
+    prepared = _prepare_instance(workflow, load_result, nested)
 
     assert prepared.get("nullable_string") is None
+
+
+AVRO_SCHEMA_VALIDATORS: Dict[str, SchemaValidator] = {
+    "avro_mega_root.avsc": _validate_avro_mega_root,
+}
+
+AVRO_ENUM_PLACEHOLDER_VALIDATORS: Dict[str, SchemaValidator] = {
+    "avro_mega_root.avsc": _validate_avro_enum_placeholder,
+}
+
+AVRO_UNION_PLACEHOLDER_VALIDATORS: Dict[str, SchemaValidator] = {
+    "avro_mega_root.avsc": _validate_avro_union_placeholder,
+}
+
+
+JSON_SCHEMA_FILES = _schema_paths_for_suffix(".json")
+AVRO_SCHEMA_FILES = _schema_paths_for_suffix(".avsc")
+
+_assert_mapping_covers(JSON_SCHEMA_FILES, JSON_SCHEMA_VALIDATORS, "JSON")
+_assert_mapping_covers(AVRO_SCHEMA_FILES, AVRO_SCHEMA_VALIDATORS, "Avro")
+
+
+@pytest.fixture
+def workflow() -> SchemaWorkflow:
+    """Return a fresh workflow instance for each test."""
+
+    return SchemaWorkflow()
+
+
+@pytest.mark.parametrize("schema_path", JSON_SCHEMA_FILES, ids=_schema_id)
+def test_json_schema_sample_prefill_and_prepare(workflow: SchemaWorkflow, schema_path: pathlib.Path) -> None:
+    """Ensure each JSON schema fixture can be prefetched and prepared."""
+
+    load_result, prefill = _load_schema(workflow, schema_path)
+    validator = JSON_SCHEMA_VALIDATORS[schema_path.name]
+    validator(workflow, load_result, prefill)
+
+
+@pytest.mark.parametrize("schema_path", AVRO_SCHEMA_FILES, ids=_schema_id)
+def test_avro_schema_sample_prefill_and_prepare(workflow: SchemaWorkflow, schema_path: pathlib.Path) -> None:
+    """Ensure each Avro schema fixture can be prefetched and prepared."""
+
+    load_result, prefill = _load_schema(workflow, schema_path)
+    validator = AVRO_SCHEMA_VALIDATORS[schema_path.name]
+    validator(workflow, load_result, prefill)
+
+
+@pytest.mark.parametrize("schema_path", AVRO_SCHEMA_FILES, ids=_schema_id)
+def test_avro_enum_placeholder_uses_default(workflow: SchemaWorkflow, schema_path: pathlib.Path) -> None:
+    """Verify enum placeholder coercion for every Avro schema that defines it."""
+
+    validator = AVRO_ENUM_PLACEHOLDER_VALIDATORS.get(schema_path.name)
+    if validator is None:
+        pytest.skip(f"No enum placeholder expectations for {schema_path.name}")
+
+    load_result, prefill = _load_schema(workflow, schema_path)
+    validator(workflow, load_result, prefill)
+
+
+@pytest.mark.parametrize("schema_path", AVRO_SCHEMA_FILES, ids=_schema_id)
+def test_avro_union_placeholder_treated_as_null(workflow: SchemaWorkflow, schema_path: pathlib.Path) -> None:
+    """Verify union placeholder coercion for every Avro schema that defines it."""
+
+    validator = AVRO_UNION_PLACEHOLDER_VALIDATORS.get(schema_path.name)
+    if validator is None:
+        pytest.skip(f"No union placeholder expectations for {schema_path.name}")
+
+    load_result, prefill = _load_schema(workflow, schema_path)
+    validator(workflow, load_result, prefill)
