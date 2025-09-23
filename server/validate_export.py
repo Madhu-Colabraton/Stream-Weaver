@@ -9,6 +9,7 @@ from fastavro.schema import parse_schema
 from fastavro.validation import validate as avro_validate
 
 from server.avro_schema import dedupe_named_types
+from server.constants import SCHEMA_REFERENCE_RECURSION_LIMIT
 
 
 _MISSING = object()
@@ -57,17 +58,36 @@ def _validate_avro_instance(schema, instance):
         )
 
 
-def _normalize_avro_nulls(schema_node, datum, named_schemas=None):
+def _normalize_avro_nulls(
+    schema_node,
+    datum,
+    named_schemas=None,
+    *,
+    depth: int = 0,
+):
+    if depth >= SCHEMA_REFERENCE_RECURSION_LIMIT:
+        return datum
+
+    next_depth = depth + 1
+
     if isinstance(schema_node, (list, tuple)):
-        has_null_branch = any(_is_null_branch(branch, named_schemas) for branch in schema_node)
+        has_null_branch = any(
+            _is_null_branch(branch, named_schemas, depth=next_depth)
+            for branch in schema_node
+        )
         if has_null_branch and _is_nullish_value(datum):
             return None
 
         result = datum
         for branch in schema_node:
-            if _is_null_branch(branch, named_schemas):
+            if _is_null_branch(branch, named_schemas, depth=next_depth):
                 continue
-            result = _normalize_avro_nulls(branch, result, named_schemas)
+            result = _normalize_avro_nulls(
+                branch,
+                result,
+                named_schemas,
+                depth=next_depth,
+            )
         return result
 
     if isinstance(schema_node, dict):
@@ -77,10 +97,20 @@ def _normalize_avro_nulls(schema_node, datum, named_schemas=None):
             named_schemas = schema_node.get("__named_schemas")
 
         if isinstance(type_decl, (list, tuple)):
-            return _normalize_avro_nulls(type_decl, datum, named_schemas)
+            return _normalize_avro_nulls(
+                type_decl,
+                datum,
+                named_schemas,
+                depth=next_depth,
+            )
 
         if isinstance(type_decl, dict):
-            return _normalize_avro_nulls(type_decl, datum, named_schemas)
+            return _normalize_avro_nulls(
+                type_decl,
+                datum,
+                named_schemas,
+                depth=next_depth,
+            )
 
         if isinstance(type_decl, str):
             t = type_decl.lower()
@@ -104,7 +134,10 @@ def _normalize_avro_nulls(schema_node, datum, named_schemas=None):
                                 datum[name] = fallback
                                 continue
                         datum[name] = _normalize_avro_nulls(
-                            field.get("type"), value, named_schemas
+                            field.get("type"),
+                            value,
+                            named_schemas,
+                            depth=next_depth,
                         )
             return datum
 
@@ -112,14 +145,24 @@ def _normalize_avro_nulls(schema_node, datum, named_schemas=None):
             if isinstance(datum, list):
                 item_schema = schema_node.get("items")
                 for idx in range(len(datum)):
-                    datum[idx] = _normalize_avro_nulls(item_schema, datum[idx], named_schemas)
+                    datum[idx] = _normalize_avro_nulls(
+                        item_schema,
+                        datum[idx],
+                        named_schemas,
+                        depth=next_depth,
+                    )
             return datum
 
         if t == "map":
             if isinstance(datum, dict):
                 value_schema = schema_node.get("values")
                 for key in list(datum.keys()):
-                    datum[key] = _normalize_avro_nulls(value_schema, datum[key], named_schemas)
+                    datum[key] = _normalize_avro_nulls(
+                        value_schema,
+                        datum[key],
+                        named_schemas,
+                        depth=next_depth,
+                    )
             return datum
 
         if t == "null":
@@ -131,17 +174,28 @@ def _normalize_avro_nulls(schema_node, datum, named_schemas=None):
         if schema_node.lower() == "null":
             return None
         if named_schemas and schema_node in named_schemas:
-            return _normalize_avro_nulls(named_schemas[schema_node], datum, named_schemas)
+            return _normalize_avro_nulls(
+                named_schemas[schema_node],
+                datum,
+                named_schemas,
+                depth=next_depth,
+            )
 
     return datum
 
 
-def _is_null_branch(branch, named_schemas=None):
+def _is_null_branch(branch, named_schemas=None, *, depth: int = 0):
+    if depth >= SCHEMA_REFERENCE_RECURSION_LIMIT:
+        return False
+
+    next_depth = depth + 1
     if isinstance(branch, str):
         if branch.lower() == "null":
             return True
         if named_schemas and branch in named_schemas:
-            return _is_null_branch(named_schemas[branch], named_schemas)
+            return _is_null_branch(
+                named_schemas[branch], named_schemas, depth=next_depth
+            )
         return False
     if isinstance(branch, dict):
         t = branch.get("type")
@@ -149,10 +203,12 @@ def _is_null_branch(branch, named_schemas=None):
             if t.lower() == "null":
                 return True
             if named_schemas and t in named_schemas:
-                return _is_null_branch(named_schemas[t], named_schemas)
+                return _is_null_branch(
+                    named_schemas[t], named_schemas, depth=next_depth
+                )
             return False
         if isinstance(t, dict):
-            return _is_null_branch(t, named_schemas)
+            return _is_null_branch(t, named_schemas, depth=next_depth)
     return False
 
 
@@ -192,10 +248,15 @@ def _enum_placeholder_fallback(schema_node, named_schemas):
     return _MISSING
 
 
-def _enum_symbols(schema_node, named_schemas):
+def _enum_symbols(schema_node, named_schemas, *, depth: int = 0):
+    if depth >= SCHEMA_REFERENCE_RECURSION_LIMIT:
+        return []
+
+    next_depth = depth + 1
+
     if isinstance(schema_node, list):
         for branch in schema_node:
-            symbols = _enum_symbols(branch, named_schemas)
+            symbols = _enum_symbols(branch, named_schemas, depth=next_depth)
             if symbols:
                 return symbols
         return []
@@ -207,14 +268,18 @@ def _enum_symbols(schema_node, named_schemas):
                 symbols = schema_node.get("symbols")
                 return symbols if isinstance(symbols, list) else []
             if named_schemas and type_decl in named_schemas:
-                return _enum_symbols(named_schemas[type_decl], named_schemas)
+                return _enum_symbols(
+                    named_schemas[type_decl], named_schemas, depth=next_depth
+                )
         elif isinstance(type_decl, dict):
-            return _enum_symbols(type_decl, named_schemas)
+            return _enum_symbols(type_decl, named_schemas, depth=next_depth)
         return []
 
     if isinstance(schema_node, str):
         if named_schemas and schema_node in named_schemas:
-            return _enum_symbols(named_schemas[schema_node], named_schemas)
+            return _enum_symbols(
+                named_schemas[schema_node], named_schemas, depth=next_depth
+            )
     return []
 
 
