@@ -2752,6 +2752,24 @@ function hasNullAncestor(path) {
   return false;
 }
 
+function hasExplicitNullSelection(path) {
+  if (!path) return false;
+  if (!(mergedFormState.nullSelectionByPath instanceof Map)) {
+    return false;
+  }
+  return mergedFormState.nullSelectionByPath.get(path) === "null";
+}
+
+function isPathNullDisabled(path) {
+  if (!path) {
+    return false;
+  }
+  if (hasExplicitNullSelection(path)) {
+    return true;
+  }
+  return hasNullAncestor(path);
+}
+
 function buildSpecByPath() {
   const specByPath = {};
   (CURRENT.fields || []).forEach((field) => {
@@ -3302,6 +3320,9 @@ function applyAppPropsMessageHeader({ silent = false } = {}) {
     if (!field) return;
     const path = field.path || field.name;
     if (!path) return;
+    if (isPathNullDisabled(path)) {
+      return;
+    }
     const candidates = buildFieldKeyCandidates(field, path);
     let matchedEntry = null;
     for (const candidate of candidates) {
@@ -3899,7 +3920,7 @@ function applyRecordNullMode(path, mode, { controlsByPath = null, skipToggleUpda
     } else {
       descendantPaths.forEach((childPath) => {
         const controls = controlsMap.get(childPath) || [];
-        const keepDisabled = hasNullAncestor(childPath);
+        const keepDisabled = isPathNullDisabled(childPath);
         controls.forEach((ctrl) => restoreNullGuardOnControl(ctrl, keepDisabled));
         if (mergedFormState.recordNullToggles instanceof Map) {
           const childToggle = mergedFormState.recordNullToggles.get(childPath);
@@ -3910,7 +3931,7 @@ function applyRecordNullMode(path, mode, { controlsByPath = null, skipToggleUpda
       });
 
       descendantPaths.forEach((childPath) => {
-        if (mergedFormState.nullSelectionByPath?.get(childPath) === "null") {
+        if (hasExplicitNullSelection(childPath)) {
           applyRecordNullMode(childPath, "null", { controlsByPath: controlsMap, skipToggleUpdate: true });
         }
       });
@@ -4060,19 +4081,7 @@ function refreshRecordSnapshotsForPath(path, { controlsByPath = null } = {}) {
     const recordInput = mergedFormState.recordInputs.get(ancestorKey);
     if (!recordInput) continue;
 
-    const explicitMode = (mergedFormState.nullSelectionByPath instanceof Map)
-      ? mergedFormState.nullSelectionByPath.get(ancestorKey)
-      : null;
-
-    if (explicitMode === "null") {
-      recordInput.value = "null";
-      if (recordInput.classList && typeof recordInput.classList.add === "function") {
-        recordInput.classList.add("record-null-value");
-      }
-      continue;
-    }
-
-    if (hasNullAncestor(ancestorKey)) {
+    if (isPathNullDisabled(ancestorKey)) {
       recordInput.value = "null";
       if (recordInput.classList && typeof recordInput.classList.add === "function") {
         recordInput.classList.add("record-null-value");

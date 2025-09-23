@@ -317,3 +317,33 @@ test('releasing app-props locks keeps null-guarded descendants disabled', () => 
   assert.equal(childInput.dataset.nullGuard, 'true');
   assert.equal(childInput.value, 'Bob');
 });
+
+test('app-properties skip descendants guarded by a null toggle', () => {
+  const { sandbox, treePane, controlsForPath } = renderWithFields([
+    { name: 'record', path: 'record', type: 'object', nullable: true },
+    { name: 'record.name', path: 'record.name', type: 'string' },
+  ]);
+
+  const [recordInput] = controlsForPath('record');
+  const [childInput] = controlsForPath('record.name');
+  const [toggle] = findNullToggle(treePane, 'record');
+
+  childInput.value = 'Alice';
+  (childInput.eventListeners.change || []).forEach((fn) => fn());
+  assert.deepEqual(JSON.parse(recordInput.value), { name: 'Alice' });
+
+  toggle.value = 'null';
+  (toggle.eventListeners.change || []).forEach((fn) => fn());
+  assert.equal(childInput.disabled, true, 'descendant should be disabled after toggling to null');
+  assert.equal(childInput.value, 'Alice', 'existing value should remain while guarded');
+
+  vm.runInContext('setAppProperties({ "record.name": "Bob" }, { fileName: "app.json" });', sandbox);
+  const messageCheckbox = sandbox.document.getElementById('chkAppPropsMessageHeader');
+  messageCheckbox.checked = true;
+
+  const result = sandbox.applyAppPropsMessageHeader({ silent: true });
+  assert.equal(result.applied, 0, 'app-properties should not apply to null-guarded paths');
+  assert.equal(childInput.value, 'Alice', 'app-properties should not overwrite guarded values');
+  assert.equal(childInput.dataset.appPropsLocked, undefined, 'guarded controls should not be locked by app-properties');
+  assert.equal(recordInput.value, 'null', 'record snapshot should remain null after applying app-properties');
+});
