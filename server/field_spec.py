@@ -285,10 +285,24 @@ def _walk_avro(node, prefix_display, prefix_escaped, out, *, field_meta=None, re
         next_escaped = f"{prefix_escaped}{{}}" if prefix_escaped else "{}"
         _emit_or_recurse_avro_field(node.get("values"), next_display, next_escaped, out)
 
+def _prefer_non_null_default(branches, field_meta):
+    if not isinstance(branches, list) or not branches:
+        return False
+    if not any(not _is_null_branch(branch) for branch in branches):
+        return False
+    first_branch = branches[0]
+    if not _is_null_branch(first_branch):
+        return False
+    if not isinstance(field_meta, dict) or "default" not in field_meta:
+        return False
+    return field_meta.get("default") is None
+
+
 def _emit_or_recurse_avro_field(ftype, path_display, path_escaped, out, *, field_meta=None):
     if isinstance(ftype, list):  # union
         nullable = any(_is_null_branch(branch) for branch in ftype)
         primary = next((branch for branch in ftype if not _is_null_branch(branch)), ftype[0] if ftype else "null")
+        prefer_non_null_default = _prefer_non_null_default(ftype, field_meta)
         if isinstance(primary, dict) and primary.get("type") == "record":
             _walk_avro(primary, path_display, path_escaped, out, field_meta=field_meta, required=not nullable, nullable=nullable)
         else:
@@ -300,6 +314,7 @@ def _emit_or_recurse_avro_field(ftype, path_display, path_escaped, out, *, field
                     required=not nullable,
                     nullable=nullable,
                     field_meta=field_meta,
+                    prefer_non_null_default=prefer_non_null_default,
                 )
             )
         return
@@ -329,13 +344,13 @@ def _build_avro_leaf_spec(
     nullable,
     field_meta=None,
     container_type=None,
+    prefer_non_null_default=False,
 ):
     entry = {
         "path": path_escaped,
         "name": path_display,
         "type": _avro_type_label(ftype),
         "enum": None,
-        "default": None,
         "pattern": None,
         "required": required,
         "nullable": nullable
@@ -345,13 +360,17 @@ def _build_avro_leaf_spec(
         entry["avroRecordPlaceholder"] = True
 
     if isinstance(field_meta, dict) and "default" in field_meta:
-        entry["default"] = _normalize_avro_default(ftype, field_meta["default"])
+        default_value = _normalize_avro_default(ftype, field_meta["default"])
+        if not (prefer_non_null_default and default_value is None):
+            entry["default"] = default_value
 
     if isinstance(ftype, dict):
         if ftype.get("type") == "enum":
             entry["enum"] = ftype.get("symbols")
         if "default" in ftype:
-            entry["default"] = ftype.get("default")
+            default_value = ftype.get("default")
+            if not (prefer_non_null_default and default_value is None):
+                entry["default"] = default_value
         for facet in ("logicalType", "min", "max", "minLength", "maxLength", "size"):
             if facet in ftype:
                 entry[facet] = ftype[facet]

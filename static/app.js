@@ -3560,10 +3560,20 @@ function renderMergedFormTree() {
   list.className = "merged-list merged-root";
 
   const context = { collapseState, autoCollapse };
+  let renderedCount = 0;
   for (const child of tree.children.values()) {
     const item = renderTreeNode(child, context);
     if (item) {
       list.appendChild(item);
+      renderedCount += 1;
+    }
+  }
+
+  if (renderedCount === 0 && tree.spec) {
+    const rootItem = renderTreeNode(tree, context);
+    if (rootItem) {
+      rootItem.classList.add("merged-root-node");
+      list.appendChild(rootItem);
     }
   }
 
