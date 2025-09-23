@@ -96,6 +96,52 @@ def test_avro_field_specs_include_logical_type_and_size_facets():
     assert optional_fixed_spec["size"] == 4
     assert optional_fixed_spec["min"] == 0
     assert optional_fixed_spec["max"] == 9999
+
+
+def test_avro_field_specs_mark_nested_records_as_placeholders():
+    schema = OrderedDict(
+        {
+            "type": "record",
+            "name": "Wrapper",
+            "fields": [
+                OrderedDict(
+                    {
+                        "name": "profile",
+                        "type": OrderedDict(
+                            {
+                                "type": "record",
+                                "name": "Profile",
+                                "fields": [
+                                    OrderedDict(
+                                        {
+                                            "name": "description",
+                                            "type": "string",
+                                        }
+                                    ),
+                                    OrderedDict(
+                                        {
+                                            "name": "created_at",
+                                            "type": "long",
+                                        }
+                                    ),
+                                ],
+                            }
+                        ),
+                    }
+                ),
+            ],
+        }
+    )
+
+    specs = build_avro_field_specs(schema)
+    by_name = _spec_by_name(specs)
+
+    profile_spec = by_name["profile"]
+    assert profile_spec["type"] == "object"
+    assert profile_spec.get("avroRecordPlaceholder") is True
+
+    description_spec = by_name["profile.description"]
+    assert description_spec["type"] == "string"
 from pathlib import Path
 import sys
 

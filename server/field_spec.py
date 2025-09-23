@@ -268,6 +268,7 @@ def _walk_avro(node, prefix_display, prefix_escaped, out, *, field_meta=None, re
                     required=required,
                     nullable=nullable,
                     field_meta=field_meta,
+                    container_type="record",
                 )
             )
         for f in node["fields"]:
@@ -319,7 +320,16 @@ def _emit_or_recurse_avro_field(ftype, path_display, path_escaped, out, *, field
     )
 
 
-def _build_avro_leaf_spec(ftype, path_display, path_escaped, *, required, nullable, field_meta=None):
+def _build_avro_leaf_spec(
+    ftype,
+    path_display,
+    path_escaped,
+    *,
+    required,
+    nullable,
+    field_meta=None,
+    container_type=None,
+):
     entry = {
         "path": path_escaped,
         "name": path_display,
@@ -330,6 +340,9 @@ def _build_avro_leaf_spec(ftype, path_display, path_escaped, *, required, nullab
         "required": required,
         "nullable": nullable
     }
+
+    if container_type == "record":
+        entry["avroRecordPlaceholder"] = True
 
     if isinstance(field_meta, dict) and "default" in field_meta:
         entry["default"] = _normalize_avro_default(ftype, field_meta["default"])
