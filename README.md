@@ -80,7 +80,7 @@ All apps rely on the same schema core, so any regression in shared code will sur
 The Kafka producer transport resolves a target topic using the following precedence:
 
 1. **Schema Registry subject heuristics** – Subject names are inspected for
-   ``key.``/``value.`` prefixes, ``-key``/``-value`` suffixes, and
+   ``-key``/``-value`` suffixes, and
    record-name fragments (``orders-com.example.Order`` → ``orders``).
 2. **Subject-specific configuration** – Environment variables shaped as
    ``STREAM_WEAVER_KAFKA_TOPIC_<SUBJECT>`` (where ``<SUBJECT>`` is upper-cased and
