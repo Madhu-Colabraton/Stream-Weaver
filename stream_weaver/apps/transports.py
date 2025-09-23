@@ -14,15 +14,6 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Seque
 SubjectStrategy = Callable[[str], Optional[str]]
 
 
-DEFAULT_ROLE_PREFIXES: Tuple[Tuple[str, str], ...] = (
-    ("key.", "key"),
-    ("Key.", "key"),
-    ("KEY.", "key"),
-    ("value.", "value"),
-    ("Value.", "value"),
-    ("VALUE.", "value"),
-)
-
 DEFAULT_ROLE_SUFFIXES: Tuple[Tuple[str, str], ...] = (
     ("-key", "key"),
     ("-value", "value"),
@@ -193,9 +184,7 @@ class KafkaTransport:
         return username, password
 
     _RECORD_NAME_PATTERN = _RECORD_NAME_PATTERN
-    _ROLE_PREFIXES: Tuple[Tuple[str, str], ...] = DEFAULT_ROLE_PREFIXES
     _ROLE_SUFFIXES: Tuple[Tuple[str, str], ...] = DEFAULT_ROLE_SUFFIXES
-    _RECORD_NAME_PATTERN = _RECORD_NAME_PATTERN
     _SUBJECT_STRATEGIES: Tuple[SubjectStrategy, ...] = DEFAULT_SUBJECT_STRATEGIES
 
     def _derive_topic_from_subject(
@@ -205,9 +194,9 @@ class KafkaTransport:
 
         The helper mirrors the subject naming strategies supported by Schema Registry
         so that the transport can opportunistically pick a topic without requiring
-        additional configuration. It trims the subject, keeps track of any
-        ``key.``/``value.`` (case-sensitive) prefixes for role detection, then
-        applies the naming strategies in the following order:
+        additional configuration. It trims the subject, notes any ``key.``/``value.``
+        prefixes for role detection, then applies the naming strategies in the
+        following order:
 
         * :class:`~TopicNameStrategy`: remove ``-key``/``-value`` suffixes.
         * :class:`~TopicRecordNameStrategy`: look for the last hyphen followed by a
@@ -232,12 +221,7 @@ class KafkaTransport:
             return None, None
 
         working = subject_key
-        role: Optional[str] = None
-        for prefix, detected_role in self._ROLE_PREFIXES:
-            if working.startswith(prefix):
-                working = working[len(prefix) :]
-                role = detected_role
-                break
+        role = self._detect_role_from_prefix(working)
 
         working = working.strip()
         if not working:
@@ -267,10 +251,14 @@ class KafkaTransport:
             except Exception:  # pragma: no cover - defensive against custom hooks
                 continue
             if candidate:
-                return candidate, role
+                final_topic, role = self._finalise_topic_candidate(candidate, role)
+                if final_topic:
+                    return final_topic, role
 
         if suffix_candidate:
-            return suffix_candidate, role
+            final_topic, role = self._finalise_topic_candidate(suffix_candidate, role)
+            if final_topic:
+                return final_topic, role
 
         LOGGER.debug(
             "Topic inference failed for subject %r; detected role=%s",
@@ -278,6 +266,54 @@ class KafkaTransport:
             role or "unknown",
         )
         return None, role
+
+    @staticmethod
+    def _detect_role_from_prefix(subject: str) -> Optional[str]:
+        lowered = subject.lower()
+        for prefix in ("key.", "value."):
+            if lowered.startswith(prefix):
+                return prefix[:-1]
+        return None
+
+    def _finalise_topic_candidate(
+        self, candidate: str, role: Optional[str]
+    ) -> Tuple[Optional[str], Optional[str]]:
+        if not isinstance(candidate, str):
+            return None, role
+
+        final_candidate = candidate.strip()
+        if not final_candidate:
+            return None, role
+
+        final_candidate, role = self._strip_role_prefix(final_candidate, role)
+        final_candidate = final_candidate.strip()
+        if not final_candidate:
+            return None, role
+
+        return final_candidate, role
+
+    @staticmethod
+    def _strip_role_prefix(
+        text: str, role: Optional[str]
+    ) -> Tuple[str, Optional[str]]:
+        lowered = text.lower()
+        for prefix_role in ("key", "value"):
+            prefix = f"{prefix_role}."
+            if not lowered.startswith(prefix):
+                continue
+
+            if role is not None and role.lower() != prefix_role:
+                continue
+
+            stripped = text[len(prefix) :]
+            stripped_clean = stripped.strip()
+            if stripped_clean:
+                if role is None:
+                    role = prefix_role
+                return stripped_clean, role
+            break
+
+        return text, role
 
     def _resolve_topic(
         self,
