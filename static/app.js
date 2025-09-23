@@ -93,6 +93,23 @@ const recordSummaryState = {
   listenersBound: false,
 };
 
+function ensureRecordSummaryCollections() {
+  if (!(recordSummaryState.recordPaths instanceof Set)) {
+    recordSummaryState.recordPaths = new Set();
+  }
+  if (!(recordSummaryState.descendantsByPath instanceof Map)) {
+    recordSummaryState.descendantsByPath = new Map();
+  }
+}
+
+function refreshRecordSummarySnapshots() {
+  ensureRecordSummaryCollections();
+}
+
+function refreshRecordSnapshotsForPath(_path, _options = {}) {
+  ensureRecordSummaryCollections();
+}
+
 const STATUS_READY_TEXT = "Ready.";
 
 if (kafkaTopicInput && kafkaTopicInput.dataset) {
@@ -1310,9 +1327,11 @@ async function loadFromFile(file) {
 
 async function handleLoadResponse(res) {
   let data = null;
+  let parseError = null;
   try {
     data = await res.json();
   } catch (err) {
+    parseError = err;
     console.error("Failed to parse load response JSON:", err);
   }
 
@@ -1324,10 +1343,24 @@ async function handleLoadResponse(res) {
     return { ok: false, data };
   }
 
-  CURRENT.kind = data.kind;
+  if (!data || typeof data !== "object") {
+    const message = parseError
+      ? "Schema service returned an unreadable response."
+      : "Schema service returned an unexpected response.";
+    setStatus(message, "err");
+    return { ok: false, data };
+  }
+
+  const schemaKind = typeof data.kind === "string" ? data.kind : "";
+  if (!schemaKind) {
+    setStatus("Schema response is missing the schema type.", "err");
+    return { ok: false, data };
+  }
+
+  CURRENT.kind = schemaKind;
   CURRENT.ast = data.ast;
   CURRENT.flattened_schema = data.flattened_schema;
-  CURRENT.fields = data.fields || [];
+  CURRENT.fields = Array.isArray(data.fields) ? data.fields : [];
   const meta = (data.metadata && typeof data.metadata === "object") ? data.metadata : {};
   CURRENT.metadata = { ...meta };
   if (isKafkaProducer) {
@@ -1378,7 +1411,8 @@ async function handleLoadResponse(res) {
 
   const providedValues = extractPopulatedValues(data);
   let statusKind = "ok";
-  let statusMessage = `Loaded ${CURRENT.kind.toUpperCase()} schema. Prefilled values are ready.`;
+  const kindLabel = schemaKind.toUpperCase();
+  let statusMessage = `Loaded ${kindLabel} schema. Prefilled values are ready.`;
   if (providedValues) {
     const result = populateFieldsFromProvided(providedValues);
     if (result && result.total > 0) {
@@ -3520,11 +3554,12 @@ function renderMergedFormTree() {
   });
 
   const collapseState = ensureCollapsedState();
+  const autoCollapse = collapseState.size === 0;
   const tree = buildFieldTree(specMap);
   const list = document.createElement("ul");
   list.className = "merged-list merged-root";
 
-  const context = { collapseState };
+  const context = { collapseState, autoCollapse };
   for (const child of tree.children.values()) {
     const item = renderTreeNode(child, context);
     if (item) {
@@ -3589,7 +3624,7 @@ function buildFieldTree(specMap) {
 }
 
 function renderTreeNode(node, context) {
-  const { collapseState } = context;
+  const { collapseState, autoCollapse } = context;
   const li = document.createElement("li");
   li.className = "merged-node";
   if (node.path) {
@@ -3629,12 +3664,16 @@ function renderTreeNode(node, context) {
   }
 
   const pathKey = node.path;
-  const initiallyCollapsed = Boolean(pathKey && collapseState.has(pathKey));
+  const shouldToggle = hasChildren && (isCompound || !node.spec);
+  let initiallyCollapsed = Boolean(pathKey && collapseState.has(pathKey));
+  if (!initiallyCollapsed && shouldToggle && autoCollapse && pathKey) {
+    collapseState.add(pathKey);
+    initiallyCollapsed = true;
+  }
   if (initiallyCollapsed) {
     li.classList.add("collapsed");
   }
 
-  const shouldToggle = hasChildren && (isCompound || !node.spec);
   if (shouldToggle && nameCell) {
     const toggle = createToggleButton(li, pathKey, collapseState, initiallyCollapsed);
     if (toggle) {
