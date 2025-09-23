@@ -10,6 +10,7 @@ let CURRENT = {
   seedBase: 0,
   metadata: {},
   appProperties: null,
+  collapsedPaths: new Set(),
 };
 
 // ---------- DOM ----------
@@ -271,7 +272,7 @@ const CHIP_LABEL_MAP = Object.freeze({
   const: "Constant value",
 });
 
-const COMPOUND_TYPE_NAMES = new Set(["object", "array", "map", "list", "record"]);
+const COMPOUND_TYPE_NAMES = new Set(["object", "array", "map", "list", "record", "union"]);
 const SCHEMA_SUMMARY_MAX_DEPTH = 4;
 const SCHEMA_SUMMARY_MAX_CHILDREN = 8;
 
@@ -2651,6 +2652,7 @@ function clearUI() {
   recordSummaryState.descendantsByPath = new Map();
   CURRENT.kind = null; CURRENT.fields = null; CURRENT.ast = null;
   CURRENT.metadata = {};
+  CURRENT.collapsedPaths = new Set();
   btnRegenerate.disabled = true;
   if (primaryActionButton) {
     primaryActionButton.disabled = true;
@@ -3509,6 +3511,70 @@ function renderMergedFormTree() {
   const headingSuffix = schemaName ? ` [${escapeHtml(schemaName)}]` : "";
   treePane.innerHTML = `<h3>Schema & Values${headingSuffix}</h3>`;
 
+  const specMap = new Map();
+  (CURRENT.fields || []).forEach((field) => {
+    if (!field) return;
+    const key = field.path || field.name;
+    if (!key) return;
+    specMap.set(key, field);
+  });
+
+  const collapseState = ensureCollapsedState();
+  const tree = buildFieldTree(specMap);
+  const list = document.createElement("ul");
+  list.className = "merged-list merged-root";
+
+  const context = { collapseState };
+  for (const child of tree.children.values()) {
+    const item = renderTreeNode(child, context);
+    if (item) {
+      list.appendChild(item);
+    }
+  }
+
+  treePane.appendChild(list);
+
+  attachPerFieldValidation();
+  refreshAppPropertiesBindings({ silent: true });
+}
+
+function ensureCollapsedState() {
+  if (!(CURRENT.collapsedPaths instanceof Set)) {
+    CURRENT.collapsedPaths = new Set();
+  }
+  return CURRENT.collapsedPaths;
+}
+
+function buildFieldTree(specMap) {
+  const createNode = ({ path, displayPath, segment }) => ({
+    path,
+    displayPath,
+    segment,
+    spec: null,
+    children: new Map(),
+  });
+
+  const root = createNode({ path: "", displayPath: "", segment: "" });
+
+  specMap.forEach((spec, key) => {
+    if (!key) return;
+    const segments = splitPathSegments(key);
+    if (segments.length === 0) {
+      root.spec = spec;
+      return;
+    }
+    let current = root;
+    let pathPrefix = "";
+    let displayPrefix = "";
+    for (const segment of segments) {
+      const escaped = escapePathSegment(segment);
+      pathPrefix = pathPrefix ? `${pathPrefix}.${escaped}` : escaped;
+      displayPrefix = displayPrefix ? `${displayPrefix}.${segment}` : segment;
+      let next = current.children.get(segment);
+      if (!next) {
+        next = createNode({ path: pathPrefix, displayPath: displayPrefix, segment });
+        current.children.set(segment, next);
+=======
   const fields = Array.isArray(CURRENT.fields) ? CURRENT.fields : [];
   const previousNullModes = (mergedFormState.nullSelectionByPath instanceof Map)
     ? new Map(mergedFormState.nullSelectionByPath)
@@ -3610,719 +3676,548 @@ function renderMergedFormTree() {
       if (isEnum) {
         return `enum[${f.enum.join("|")}]`;
       }
-      if (Array.isArray(f.type)) {
-        const nonEmpty = typeValues.filter((t) => t !== undefined && t !== null);
-        return nonEmpty.length > 0 ? nonEmpty.join(" | ") : typeSummary;
-      }
-      return String(f.type || typeSummary);
-    })();
-    const typeIconName = iconNameForType(primaryType, { isEnum, normalizedTypes });
-
-    // Name column
-    const nameCell = document.createElement("div");
-    nameCell.className = "merged-name";
-
-    const nameSpan = document.createElement("span");
-    nameSpan.className = "name-text has-tip";
-    nameSpan.textContent = f.name;
-    nameSpan.title = f.name;
-    nameSpan.setAttribute("data-tip", f.name);
-    nameCell.appendChild(nameSpan);
-
-    // Type column
-    const typeCell = document.createElement("div");
-    typeCell.className = "merged-type";
-    const typeChip = document.createElement("span");
-    typeChip.className = "type-chip has-tip";
-    const typeAccessible = typeTooltip || typeSummary;
-    typeChip.title = typeAccessible;
-    typeChip.setAttribute("data-tip", typeAccessible);
-    typeChip.setAttribute("aria-label", typeAccessible);
-    const typeIcon = document.createElement("span");
-    typeIcon.className = "chip-icon";
-    injectSvgIcon(typeIcon, typeIconName, typeSummary.slice(0, 1).toUpperCase());
-    typeChip.appendChild(typeIcon);
-    const typeHiddenLabel = document.createElement("span");
-    typeHiddenLabel.className = "visually-hidden";
-    typeHiddenLabel.textContent = typeAccessible;
-    typeChip.appendChild(typeHiddenLabel);
-    typeCell.appendChild(typeChip);
-
-    // Control
-    const controlCell = document.createElement("div");
-    controlCell.className = "merged-control";
-    let control;
-
-    if (isEnum) {
-      const select = document.createElement("select");
-      select.dataset.path = pathKey;
-      select.setAttribute("aria-label", f.name);
-      f.enum.forEach(opt => {
-        const o = document.createElement("option");
-        o.value = opt; o.textContent = opt;
-        select.appendChild(o);
-      });
-      const pre = prefilled;
-      select.value = (pre !== undefined && pre !== null && pre !== "") ? String(pre) : f.enum[0];
-      control = select;
-    } else if (isBooleanType) {
-      const options = [
-        { value: "true", label: "True" },
-        { value: "false", label: "False" },
-      ];
-      if (f.nullable === true) {
-        options.push({ value: "null", label: "Null" });
-      }
-
-      const pre = prefilled;
-      let normalizedPre = null;
-      if (pre === null) {
-        normalizedPre = "null";
-      } else if (pre !== undefined && pre !== "") {
-        normalizedPre = String(pre).trim().toLowerCase();
-      }
-
-      const validValues = new Set(options.map(opt => opt.value));
-      const defaultValue = (normalizedPre && validValues.has(normalizedPre))
-        ? normalizedPre
-        : options[0].value;
-
-      const select = document.createElement("select");
-      select.dataset.path = pathKey;
-      select.setAttribute("aria-label", f.name);
-
-      options.forEach(opt => {
-        const optionEl = document.createElement("option");
-        optionEl.value = opt.value;
-        optionEl.textContent = opt.label;
-        select.appendChild(optionEl);
-      });
-
-      select.value = defaultValue;
-      control = select;
-    } else if (isByteField || isFixedBinary) {
-      const input = document.createElement("input");
-      input.type = "text";
-      input.dataset.path = pathKey;
-      input.placeholder = "00 00";
-      input.setAttribute("aria-label", f.name);
-      input.className = "byte-input";
-      input.dataset.byteField = "true";
-      input.autocomplete = "off";
-      input.spellcheck = false;
-      input.inputMode = "text";
-
-      const byteLength = (Number.isFinite(expectedFixedSize) ? Number(expectedFixedSize) : logicalByteLengthHint);
-      if (Number.isFinite(byteLength) && byteLength >= 0) {
-        input.dataset.byteLength = String(Math.max(0, Math.trunc(byteLength)));
-      }
-
-      const normalizedPrefill = normalizeHexInput(hexStringFromValue(prefilled));
-      const expectedLength = Number(input.dataset.byteLength);
-      let initialValue = normalizedPrefill;
-      if (!initialValue) {
-        if (Number.isFinite(expectedLength)) {
-          initialValue = zeroFilledHexString(expectedLength);
-        } else {
-          initialValue = zeroFilledHexString(undefined);
-        }
-      }
-      input.value = normalizeHexInput(initialValue);
-      input.addEventListener("blur", () => {
-        const normalized = normalizeHexInput(input.value);
-        if (input.value !== normalized) input.value = normalized;
-      });
-
-      control = input;
-    } else {
-      const input = document.createElement("input");
-      input.type = "text";
-      input.dataset.path = pathKey;
-      input.setAttribute("aria-label", f.name);
-      const pre = prefilled;
-      if (pre !== undefined && pre !== null) input.value = String(pre);
-      if (patternRegex && patternValidForInput(patternRegex.source)) {
-        input.pattern = patternRegex.source;
-      }
-      const compoundPlaceholderTypes = new Set(["array", "object", "map"]);
-      if (prefillExample && looksLikeJsonStructure(prefillExample) && compoundPlaceholderTypes.has(primaryType)) {
-        input.placeholder = prefillExample;
-      } else {
-        input.placeholder = f.type || "string";
-      }
-      control = input;
+      current = next;
     }
-    
-    let recordToggle = null;
-    if (control && primaryType === "object" && control.tagName === "INPUT") {
-      control.readOnly = true;
-      control.classList.add("record-json-input");
-      mergedFormState.recordInputs.set(pathKey, control);
-      if (f.nullable === true) {
-        const toggleWrapper = document.createElement("div");
-        toggleWrapper.className = "record-null-toggle";
-        const modeSelect = document.createElement("select");
-        modeSelect.className = "record-null-select";
-        modeSelect.dataset.recordPath = pathKey;
-        modeSelect.setAttribute("aria-label", `${f.name} mode`);
-
-        const optObject = document.createElement("option");
-        optObject.value = "object";
-        optObject.textContent = "Object";
-        modeSelect.appendChild(optObject);
-
-        const optNull = document.createElement("option");
-        optNull.value = "null";
-        optNull.textContent = "Null";
-        modeSelect.appendChild(optNull);
-
-        const storedMode = previousNullModes.get(pathKey);
-        const prefillIndicatesNull = prefilled === null || (typeof prefilled === "string" && isNullLiteral(prefilled));
-        const initialMode = (storedMode === "null" || storedMode === "object")
-          ? storedMode
-          : (prefillIndicatesNull ? "null" : "object");
-
-        modeSelect.value = initialMode;
-        mergedFormState.nullSelectionByPath.set(pathKey, initialMode);
-        mergedFormState.recordNullToggles.set(pathKey, modeSelect);
-
-        modeSelect.addEventListener("change", () => {
-          const selected = modeSelect.value === "null" ? "null" : "object";
-          applyRecordNullMode(pathKey, selected);
-        });
-
-        toggleWrapper.appendChild(modeSelect);
-        recordToggle = toggleWrapper;
-      }
-    }
-
-    controlCell.appendChild(control);
-    if (recordToggle) {
-      controlCell.appendChild(recordToggle);
-    }
-
-    // Trailing: required star + compact meta chips
-    const trailing = document.createElement("div");
-    trailing.className = "trailing";
-    if (f.required) {
-      const star = document.createElement("span");
-      star.className = "req-star";
-      star.textContent = "*";
-      star.title = "Required field";
-      trailing.appendChild(star);
-    }
-
-    const meta = document.createElement("span");
-    meta.className = "meta-inline";
-    let metaCount = 0;
-
-    const pushChip = (label, val, opts = {}) => {
-      if (val === undefined || val === null || val === "") return;
-      const rawValue = String(val);
-      const readableLabel = CHIP_LABEL_MAP[label] || label;
-      const iconName = CHIP_ICON_MAP[label];
-      const tipParts = [`${readableLabel}: ${rawValue}`];
-      if (opts.displayValue && opts.displayValue !== rawValue) tipParts.push(opts.displayValue);
-      if (opts.description) tipParts.push(opts.description);
-      if (opts.example) tipParts.push(`e.g. ${opts.example}`);
-      const tip = tipParts.join(" — ");
-
-      const c = document.createElement("span");
-      c.className = "chip has-tip";
-      c.title = tip;
-      c.setAttribute("data-tip", tip);
-      c.setAttribute("aria-label", tip);
-
-      const iconSpan = document.createElement("span");
-      iconSpan.className = "chip-icon";
-      injectSvgIcon(iconSpan, iconName, readableLabel.slice(0, 1).toUpperCase());
-      c.appendChild(iconSpan);
-
-      const chipLabel = document.createElement("span");
-      chipLabel.className = "chip-label visually-hidden";
-      chipLabel.textContent = tip;
-      c.appendChild(chipLabel);
-
-      meta.appendChild(c);
-      metaCount += 1;
-    };
-    // Show constraints next to field (always try both JSON/Avro facet names)
-    pushChip("const", f.const);
-    pushChip("def", f.default);
-    pushChip("fmt", f.format, {
-      description: formatInfo?.description,
-      example: (formatInfo && prefillExample) ? prefillExample : undefined,
-    });
-    pushChip("min", coalesce(f.minimum, f.min));
-    pushChip("max", coalesce(f.maximum, f.max));
-    pushChip("minL", f.minLength);
-    pushChip("maxL", f.maxLength);
-    const patternDescription = (() => {
-      if (!f.pattern || !patternRegex) return null;
-      const sources = [combinedInfo, formatInfo, logicalInfo];
-      for (const info of sources) {
-        if (info && info.description && regexSourceEquals(patternRegex, info.regex)) {
-          return info.description;
-        }
-      }
-      return null;
-    })();
-    pushChip("pat", f.pattern, {
-      description: patternDescription,
-      example: patternDescription ? prefillExample : undefined,
-      displayValue: patternDescription || undefined,
-    });
-    if (f.logicalType) {
-      pushChip("lt", f.logicalType, {
-        description: logicalInfo?.description,
-        example: (logicalInfo && prefillExample) ? prefillExample : undefined,
-      });
-    }
-    if (f.nullable === true) pushChip("null", "true");
-    if (metaCount > 0) {
-      trailing.appendChild(meta);
-    }
-
-    // Assemble row
-    li.appendChild(nameCell);
-    li.appendChild(typeCell);
-    li.appendChild(controlCell);
-    li.appendChild(trailing);
-    ul.appendChild(li);
+    current.spec = spec;
   });
 
-  treePane.appendChild(ul);
-
-  applyInitialRecordNullModes();
-
-  // Attach blur/change handlers for instant field validation
-  attachPerFieldValidation();
-  refreshAppPropertiesBindings({ silent: true });
-  refreshRecordSummarySnapshots();
+  return root;
 }
 
-function ensureRecordSummaryListeners() {
-  if (!treePane || recordSummaryState.listenersBound) return;
+function renderTreeNode(node, context) {
+  const { collapseState } = context;
+  const li = document.createElement("li");
+  li.className = "merged-node";
+  if (node.path) {
+    li.dataset.nodePath = node.path;
+  }
 
-  const handle = (event) => {
-    if (!event || !event.target) return;
-    const target = event.target;
-    if (!target || !target.dataset) return;
-    const path = target.dataset.path;
-    if (!path) return;
-    if (recordSummaryState.recordPaths instanceof Set && recordSummaryState.recordPaths.has(path)) {
-      return;
+  const astNode = findAstNodeForPath(node.path);
+  let rowInfo = null;
+  if (node.spec) {
+    rowInfo = createSpecRow(node, astNode);
+  } else if (node.children.size > 0) {
+    rowInfo = createStructuralRow(node, astNode);
+    li.classList.add("structural-node");
+  }
+
+  if (!rowInfo) {
+    return null;
+  }
+
+  const { row, nameCell, isCompound } = rowInfo;
+  li.appendChild(row);
+
+  let hasChildren = false;
+  if (node.children.size > 0) {
+    const childList = document.createElement("ul");
+    childList.className = "merged-list merged-children";
+    for (const child of node.children.values()) {
+      const childItem = renderTreeNode(child, context);
+      if (childItem) {
+        childList.appendChild(childItem);
+      }
     }
-    refreshRecordSummarySnapshots({ changedPath: path });
+    if (childList.children.length > 0) {
+      li.appendChild(childList);
+      hasChildren = true;
+    }
+  }
+
+  const pathKey = node.path;
+  const initiallyCollapsed = Boolean(pathKey && collapseState.has(pathKey));
+  if (initiallyCollapsed) {
+    li.classList.add("collapsed");
+  }
+
+  const shouldToggle = hasChildren && (isCompound || !node.spec);
+  if (shouldToggle && nameCell) {
+    const toggle = createToggleButton(li, pathKey, collapseState, initiallyCollapsed);
+    if (toggle) {
+      nameCell.classList.add("has-toggle");
+      nameCell.prepend(toggle);
+    }
+  }
+
+  return li;
+}
+
+function createSpecRow(node, astNode) {
+  const spec = node.spec;
+  const row = document.createElement("div");
+  row.className = "merged-row";
+
+  const label = node.segment || spec.name || spec.path || "";
+  const displayPath = node.displayPath || spec.name || label;
+
+  const nameCell = document.createElement("div");
+  nameCell.className = "merged-name";
+
+  const nameSpan = document.createElement("span");
+  nameSpan.className = "name-text has-tip";
+  nameSpan.textContent = label;
+  nameSpan.title = displayPath;
+  nameSpan.setAttribute("data-tip", displayPath);
+  nameCell.appendChild(nameSpan);
+
+  row.appendChild(nameCell);
+
+  const path = spec.path || spec.name;
+  const prefilled = prefillValue(spec);
+  const isEnum = Array.isArray(spec.enum) && spec.enum.length > 0;
+  const typeValues = Array.isArray(spec.type) ? spec.type : [spec.type];
+  const normalizedTypes = typeValues
+    .filter((t) => t !== undefined && t !== null)
+    .map((t) => String(t).toLowerCase());
+  const isBooleanType = normalizedTypes.includes("boolean");
+  const primaryType = normalizedTypes.find((t) => t && t !== "null")
+    || (typeof spec.type === "string" ? String(spec.type).toLowerCase() : normalizedTypes[0])
+    || "string";
+  const fmt = (spec.format || "").toLowerCase();
+  const logicalType = (spec.logicalType || "").toLowerCase();
+  const decimalMeta = decimalMetadata(spec);
+  const patternRegex = safeCompileRegex(spec.pattern);
+  const formatInfo = fmt ? resolveDefaultRegexInfo(spec, primaryType, fmt, null) : null;
+  const logicalInfo = logicalType ? resolveDefaultRegexInfo(spec, primaryType, null, logicalType) : null;
+  const combinedInfo = resolveDefaultRegexInfo(spec, primaryType, fmt, logicalType);
+  const prefillExample = (prefilled !== undefined && prefilled !== null) ? String(prefilled) : null;
+  const isDecimalLike = Boolean(decimalMeta);
+  const isByteField = primaryType === "bytes" && !isDecimalLike;
+  const isFixedBinary = primaryType === "fixed" && !isDecimalLike;
+  const expectedFixedSize = isFixedBinary ? num(spec.size) : undefined;
+  const logicalByteLengthHint = logicalDurationByteLength(spec, logicalType);
+  const typeSummary = isEnum
+    ? "enum"
+    : (Array.isArray(spec.type) ? (primaryType || "string") : (spec.type || "string"));
+  const compoundSummary = buildCompoundTypeSummary(spec, { primaryType, normalizedTypes });
+  const typeTooltip = (() => {
+    if (compoundSummary) {
+      return compoundSummary;
+    }
+    if (isEnum) {
+      return `enum[${spec.enum.join("|")}]`;
+    }
+    if (Array.isArray(spec.type)) {
+      const nonEmpty = typeValues.filter((t) => t !== undefined && t !== null);
+      return nonEmpty.length > 0 ? nonEmpty.join(" | ") : typeSummary;
+    }
+    return String(spec.type || typeSummary);
+  })();
+  const typeIconName = iconNameForType(primaryType, { isEnum, normalizedTypes });
+
+  const typeCell = document.createElement("div");
+  typeCell.className = "merged-type";
+  const typeChip = document.createElement("span");
+  typeChip.className = "type-chip has-tip";
+  const typeAccessible = typeTooltip || typeSummary;
+  typeChip.title = typeAccessible;
+  typeChip.setAttribute("data-tip", typeAccessible);
+  typeChip.setAttribute("aria-label", typeAccessible);
+  const typeIcon = document.createElement("span");
+  typeIcon.className = "chip-icon";
+  injectSvgIcon(typeIcon, typeIconName, typeSummary.slice(0, 1).toUpperCase());
+  typeChip.appendChild(typeIcon);
+  const typeHiddenLabel = document.createElement("span");
+  typeHiddenLabel.className = "visually-hidden";
+  typeHiddenLabel.textContent = typeAccessible;
+  typeChip.appendChild(typeHiddenLabel);
+  typeCell.appendChild(typeChip);
+
+  row.appendChild(typeCell);
+
+  const controlCell = document.createElement("div");
+  controlCell.className = "merged-control";
+  let control;
+
+  if (isEnum) {
+    const select = document.createElement("select");
+    select.dataset.path = path;
+    select.setAttribute("aria-label", displayPath);
+    spec.enum.forEach(opt => {
+      const option = document.createElement("option");
+      option.value = opt;
+      option.textContent = opt;
+      select.appendChild(option);
+    });
+    const pre = prefilled;
+    select.value = (pre !== undefined && pre !== null && pre !== "") ? String(pre) : spec.enum[0];
+    control = select;
+  } else if (isBooleanType) {
+    const options = [
+      { value: "true", label: "True" },
+      { value: "false", label: "False" },
+    ];
+    if (spec.nullable === true) {
+      options.push({ value: "null", label: "Null" });
+    }
+
+    const pre = prefilled;
+    let normalizedPre = null;
+    if (pre === null) {
+      normalizedPre = "null";
+    } else if (pre !== undefined && pre !== "") {
+      normalizedPre = String(pre).trim().toLowerCase();
+    }
+
+    const validValues = new Set(options.map(opt => opt.value));
+    const defaultValue = (normalizedPre && validValues.has(normalizedPre))
+      ? normalizedPre
+      : options[0].value;
+
+    const select = document.createElement("select");
+    select.dataset.path = path;
+    select.setAttribute("aria-label", displayPath);
+
+    options.forEach(opt => {
+      const optionEl = document.createElement("option");
+      optionEl.value = opt.value;
+      optionEl.textContent = opt.label;
+      select.appendChild(optionEl);
+    });
+
+    select.value = defaultValue;
+    control = select;
+  } else if (isByteField || isFixedBinary) {
+    const input = document.createElement("input");
+    input.type = "text";
+    input.dataset.path = path;
+    input.placeholder = "00 00";
+    input.setAttribute("aria-label", displayPath);
+    input.className = "byte-input";
+    input.dataset.byteField = "true";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.inputMode = "text";
+
+    const byteLength = (Number.isFinite(expectedFixedSize) ? Number(expectedFixedSize) : logicalByteLengthHint);
+    if (Number.isFinite(byteLength) && byteLength >= 0) {
+      input.dataset.byteLength = String(Math.max(0, Math.trunc(byteLength)));
+    }
+
+    const normalizedPrefill = normalizeHexInput(hexStringFromValue(prefilled));
+    const expectedLength = Number(input.dataset.byteLength);
+    let initialValue = normalizedPrefill;
+    if (!initialValue) {
+      if (Number.isFinite(expectedLength)) {
+        initialValue = zeroFilledHexString(expectedLength);
+      } else {
+        initialValue = zeroFilledHexString(undefined);
+      }
+    }
+    input.value = normalizeHexInput(initialValue);
+    input.addEventListener("blur", () => {
+      const normalized = normalizeHexInput(input.value);
+      if (input.value !== normalized) input.value = normalized;
+    });
+
+    control = input;
+  } else {
+    const input = document.createElement("input");
+    input.type = "text";
+    input.dataset.path = path;
+    input.setAttribute("aria-label", displayPath);
+    const pre = prefilled;
+    if (pre !== undefined && pre !== null) input.value = String(pre);
+    if (patternRegex && patternValidForInput(patternRegex.source)) {
+      input.pattern = patternRegex.source;
+    }
+    const compoundPlaceholderTypes = new Set(["array", "object", "map"]);
+    if (prefillExample && looksLikeJsonStructure(prefillExample) && compoundPlaceholderTypes.has(primaryType)) {
+      input.placeholder = prefillExample;
+    } else {
+      input.placeholder = spec.type || "string";
+    }
+    control = input;
+  }
+
+  controlCell.appendChild(control);
+  row.appendChild(controlCell);
+
+  const trailing = document.createElement("div");
+  trailing.className = "trailing";
+  if (spec.required) {
+    const star = document.createElement("span");
+    star.className = "req-star";
+    star.textContent = "*";
+    star.title = "Required field";
+    trailing.appendChild(star);
+  }
+
+  const meta = document.createElement("span");
+  meta.className = "meta-inline";
+  let metaCount = 0;
+
+  const pushChip = (label, val, opts = {}) => {
+    if (val === undefined || val === null || val === "") return;
+    const rawValue = String(val);
+    const readableLabel = CHIP_LABEL_MAP[label] || label;
+    const iconName = CHIP_ICON_MAP[label];
+    const tipParts = [`${readableLabel}: ${rawValue}`];
+    if (opts.displayValue && opts.displayValue !== rawValue) tipParts.push(opts.displayValue);
+    if (opts.description) tipParts.push(opts.description);
+    if (opts.example) tipParts.push(`e.g. ${opts.example}`);
+    const tip = tipParts.join(" — ");
+
+    const chip = document.createElement("span");
+    chip.className = "chip has-tip";
+    chip.title = tip;
+    chip.setAttribute("data-tip", tip);
+    chip.setAttribute("aria-label", tip);
+
+    const iconSpan = document.createElement("span");
+    iconSpan.className = "chip-icon";
+    injectSvgIcon(iconSpan, iconName, readableLabel.slice(0, 1).toUpperCase());
+    chip.appendChild(iconSpan);
+
+    const chipLabel = document.createElement("span");
+    chipLabel.className = "chip-label visually-hidden";
+    chipLabel.textContent = tip;
+    chip.appendChild(chipLabel);
+
+    meta.appendChild(chip);
+    metaCount += 1;
   };
 
-  treePane.addEventListener("input", handle);
-  treePane.addEventListener("change", handle);
-  recordSummaryState.listenersBound = true;
-}
-
-function refreshRecordSummarySnapshots({ changedPath = null } = {}) {
-  if (CURRENT.kind !== "avro") return;
-  const recordPaths = recordSummaryState.recordPaths;
-  if (!(recordPaths instanceof Set) || recordPaths.size === 0) return;
-
-  let recordsToUpdate;
-  if (changedPath) {
-    recordsToUpdate = new Set();
-    if (recordPaths.has(changedPath)) {
-      recordsToUpdate.add(changedPath);
-    }
-    const segments = splitPathSegments(changedPath);
-    if (segments.length > 0) {
-      const prefixSegments = [];
-      for (let i = 0; i < segments.length; i += 1) {
-        prefixSegments.push(segments[i]);
-        const ancestorPath = prefixSegments.map(escapePathSegment).join(".");
-        if (!ancestorPath) continue;
-        if (!recordPaths.has(ancestorPath)) continue;
-        if (ancestorPath === changedPath) {
-          recordsToUpdate.add(ancestorPath);
-          continue;
-        }
-        const descendants = recordSummaryState.descendantsByPath.get(ancestorPath);
-        if (!descendants || descendants.has(changedPath)) {
-          recordsToUpdate.add(ancestorPath);
-        }
+  pushChip("const", spec.const);
+  pushChip("def", spec.default);
+  pushChip("fmt", spec.format, {
+    description: formatInfo?.description,
+    example: (formatInfo && prefillExample) ? prefillExample : undefined,
+  });
+  pushChip("min", coalesce(spec.minimum, spec.min));
+  pushChip("max", coalesce(spec.maximum, spec.max));
+  pushChip("minL", spec.minLength);
+  pushChip("maxL", spec.maxLength);
+  const patternDescription = (() => {
+    if (!spec.pattern || !patternRegex) return null;
+    const sources = [combinedInfo, formatInfo, logicalInfo];
+    for (const info of sources) {
+      if (info && info.description && regexSourceEquals(patternRegex, info.regex)) {
+        return info.description;
       }
     }
-    if (recordsToUpdate.size === 0) {
-      return;
-    }
-  } else {
-    recordsToUpdate = new Set(recordPaths);
-  }
-
-  const controlsByPath = groupControlsByPath();
-  const specByPath = {};
-  (CURRENT.fields || []).forEach((field) => {
-    if (!field) return;
-    const rawKey = field.path || field.name;
-    const key = fieldPathKey(field) || rawKey;
-    if (!key) return;
-    specByPath[key] = field;
+    return null;
+  })();
+  pushChip("pat", spec.pattern, {
+    description: patternDescription,
+    example: patternDescription ? prefillExample : undefined,
+    displayValue: patternDescription || undefined,
   });
-
-  const flatCoerced = {};
-  recordPaths.forEach((path) => {
-    if (!path) return;
-    flatCoerced[path] = {};
-  });
-
-  const neededPaths = new Set();
-  recordsToUpdate.forEach((recordPath) => {
-    const descendants = recordSummaryState.descendantsByPath.get(recordPath);
-    if (descendants && descendants.size > 0) {
-      descendants.forEach((childPath) => {
-        neededPaths.add(childPath);
-      });
-    }
-  });
-  if (changedPath && !recordPaths.has(changedPath)) {
-    neededPaths.add(changedPath);
-  }
-
-  recordPaths.forEach((path) => {
-    neededPaths.delete(path);
-  });
-
-  for (const path of neededPaths) {
-    const controls = controlsByPath.get(path);
-    if (!controls || controls.length === 0) continue;
-    const spec = specByPath[path];
-    if (!spec) continue;
-    const raw = valueFromControlGroup(controls);
-    try {
-      flatCoerced[path] = coerceBySpec(raw, spec);
-    } catch (err) {
-      return;
-    }
-  }
-
-  const nested = expandFlat(flatCoerced);
-
-  recordsToUpdate.forEach((recordPath) => {
-    const controls = controlsByPath.get(recordPath);
-    if (!controls || controls.length === 0) return;
-    const spec = specByPath[recordPath];
-    if (!spec) return;
-    const segments = splitPathSegments(recordPath);
-    let value = nested;
-    for (const segment of segments) {
-      if (value && typeof value === "object" && Object.prototype.hasOwnProperty.call(value, segment)) {
-        value = value[segment];
-      } else {
-        value = undefined;
-        break;
-      }
-    }
-    let snapshot;
-    if (value === null) {
-      snapshot = "null";
-    } else if (value === undefined) {
-      snapshot = "{}";
-    } else {
-      try {
-        snapshot = JSON.stringify(value);
-        if (snapshot === undefined) {
-          snapshot = "{}";
-        }
-      } catch (err) {
-        snapshot = "{}";
-      }
-    }
-    setControlGroupValue(controls, snapshot, spec);
-  });
-}
-
-function applyInitialRecordNullModes() {
-  const controlsByPath = groupControlsByPath();
-  if (mergedFormState.recordNullToggles instanceof Map) {
-    mergedFormState.recordNullToggles.forEach((toggle, path) => {
-      if (!toggle) return;
-      const stored = mergedFormState.nullSelectionByPath.get(path) || toggle.value || "object";
-      toggle.value = stored;
-      applyRecordNullMode(path, stored, { controlsByPath, skipToggleUpdate: true });
+  if (spec.logicalType) {
+    pushChip("lt", spec.logicalType, {
+      description: logicalInfo?.description,
+      example: (logicalInfo && prefillExample) ? prefillExample : undefined,
     });
   }
-
-  if (mergedFormState.recordInputs instanceof Map) {
-    mergedFormState.recordInputs.forEach((input, path) => {
-      if (!input) return;
-      if (mergedFormState.recordNullToggles instanceof Map && mergedFormState.recordNullToggles.has(path)) {
-        return;
-      }
-      const json = computeRecordJsonString(path, { controlsByPath });
-      if (json !== null) {
-        input.value = json;
-      }
-    });
+  if (spec.nullable === true) pushChip("null", "true");
+  if (metaCount > 0) {
+    trailing.appendChild(meta);
   }
+
+  row.appendChild(trailing);
+
+  const astCompound = isAstNodeCompound(astNode);
+  const isCompoundType = normalizedTypes.some((t) => COMPOUND_TYPE_NAMES.has(t))
+    || COMPOUND_TYPE_NAMES.has(primaryType)
+    || astCompound;
+
+  return { row, nameCell, isCompound: isCompoundType };
 }
 
-function applyRecordNullMode(path, mode, { controlsByPath = null, skipToggleUpdate = false } = {}) {
-  if (!path) return;
-  const normalized = mode === "null" ? "null" : "object";
+function createStructuralRow(node, astNode) {
+  const row = document.createElement("div");
+  row.className = "merged-row merged-structural"
+  const label = node.segment || node.displayPath || node.path || "";
+  const tip = node.displayPath || node.path || label;
 
-  if (!(mergedFormState.nullSelectionByPath instanceof Map)) {
-    mergedFormState.nullSelectionByPath = new Map();
+  const nameCell = document.createElement("div");
+  nameCell.className = "merged-name";
+
+  const nameSpan = document.createElement("span");
+  nameSpan.className = tip ? "name-text has-tip" : "name-text";
+  nameSpan.textContent = label;
+  if (tip) {
+    nameSpan.title = tip;
+    nameSpan.setAttribute("data-tip", tip);
   }
-  mergedFormState.nullSelectionByPath.set(path, normalized);
+  nameCell.appendChild(nameSpan);
+  row.appendChild(nameCell);
 
-  if (!skipToggleUpdate && mergedFormState.recordNullToggles instanceof Map) {
-    const toggle = mergedFormState.recordNullToggles.get(path);
-    if (toggle) {
-      toggle.value = normalized;
-      toggle.disabled = false;
-    }
+  const typeCell = document.createElement("div");
+  typeCell.className = "merged-type";
+  const typeLabel = typeLabelForStructuralNode(astNode);
+  if (typeLabel) {
+    const normalized = String(typeLabel);
+    const typeChip = document.createElement("span");
+    typeChip.className = "type-chip has-tip";
+    typeChip.title = normalized;
+    typeChip.setAttribute("data-tip", normalized);
+    typeChip.setAttribute("aria-label", normalized);
+    const iconSpan = document.createElement("span");
+    iconSpan.className = "chip-icon";
+    injectSvgIcon(iconSpan, iconNameForType(normalized), normalized.slice(0, 1).toUpperCase());
+    typeChip.appendChild(iconSpan);
+    const hiddenLabel = document.createElement("span");
+    hiddenLabel.className = "visually-hidden";
+    hiddenLabel.textContent = normalized;
+    typeChip.appendChild(hiddenLabel);
+    typeCell.appendChild(typeChip);
   }
+  row.appendChild(typeCell);
 
-  const controlsMap = controlsByPath || groupControlsByPath();
+  const controlCell = document.createElement("div");
+  controlCell.className = "merged-control";
+  const summary = summarizeStructuralNode(astNode, typeLabel);
+  if (summary && summary !== typeLabel) {
+    const summarySpan = document.createElement("span");
+    summarySpan.className = "structural-summary";
+    summarySpan.textContent = summary;
+    controlCell.appendChild(summarySpan);
+  }
+  row.appendChild(controlCell);
 
-  if (mergedFormState.recordInputs instanceof Map) {
-    const recordInput = mergedFormState.recordInputs.get(path);
-    if (recordInput) {
-      if (normalized === "null") {
-        recordInput.value = "null";
-        if (recordInput.classList && typeof recordInput.classList.add === "function") {
-          recordInput.classList.add("record-null-value");
-        }
+  const trailing = document.createElement("div");
+  trailing.className = "trailing";
+  row.appendChild(trailing);
+
+  const astCompound = isAstNodeCompound(astNode);
+  const normalizedLabel = typeLabel ? String(typeLabel).toLowerCase() : "";
+  const isCompoundType = astCompound || (normalizedLabel && COMPOUND_TYPE_NAMES.has(normalizedLabel));
+  return { row, nameCell, isCompound: isCompoundType };
+}
+
+function createToggleButton(container, pathKey, collapseState, initiallyCollapsed) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "tree-toggle";
+
+  const applyState = (collapsed) => {
+    const icon = collapsed ? "▸" : "▾";
+    const label = collapsed ? "Expand section" : "Collapse section";
+    button.textContent = icon;
+    button.setAttribute("aria-label", label);
+    button.setAttribute("aria-expanded", String(!collapsed));
+    button.title = label;
+  };
+
+  applyState(initiallyCollapsed);
+
+  button.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const collapsed = !container.classList.contains("collapsed");
+    container.classList.toggle("collapsed", collapsed);
+    applyState(collapsed);
+    if (pathKey) {
+      if (collapsed) {
+        collapseState.add(pathKey);
       } else {
-        if (recordInput.classList && typeof recordInput.classList.remove === "function") {
-          recordInput.classList.remove("record-null-value");
-        }
-        const json = computeRecordJsonString(path, { controlsByPath: controlsMap });
-        if (json !== null) {
-          recordInput.value = json;
-        }
+        collapseState.delete(pathKey);
       }
     }
-  }
-
-  const descendantSet = (mergedFormState.descendantIndex instanceof Map)
-    ? mergedFormState.descendantIndex.get(path)
-    : null;
-  const descendantPaths = descendantSet ? Array.from(descendantSet) : [];
-
-  if (descendantPaths.length > 0) {
-    if (normalized === "null") {
-      descendantPaths.forEach((childPath) => {
-        const controls = controlsMap.get(childPath) || [];
-        controls.forEach((ctrl) => markNullGuardOnControl(ctrl));
-        if (mergedFormState.recordNullToggles instanceof Map) {
-          const childToggle = mergedFormState.recordNullToggles.get(childPath);
-          if (childToggle) {
-            markNullGuardOnControl(childToggle);
-          }
-        }
-      });
-    } else {
-      descendantPaths.forEach((childPath) => {
-        const controls = controlsMap.get(childPath) || [];
-        const keepDisabled = isPathNullDisabled(childPath);
-        controls.forEach((ctrl) => restoreNullGuardOnControl(ctrl, keepDisabled));
-        if (mergedFormState.recordNullToggles instanceof Map) {
-          const childToggle = mergedFormState.recordNullToggles.get(childPath);
-          if (childToggle) {
-            restoreNullGuardOnControl(childToggle, keepDisabled);
-          }
-        }
-      });
-
-      descendantPaths.forEach((childPath) => {
-        if (hasExplicitNullSelection(childPath)) {
-          applyRecordNullMode(childPath, "null", { controlsByPath: controlsMap, skipToggleUpdate: true });
-        }
-      });
-    }
-  }
-
-  refreshRecordSnapshotsForPath(path, { controlsByPath: controlsMap });
-}
-
-function markNullGuardOnControl(ctrl) {
-  if (!ctrl) return;
-  if (ctrl.classList && typeof ctrl.classList.remove === "function") {
-    ctrl.classList.remove("invalid");
-  }
-  const canUseAttributes = typeof ctrl.getAttribute === "function" && typeof ctrl.setAttribute === "function";
-  const currentValue = canUseAttributes
-    ? ctrl.getAttribute("data-null-guard")
-    : (ctrl.dataset ? ctrl.dataset.nullGuard : undefined);
-  if (currentValue !== "true") {
-    if (canUseAttributes) {
-      ctrl.setAttribute("data-null-guard", "true");
-      const hadStoredState = typeof ctrl.hasAttribute === "function"
-        ? ctrl.hasAttribute("data-null-guard-was-disabled")
-        : Boolean(ctrl.dataset && Object.prototype.hasOwnProperty.call(ctrl.dataset, "nullGuardWasDisabled"));
-      if (!hadStoredState) {
-        ctrl.setAttribute("data-null-guard-was-disabled", ctrl.disabled ? "true" : "false");
-      }
-    } else if (ctrl.dataset) {
-      ctrl.dataset.nullGuard = "true";
-      if (!Object.prototype.hasOwnProperty.call(ctrl.dataset, "nullGuardWasDisabled")) {
-        ctrl.dataset.nullGuardWasDisabled = ctrl.disabled ? "true" : "false";
-      }
-    }
-  }
-  ctrl.disabled = true;
-}
-
-function restoreNullGuardOnControl(ctrl, keepDisabled) {
-  if (!ctrl) return;
-  const canUseAttributes = typeof ctrl.getAttribute === "function";
-  const dataset = ctrl.dataset || null;
-  const wasDisabled = canUseAttributes
-    ? ctrl.getAttribute("data-null-guard-was-disabled") === "true"
-    : Boolean(dataset && dataset.nullGuardWasDisabled === "true");
-  if (keepDisabled) {
-    ctrl.disabled = true;
-    return;
-  }
-
-  const appPropsLocked = canUseAttributes
-    ? ctrl.getAttribute("data-app-props-locked") === "true"
-    : Boolean(dataset && dataset.appPropsLocked === "true");
-  if (appPropsLocked) {
-    ctrl.disabled = true;
-  } else if (wasDisabled) {
-    ctrl.disabled = true;
-  } else {
-    ctrl.disabled = false;
-  }
-
-  if (canUseAttributes && typeof ctrl.removeAttribute === "function") {
-    ctrl.removeAttribute("data-null-guard");
-    ctrl.removeAttribute("data-null-guard-was-disabled");
-  } else if (dataset) {
-    delete dataset.nullGuard;
-    delete dataset.nullGuardWasDisabled;
-  }
-
-  if (ctrl.classList && typeof ctrl.classList.remove === "function") {
-    ctrl.classList.remove("invalid");
-  }
-}
-
-function computeRecordObjectSnapshot(path, { controlsByPath = null } = {}) {
-  if (!path) return {};
-  const descendantSet = (mergedFormState.descendantIndex instanceof Map)
-    ? mergedFormState.descendantIndex.get(path)
-    : null;
-  if (!descendantSet || descendantSet.size === 0) {
-    return {};
-  }
-
-  const controlsMap = controlsByPath || groupControlsByPath();
-  const specByPath = buildSpecByPath();
-  const orderedDescendants = [];
-  (CURRENT.fields || []).forEach((field) => {
-    const key = fieldPathKey(field);
-    if (key && descendantSet.has(key)) {
-      orderedDescendants.push(key);
-    }
   });
-
-  const flatRaw = {};
-  orderedDescendants.forEach((childPath) => {
-    if (hasNullAncestor(childPath)) return;
-    const controls = controlsMap.get(childPath);
-    if (!controls || controls.length === 0) return;
-    flatRaw[childPath] = valueFromControlGroup(controls);
-  });
-
-  const flatCoerced = {};
-  Object.entries(flatRaw).forEach(([childPath, rawValue]) => {
-    const spec = specByPath[childPath];
-    if (!spec) return;
-    try {
-      flatCoerced[childPath] = coerceBySpec(rawValue, spec);
-    } catch {
-      flatCoerced[childPath] = rawValue;
-    }
-  });
-
-  if (Object.keys(flatCoerced).length === 0) {
-    return {};
-  }
-
-  const nested = expandFlat(flatCoerced);
-  const segments = splitPathSegments(path);
-  let node = nested;
-  for (const segment of segments) {
-    if (!node || typeof node !== "object") {
-      node = {};
-      break;
-    }
-    if (!Object.prototype.hasOwnProperty.call(node, segment)) {
-      node = {};
-      break;
-    }
-    node = node[segment];
-  }
-
-  if (!node || typeof node !== "object" || Array.isArray(node)) {
-    return {};
-  }
-  return node;
+  return button;
 }
 
-function computeRecordJsonString(path, { controlsByPath = null } = {}) {
-  const snapshot = computeRecordObjectSnapshot(path, { controlsByPath });
-  if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) {
-    return "{}";
-  }
+function findAstNodeForPath(path) {
   try {
-    return JSON.stringify(snapshot);
-  } catch {
-    return "{}";
+    if (!path) {
+      return CURRENT.kind === "avro" ? CURRENT.ast : CURRENT.flattened_schema;
+    }
+    if (CURRENT.kind === "avro" && CURRENT.ast) {
+      return findAvroAstNode(CURRENT.ast, path);
+    }
+    if (CURRENT.kind === "json" && CURRENT.flattened_schema) {
+      return findJsonSchemaNode(CURRENT.flattened_schema, path);
+    }
+  } catch (err) {
+    console.warn("Failed to resolve AST node for", path, err);
   }
+  return null;
 }
 
-function refreshRecordSnapshotsForPath(path, { controlsByPath = null } = {}) {
-  if (!path) return;
-  if (!(mergedFormState.recordInputs instanceof Map) || mergedFormState.recordInputs.size === 0) {
-    return;
+function typeLabelForStructuralNode(astNode) {
+  if (!astNode) return null;
+  if (CURRENT.kind === "avro") {
+    return fallbackAvroLabel(astNode);
   }
-
-  const segments = splitPathSegments(path);
-  if (!Array.isArray(segments) || segments.length === 0) {
-    return;
+  if (CURRENT.kind === "json") {
+    return fallbackJsonTypeLabel(astNode);
   }
+  return null;
+}
 
-  const controlsMap = controlsByPath || groupControlsByPath();
-  const seen = new Set();
+function summarizeStructuralNode(astNode, fallbackLabel) {
+  if (!astNode) return null;
+  if (CURRENT.kind === "avro") {
+    const summary = summarizeAvroNode(astNode, 0) || fallbackAvroLabel(astNode);
+    return summary || fallbackLabel || null;
+  }
+  if (CURRENT.kind === "json") {
+    const summary = summarizeJsonSchemaNode(astNode, 0) || fallbackJsonTypeLabel(astNode);
+    return summary || fallbackLabel || null;
+  }
+  return fallbackLabel || null;
+}
 
-  for (let depth = segments.length; depth >= 1; depth -= 1) {
-    const ancestorSegments = segments.slice(0, depth);
-    const ancestorKey = ancestorSegments.map(escapePathSegment).join(".");
-    if (!ancestorKey || seen.has(ancestorKey)) continue;
-    seen.add(ancestorKey);
+function isAstNodeCompound(astNode) {
+  if (!astNode) return false;
 
-    const recordInput = mergedFormState.recordInputs.get(ancestorKey);
-    if (!recordInput) continue;
+  if (CURRENT.kind === "avro") {
+    const kind = typeof astNode.kind === "string" ? astNode.kind : "";
+    if (["avro-record", "avro-array", "avro-map", "avro-union"].includes(kind)) {
+      return true;
+    }
+    if (kind === "avro-type") {
+      return avroSchemaDictIsCompound(astNode.schema);
+    }
+    if (kind === "avro-primitive") {
+      return false;
+    }
 
-    if (isPathNullDisabled(ancestorKey)) {
-      recordInput.value = "null";
-      if (recordInput.classList && typeof recordInput.classList.add === "function") {
-        recordInput.classList.add("record-null-value");
+    if (astNode && typeof astNode === "object") {
+      const directType = astNode.type;
+      if (Array.isArray(directType)) {
+        return directType.some((branch) => avroSchemaDictIsCompound(branch));
       }
-      continue;
+      if (typeof directType === "string" && COMPOUND_TYPE_NAMES.has(directType.toLowerCase())) {
+        return true;
+      }
+      if (astNode.schema) {
+        return avroSchemaDictIsCompound(astNode.schema);
+      }
     }
 
-    if (recordInput.classList && typeof recordInput.classList.remove === "function") {
-      recordInput.classList.remove("record-null-value");
-    }
+    return false;
+  }
 
-    const json = computeRecordJsonString(ancestorKey, { controlsByPath: controlsMap });
-    if (json !== null) {
-      recordInput.value = json;
+  if (CURRENT.kind === "json") {
+    if (isJsonObjectLike(astNode)) return true;
+    if (isJsonArrayLike(astNode)) return true;
+    const tokens = collectJsonTypeTokens(astNode);
+    return tokens.some((token) => COMPOUND_TYPE_NAMES.has(token));
+  }
+  return false;
+}
+
+function avroSchemaDictIsCompound(schema) {
+  if (!schema) return false;
+  if (Array.isArray(schema)) {
+    return schema.some((branch) => avroSchemaDictIsCompound(branch));
+  }
+  if (typeof schema === "string") {
+    return COMPOUND_TYPE_NAMES.has(schema.toLowerCase());
+  }
+  if (typeof schema === "object") {
+    const typeValue = schema.type;
+    if (Array.isArray(typeValue)) {
+      return typeValue.some((branch) => avroSchemaDictIsCompound(branch));
+    }
+    if (typeof typeValue === "string") {
+      return COMPOUND_TYPE_NAMES.has(typeValue.toLowerCase());
     }
   }
+  return false;
 }
 
 function buildCompoundTypeSummary(field, { primaryType, normalizedTypes } = {}) {
@@ -4704,9 +4599,26 @@ function summarizeAvroNode(node, depth = 0) {
   }
 }
 
+function queryAllTreePane(selector) {
+  if (!treePane || typeof treePane.querySelectorAll !== "function") return [];
+  const nodes = treePane.querySelectorAll(selector);
+  if (!nodes) return [];
+  if (Array.isArray(nodes)) return nodes.slice();
+  try {
+    return Array.from(nodes);
+  } catch (err) {
+    const out = [];
+    const length = typeof nodes.length === "number" ? nodes.length : 0;
+    for (let idx = 0; idx < length; idx += 1) {
+      out.push(nodes[idx]);
+    }
+    return out;
+  }
+}
+
 function groupControlsByPath() {
   const map = new Map();
-  const inputs = treePane.querySelectorAll("[data-path]");
+  const inputs = queryAllTreePane("[data-path]");
   inputs.forEach(el => {
     const key = el.dataset.path;
     if (!map.has(key)) map.set(key, []);
@@ -5842,15 +5754,15 @@ function looksLikeJsonStructure(value) {
 
 // ---------- Per-field validation (on blur/change) ----------
 function attachPerFieldValidation() {
-  const inputs = treePane.querySelectorAll("[data-path]");
-  const specByPath = buildSpecByPath();
+  const inputs = queryAllTreePane("[data-path]");
+  const specByPath = {};
+  (CURRENT.fields || []).forEach(f => { specByPath[f.path || f.name] = f; });
   const controlsByPath = groupControlsByPath();
 
   const lastErrorByPath = new Map();
 
   const invalidControls = () => {
-    const nodes = treePane ? treePane.querySelectorAll("[data-path].invalid") : [];
-    return Array.isArray(nodes) ? nodes : Array.from(nodes || []);
+    return queryAllTreePane("[data-path].invalid");
   };
 
   const refreshStatus = (preferredPath) => {
@@ -5955,7 +5867,7 @@ function attachPerFieldValidation() {
   // Hook export button to block on any invalid fields
   if (primaryActionButton) {
     primaryActionButton.addEventListener("click", (e) => {
-      const allInputs = treePane.querySelectorAll("[data-path]");
+      const allInputs = queryAllTreePane("[data-path]");
       let allOk = true;
       for (const el of allInputs) {
         const ok = validateAndReport(el);
@@ -6546,8 +6458,9 @@ if (primaryActionButton && usesLegacyExport) {
     if (!CURRENT.kind) { setStatus("Load a schema first.", "err"); return; }
 
     // Block action if any field invalid (safety; blur handlers already enforce)
-    const inputs = treePane.querySelectorAll("[data-path]");
-    const specByPath = buildSpecByPath();
+    const inputs = queryAllTreePane("[data-path]");
+    const specByPath = {};
+    (CURRENT.fields || []).forEach(f => { specByPath[f.path || f.name] = f; });
 
     for (const el of inputs) {
       const path = el?.dataset?.path;
@@ -6570,7 +6483,7 @@ if (primaryActionButton && usesLegacyExport) {
       if (err?.coercionErrors?.length) {
         const first = err.coercionErrors[0];
         setStatus(first.message, "err");
-        const target = Array.from(treePane.querySelectorAll("[data-path]")).find((el) => el.dataset.path === first.path);
+        const target = queryAllTreePane("[data-path]").find((el) => el.dataset.path === first.path);
         if (target) {
           target.classList.add("invalid");
           setTimeout(() => { target.focus(); target.select && target.select(); }, 0);
@@ -6674,7 +6587,7 @@ async function handleSendClick() {
     if (err?.coercionErrors?.length) {
       const first = err.coercionErrors[0];
       setStatus(first.message, "err");
-      const target = Array.from(treePane.querySelectorAll("[data-path]")).find((el) => el.dataset.path === first.path);
+      const target = queryAllTreePane("[data-path]").find((el) => el.dataset.path === first.path);
       if (target) {
         target.classList.add("invalid");
         setTimeout(() => {

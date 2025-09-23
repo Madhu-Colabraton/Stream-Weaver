@@ -9,6 +9,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from server.constants import SCHEMA_REFERENCE_RECURSION_LIMIT
 from server.schema_ref import flatten_refs_or_fail
 
 
@@ -37,15 +38,26 @@ def test_flatten_avro_recursive_type_allows_cycles():
 
     recursive_branch = next_union[1]
     assert isinstance(recursive_branch, OrderedDict)
-    assert recursive_branch["name"] == "Node"
 
-    deeper_union = recursive_branch["fields"][1]["type"]
-    assert isinstance(deeper_union, list)
-    assert deeper_union[1]["name"] == "Node"
+    expansions = 0
+    branch = recursive_branch
+    while isinstance(branch, OrderedDict):
+        assert branch.get("name") == "Node"
+        fields = branch.get("fields")
+        assert isinstance(fields, list)
+        assert len(fields) == 2
 
-    deepest_union = deeper_union[1]["fields"][1]["type"]
-    assert isinstance(deepest_union, list)
-    assert deepest_union[1] == "Node"
+        next_field = fields[1]
+        assert isinstance(next_field, dict)
+        inner_union = next_field.get("type")
+        assert isinstance(inner_union, list)
+        assert inner_union[0] == "null"
+
+        branch = inner_union[1]
+        expansions += 1
+        assert expansions <= SCHEMA_REFERENCE_RECURSION_LIMIT
+
+    assert branch == "Node"
 
 
 def test_flatten_avro_missing_named_type_raises():
