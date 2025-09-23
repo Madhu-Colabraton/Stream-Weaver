@@ -438,6 +438,26 @@ body.landing {
   color: inherit;
 }
 
+.merged-control .record-json-input {
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+}
+
+.merged-control .record-null-toggle {
+  margin-left: 8px;
+  flex: 0 0 auto;
+}
+
+.merged-control .record-null-select {
+  width: auto;
+  min-width: 0;
+  padding: 4px 6px;
+  font-size: 0.85rem;
+}
+
+.merged-control input.record-null-value {
+  color: #6b7280;
+}
+
 .merged-control input.app-props-locked,
 .merged-control select.app-props-locked,
 .merged-control textarea.app-props-locked {
