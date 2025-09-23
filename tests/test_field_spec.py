@@ -96,6 +96,102 @@ def test_avro_field_specs_include_logical_type_and_size_facets():
     assert optional_fixed_spec["size"] == 4
     assert optional_fixed_spec["min"] == 0
     assert optional_fixed_spec["max"] == 9999
+
+
+def test_avro_field_specs_mark_nested_records_as_placeholders():
+    schema = OrderedDict(
+        {
+            "type": "record",
+            "name": "Wrapper",
+            "fields": [
+                OrderedDict(
+                    {
+                        "name": "profile",
+                        "type": OrderedDict(
+                            {
+                                "type": "record",
+                                "name": "Profile",
+                                "fields": [
+                                    OrderedDict(
+                                        {
+                                            "name": "description",
+                                            "type": "string",
+                                        }
+                                    ),
+                                    OrderedDict(
+                                        {
+                                            "name": "created_at",
+                                            "type": "long",
+                                        }
+                                    ),
+                                ],
+                            }
+                        ),
+                    }
+                ),
+            ],
+        }
+    )
+
+    specs = build_avro_field_specs(schema)
+    by_name = _spec_by_name(specs)
+
+    profile_spec = by_name["profile"]
+    assert profile_spec["type"] == "object"
+    assert profile_spec.get("avroRecordPlaceholder") is True
+
+    description_spec = by_name["profile.description"]
+    assert description_spec["type"] == "string"
+
+
+def test_avro_union_with_null_default_prefers_non_null_branch():
+    schema = OrderedDict(
+        {
+            "type": "record",
+            "name": "UnionDefaults",
+            "fields": [
+                OrderedDict(
+                    {
+                        "name": "maybe_string",
+                        "type": ["null", "string"],
+                        "default": None,
+                    }
+                ),
+            ],
+        }
+    )
+
+    specs = build_avro_field_specs(schema)
+    maybe_spec = _spec_by_name(specs)["maybe_string"]
+
+    assert maybe_spec["type"] == "string"
+    assert maybe_spec["nullable"] is True
+    assert "default" not in maybe_spec
+
+
+def test_avro_union_with_primary_default_preserves_value():
+    schema = OrderedDict(
+        {
+            "type": "record",
+            "name": "UnionDefaults",
+            "fields": [
+                OrderedDict(
+                    {
+                        "name": "status",
+                        "type": ["string", "null"],
+                        "default": "pending",
+                    }
+                ),
+            ],
+        }
+    )
+
+    specs = build_avro_field_specs(schema)
+    status_spec = _spec_by_name(specs)["status"]
+
+    assert status_spec["type"] == "string"
+    assert status_spec["nullable"] is True
+    assert status_spec["default"] == "pending"
 from pathlib import Path
 import sys
 

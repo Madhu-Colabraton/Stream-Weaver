@@ -3560,10 +3560,20 @@ function renderMergedFormTree() {
   list.className = "merged-list merged-root";
 
   const context = { collapseState, autoCollapse };
+  let renderedCount = 0;
   for (const child of tree.children.values()) {
     const item = renderTreeNode(child, context);
     if (item) {
       list.appendChild(item);
+      renderedCount += 1;
+    }
+  }
+
+  if (renderedCount === 0 && tree.spec) {
+    const rootItem = renderTreeNode(tree, context);
+    if (rootItem) {
+      rootItem.classList.add("merged-root-node");
+      list.appendChild(rootItem);
     }
   }
 
@@ -3685,8 +3695,38 @@ function renderTreeNode(node, context) {
   return li;
 }
 
+function isAvroRecordPlaceholderSpec(spec) {
+  return Boolean(spec && spec.avroRecordPlaceholder === true);
+}
+
+function shouldRenderSpecAsStructural(spec, astNode) {
+  if (!spec) return false;
+  if (isAvroRecordPlaceholderSpec(spec)) {
+    return true;
+  }
+  const schemaKind = typeof CURRENT.kind === "string" ? CURRENT.kind.toLowerCase() : "";
+  if (schemaKind !== "avro") return false;
+  const specType = typeof spec.type === "string" ? spec.type.toLowerCase() : "";
+  if (specType !== "object") return false;
+  if (!astNode || typeof astNode !== "object") return false;
+  const astKind = typeof astNode.kind === "string" ? astNode.kind.toLowerCase() : "";
+  if (astKind === "avro-record") return true;
+  if (astKind === "avro-type") {
+    const schema = astNode.schema || {};
+    const innerType = typeof schema.type === "string" ? schema.type.toLowerCase() : "";
+    if (innerType === "record") {
+      return true;
+    }
+  }
+  return false;
+}
+
 function createSpecRow(node, astNode) {
   const spec = node.spec;
+  if (shouldRenderSpecAsStructural(spec, astNode)) {
+    return createStructuralRow(node, astNode);
+  }
+
   const row = document.createElement("div");
   row.className = "merged-row";
 
@@ -6264,6 +6304,9 @@ function buildInstanceFromForm() {
     const key = fieldPathKey(f);
     if (!key || hasNullAncestor(key)) return;
     if (!Object.prototype.hasOwnProperty.call(flatRaw, key)) {
+      if (isAvroRecordPlaceholderSpec(f)) {
+        return;
+      }
       flatRaw[key] = "";
     }
   });

@@ -220,7 +220,8 @@ def _validate_avro_mega_root(
     assert flat["price_decimal_bytes"] == "0.00"
     assert flat["price_decimal_fixed"] == "0.00"
     assert flat["duration"] == expected_duration_hex
-    assert typed["nullable_string"] is None
+    assert isinstance(typed["nullable_string"], str)
+    assert typed["nullable_string"]
     assert isinstance(typed["price_decimal_bytes"], str)
     assert typed["price_decimal_bytes"] == "0.00"
     assert typed["price_decimal_fixed"] == "0.00"
@@ -236,7 +237,8 @@ def _validate_avro_mega_root(
     assert isinstance(prepared["duration"], (bytes, bytearray))
     assert len(prepared["duration"]) == 12
     assert prepared["duration"] == bytes(expected_duration_bytes)
-    assert prepared["nullable_string"] is None
+    assert isinstance(prepared["nullable_string"], str)
+    assert prepared["nullable_string"]
     assert isinstance(prepared["local_created_ns"], int)
     assert prepared["local_created_ns"] >= 0
 
