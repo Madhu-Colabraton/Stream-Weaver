@@ -3796,8 +3796,10 @@ function createSpecRow(node, astNode) {
 
   row.appendChild(trailing);
 
+  const astCompound = isAstNodeCompound(astNode);
   const isCompoundType = normalizedTypes.some((t) => COMPOUND_TYPE_NAMES.has(t))
-    || COMPOUND_TYPE_NAMES.has(primaryType);
+    || COMPOUND_TYPE_NAMES.has(primaryType)
+    || astCompound;
 
   return { row, nameCell, isCompound: isCompoundType };
 }
@@ -3859,7 +3861,9 @@ function createStructuralRow(node, astNode) {
   trailing.className = "trailing";
   row.appendChild(trailing);
 
-  const isCompoundType = Boolean(typeLabel && COMPOUND_TYPE_NAMES.has(String(typeLabel).toLowerCase()));
+  const astCompound = isAstNodeCompound(astNode);
+  const normalizedLabel = typeLabel ? String(typeLabel).toLowerCase() : "";
+  const isCompoundType = astCompound || (normalizedLabel && COMPOUND_TYPE_NAMES.has(normalizedLabel));
   return { row, nameCell, isCompound: isCompoundType };
 }
 
@@ -3936,6 +3940,67 @@ function summarizeStructuralNode(astNode, fallbackLabel) {
     return summary || fallbackLabel || null;
   }
   return fallbackLabel || null;
+}
+
+function isAstNodeCompound(astNode) {
+  if (!astNode) return false;
+
+  if (CURRENT.kind === "avro") {
+    const kind = typeof astNode.kind === "string" ? astNode.kind : "";
+    if (["avro-record", "avro-array", "avro-map", "avro-union"].includes(kind)) {
+      return true;
+    }
+    if (kind === "avro-type") {
+      return avroSchemaDictIsCompound(astNode.schema);
+    }
+    if (kind === "avro-primitive") {
+      return false;
+    }
+
+    if (astNode && typeof astNode === "object") {
+      const directType = astNode.type;
+      if (Array.isArray(directType)) {
+        return directType.some((branch) => avroSchemaDictIsCompound(branch));
+      }
+      if (typeof directType === "string" && COMPOUND_TYPE_NAMES.has(directType.toLowerCase())) {
+        return true;
+      }
+      if (astNode.schema) {
+        return avroSchemaDictIsCompound(astNode.schema);
+      }
+    }
+
+    return false;
+  }
+
+  if (CURRENT.kind === "json") {
+    if (isJsonObjectLike(astNode)) return true;
+    if (isJsonArrayLike(astNode)) return true;
+    const tokens = collectJsonTypeTokens(astNode);
+    return tokens.some((token) => COMPOUND_TYPE_NAMES.has(token));
+  }
+
+  return false;
+}
+
+function avroSchemaDictIsCompound(schema) {
+  if (!schema) return false;
+  if (Array.isArray(schema)) {
+    return schema.some((branch) => avroSchemaDictIsCompound(branch));
+  }
+  if (typeof schema === "string") {
+    return COMPOUND_TYPE_NAMES.has(schema.toLowerCase());
+  }
+  if (typeof schema === "object") {
+    const typeValue = schema.type;
+    if (Array.isArray(typeValue)) {
+      return typeValue.some((branch) => avroSchemaDictIsCompound(branch));
+    }
+    if (typeof typeValue === "string") {
+      return COMPOUND_TYPE_NAMES.has(typeValue.toLowerCase());
+    }
+  }
+  return false;
 }
 
 function buildCompoundTypeSummary(field, { primaryType, normalizedTypes } = {}) {
