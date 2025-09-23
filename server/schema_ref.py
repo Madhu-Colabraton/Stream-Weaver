@@ -1,6 +1,7 @@
 import json
-from collections import OrderedDict
+from collections import OrderedDict, defaultdict
 from copy import deepcopy
+from dataclasses import dataclass
 from urllib.parse import urldefrag
 
 from server.constants import SCHEMA_REFERENCE_RECURSION_LIMIT
@@ -164,7 +165,187 @@ def _merge_override(base: OrderedDict, override: OrderedDict) -> OrderedDict:
 # ---------- Avro ----------
 
 # server/schema_ref.py — safer unresolved reference detector
-PRIMITIVES = {"record","enum","array","map","fixed","string","bytes","int","long","float","double","boolean","null"}
+PRIMITIVES = {
+    "record",
+    "enum",
+    "array",
+    "map",
+    "fixed",
+    "string",
+    "bytes",
+    "int",
+    "long",
+    "float",
+    "double",
+    "boolean",
+    "null",
+}
+
+
+@dataclass(frozen=True)
+class AvroScope:
+    """Tracks the namespace and logical path for the current traversal scope."""
+
+    namespace: str | None = None
+    path: tuple[str, ...] = ()
+
+    def qualify(self, name: str) -> str:
+        if not isinstance(name, str):
+            return name
+        trimmed = name.strip()
+        if not trimmed or "." in trimmed:
+            return trimmed
+        if self.namespace:
+            return f"{self.namespace}.{trimmed}"
+        return trimmed
+
+    def with_namespace(self, namespace: str | None) -> "AvroScope":
+        if isinstance(namespace, str):
+            trimmed = namespace.strip()
+            if trimmed:
+                return AvroScope(trimmed, self.path)
+        return self
+
+    def push(self, segment: str | None) -> "AvroScope":
+        if isinstance(segment, str):
+            trimmed = segment.strip()
+            if trimmed:
+                return AvroScope(self.namespace, self.path + (trimmed,))
+        return self
+
+
+@dataclass(frozen=True)
+class NamedTypeEntry:
+    node: dict
+    full_name: str
+    scope: AvroScope
+
+    @property
+    def simple_name(self) -> str:
+        if "." in self.full_name:
+            return self.full_name.rsplit(".", 1)[-1]
+        return self.full_name
+
+
+class AvroSymbolTable:
+    """Indexes named Avro definitions by fully qualified and simple names."""
+
+    def __init__(self) -> None:
+        self._by_fullname: dict[str, NamedTypeEntry] = {}
+        self._by_simple: dict[str, list[NamedTypeEntry]] = defaultdict(list)
+
+    def register(self, entry: NamedTypeEntry) -> None:
+        self._by_fullname[entry.full_name] = entry
+        self._by_simple[entry.simple_name].append(entry)
+
+    def lookup(self, name: str, scope: AvroScope) -> tuple[NamedTypeEntry | None, str]:
+        if not isinstance(name, str):
+            return None, name
+        trimmed = name.strip()
+        if not trimmed:
+            return None, trimmed
+
+        normalized = scope.qualify(trimmed)
+        entry = self._by_fullname.get(normalized)
+        if entry is not None:
+            return entry, normalized
+
+        entry = self._by_fullname.get(trimmed)
+        if entry is not None:
+            return entry, normalized
+
+        candidate_key = trimmed.rsplit(".", 1)[-1]
+        candidates = self._by_simple.get(candidate_key)
+        if candidates:
+            if len(candidates) == 1:
+                return candidates[0], normalized
+            desired_namespace = scope.namespace
+            for candidate in candidates:
+                candidate_ns = (
+                    candidate.full_name.rsplit(".", 1)[0]
+                    if "." in candidate.full_name
+                    else None
+                )
+                if candidate_ns == desired_namespace:
+                    return candidate, normalized
+            return candidates[0], normalized
+
+        return None, normalized
+
+    def iter_entries(self):
+        return self._by_fullname.values()
+
+
+def _build_avro_symbol_table(schema) -> AvroSymbolTable:
+    table = AvroSymbolTable()
+
+    def walk(node, scope: AvroScope) -> None:
+        if isinstance(node, dict):
+            scope_with_hint = scope
+            hinted = _namespace_hint(node)
+            if hinted is not None:
+                scope_with_hint = scope_with_hint.with_namespace(hinted)
+
+            node_type = node.get("type")
+            is_named = (
+                isinstance(node_type, str)
+                and node_type in ("record", "enum", "fixed")
+                and isinstance(node.get("name"), str)
+                and node["name"].strip() != ""
+            )
+
+            named_scope = scope_with_hint
+            if is_named:
+                full_name = _resolve_avro_fullname(
+                    node["name"], node.get("namespace"), scope_with_hint.namespace
+                )
+                child_namespace = _namespace_for_children(
+                    node, full_name, scope_with_hint.namespace
+                )
+                named_scope = AvroScope(
+                    child_namespace,
+                    scope_with_hint.path + (node["name"].split(".")[-1],),
+                )
+                table.register(NamedTypeEntry(node, full_name, named_scope))
+
+            for key, value in node.items():
+                if key == "fields" and isinstance(value, list):
+                    field_scope_base = named_scope if is_named else scope_with_hint
+                    for field in value:
+                        if isinstance(field, dict):
+                            walk(field, field_scope_base.push(field.get("name")))
+                        else:
+                            walk(field, field_scope_base)
+                    continue
+
+                if key == "items":
+                    walk(value, named_scope)
+                    continue
+
+                if key == "values":
+                    walk(value, named_scope)
+                    continue
+
+                if key == "types":
+                    if isinstance(value, list):
+                        for item in value:
+                            walk(item, named_scope)
+                    elif isinstance(value, dict):
+                        for item in value.values():
+                            walk(item, named_scope)
+                    else:
+                        walk(value, named_scope)
+                    continue
+
+                walk(value, scope_with_hint)
+            return
+
+        if isinstance(node, list):
+            for item in node:
+                walk(item, scope)
+
+    walk(schema, AvroScope())
+    return table
 
 
 def _namespace_hint(node) -> str | None:
@@ -282,209 +463,189 @@ def _contains_avro_refs(node) -> bool:
 
 def _collect_defined_avro_names(schema) -> set[str]:
     names: set[str] = set()
-    for node, full_name, _ in _index_named_types(schema).values():
-        if isinstance(full_name, str) and full_name:
-            names.add(full_name)
-            names.add(full_name.rsplit(".", 1)[-1])
-        if isinstance(node, dict):
-            raw = node.get("name")
-            if isinstance(raw, str) and raw:
-                names.add(raw)
-                names.add(raw.rsplit(".", 1)[-1])
+    table = _build_avro_symbol_table(schema)
+    for entry in table.iter_entries():
+        names.add(entry.full_name)
+        names.add(entry.simple_name)
     return names
 
 
-def _gather_avro_unresolved_refs(node, enclosing_namespace: str | None = None) -> set[str]:
+def _gather_avro_unresolved_refs(node, scope: AvroScope | None = None) -> set[str]:
     refs: set[str] = set()
+    initial_scope = scope or AvroScope()
 
-    def visit(current, namespace: str | None):
+    def visit(current, current_scope: AvroScope) -> None:
         if isinstance(current, dict):
+            scope_with_hint = current_scope
+            hinted = _namespace_hint(current)
+            if hinted is not None:
+                scope_with_hint = scope_with_hint.with_namespace(hinted)
+
             node_type = current.get("type")
             is_named = (
                 isinstance(node_type, str)
                 and node_type in ("record", "enum", "fixed")
                 and isinstance(current.get("name"), str)
-                and current["name"] != ""
+                and current["name"].strip() != ""
             )
-            child_namespace = namespace
+
+            named_scope = scope_with_hint
             if is_named:
-                full_name = _resolve_avro_fullname(current["name"], current.get("namespace"), namespace)
-                child_namespace = _namespace_for_children(current, full_name, namespace)
-            else:
-                hinted = _namespace_hint(current)
-                if hinted is not None:
-                    child_namespace = hinted
+                full_name = _resolve_avro_fullname(
+                    current["name"], current.get("namespace"), scope_with_hint.namespace
+                )
+                child_namespace = _namespace_for_children(
+                    current, full_name, scope_with_hint.namespace
+                )
+                named_scope = AvroScope(
+                    child_namespace,
+                    scope_with_hint.path + (current["name"].split(".")[-1],),
+                )
 
             if isinstance(node_type, str):
                 if node_type not in PRIMITIVES:
-                    normalized = _normalize_avro_fullname(node_type, namespace)
+                    normalized = scope_with_hint.qualify(node_type)
                     if isinstance(normalized, str) and normalized:
                         refs.add(normalized)
                 elif node_type == "array":
-                    visit(current.get("items"), child_namespace)
+                    visit(current.get("items"), named_scope)
                 elif node_type == "map":
-                    visit(current.get("values"), child_namespace)
+                    visit(current.get("values"), named_scope)
                 elif node_type == "record":
                     fields = current.get("fields")
                     if isinstance(fields, list):
                         for field in fields:
-                            visit(field, child_namespace)
+                            visit(field, named_scope)
             elif isinstance(node_type, dict):
-                visit(node_type, namespace)
+                visit(node_type, scope_with_hint)
             elif isinstance(node_type, list):
                 for branch in node_type:
-                    visit(branch, namespace)
+                    visit(branch, scope_with_hint)
 
             fields = current.get("fields")
             if isinstance(fields, list) and not (
                 isinstance(node_type, str) and node_type == "record"
             ):
                 for field in fields:
-                    visit(field, child_namespace)
+                    visit(field, named_scope)
 
             if "items" in current and not (
                 isinstance(node_type, str) and node_type == "array"
             ):
-                visit(current.get("items"), child_namespace)
+                visit(current.get("items"), named_scope)
             if "values" in current and not (
                 isinstance(node_type, str) and node_type == "map"
             ):
-                visit(current.get("values"), child_namespace)
+                visit(current.get("values"), named_scope)
             if "type" in current and not isinstance(node_type, (str, dict, list)):
-                visit(current.get("type"), namespace)
+                visit(current.get("type"), scope_with_hint)
 
             type_defs = current.get("types")
             if isinstance(type_defs, list):
                 for item in type_defs:
-                    visit(item, child_namespace)
+                    visit(item, named_scope)
             elif isinstance(type_defs, dict):
                 for item in type_defs.values():
-                    visit(item, child_namespace)
+                    visit(item, named_scope)
             return
 
         if isinstance(current, list):
             for item in current:
-                visit(item, namespace)
+                visit(item, current_scope)
             return
 
         if isinstance(current, str):
             if current not in PRIMITIVES:
-                normalized = _normalize_avro_fullname(current, namespace)
+                normalized = current_scope.qualify(current)
                 if isinstance(normalized, str) and normalized:
                     refs.add(normalized)
 
-    visit(node, enclosing_namespace)
+    visit(node, initial_scope)
     return {name for name in refs if isinstance(name, str) and name}
 
-def _index_named_types(schema):
-    idx: dict[str, tuple[dict, str | None, str | None]] = {}
-
-    def walk(node, enclosing_namespace: str | None = None):
-        if isinstance(node, dict):
-            node_type = node.get("type")
-            child_namespace = enclosing_namespace
-            if (
-                isinstance(node_type, str)
-                and node_type in ("record", "enum", "fixed")
-                and isinstance(node.get("name"), str)
-                and node["name"] != ""
-            ):
-                full_name = _resolve_avro_fullname(node["name"], node.get("namespace"), enclosing_namespace)
-                child_namespace = _namespace_for_children(node, full_name, enclosing_namespace)
-                entry = (node, full_name, child_namespace)
-                simple = node["name"].split(".")[-1]
-                idx[simple] = entry
-                if isinstance(full_name, str):
-                    idx[full_name] = entry
-            else:
-                hinted = _namespace_hint(node)
-                if hinted is not None:
-                    child_namespace = hinted
-            for value in node.values():
-                walk(value, child_namespace)
-        elif isinstance(node, list):
-            for item in node:
-                walk(item, enclosing_namespace)
-
-    walk(schema, None)
-    return idx
 
 def _resolve_avro_named_once(schema: OrderedDict):
-    idx = _index_named_types(schema)
+    table = _build_avro_symbol_table(schema)
     progress = False
     resolved: set[str] = set()
 
-    def resolve_type(value, depth: int, enclosing_namespace: str | None):
+    def resolve_type(value, depth: int, scope: AvroScope):
         nonlocal progress
-        if depth >= MAX_DEPTH:
+        if depth > MAX_DEPTH:
             return value
         if isinstance(value, str):
             if value in PRIMITIVES:
                 return value
-            normalized = _normalize_avro_fullname(value, enclosing_namespace)
-            entry = idx.get(normalized)
-            if entry is None and value != normalized:
-                entry = idx.get(value)
-            if entry is None and isinstance(value, str) and "." in value:
-                entry = idx.get(value.rsplit(".", 1)[-1])
+            entry, normalized = table.lookup(value, scope)
             if entry is None:
                 return value
-            node_def, full_name, child_ns = entry
             progress = True
-            if isinstance(full_name, str) and full_name:
-                resolved.add(full_name)
+            if entry.full_name:
+                resolved.add(entry.full_name)
             if isinstance(normalized, str) and normalized:
                 resolved.add(normalized)
-            return deref(node_def, depth + 1, child_ns)
+            return deref(entry.node, depth + 1, entry.scope)
         if isinstance(value, list):
-            return [resolve_type(branch, depth + 1, enclosing_namespace) for branch in value]
+            return [resolve_type(branch, depth + 1, scope) for branch in value]
         if isinstance(value, dict):
-            return deref(value, depth + 1, enclosing_namespace)
+            return deref(value, depth + 1, scope)
         return value
 
-    def deref(node, depth=0, enclosing_namespace: str | None = None):
+    def deref(node, depth=0, scope: AvroScope | None = None):
         nonlocal progress
-        if depth >= MAX_DEPTH:
+        if depth > MAX_DEPTH:
             return node
+        current_scope = scope or AvroScope()
         if isinstance(node, dict):
+            scope_with_hint = current_scope
+            hinted = _namespace_hint(node)
+            if hinted is not None:
+                scope_with_hint = scope_with_hint.with_namespace(hinted)
+
             node_type = node.get("type")
             is_named = (
                 isinstance(node_type, str)
                 and node_type in ("record", "enum", "fixed")
                 and isinstance(node.get("name"), str)
-                and node["name"] != ""
+                and node["name"].strip() != ""
             )
-            child_namespace = enclosing_namespace
+
+            named_scope = scope_with_hint
             if is_named:
-                full_name = _resolve_avro_fullname(node["name"], node.get("namespace"), enclosing_namespace)
-                child_namespace = _namespace_for_children(node, full_name, enclosing_namespace)
-            else:
-                hinted = _namespace_hint(node)
-                if hinted is not None:
-                    child_namespace = hinted
+                full_name = _resolve_avro_fullname(
+                    node["name"], node.get("namespace"), scope_with_hint.namespace
+                )
+                child_namespace = _namespace_for_children(
+                    node, full_name, scope_with_hint.namespace
+                )
+                named_scope = AvroScope(
+                    child_namespace,
+                    scope_with_hint.path + (node["name"].split(".")[-1],),
+                )
 
             out = node.__class__()
             for key, value in node.items():
                 if key == "type":
-                    out[key] = resolve_type(value, depth + 1, enclosing_namespace)
-                elif key == "fields" and is_named and isinstance(value, list):
+                    out[key] = resolve_type(value, depth + 1, scope_with_hint)
+                elif key == "fields" and isinstance(value, list):
+                    field_scope_base = named_scope if is_named else scope_with_hint
                     fields = []
                     for field in value:
                         if isinstance(field, dict):
-                            fields.append(deref(field, depth + 1, child_namespace))
+                            fields.append(deref(field, depth, field_scope_base.push(field.get("name"))))
                         else:
                             fields.append(field)
                     out[key] = fields
                 elif key == "items":
-                    out[key] = resolve_type(value, depth + 1, child_namespace)
+                    out[key] = resolve_type(value, depth + 1, named_scope)
                 elif key == "values":
-                    out[key] = resolve_type(value, depth + 1, child_namespace)
+                    out[key] = resolve_type(value, depth, named_scope)
                 elif key == "types":
                     if isinstance(value, list):
-                        out[key] = [deref(x, depth + 1, child_namespace) for x in value]
+                        out[key] = [deref(x, depth + 1, named_scope) for x in value]
                     elif isinstance(value, dict):
                         out[key] = value.__class__(
-                            (k, deref(v, depth + 1, child_namespace)) for k, v in value.items()
+                            (k, deref(v, depth + 1, named_scope)) for k, v in value.items()
                         )
                     else:
                         out[key] = value
@@ -492,9 +653,9 @@ def _resolve_avro_named_once(schema: OrderedDict):
                     out[key] = value
             return out
         if isinstance(node, list):
-            return [resolve_type(x, depth + 1, enclosing_namespace) for x in node]
+            return [resolve_type(x, depth + 1, current_scope) for x in node]
         return node
 
-    out = deref(schema, 0, None)
+    out = deref(schema, 0, AvroScope())
     return progress, out, resolved
 

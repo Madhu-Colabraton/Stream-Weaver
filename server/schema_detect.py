@@ -8,6 +8,7 @@ JSON_TYPE_VALUES = {"object", "array", "string", "number", "integer", "boolean",
 JSON_KEYWORDS = {
     "$schema",
     "$id",
+    "$ref",
     "$defs",
     "definitions",
     "properties",

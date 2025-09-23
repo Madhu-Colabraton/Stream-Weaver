@@ -16,6 +16,7 @@ from server.schema_detect import detect_schema_kind_or_fail
         {"type": "string"},
         {"type": "array", "items": {"type": "number"}},
         {"enum": ["red", "green", "blue"]},
+        {"$ref": "#/definitions/item"},
     ],
 )
 def test_detect_json_schema(schema):
