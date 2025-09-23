@@ -78,6 +78,12 @@ const appPropsState = {
   savedValues: new Map(),
 };
 
+const recordSummaryState = {
+  recordPaths: new Set(),
+  descendantsByPath: new Map(),
+  listenersBound: false,
+};
+
 const STATUS_READY_TEXT = "Ready.";
 
 if (kafkaTopicInput && kafkaTopicInput.dataset) {
@@ -1383,6 +1389,8 @@ async function handleLoadResponse(res) {
     }
   }
 
+  refreshRecordSummarySnapshots();
+
   setStatus(statusMessage, statusKind);
   refreshAppPropertiesBindings({ silent: true });
   return { ok: true, data };
@@ -2630,6 +2638,8 @@ initializeRegistryIntegration();
 function clearUI() {
   releaseAppPropsMessageHeaderLocks({ silent: true });
   treePane.innerHTML = "";
+  recordSummaryState.recordPaths = new Set();
+  recordSummaryState.descendantsByPath = new Map();
   CURRENT.kind = null; CURRENT.fields = null; CURRENT.ast = null;
   CURRENT.metadata = {};
   btnRegenerate.disabled = true;
@@ -3190,6 +3200,7 @@ function releaseAppPropsMessageHeaderLocks({ silent = false } = {}) {
   if (!silent) {
     setStatus("Message header overrides disabled.", "info");
   }
+  refreshRecordSummarySnapshots();
 }
 
 function applyAppPropsMessageHeader({ silent = false } = {}) {
@@ -3271,6 +3282,8 @@ function applyAppPropsMessageHeader({ silent = false } = {}) {
       setStatus("No message header fields matched the loaded app-properties.", "info");
     }
   }
+
+  refreshRecordSummarySnapshots();
 
   return { applied };
 }
@@ -3393,6 +3406,10 @@ function renderMergedFormTree() {
   const ul = document.createElement("ul");
   ul.className = "merged-list";
 
+  const descendantIndex = new Map();
+  const recordPaths = new Set();
+  const typeByPath = new Map();
+
   (CURRENT.fields || []).forEach((f, idx) => {
     const li = document.createElement("li");
     li.className = "merged-row";
@@ -3408,6 +3425,35 @@ function renderMergedFormTree() {
     const primaryType = normalizedTypes.find((t) => t && t !== "null")
       || (typeof f.type === "string" ? String(f.type).toLowerCase() : normalizedTypes[0])
       || "string";
+    const isAvroRecord = Boolean(path && CURRENT.kind === "avro" && primaryType === "object");
+
+    if (path) {
+      typeByPath.set(path, primaryType);
+      if (COMPOUND_TYPE_NAMES.has(primaryType) && !descendantIndex.has(path)) {
+        descendantIndex.set(path, new Set());
+      }
+      const segments = splitPathSegments(path);
+      if (segments.length > 1) {
+        const prefixSegments = [];
+        for (let i = 0; i < segments.length - 1; i += 1) {
+          prefixSegments.push(segments[i]);
+          const ancestorPath = prefixSegments.map(escapePathSegment).join(".");
+          if (!ancestorPath) continue;
+          const ancestorType = typeByPath.get(ancestorPath);
+          if (!ancestorType || !COMPOUND_TYPE_NAMES.has(ancestorType)) continue;
+          const existing = descendantIndex.get(ancestorPath);
+          if (existing) {
+            existing.add(path);
+          } else {
+            descendantIndex.set(ancestorPath, new Set([path]));
+          }
+        }
+      }
+    }
+
+    if (isAvroRecord && path) {
+      recordPaths.add(path);
+    }
     const fmt = (f.format || "").toLowerCase();
     const logicalType = (f.logicalType || "").toLowerCase();
     const decimalMeta = decimalMetadata(f);
@@ -3574,6 +3620,13 @@ function renderMergedFormTree() {
       }
       control = input;
     }
+    if (isAvroRecord && control && control.tagName === "INPUT") {
+      control.readOnly = true;
+      control.setAttribute("aria-readonly", "true");
+      if (control.dataset) {
+        control.dataset.recordSummary = "true";
+      }
+    }
     controlCell.appendChild(control);
 
     // Trailing: required star + compact meta chips
@@ -3668,9 +3721,156 @@ function renderMergedFormTree() {
 
   treePane.appendChild(ul);
 
+  const descendantsCopy = new Map();
+  descendantIndex.forEach((childSet, key) => {
+    descendantsCopy.set(key, new Set(childSet));
+  });
+  recordSummaryState.recordPaths = new Set(recordPaths);
+  recordSummaryState.descendantsByPath = descendantsCopy;
+
+  ensureRecordSummaryListeners();
+
   // Attach blur/change handlers for instant field validation
   attachPerFieldValidation();
   refreshAppPropertiesBindings({ silent: true });
+  refreshRecordSummarySnapshots();
+}
+
+function ensureRecordSummaryListeners() {
+  if (!treePane || recordSummaryState.listenersBound) return;
+
+  const handle = (event) => {
+    if (!event || !event.target) return;
+    const target = event.target;
+    if (!target || !target.dataset) return;
+    const path = target.dataset.path;
+    if (!path) return;
+    if (recordSummaryState.recordPaths instanceof Set && recordSummaryState.recordPaths.has(path)) {
+      return;
+    }
+    refreshRecordSummarySnapshots({ changedPath: path });
+  };
+
+  treePane.addEventListener("input", handle);
+  treePane.addEventListener("change", handle);
+  recordSummaryState.listenersBound = true;
+}
+
+function refreshRecordSummarySnapshots({ changedPath = null } = {}) {
+  if (CURRENT.kind !== "avro") return;
+  const recordPaths = recordSummaryState.recordPaths;
+  if (!(recordPaths instanceof Set) || recordPaths.size === 0) return;
+
+  let recordsToUpdate;
+  if (changedPath) {
+    recordsToUpdate = new Set();
+    if (recordPaths.has(changedPath)) {
+      recordsToUpdate.add(changedPath);
+    }
+    const segments = splitPathSegments(changedPath);
+    if (segments.length > 0) {
+      const prefixSegments = [];
+      for (let i = 0; i < segments.length; i += 1) {
+        prefixSegments.push(segments[i]);
+        const ancestorPath = prefixSegments.map(escapePathSegment).join(".");
+        if (!ancestorPath) continue;
+        if (!recordPaths.has(ancestorPath)) continue;
+        if (ancestorPath === changedPath) {
+          recordsToUpdate.add(ancestorPath);
+          continue;
+        }
+        const descendants = recordSummaryState.descendantsByPath.get(ancestorPath);
+        if (!descendants || descendants.has(changedPath)) {
+          recordsToUpdate.add(ancestorPath);
+        }
+      }
+    }
+    if (recordsToUpdate.size === 0) {
+      return;
+    }
+  } else {
+    recordsToUpdate = new Set(recordPaths);
+  }
+
+  const controlsByPath = groupControlsByPath();
+  const specByPath = {};
+  (CURRENT.fields || []).forEach((field) => {
+    if (!field) return;
+    const key = field.path || field.name;
+    if (!key) return;
+    specByPath[key] = field;
+  });
+
+  const flatCoerced = {};
+  recordPaths.forEach((path) => {
+    if (!path) return;
+    flatCoerced[path] = {};
+  });
+
+  const neededPaths = new Set();
+  recordsToUpdate.forEach((recordPath) => {
+    const descendants = recordSummaryState.descendantsByPath.get(recordPath);
+    if (descendants && descendants.size > 0) {
+      descendants.forEach((childPath) => {
+        neededPaths.add(childPath);
+      });
+    }
+  });
+  if (changedPath && !recordPaths.has(changedPath)) {
+    neededPaths.add(changedPath);
+  }
+
+  recordPaths.forEach((path) => {
+    neededPaths.delete(path);
+  });
+
+  for (const path of neededPaths) {
+    const controls = controlsByPath.get(path);
+    if (!controls || controls.length === 0) continue;
+    const spec = specByPath[path];
+    if (!spec) continue;
+    const raw = valueFromControlGroup(controls);
+    try {
+      flatCoerced[path] = coerceBySpec(raw, spec);
+    } catch (err) {
+      return;
+    }
+  }
+
+  const nested = expandFlat(flatCoerced);
+
+  recordsToUpdate.forEach((recordPath) => {
+    const controls = controlsByPath.get(recordPath);
+    if (!controls || controls.length === 0) return;
+    const spec = specByPath[recordPath];
+    if (!spec) return;
+    const segments = splitPathSegments(recordPath);
+    let value = nested;
+    for (const segment of segments) {
+      if (value && typeof value === "object" && Object.prototype.hasOwnProperty.call(value, segment)) {
+        value = value[segment];
+      } else {
+        value = undefined;
+        break;
+      }
+    }
+    let snapshot;
+    if (value === null) {
+      snapshot = "null";
+    } else if (value === undefined) {
+      snapshot = "{}";
+    } else {
+      try {
+        snapshot = JSON.stringify(value);
+        if (snapshot === undefined) {
+          snapshot = "{}";
+        }
+      } catch (err) {
+        snapshot = "{}";
+      }
+    }
+    setControlGroupValue(controls, snapshot, spec);
+  });
 }
 
 function buildCompoundTypeSummary(field, { primaryType, normalizedTypes } = {}) {
