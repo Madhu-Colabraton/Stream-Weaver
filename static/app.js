@@ -3324,12 +3324,13 @@ function applyAppPropsMessageHeader({ silent = false } = {}) {
 
   fields.forEach((field) => {
     if (!field) return;
-    const path = field.path || field.name;
-    if (!path) return;
-    if (isPathNullDisabled(path)) {
+    const rawPath = field.path || field.name;
+    const pathKey = fieldPathKey(field) || rawPath;
+    if (!pathKey) return;
+    if (isPathNullDisabled(pathKey)) {
       return;
     }
-    const candidates = buildFieldKeyCandidates(field, path);
+    const candidates = buildFieldKeyCandidates(field, rawPath || pathKey);
     let matchedEntry = null;
     for (const candidate of candidates) {
       const normalized = normalizeAppPropKey(candidate);
@@ -3342,7 +3343,7 @@ function applyAppPropsMessageHeader({ silent = false } = {}) {
     }
     if (!matchedEntry) return;
 
-    const controls = controlsByPath.get(path);
+    const controls = controlsByPath.get(pathKey);
     if (!controls || controls.length === 0) return;
     const formatted = formatValueForSpec(matchedEntry.value, field);
     if (formatted === undefined) return;
@@ -3364,7 +3365,7 @@ function applyAppPropsMessageHeader({ silent = false } = {}) {
       }
     });
 
-    appPropsState.savedValues.set(path, {
+    appPropsState.savedValues.set(pathKey, {
       value: previousValue,
       spec: field,
       controlStates,
@@ -3514,6 +3515,20 @@ function renderMergedFormTree() {
 
   const ul = document.createElement("ul");
   ul.className = "merged-list";
+  const descendantIndex = (mergedFormState.descendantIndex instanceof Map)
+    ? mergedFormState.descendantIndex
+    : new Map();
+  const typeByPath = new Map();
+  const recordPaths = new Set();
+  const summaryState = (typeof recordSummaryState !== "undefined"
+    && recordSummaryState !== null
+    && typeof recordSummaryState === "object")
+    ? recordSummaryState
+    : null;
+  if (summaryState) {
+    summaryState.recordPaths = recordPaths;
+    summaryState.descendantsByPath = new Map();
+  }
 
   fields.forEach((f, idx) => {
     const li = document.createElement("li");
@@ -3521,6 +3536,7 @@ function renderMergedFormTree() {
 
     const rawPath = f.path || f.name || "";
     const pathKey = fieldPathKey(f) || rawPath;
+    const path = pathKey;
     const prefilled = prefillValue(f);
     const isEnum = Array.isArray(f.enum) && f.enum.length > 0;
     const typeValues = Array.isArray(f.type) ? f.type : [f.type];
@@ -3559,6 +3575,10 @@ function renderMergedFormTree() {
 
     if (isAvroRecord && path) {
       recordPaths.add(path);
+      const descendants = descendantIndex.get(path);
+      if (summaryState && summaryState.descendantsByPath instanceof Map) {
+        summaryState.descendantsByPath.set(path, descendants ? new Set(descendants) : new Set());
+      }
     }
     const fmt = (f.format || "").toLowerCase();
     const logicalType = (f.logicalType || "").toLowerCase();
@@ -3935,7 +3955,8 @@ function refreshRecordSummarySnapshots({ changedPath = null } = {}) {
   const specByPath = {};
   (CURRENT.fields || []).forEach((field) => {
     if (!field) return;
-    const key = field.path || field.name;
+    const rawKey = field.path || field.name;
+    const key = fieldPathKey(field) || rawKey;
     if (!key) return;
     specByPath[key] = field;
   });
@@ -4122,11 +4143,24 @@ function markNullGuardOnControl(ctrl) {
   if (ctrl.classList && typeof ctrl.classList.remove === "function") {
     ctrl.classList.remove("invalid");
   }
-  if (!ctrl.dataset) ctrl.dataset = {};
-  if (ctrl.dataset.nullGuard !== "true") {
-    ctrl.dataset.nullGuard = "true";
-    if (!Object.prototype.hasOwnProperty.call(ctrl.dataset, "nullGuardWasDisabled")) {
-      ctrl.dataset.nullGuardWasDisabled = ctrl.disabled ? "true" : "false";
+  const canUseAttributes = typeof ctrl.getAttribute === "function" && typeof ctrl.setAttribute === "function";
+  const currentValue = canUseAttributes
+    ? ctrl.getAttribute("data-null-guard")
+    : (ctrl.dataset ? ctrl.dataset.nullGuard : undefined);
+  if (currentValue !== "true") {
+    if (canUseAttributes) {
+      ctrl.setAttribute("data-null-guard", "true");
+      const hadStoredState = typeof ctrl.hasAttribute === "function"
+        ? ctrl.hasAttribute("data-null-guard-was-disabled")
+        : Boolean(ctrl.dataset && Object.prototype.hasOwnProperty.call(ctrl.dataset, "nullGuardWasDisabled"));
+      if (!hadStoredState) {
+        ctrl.setAttribute("data-null-guard-was-disabled", ctrl.disabled ? "true" : "false");
+      }
+    } else if (ctrl.dataset) {
+      ctrl.dataset.nullGuard = "true";
+      if (!Object.prototype.hasOwnProperty.call(ctrl.dataset, "nullGuardWasDisabled")) {
+        ctrl.dataset.nullGuardWasDisabled = ctrl.disabled ? "true" : "false";
+      }
     }
   }
   ctrl.disabled = true;
@@ -4134,14 +4168,20 @@ function markNullGuardOnControl(ctrl) {
 
 function restoreNullGuardOnControl(ctrl, keepDisabled) {
   if (!ctrl) return;
-  if (!ctrl.dataset) ctrl.dataset = {};
-  const wasDisabled = ctrl.dataset.nullGuardWasDisabled === "true";
+  const canUseAttributes = typeof ctrl.getAttribute === "function";
+  const dataset = ctrl.dataset || null;
+  const wasDisabled = canUseAttributes
+    ? ctrl.getAttribute("data-null-guard-was-disabled") === "true"
+    : Boolean(dataset && dataset.nullGuardWasDisabled === "true");
   if (keepDisabled) {
     ctrl.disabled = true;
     return;
   }
 
-  if (ctrl.dataset.appPropsLocked === "true") {
+  const appPropsLocked = canUseAttributes
+    ? ctrl.getAttribute("data-app-props-locked") === "true"
+    : Boolean(dataset && dataset.appPropsLocked === "true");
+  if (appPropsLocked) {
     ctrl.disabled = true;
   } else if (wasDisabled) {
     ctrl.disabled = true;
@@ -4149,9 +4189,12 @@ function restoreNullGuardOnControl(ctrl, keepDisabled) {
     ctrl.disabled = false;
   }
 
-  if (ctrl.dataset) {
-    delete ctrl.dataset.nullGuard;
-    delete ctrl.dataset.nullGuardWasDisabled;
+  if (canUseAttributes && typeof ctrl.removeAttribute === "function") {
+    ctrl.removeAttribute("data-null-guard");
+    ctrl.removeAttribute("data-null-guard-was-disabled");
+  } else if (dataset) {
+    delete dataset.nullGuard;
+    delete dataset.nullGuardWasDisabled;
   }
 
   if (ctrl.classList && typeof ctrl.classList.remove === "function") {
