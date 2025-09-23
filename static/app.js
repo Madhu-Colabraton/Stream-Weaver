@@ -86,6 +86,12 @@ const mergedFormState = {
 
 };
 
+const recordSummaryState = {
+  recordPaths: new Set(),
+  descendantsByPath: new Map(),
+  listenersBound: false,
+};
+
 const STATUS_READY_TEXT = "Ready.";
 
 if (kafkaTopicInput && kafkaTopicInput.dataset) {
