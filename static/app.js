@@ -3563,121 +3563,25 @@ function buildFieldTree(specMap) {
       root.spec = spec;
       return;
     }
+
     let current = root;
     let pathPrefix = "";
     let displayPrefix = "";
+
     for (const segment of segments) {
       const escaped = escapePathSegment(segment);
       pathPrefix = pathPrefix ? `${pathPrefix}.${escaped}` : escaped;
       displayPrefix = displayPrefix ? `${displayPrefix}.${segment}` : segment;
+
       let next = current.children.get(segment);
       if (!next) {
         next = createNode({ path: pathPrefix, displayPath: displayPrefix, segment });
         current.children.set(segment, next);
-=======
-  const fields = Array.isArray(CURRENT.fields) ? CURRENT.fields : [];
-  const previousNullModes = (mergedFormState.nullSelectionByPath instanceof Map)
-    ? new Map(mergedFormState.nullSelectionByPath)
-    : new Map();
-
-  mergedFormState.descendantIndex = buildFieldDescendantIndex(fields);
-  mergedFormState.recordInputs = new Map();
-  mergedFormState.recordNullToggles = new Map();
-  mergedFormState.nullSelectionByPath = new Map();
-
-  const ul = document.createElement("ul");
-  ul.className = "merged-list";
-  const descendantIndex = (mergedFormState.descendantIndex instanceof Map)
-    ? mergedFormState.descendantIndex
-    : new Map();
-  const typeByPath = new Map();
-  const recordPaths = new Set();
-  const summaryState = (typeof recordSummaryState !== "undefined"
-    && recordSummaryState !== null
-    && typeof recordSummaryState === "object")
-    ? recordSummaryState
-    : null;
-  if (summaryState) {
-    summaryState.recordPaths = recordPaths;
-    summaryState.descendantsByPath = new Map();
-  }
-
-  fields.forEach((f, idx) => {
-    const li = document.createElement("li");
-    li.className = "merged-row";
-
-    const rawPath = f.path || f.name || "";
-    const pathKey = fieldPathKey(f) || rawPath;
-    const path = pathKey;
-    const prefilled = prefillValue(f);
-    const isEnum = Array.isArray(f.enum) && f.enum.length > 0;
-    const typeValues = Array.isArray(f.type) ? f.type : [f.type];
-    const normalizedTypes = typeValues
-      .filter((t) => t !== undefined && t !== null)
-      .map((t) => String(t).toLowerCase());
-    const isBooleanType = normalizedTypes.includes("boolean");
-    const primaryType = normalizedTypes.find((t) => t && t !== "null")
-      || (typeof f.type === "string" ? String(f.type).toLowerCase() : normalizedTypes[0])
-      || "string";
-    const isAvroRecord = Boolean(path && CURRENT.kind === "avro" && primaryType === "object");
-
-    if (path) {
-      typeByPath.set(path, primaryType);
-      if (COMPOUND_TYPE_NAMES.has(primaryType) && !descendantIndex.has(path)) {
-        descendantIndex.set(path, new Set());
       }
-      const segments = splitPathSegments(path);
-      if (segments.length > 1) {
-        const prefixSegments = [];
-        for (let i = 0; i < segments.length - 1; i += 1) {
-          prefixSegments.push(segments[i]);
-          const ancestorPath = prefixSegments.map(escapePathSegment).join(".");
-          if (!ancestorPath) continue;
-          const ancestorType = typeByPath.get(ancestorPath);
-          if (!ancestorType || !COMPOUND_TYPE_NAMES.has(ancestorType)) continue;
-          const existing = descendantIndex.get(ancestorPath);
-          if (existing) {
-            existing.add(path);
-          } else {
-            descendantIndex.set(ancestorPath, new Set([path]));
-          }
-        }
-      }
-    }
 
-    if (isAvroRecord && path) {
-      recordPaths.add(path);
-      const descendants = descendantIndex.get(path);
-      if (summaryState && summaryState.descendantsByPath instanceof Map) {
-        summaryState.descendantsByPath.set(path, descendants ? new Set(descendants) : new Set());
-      }
-    }
-    const fmt = (f.format || "").toLowerCase();
-    const logicalType = (f.logicalType || "").toLowerCase();
-    const decimalMeta = decimalMetadata(f);
-    const patternRegex = safeCompileRegex(f.pattern);
-    const formatInfo = fmt ? resolveDefaultRegexInfo(f, primaryType, fmt, null) : null;
-    const logicalInfo = logicalType ? resolveDefaultRegexInfo(f, primaryType, null, logicalType) : null;
-    const combinedInfo = resolveDefaultRegexInfo(f, primaryType, fmt, logicalType);
-    const prefillExample = (prefilled !== undefined && prefilled !== null) ? String(prefilled) : null;
-    const isDecimalLike = Boolean(decimalMeta);
-    const isByteField = primaryType === "bytes" && !isDecimalLike;
-    const isFixedBinary = primaryType === "fixed" && !isDecimalLike;
-    const expectedFixedSize = isFixedBinary ? num(f.size) : undefined;
-    const logicalByteLengthHint = logicalDurationByteLength(f, logicalType);
-    const typeSummary = isEnum
-      ? "enum"
-      : (Array.isArray(f.type) ? (primaryType || "string") : (f.type || "string"));
-    const compoundSummary = buildCompoundTypeSummary(f, { primaryType, normalizedTypes });
-    const typeTooltip = (() => {
-      if (compoundSummary) {
-        return compoundSummary;
-      }
-      if (isEnum) {
-        return `enum[${f.enum.join("|")}]`;
-      }
       current = next;
     }
+
     current.spec = spec;
   });
 
