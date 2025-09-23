@@ -62,7 +62,10 @@ The pytest suite exercises:
 
 - shared workflow behaviour (`tests/test_workflow.py`),
 - the existing field-spec and export validation logic,
-- HTTP endpoints for all four applications (`tests/test_apps.py`).
+- HTTP endpoints for all four applications (`tests/test_apps.py`),
+- every schema fixture under `tests/schemas/` via
+  `tests/test_sample_schemas.py` so new schemas are validated
+  automatically.
 
 Run the full suite with:
 
