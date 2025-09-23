@@ -10,6 +10,7 @@ let CURRENT = {
   seedBase: 0,
   metadata: {},
   appProperties: null,
+  collapsedPaths: new Set(),
 };
 
 // ---------- DOM ----------
@@ -257,7 +258,7 @@ const CHIP_LABEL_MAP = Object.freeze({
   const: "Constant value",
 });
 
-const COMPOUND_TYPE_NAMES = new Set(["object", "array", "map", "list", "record"]);
+const COMPOUND_TYPE_NAMES = new Set(["object", "array", "map", "list", "record", "union"]);
 const SCHEMA_SUMMARY_MAX_DEPTH = 4;
 const SCHEMA_SUMMARY_MAX_CHILDREN = 8;
 
@@ -2632,6 +2633,7 @@ function clearUI() {
   treePane.innerHTML = "";
   CURRENT.kind = null; CURRENT.fields = null; CURRENT.ast = null;
   CURRENT.metadata = {};
+  CURRENT.collapsedPaths = new Set();
   btnRegenerate.disabled = true;
   if (primaryActionButton) {
     primaryActionButton.disabled = true;
@@ -3390,287 +3392,550 @@ function renderMergedFormTree() {
   const headingSuffix = schemaName ? ` [${escapeHtml(schemaName)}]` : "";
   treePane.innerHTML = `<h3>Schema & Values${headingSuffix}</h3>`;
 
-  const ul = document.createElement("ul");
-  ul.className = "merged-list";
-
-  (CURRENT.fields || []).forEach((f, idx) => {
-    const li = document.createElement("li");
-    li.className = "merged-row";
-
-    const path = f.path || f.name;
-    const prefilled = prefillValue(f);
-    const isEnum = Array.isArray(f.enum) && f.enum.length > 0;
-    const typeValues = Array.isArray(f.type) ? f.type : [f.type];
-    const normalizedTypes = typeValues
-      .filter((t) => t !== undefined && t !== null)
-      .map((t) => String(t).toLowerCase());
-    const isBooleanType = normalizedTypes.includes("boolean");
-    const primaryType = normalizedTypes.find((t) => t && t !== "null")
-      || (typeof f.type === "string" ? String(f.type).toLowerCase() : normalizedTypes[0])
-      || "string";
-    const fmt = (f.format || "").toLowerCase();
-    const logicalType = (f.logicalType || "").toLowerCase();
-    const decimalMeta = decimalMetadata(f);
-    const patternRegex = safeCompileRegex(f.pattern);
-    const formatInfo = fmt ? resolveDefaultRegexInfo(f, primaryType, fmt, null) : null;
-    const logicalInfo = logicalType ? resolveDefaultRegexInfo(f, primaryType, null, logicalType) : null;
-    const combinedInfo = resolveDefaultRegexInfo(f, primaryType, fmt, logicalType);
-    const prefillExample = (prefilled !== undefined && prefilled !== null) ? String(prefilled) : null;
-    const isDecimalLike = Boolean(decimalMeta);
-    const isByteField = primaryType === "bytes" && !isDecimalLike;
-    const isFixedBinary = primaryType === "fixed" && !isDecimalLike;
-    const expectedFixedSize = isFixedBinary ? num(f.size) : undefined;
-    const logicalByteLengthHint = logicalDurationByteLength(f, logicalType);
-    const typeSummary = isEnum
-      ? "enum"
-      : (Array.isArray(f.type) ? (primaryType || "string") : (f.type || "string"));
-    const compoundSummary = buildCompoundTypeSummary(f, { primaryType, normalizedTypes });
-    const typeTooltip = (() => {
-      if (compoundSummary) {
-        return compoundSummary;
-      }
-      if (isEnum) {
-        return `enum[${f.enum.join("|")}]`;
-      }
-      if (Array.isArray(f.type)) {
-        const nonEmpty = typeValues.filter((t) => t !== undefined && t !== null);
-        return nonEmpty.length > 0 ? nonEmpty.join(" | ") : typeSummary;
-      }
-      return String(f.type || typeSummary);
-    })();
-    const typeIconName = iconNameForType(primaryType, { isEnum, normalizedTypes });
-
-    // Name column
-    const nameCell = document.createElement("div");
-    nameCell.className = "merged-name";
-
-    const nameSpan = document.createElement("span");
-    nameSpan.className = "name-text has-tip";
-    nameSpan.textContent = f.name;
-    nameSpan.title = f.name;
-    nameSpan.setAttribute("data-tip", f.name);
-    nameCell.appendChild(nameSpan);
-
-    // Type column
-    const typeCell = document.createElement("div");
-    typeCell.className = "merged-type";
-    const typeChip = document.createElement("span");
-    typeChip.className = "type-chip has-tip";
-    const typeAccessible = typeTooltip || typeSummary;
-    typeChip.title = typeAccessible;
-    typeChip.setAttribute("data-tip", typeAccessible);
-    typeChip.setAttribute("aria-label", typeAccessible);
-    const typeIcon = document.createElement("span");
-    typeIcon.className = "chip-icon";
-    injectSvgIcon(typeIcon, typeIconName, typeSummary.slice(0, 1).toUpperCase());
-    typeChip.appendChild(typeIcon);
-    const typeHiddenLabel = document.createElement("span");
-    typeHiddenLabel.className = "visually-hidden";
-    typeHiddenLabel.textContent = typeAccessible;
-    typeChip.appendChild(typeHiddenLabel);
-    typeCell.appendChild(typeChip);
-
-    // Control
-    const controlCell = document.createElement("div");
-    controlCell.className = "merged-control";
-    let control;
-
-    if (isEnum) {
-      const select = document.createElement("select");
-      select.dataset.path = path;
-      select.setAttribute("aria-label", f.name);
-      f.enum.forEach(opt => {
-        const o = document.createElement("option");
-        o.value = opt; o.textContent = opt;
-        select.appendChild(o);
-      });
-      const pre = prefilled;
-      select.value = (pre !== undefined && pre !== null && pre !== "") ? String(pre) : f.enum[0];
-      control = select;
-    } else if (isBooleanType) {
-      const options = [
-        { value: "true", label: "True" },
-        { value: "false", label: "False" },
-      ];
-      if (f.nullable === true) {
-        options.push({ value: "null", label: "Null" });
-      }
-
-      const pre = prefilled;
-      let normalizedPre = null;
-      if (pre === null) {
-        normalizedPre = "null";
-      } else if (pre !== undefined && pre !== "") {
-        normalizedPre = String(pre).trim().toLowerCase();
-      }
-
-      const validValues = new Set(options.map(opt => opt.value));
-      const defaultValue = (normalizedPre && validValues.has(normalizedPre))
-        ? normalizedPre
-        : options[0].value;
-
-      const select = document.createElement("select");
-      select.dataset.path = path;
-      select.setAttribute("aria-label", f.name);
-
-      options.forEach(opt => {
-        const optionEl = document.createElement("option");
-        optionEl.value = opt.value;
-        optionEl.textContent = opt.label;
-        select.appendChild(optionEl);
-      });
-
-      select.value = defaultValue;
-      control = select;
-    } else if (isByteField || isFixedBinary) {
-      const input = document.createElement("input");
-      input.type = "text";
-      input.dataset.path = path;
-      input.placeholder = "00 00";
-      input.setAttribute("aria-label", f.name);
-      input.className = "byte-input";
-      input.dataset.byteField = "true";
-      input.autocomplete = "off";
-      input.spellcheck = false;
-      input.inputMode = "text";
-
-      const byteLength = (Number.isFinite(expectedFixedSize) ? Number(expectedFixedSize) : logicalByteLengthHint);
-      if (Number.isFinite(byteLength) && byteLength >= 0) {
-        input.dataset.byteLength = String(Math.max(0, Math.trunc(byteLength)));
-      }
-
-      const normalizedPrefill = normalizeHexInput(hexStringFromValue(prefilled));
-      const expectedLength = Number(input.dataset.byteLength);
-      let initialValue = normalizedPrefill;
-      if (!initialValue) {
-        if (Number.isFinite(expectedLength)) {
-          initialValue = zeroFilledHexString(expectedLength);
-        } else {
-          initialValue = zeroFilledHexString(undefined);
-        }
-      }
-      input.value = normalizeHexInput(initialValue);
-      input.addEventListener("blur", () => {
-        const normalized = normalizeHexInput(input.value);
-        if (input.value !== normalized) input.value = normalized;
-      });
-
-      control = input;
-    } else {
-      const input = document.createElement("input");
-      input.type = "text";
-      input.dataset.path = path;
-      input.setAttribute("aria-label", f.name);
-      const pre = prefilled;
-      if (pre !== undefined && pre !== null) input.value = String(pre);
-      if (patternRegex && patternValidForInput(patternRegex.source)) {
-        input.pattern = patternRegex.source;
-      }
-      const compoundPlaceholderTypes = new Set(["array", "object", "map"]);
-      if (prefillExample && looksLikeJsonStructure(prefillExample) && compoundPlaceholderTypes.has(primaryType)) {
-        input.placeholder = prefillExample;
-      } else {
-        input.placeholder = f.type || "string";
-      }
-      control = input;
-    }
-    controlCell.appendChild(control);
-
-    // Trailing: required star + compact meta chips
-    const trailing = document.createElement("div");
-    trailing.className = "trailing";
-    if (f.required) {
-      const star = document.createElement("span");
-      star.className = "req-star";
-      star.textContent = "*";
-      star.title = "Required field";
-      trailing.appendChild(star);
-    }
-
-    const meta = document.createElement("span");
-    meta.className = "meta-inline";
-    let metaCount = 0;
-
-    const pushChip = (label, val, opts = {}) => {
-      if (val === undefined || val === null || val === "") return;
-      const rawValue = String(val);
-      const readableLabel = CHIP_LABEL_MAP[label] || label;
-      const iconName = CHIP_ICON_MAP[label];
-      const tipParts = [`${readableLabel}: ${rawValue}`];
-      if (opts.displayValue && opts.displayValue !== rawValue) tipParts.push(opts.displayValue);
-      if (opts.description) tipParts.push(opts.description);
-      if (opts.example) tipParts.push(`e.g. ${opts.example}`);
-      const tip = tipParts.join(" — ");
-
-      const c = document.createElement("span");
-      c.className = "chip has-tip";
-      c.title = tip;
-      c.setAttribute("data-tip", tip);
-      c.setAttribute("aria-label", tip);
-
-      const iconSpan = document.createElement("span");
-      iconSpan.className = "chip-icon";
-      injectSvgIcon(iconSpan, iconName, readableLabel.slice(0, 1).toUpperCase());
-      c.appendChild(iconSpan);
-
-      const chipLabel = document.createElement("span");
-      chipLabel.className = "chip-label visually-hidden";
-      chipLabel.textContent = tip;
-      c.appendChild(chipLabel);
-
-      meta.appendChild(c);
-      metaCount += 1;
-    };
-    // Show constraints next to field (always try both JSON/Avro facet names)
-    pushChip("const", f.const);
-    pushChip("def", f.default);
-    pushChip("fmt", f.format, {
-      description: formatInfo?.description,
-      example: (formatInfo && prefillExample) ? prefillExample : undefined,
-    });
-    pushChip("min", coalesce(f.minimum, f.min));
-    pushChip("max", coalesce(f.maximum, f.max));
-    pushChip("minL", f.minLength);
-    pushChip("maxL", f.maxLength);
-    const patternDescription = (() => {
-      if (!f.pattern || !patternRegex) return null;
-      const sources = [combinedInfo, formatInfo, logicalInfo];
-      for (const info of sources) {
-        if (info && info.description && regexSourceEquals(patternRegex, info.regex)) {
-          return info.description;
-        }
-      }
-      return null;
-    })();
-    pushChip("pat", f.pattern, {
-      description: patternDescription,
-      example: patternDescription ? prefillExample : undefined,
-      displayValue: patternDescription || undefined,
-    });
-    if (f.logicalType) {
-      pushChip("lt", f.logicalType, {
-        description: logicalInfo?.description,
-        example: (logicalInfo && prefillExample) ? prefillExample : undefined,
-      });
-    }
-    if (f.nullable === true) pushChip("null", "true");
-    if (metaCount > 0) {
-      trailing.appendChild(meta);
-    }
-
-    // Assemble row
-    li.appendChild(nameCell);
-    li.appendChild(typeCell);
-    li.appendChild(controlCell);
-    li.appendChild(trailing);
-    ul.appendChild(li);
+  const specMap = new Map();
+  (CURRENT.fields || []).forEach((field) => {
+    if (!field) return;
+    const key = field.path || field.name;
+    if (!key) return;
+    specMap.set(key, field);
   });
 
-  treePane.appendChild(ul);
+  const collapseState = ensureCollapsedState();
+  const tree = buildFieldTree(specMap);
+  const list = document.createElement("ul");
+  list.className = "merged-list merged-root";
 
-  // Attach blur/change handlers for instant field validation
+  const context = { collapseState };
+  for (const child of tree.children.values()) {
+    const item = renderTreeNode(child, context);
+    if (item) {
+      list.appendChild(item);
+    }
+  }
+
+  treePane.appendChild(list);
+
   attachPerFieldValidation();
   refreshAppPropertiesBindings({ silent: true });
+}
+
+function ensureCollapsedState() {
+  if (!(CURRENT.collapsedPaths instanceof Set)) {
+    CURRENT.collapsedPaths = new Set();
+  }
+  return CURRENT.collapsedPaths;
+}
+
+function buildFieldTree(specMap) {
+  const createNode = ({ path, displayPath, segment }) => ({
+    path,
+    displayPath,
+    segment,
+    spec: null,
+    children: new Map(),
+  });
+
+  const root = createNode({ path: "", displayPath: "", segment: "" });
+
+  specMap.forEach((spec, key) => {
+    if (!key) return;
+    const segments = splitPathSegments(key);
+    if (segments.length === 0) {
+      root.spec = spec;
+      return;
+    }
+    let current = root;
+    let pathPrefix = "";
+    let displayPrefix = "";
+    for (const segment of segments) {
+      const escaped = escapePathSegment(segment);
+      pathPrefix = pathPrefix ? `${pathPrefix}.${escaped}` : escaped;
+      displayPrefix = displayPrefix ? `${displayPrefix}.${segment}` : segment;
+      let next = current.children.get(segment);
+      if (!next) {
+        next = createNode({ path: pathPrefix, displayPath: displayPrefix, segment });
+        current.children.set(segment, next);
+      }
+      current = next;
+    }
+    current.spec = spec;
+  });
+
+  return root;
+}
+
+function renderTreeNode(node, context) {
+  const { collapseState } = context;
+  const li = document.createElement("li");
+  li.className = "merged-node";
+  if (node.path) {
+    li.dataset.nodePath = node.path;
+  }
+
+  const astNode = findAstNodeForPath(node.path);
+  let rowInfo = null;
+  if (node.spec) {
+    rowInfo = createSpecRow(node, astNode);
+  } else if (node.children.size > 0) {
+    rowInfo = createStructuralRow(node, astNode);
+    li.classList.add("structural-node");
+  }
+
+  if (!rowInfo) {
+    return null;
+  }
+
+  const { row, nameCell, isCompound } = rowInfo;
+  li.appendChild(row);
+
+  let hasChildren = false;
+  if (node.children.size > 0) {
+    const childList = document.createElement("ul");
+    childList.className = "merged-list merged-children";
+    for (const child of node.children.values()) {
+      const childItem = renderTreeNode(child, context);
+      if (childItem) {
+        childList.appendChild(childItem);
+      }
+    }
+    if (childList.children.length > 0) {
+      li.appendChild(childList);
+      hasChildren = true;
+    }
+  }
+
+  const pathKey = node.path;
+  const initiallyCollapsed = Boolean(pathKey && collapseState.has(pathKey));
+  if (initiallyCollapsed) {
+    li.classList.add("collapsed");
+  }
+
+  const shouldToggle = hasChildren && (isCompound || !node.spec);
+  if (shouldToggle && nameCell) {
+    const toggle = createToggleButton(li, pathKey, collapseState, initiallyCollapsed);
+    if (toggle) {
+      nameCell.classList.add("has-toggle");
+      nameCell.prepend(toggle);
+    }
+  }
+
+  return li;
+}
+
+function createSpecRow(node, astNode) {
+  const spec = node.spec;
+  const row = document.createElement("div");
+  row.className = "merged-row";
+
+  const label = node.segment || spec.name || spec.path || "";
+  const displayPath = node.displayPath || spec.name || label;
+
+  const nameCell = document.createElement("div");
+  nameCell.className = "merged-name";
+
+  const nameSpan = document.createElement("span");
+  nameSpan.className = "name-text has-tip";
+  nameSpan.textContent = label;
+  nameSpan.title = displayPath;
+  nameSpan.setAttribute("data-tip", displayPath);
+  nameCell.appendChild(nameSpan);
+
+  row.appendChild(nameCell);
+
+  const path = spec.path || spec.name;
+  const prefilled = prefillValue(spec);
+  const isEnum = Array.isArray(spec.enum) && spec.enum.length > 0;
+  const typeValues = Array.isArray(spec.type) ? spec.type : [spec.type];
+  const normalizedTypes = typeValues
+    .filter((t) => t !== undefined && t !== null)
+    .map((t) => String(t).toLowerCase());
+  const isBooleanType = normalizedTypes.includes("boolean");
+  const primaryType = normalizedTypes.find((t) => t && t !== "null")
+    || (typeof spec.type === "string" ? String(spec.type).toLowerCase() : normalizedTypes[0])
+    || "string";
+  const fmt = (spec.format || "").toLowerCase();
+  const logicalType = (spec.logicalType || "").toLowerCase();
+  const decimalMeta = decimalMetadata(spec);
+  const patternRegex = safeCompileRegex(spec.pattern);
+  const formatInfo = fmt ? resolveDefaultRegexInfo(spec, primaryType, fmt, null) : null;
+  const logicalInfo = logicalType ? resolveDefaultRegexInfo(spec, primaryType, null, logicalType) : null;
+  const combinedInfo = resolveDefaultRegexInfo(spec, primaryType, fmt, logicalType);
+  const prefillExample = (prefilled !== undefined && prefilled !== null) ? String(prefilled) : null;
+  const isDecimalLike = Boolean(decimalMeta);
+  const isByteField = primaryType === "bytes" && !isDecimalLike;
+  const isFixedBinary = primaryType === "fixed" && !isDecimalLike;
+  const expectedFixedSize = isFixedBinary ? num(spec.size) : undefined;
+  const logicalByteLengthHint = logicalDurationByteLength(spec, logicalType);
+  const typeSummary = isEnum
+    ? "enum"
+    : (Array.isArray(spec.type) ? (primaryType || "string") : (spec.type || "string"));
+  const compoundSummary = buildCompoundTypeSummary(spec, { primaryType, normalizedTypes });
+  const typeTooltip = (() => {
+    if (compoundSummary) {
+      return compoundSummary;
+    }
+    if (isEnum) {
+      return `enum[${spec.enum.join("|")}]`;
+    }
+    if (Array.isArray(spec.type)) {
+      const nonEmpty = typeValues.filter((t) => t !== undefined && t !== null);
+      return nonEmpty.length > 0 ? nonEmpty.join(" | ") : typeSummary;
+    }
+    return String(spec.type || typeSummary);
+  })();
+  const typeIconName = iconNameForType(primaryType, { isEnum, normalizedTypes });
+
+  const typeCell = document.createElement("div");
+  typeCell.className = "merged-type";
+  const typeChip = document.createElement("span");
+  typeChip.className = "type-chip has-tip";
+  const typeAccessible = typeTooltip || typeSummary;
+  typeChip.title = typeAccessible;
+  typeChip.setAttribute("data-tip", typeAccessible);
+  typeChip.setAttribute("aria-label", typeAccessible);
+  const typeIcon = document.createElement("span");
+  typeIcon.className = "chip-icon";
+  injectSvgIcon(typeIcon, typeIconName, typeSummary.slice(0, 1).toUpperCase());
+  typeChip.appendChild(typeIcon);
+  const typeHiddenLabel = document.createElement("span");
+  typeHiddenLabel.className = "visually-hidden";
+  typeHiddenLabel.textContent = typeAccessible;
+  typeChip.appendChild(typeHiddenLabel);
+  typeCell.appendChild(typeChip);
+
+  row.appendChild(typeCell);
+
+  const controlCell = document.createElement("div");
+  controlCell.className = "merged-control";
+  let control;
+
+  if (isEnum) {
+    const select = document.createElement("select");
+    select.dataset.path = path;
+    select.setAttribute("aria-label", displayPath);
+    spec.enum.forEach(opt => {
+      const option = document.createElement("option");
+      option.value = opt;
+      option.textContent = opt;
+      select.appendChild(option);
+    });
+    const pre = prefilled;
+    select.value = (pre !== undefined && pre !== null && pre !== "") ? String(pre) : spec.enum[0];
+    control = select;
+  } else if (isBooleanType) {
+    const options = [
+      { value: "true", label: "True" },
+      { value: "false", label: "False" },
+    ];
+    if (spec.nullable === true) {
+      options.push({ value: "null", label: "Null" });
+    }
+
+    const pre = prefilled;
+    let normalizedPre = null;
+    if (pre === null) {
+      normalizedPre = "null";
+    } else if (pre !== undefined && pre !== "") {
+      normalizedPre = String(pre).trim().toLowerCase();
+    }
+
+    const validValues = new Set(options.map(opt => opt.value));
+    const defaultValue = (normalizedPre && validValues.has(normalizedPre))
+      ? normalizedPre
+      : options[0].value;
+
+    const select = document.createElement("select");
+    select.dataset.path = path;
+    select.setAttribute("aria-label", displayPath);
+
+    options.forEach(opt => {
+      const optionEl = document.createElement("option");
+      optionEl.value = opt.value;
+      optionEl.textContent = opt.label;
+      select.appendChild(optionEl);
+    });
+
+    select.value = defaultValue;
+    control = select;
+  } else if (isByteField || isFixedBinary) {
+    const input = document.createElement("input");
+    input.type = "text";
+    input.dataset.path = path;
+    input.placeholder = "00 00";
+    input.setAttribute("aria-label", displayPath);
+    input.className = "byte-input";
+    input.dataset.byteField = "true";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.inputMode = "text";
+
+    const byteLength = (Number.isFinite(expectedFixedSize) ? Number(expectedFixedSize) : logicalByteLengthHint);
+    if (Number.isFinite(byteLength) && byteLength >= 0) {
+      input.dataset.byteLength = String(Math.max(0, Math.trunc(byteLength)));
+    }
+
+    const normalizedPrefill = normalizeHexInput(hexStringFromValue(prefilled));
+    const expectedLength = Number(input.dataset.byteLength);
+    let initialValue = normalizedPrefill;
+    if (!initialValue) {
+      if (Number.isFinite(expectedLength)) {
+        initialValue = zeroFilledHexString(expectedLength);
+      } else {
+        initialValue = zeroFilledHexString(undefined);
+      }
+    }
+    input.value = normalizeHexInput(initialValue);
+    input.addEventListener("blur", () => {
+      const normalized = normalizeHexInput(input.value);
+      if (input.value !== normalized) input.value = normalized;
+    });
+
+    control = input;
+  } else {
+    const input = document.createElement("input");
+    input.type = "text";
+    input.dataset.path = path;
+    input.setAttribute("aria-label", displayPath);
+    const pre = prefilled;
+    if (pre !== undefined && pre !== null) input.value = String(pre);
+    if (patternRegex && patternValidForInput(patternRegex.source)) {
+      input.pattern = patternRegex.source;
+    }
+    const compoundPlaceholderTypes = new Set(["array", "object", "map"]);
+    if (prefillExample && looksLikeJsonStructure(prefillExample) && compoundPlaceholderTypes.has(primaryType)) {
+      input.placeholder = prefillExample;
+    } else {
+      input.placeholder = spec.type || "string";
+    }
+    control = input;
+  }
+
+  controlCell.appendChild(control);
+  row.appendChild(controlCell);
+
+  const trailing = document.createElement("div");
+  trailing.className = "trailing";
+  if (spec.required) {
+    const star = document.createElement("span");
+    star.className = "req-star";
+    star.textContent = "*";
+    star.title = "Required field";
+    trailing.appendChild(star);
+  }
+
+  const meta = document.createElement("span");
+  meta.className = "meta-inline";
+  let metaCount = 0;
+
+  const pushChip = (label, val, opts = {}) => {
+    if (val === undefined || val === null || val === "") return;
+    const rawValue = String(val);
+    const readableLabel = CHIP_LABEL_MAP[label] || label;
+    const iconName = CHIP_ICON_MAP[label];
+    const tipParts = [`${readableLabel}: ${rawValue}`];
+    if (opts.displayValue && opts.displayValue !== rawValue) tipParts.push(opts.displayValue);
+    if (opts.description) tipParts.push(opts.description);
+    if (opts.example) tipParts.push(`e.g. ${opts.example}`);
+    const tip = tipParts.join(" — ");
+
+    const chip = document.createElement("span");
+    chip.className = "chip has-tip";
+    chip.title = tip;
+    chip.setAttribute("data-tip", tip);
+    chip.setAttribute("aria-label", tip);
+
+    const iconSpan = document.createElement("span");
+    iconSpan.className = "chip-icon";
+    injectSvgIcon(iconSpan, iconName, readableLabel.slice(0, 1).toUpperCase());
+    chip.appendChild(iconSpan);
+
+    const chipLabel = document.createElement("span");
+    chipLabel.className = "chip-label visually-hidden";
+    chipLabel.textContent = tip;
+    chip.appendChild(chipLabel);
+
+    meta.appendChild(chip);
+    metaCount += 1;
+  };
+
+  pushChip("const", spec.const);
+  pushChip("def", spec.default);
+  pushChip("fmt", spec.format, {
+    description: formatInfo?.description,
+    example: (formatInfo && prefillExample) ? prefillExample : undefined,
+  });
+  pushChip("min", coalesce(spec.minimum, spec.min));
+  pushChip("max", coalesce(spec.maximum, spec.max));
+  pushChip("minL", spec.minLength);
+  pushChip("maxL", spec.maxLength);
+  const patternDescription = (() => {
+    if (!spec.pattern || !patternRegex) return null;
+    const sources = [combinedInfo, formatInfo, logicalInfo];
+    for (const info of sources) {
+      if (info && info.description && regexSourceEquals(patternRegex, info.regex)) {
+        return info.description;
+      }
+    }
+    return null;
+  })();
+  pushChip("pat", spec.pattern, {
+    description: patternDescription,
+    example: patternDescription ? prefillExample : undefined,
+    displayValue: patternDescription || undefined,
+  });
+  if (spec.logicalType) {
+    pushChip("lt", spec.logicalType, {
+      description: logicalInfo?.description,
+      example: (logicalInfo && prefillExample) ? prefillExample : undefined,
+    });
+  }
+  if (spec.nullable === true) pushChip("null", "true");
+  if (metaCount > 0) {
+    trailing.appendChild(meta);
+  }
+
+  row.appendChild(trailing);
+
+  const isCompoundType = normalizedTypes.some((t) => COMPOUND_TYPE_NAMES.has(t))
+    || COMPOUND_TYPE_NAMES.has(primaryType);
+
+  return { row, nameCell, isCompound: isCompoundType };
+}
+
+function createStructuralRow(node, astNode) {
+  const row = document.createElement("div");
+  row.className = "merged-row merged-structural";
+
+  const label = node.segment || node.displayPath || node.path || "";
+  const tip = node.displayPath || node.path || label;
+
+  const nameCell = document.createElement("div");
+  nameCell.className = "merged-name";
+
+  const nameSpan = document.createElement("span");
+  nameSpan.className = tip ? "name-text has-tip" : "name-text";
+  nameSpan.textContent = label;
+  if (tip) {
+    nameSpan.title = tip;
+    nameSpan.setAttribute("data-tip", tip);
+  }
+  nameCell.appendChild(nameSpan);
+  row.appendChild(nameCell);
+
+  const typeCell = document.createElement("div");
+  typeCell.className = "merged-type";
+  const typeLabel = typeLabelForStructuralNode(astNode);
+  if (typeLabel) {
+    const normalized = String(typeLabel);
+    const typeChip = document.createElement("span");
+    typeChip.className = "type-chip has-tip";
+    typeChip.title = normalized;
+    typeChip.setAttribute("data-tip", normalized);
+    typeChip.setAttribute("aria-label", normalized);
+    const iconSpan = document.createElement("span");
+    iconSpan.className = "chip-icon";
+    injectSvgIcon(iconSpan, iconNameForType(normalized), normalized.slice(0, 1).toUpperCase());
+    typeChip.appendChild(iconSpan);
+    const hiddenLabel = document.createElement("span");
+    hiddenLabel.className = "visually-hidden";
+    hiddenLabel.textContent = normalized;
+    typeChip.appendChild(hiddenLabel);
+    typeCell.appendChild(typeChip);
+  }
+  row.appendChild(typeCell);
+
+  const controlCell = document.createElement("div");
+  controlCell.className = "merged-control";
+  const summary = summarizeStructuralNode(astNode, typeLabel);
+  if (summary && summary !== typeLabel) {
+    const summarySpan = document.createElement("span");
+    summarySpan.className = "structural-summary";
+    summarySpan.textContent = summary;
+    controlCell.appendChild(summarySpan);
+  }
+  row.appendChild(controlCell);
+
+  const trailing = document.createElement("div");
+  trailing.className = "trailing";
+  row.appendChild(trailing);
+
+  const isCompoundType = Boolean(typeLabel && COMPOUND_TYPE_NAMES.has(String(typeLabel).toLowerCase()));
+  return { row, nameCell, isCompound: isCompoundType };
+}
+
+function createToggleButton(container, pathKey, collapseState, initiallyCollapsed) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "tree-toggle";
+
+  const applyState = (collapsed) => {
+    const icon = collapsed ? "▸" : "▾";
+    const label = collapsed ? "Expand section" : "Collapse section";
+    button.textContent = icon;
+    button.setAttribute("aria-label", label);
+    button.setAttribute("aria-expanded", String(!collapsed));
+    button.title = label;
+  };
+
+  applyState(initiallyCollapsed);
+
+  button.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const collapsed = !container.classList.contains("collapsed");
+    container.classList.toggle("collapsed", collapsed);
+    applyState(collapsed);
+    if (pathKey) {
+      if (collapsed) {
+        collapseState.add(pathKey);
+      } else {
+        collapseState.delete(pathKey);
+      }
+    }
+  });
+
+  return button;
+}
+
+function findAstNodeForPath(path) {
+  try {
+    if (!path) {
+      return CURRENT.kind === "avro" ? CURRENT.ast : CURRENT.flattened_schema;
+    }
+    if (CURRENT.kind === "avro" && CURRENT.ast) {
+      return findAvroAstNode(CURRENT.ast, path);
+    }
+    if (CURRENT.kind === "json" && CURRENT.flattened_schema) {
+      return findJsonSchemaNode(CURRENT.flattened_schema, path);
+    }
+  } catch (err) {
+    console.warn("Failed to resolve AST node for", path, err);
+  }
+  return null;
+}
+
+function typeLabelForStructuralNode(astNode) {
+  if (!astNode) return null;
+  if (CURRENT.kind === "avro") {
+    return fallbackAvroLabel(astNode);
+  }
+  if (CURRENT.kind === "json") {
+    return fallbackJsonTypeLabel(astNode);
+  }
+  return null;
+}
+
+function summarizeStructuralNode(astNode, fallbackLabel) {
+  if (!astNode) return null;
+  if (CURRENT.kind === "avro") {
+    const summary = summarizeAvroNode(astNode, 0) || fallbackAvroLabel(astNode);
+    return summary || fallbackLabel || null;
+  }
+  if (CURRENT.kind === "json") {
+    const summary = summarizeJsonSchemaNode(astNode, 0) || fallbackJsonTypeLabel(astNode);
+    return summary || fallbackLabel || null;
+  }
+  return fallbackLabel || null;
 }
 
 function buildCompoundTypeSummary(field, { primaryType, normalizedTypes } = {}) {
@@ -4052,9 +4317,26 @@ function summarizeAvroNode(node, depth = 0) {
   }
 }
 
+function queryAllTreePane(selector) {
+  if (!treePane || typeof treePane.querySelectorAll !== "function") return [];
+  const nodes = treePane.querySelectorAll(selector);
+  if (!nodes) return [];
+  if (Array.isArray(nodes)) return nodes.slice();
+  try {
+    return Array.from(nodes);
+  } catch (err) {
+    const out = [];
+    const length = typeof nodes.length === "number" ? nodes.length : 0;
+    for (let idx = 0; idx < length; idx += 1) {
+      out.push(nodes[idx]);
+    }
+    return out;
+  }
+}
+
 function groupControlsByPath() {
   const map = new Map();
-  const inputs = treePane.querySelectorAll("[data-path]");
+  const inputs = queryAllTreePane("[data-path]");
   inputs.forEach(el => {
     const key = el.dataset.path;
     if (!map.has(key)) map.set(key, []);
@@ -5190,7 +5472,7 @@ function looksLikeJsonStructure(value) {
 
 // ---------- Per-field validation (on blur/change) ----------
 function attachPerFieldValidation() {
-  const inputs = treePane.querySelectorAll("[data-path]");
+  const inputs = queryAllTreePane("[data-path]");
   const specByPath = {};
   (CURRENT.fields || []).forEach(f => { specByPath[f.path || f.name] = f; });
   const controlsByPath = groupControlsByPath();
@@ -5198,8 +5480,7 @@ function attachPerFieldValidation() {
   const lastErrorByPath = new Map();
 
   const invalidControls = () => {
-    const nodes = treePane ? treePane.querySelectorAll("[data-path].invalid") : [];
-    return Array.isArray(nodes) ? nodes : Array.from(nodes || []);
+    return queryAllTreePane("[data-path].invalid");
   };
 
   const refreshStatus = (preferredPath) => {
@@ -5294,7 +5575,7 @@ function attachPerFieldValidation() {
   // Hook export button to block on any invalid fields
   if (primaryActionButton) {
     primaryActionButton.addEventListener("click", (e) => {
-      const allInputs = treePane.querySelectorAll("[data-path]");
+      const allInputs = queryAllTreePane("[data-path]");
       let allOk = true;
       for (const el of allInputs) {
         const ok = validateAndReport(el);
@@ -5887,7 +6168,7 @@ if (primaryActionButton && usesLegacyExport) {
     if (!CURRENT.kind) { setStatus("Load a schema first.", "err"); return; }
 
     // Block action if any field invalid (safety; blur handlers already enforce)
-    const inputs = treePane.querySelectorAll("[data-path]");
+    const inputs = queryAllTreePane("[data-path]");
     const specByPath = {};
     (CURRENT.fields || []).forEach(f => { specByPath[f.path || f.name] = f; });
 
@@ -5908,7 +6189,7 @@ if (primaryActionButton && usesLegacyExport) {
       if (err?.coercionErrors?.length) {
         const first = err.coercionErrors[0];
         setStatus(first.message, "err");
-        const target = Array.from(treePane.querySelectorAll("[data-path]")).find((el) => el.dataset.path === first.path);
+        const target = queryAllTreePane("[data-path]").find((el) => el.dataset.path === first.path);
         if (target) {
           target.classList.add("invalid");
           setTimeout(() => { target.focus(); target.select && target.select(); }, 0);
@@ -6012,7 +6293,7 @@ async function handleSendClick() {
     if (err?.coercionErrors?.length) {
       const first = err.coercionErrors[0];
       setStatus(first.message, "err");
-      const target = Array.from(treePane.querySelectorAll("[data-path]")).find((el) => el.dataset.path === first.path);
+      const target = queryAllTreePane("[data-path]").find((el) => el.dataset.path === first.path);
       if (target) {
         target.classList.add("invalid");
         setTimeout(() => {

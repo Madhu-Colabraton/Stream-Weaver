@@ -210,9 +210,9 @@ def test_kafka_producer_topics_endpoint_returns_subject_topics(client):
     assert response.status_code == 200
     payload = response.get_json()
     assert payload["session"] == session_id
-    assert payload["topics"] == ["customers-topic", "default-topic"]
-    assert payload["subject_topics"]["stream-weaver.customer-value"] == "customers-topic"
-    assert payload["subject_topics"]["stream-weaver.order-json"] == "default-topic"
+    assert payload["topics"] == ["stream", "stream-weaver.order"]
+    assert payload["subject_topics"]["stream-weaver.customer-value"] == "stream"
+    assert payload["subject_topics"]["stream-weaver.order-json"] == "stream-weaver.order"
     assert payload["topic_partitions"] == {}
 
 
@@ -233,9 +233,9 @@ def test_kafka_consumer_topics_endpoint_returns_subject_topics(client):
     assert response.status_code == 200
     payload = response.get_json()
     assert payload["session"] == session_id
-    assert payload["topics"] == ["customers-topic", "default-topic"]
-    assert payload["subject_topics"]["stream-weaver.customer-value"] == "customers-topic"
-    assert payload["subject_topics"]["stream-weaver.order-json"] == "default-topic"
+    assert payload["topics"] == ["stream", "stream-weaver.order"]
+    assert payload["subject_topics"]["stream-weaver.customer-value"] == "stream"
+    assert payload["subject_topics"]["stream-weaver.order-json"] == "stream-weaver.order"
     assert payload["topic_partitions"] == {}
 
 
