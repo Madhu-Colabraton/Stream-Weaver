@@ -4062,17 +4062,72 @@ function createToggleButton(container, pathKey, collapseState, initiallyCollapse
   return button;
 }
 
+const EMPTY_SCHEMA_HELPER = {
+  root: () => null,
+  resolveNode: () => null,
+  fallbackLabel: () => null,
+  summarize: () => null,
+  isCompound: () => false,
+};
+
+const SCHEMA_HELPERS = {
+  avro: {
+    root: () => CURRENT.ast || null,
+    resolveNode: (path) => {
+      const root = CURRENT.ast || null;
+      if (!path) return root;
+      if (!root) return null;
+      return findAvroAstNode(root, path);
+    },
+    fallbackLabel: (node) => {
+      const label = fallbackAvroLabel(node);
+      return typeof label === "string" ? label : null;
+    },
+    summarize: (node) => {
+      const summary = summarizeAvroNode(node, 0);
+      return typeof summary === "string" ? summary : null;
+    },
+    isCompound: (node) => avroNodeIsCompound(node),
+  },
+  json: {
+    root: () => CURRENT.flattened_schema || null,
+    resolveNode: (path) => {
+      const root = CURRENT.flattened_schema || null;
+      if (!path) return root;
+      if (!root) return null;
+      return findJsonSchemaNode(root, path);
+    },
+    fallbackLabel: (node) => {
+      const label = fallbackJsonTypeLabel(node);
+      return typeof label === "string" ? label : null;
+    },
+    summarize: (node) => {
+      const summary = summarizeJsonSchemaNode(node, 0);
+      return typeof summary === "string" ? summary : null;
+    },
+    isCompound: (node) => jsonNodeIsCompound(node),
+  },
+  protobuf: EMPTY_SCHEMA_HELPER,
+};
+
+function normalizeSchemaKind(kind) {
+  if (typeof kind !== "string") return "";
+  const normalized = kind.toLowerCase();
+  if (normalized === "proto" || normalized === "proto3") {
+    return "protobuf";
+  }
+  return normalized;
+}
+
+function getSchemaHelper(kind = CURRENT.kind) {
+  const normalized = normalizeSchemaKind(kind);
+  return SCHEMA_HELPERS[normalized] || EMPTY_SCHEMA_HELPER;
+}
+
 function findAstNodeForPath(path) {
   try {
-    if (!path) {
-      return CURRENT.kind === "avro" ? CURRENT.ast : CURRENT.flattened_schema;
-    }
-    if (CURRENT.kind === "avro" && CURRENT.ast) {
-      return findAvroAstNode(CURRENT.ast, path);
-    }
-    if (CURRENT.kind === "json" && CURRENT.flattened_schema) {
-      return findJsonSchemaNode(CURRENT.flattened_schema, path);
-    }
+    const helper = getSchemaHelper();
+    return helper.resolveNode(path);
   } catch (err) {
     console.warn("Failed to resolve AST node for", path, err);
   }
@@ -4081,66 +4136,25 @@ function findAstNodeForPath(path) {
 
 function typeLabelForStructuralNode(astNode) {
   if (!astNode) return null;
-  if (CURRENT.kind === "avro") {
-    return fallbackAvroLabel(astNode);
-  }
-  if (CURRENT.kind === "json") {
-    return fallbackJsonTypeLabel(astNode);
-  }
-  return null;
+  const helper = getSchemaHelper();
+  const label = helper.fallbackLabel(astNode);
+  return typeof label === "string" && label ? label : null;
 }
 
 function summarizeStructuralNode(astNode, fallbackLabel) {
-  if (!astNode) return null;
-  if (CURRENT.kind === "avro") {
-    const summary = summarizeAvroNode(astNode, 0) || fallbackAvroLabel(astNode);
-    return summary || fallbackLabel || null;
-  }
-  if (CURRENT.kind === "json") {
-    const summary = summarizeJsonSchemaNode(astNode, 0) || fallbackJsonTypeLabel(astNode);
-    return summary || fallbackLabel || null;
+  if (!astNode) return fallbackLabel || null;
+  const helper = getSchemaHelper();
+  const summary = helper.summarize(astNode) || helper.fallbackLabel(astNode);
+  if (typeof summary === "string" && summary) {
+    return summary;
   }
   return fallbackLabel || null;
 }
 
 function isAstNodeCompound(astNode) {
   if (!astNode) return false;
-
-  if (CURRENT.kind === "avro") {
-    const kind = typeof astNode.kind === "string" ? astNode.kind : "";
-    if (["avro-record", "avro-array", "avro-map", "avro-union"].includes(kind)) {
-      return true;
-    }
-    if (kind === "avro-type") {
-      return avroSchemaDictIsCompound(astNode.schema);
-    }
-    if (kind === "avro-primitive") {
-      return false;
-    }
-
-    if (astNode && typeof astNode === "object") {
-      const directType = astNode.type;
-      if (Array.isArray(directType)) {
-        return directType.some((branch) => avroSchemaDictIsCompound(branch));
-      }
-      if (typeof directType === "string" && COMPOUND_TYPE_NAMES.has(directType.toLowerCase())) {
-        return true;
-      }
-      if (astNode.schema) {
-        return avroSchemaDictIsCompound(astNode.schema);
-      }
-    }
-
-    return false;
-  }
-
-  if (CURRENT.kind === "json") {
-    if (isJsonObjectLike(astNode)) return true;
-    if (isJsonArrayLike(astNode)) return true;
-    const tokens = collectJsonTypeTokens(astNode);
-    return tokens.some((token) => COMPOUND_TYPE_NAMES.has(token));
-  }
-  return false;
+  const helper = getSchemaHelper();
+  return helper.isCompound(astNode) === true;
 }
 
 function avroSchemaDictIsCompound(schema) {
@@ -4160,6 +4174,35 @@ function avroSchemaDictIsCompound(schema) {
       return COMPOUND_TYPE_NAMES.has(typeValue.toLowerCase());
     }
   }
+  return false;
+}
+
+function avroNodeIsCompound(node) {
+  if (!node) return false;
+  const kind = typeof node.kind === "string" ? node.kind : "";
+  if (["avro-record", "avro-array", "avro-map", "avro-union"].includes(kind)) {
+    return true;
+  }
+  if (kind === "avro-type") {
+    return avroSchemaDictIsCompound(node.schema);
+  }
+  if (kind === "avro-primitive") {
+    return false;
+  }
+
+  if (node && typeof node === "object") {
+    const directType = node.type;
+    if (Array.isArray(directType)) {
+      return directType.some((branch) => avroSchemaDictIsCompound(branch));
+    }
+    if (typeof directType === "string" && COMPOUND_TYPE_NAMES.has(directType.toLowerCase())) {
+      return true;
+    }
+    if (node.schema) {
+      return avroSchemaDictIsCompound(node.schema);
+    }
+  }
+
   return false;
 }
 
@@ -4189,20 +4232,11 @@ function buildCompoundTypeSummary(field, { primaryType, normalizedTypes } = {}) 
     if (!path) return null;
 
     const schemaKind = typeof CURRENT.kind === "string" ? CURRENT.kind.toLowerCase() : "";
-
-    if (schemaKind === "avro" && CURRENT.ast) {
-      const node = findAvroAstNode(CURRENT.ast, path);
-      if (!node) return null;
-      const summary = summarizeAvroNode(node, 0);
-      return typeof summary === "string" && summary.trim() ? summary.trim() : null;
-    }
-
-    if (CURRENT.flattened_schema) {
-      const node = findJsonSchemaNode(CURRENT.flattened_schema, path);
-      if (!node) return null;
-      const summary = summarizeJsonSchemaNode(node, 0);
-      return typeof summary === "string" && summary.trim() ? summary.trim() : null;
-    }
+    const helper = getSchemaHelper(schemaKind);
+    const node = helper.resolveNode(path);
+    if (!node) return null;
+    const summary = helper.summarize(node);
+    return typeof summary === "string" && summary.trim() ? summary.trim() : null;
   } catch (err) {
     console.warn("Failed to build schema summary", err);
   }
@@ -4294,6 +4328,14 @@ function isJsonArrayLike(node) {
   if (tokens.includes("array") || tokens.includes("list")) return true;
   if (node.items !== undefined) return true;
   return false;
+}
+
+function jsonNodeIsCompound(node) {
+  if (!node) return false;
+  if (isJsonObjectLike(node)) return true;
+  if (isJsonArrayLike(node)) return true;
+  const tokens = collectJsonTypeTokens(node);
+  return tokens.some((token) => COMPOUND_TYPE_NAMES.has(token));
 }
 
 function findJsonSchemaNode(root, fieldPath) {
