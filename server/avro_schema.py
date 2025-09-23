@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any, Dict
 
+from server.constants import SCHEMA_REFERENCE_RECURSION_LIMIT
+
 
 _SENTINEL = object()
 _NAMED_TYPES = {"record", "enum", "fixed"}
@@ -26,33 +28,68 @@ def dedupe_named_types(schema: Any) -> Any:
 
     clone = deepcopy(schema)
     seen: Dict[str, Any] = {}
-    return _walk_node(clone, seen, enclosing_namespace=None)
+    return _walk_node(clone, seen, enclosing_namespace=None, depth=0)
 
 
-def _walk_node(node: Any, seen: Dict[str, Any], enclosing_namespace: str | None):
+def _walk_node(
+    node: Any,
+    seen: Dict[str, Any],
+    enclosing_namespace: str | None,
+    *,
+    depth: int,
+):
+    if depth >= SCHEMA_REFERENCE_RECURSION_LIMIT:
+        return node
+
+    next_depth = depth + 1
+
     if isinstance(node, list):
-        return [_walk_node(item, seen, enclosing_namespace) for item in node]
+        return [
+            _walk_node(item, seen, enclosing_namespace, depth=next_depth)
+            for item in node
+        ]
 
     if isinstance(node, (dict, OrderedDict)):
         container = node.__class__(node)
         node_type = container.get("type")
 
         if isinstance(node_type, list):
-            container["type"] = [_walk_node(branch, seen, enclosing_namespace) for branch in node_type]
+            container["type"] = [
+                _walk_node(branch, seen, enclosing_namespace, depth=next_depth)
+                for branch in node_type
+            ]
             return container
 
         if isinstance(node_type, Mapping):
-            container["type"] = _walk_node(node_type, seen, enclosing_namespace)
+            container["type"] = _walk_node(
+                node_type, seen, enclosing_namespace, depth=next_depth
+            )
             return container
 
         if isinstance(node_type, str):
             lowered = node_type.lower()
             if lowered in _NAMED_TYPES:
-                return _handle_named_type(container, lowered, seen, enclosing_namespace)
+                return _handle_named_type(
+                    container,
+                    lowered,
+                    seen,
+                    enclosing_namespace,
+                    depth=next_depth,
+                )
             if lowered == "array" and "items" in container:
-                container["items"] = _walk_node(container.get("items"), seen, enclosing_namespace)
+                container["items"] = _walk_node(
+                    container.get("items"),
+                    seen,
+                    enclosing_namespace,
+                    depth=next_depth,
+                )
             elif lowered == "map" and "values" in container:
-                container["values"] = _walk_node(container.get("values"), seen, enclosing_namespace)
+                container["values"] = _walk_node(
+                    container.get("values"),
+                    seen,
+                    enclosing_namespace,
+                    depth=next_depth,
+                )
             return container
 
         return container
@@ -65,10 +102,22 @@ def _handle_named_type(
     node_type: str,
     seen: Dict[str, Any],
     enclosing_namespace: str | None,
+    *,
+    depth: int,
 ):
+    if depth >= SCHEMA_REFERENCE_RECURSION_LIMIT:
+        return node
+
+    next_depth = depth + 1
     name = node.get("name")
     if not isinstance(name, str) or name == "":
-        return _dedupe_named_children(node, node_type, seen, enclosing_namespace)
+        return _dedupe_named_children(
+            node,
+            node_type,
+            seen,
+            enclosing_namespace,
+            depth=next_depth,
+        )
 
     namespace = node.get("namespace") if isinstance(node, Mapping) else None
     full_name = _resolve_fullname(name, namespace, enclosing_namespace)
@@ -78,14 +127,26 @@ def _handle_named_type(
     if existing is _SENTINEL:
         return full_name
     if existing is not None:
-        candidate_materialized = _dedupe_named_children(node, node_type, seen, child_namespace)
+        candidate_materialized = _dedupe_named_children(
+            node,
+            node_type,
+            seen,
+            child_namespace,
+            depth=next_depth,
+        )
         candidate = _fingerprint(candidate_materialized)
         if candidate != existing:
             raise ValueError(f"Conflicting Avro named type definition: {full_name}")
         return full_name
 
     seen[full_name] = _SENTINEL
-    materialized = _dedupe_named_children(node, node_type, seen, child_namespace)
+    materialized = _dedupe_named_children(
+        node,
+        node_type,
+        seen,
+        child_namespace,
+        depth=next_depth,
+    )
     seen[full_name] = _fingerprint(materialized)
     return materialized
 
@@ -95,7 +156,13 @@ def _dedupe_named_children(
     node_type: str,
     seen: Dict[str, Any],
     enclosing_namespace: str | None,
+    *,
+    depth: int,
 ):
+    if depth >= SCHEMA_REFERENCE_RECURSION_LIMIT:
+        return node
+
+    next_depth = depth + 1
     container = node.__class__(node)
     if node_type == "record":
         fields = container.get("fields")
@@ -109,6 +176,7 @@ def _dedupe_named_children(
                             cloned_field["type"],
                             seen,
                             enclosing_namespace,
+                            depth=next_depth,
                         )
                     new_fields.append(cloned_field)
                 else:

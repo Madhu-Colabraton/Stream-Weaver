@@ -8,20 +8,11 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 
 SubjectStrategy = Callable[[str], Optional[str]]
 
-
-DEFAULT_ROLE_PREFIXES: Tuple[Tuple[str, str], ...] = (
-    ("key.", "key"),
-    ("Key.", "key"),
-    ("KEY.", "key"),
-    ("value.", "value"),
-    ("Value.", "value"),
-    ("VALUE.", "value"),
-)
 
 DEFAULT_ROLE_SUFFIXES: Tuple[Tuple[str, str], ...] = (
     ("-key", "key"),
@@ -193,9 +184,7 @@ class KafkaTransport:
         return username, password
 
     _RECORD_NAME_PATTERN = _RECORD_NAME_PATTERN
-    _ROLE_PREFIXES: Tuple[Tuple[str, str], ...] = DEFAULT_ROLE_PREFIXES
     _ROLE_SUFFIXES: Tuple[Tuple[str, str], ...] = DEFAULT_ROLE_SUFFIXES
-    _RECORD_NAME_PATTERN = _RECORD_NAME_PATTERN
     _SUBJECT_STRATEGIES: Tuple[SubjectStrategy, ...] = DEFAULT_SUBJECT_STRATEGIES
 
     def _derive_topic_from_subject(
@@ -205,9 +194,9 @@ class KafkaTransport:
 
         The helper mirrors the subject naming strategies supported by Schema Registry
         so that the transport can opportunistically pick a topic without requiring
-        additional configuration. It trims the subject, keeps track of any
-        ``key.``/``value.`` (case-sensitive) prefixes for role detection, then
-        applies the naming strategies in the following order:
+        additional configuration. It trims the subject, notes any ``key.``/``value.``
+        prefixes for role detection, then applies the naming strategies in the
+        following order:
 
         * :class:`~TopicNameStrategy`: remove ``-key``/``-value`` suffixes.
         * :class:`~TopicRecordNameStrategy`: look for the last hyphen followed by a
@@ -232,12 +221,7 @@ class KafkaTransport:
             return None, None
 
         working = subject_key
-        role: Optional[str] = None
-        for prefix, detected_role in self._ROLE_PREFIXES:
-            if working.startswith(prefix):
-                working = working[len(prefix) :]
-                role = detected_role
-                break
+        role = self._detect_role_from_prefix(working)
 
         working = working.strip()
         if not working:
@@ -267,10 +251,14 @@ class KafkaTransport:
             except Exception:  # pragma: no cover - defensive against custom hooks
                 continue
             if candidate:
-                return candidate, role
+                final_topic, role = self._finalise_topic_candidate(candidate, role)
+                if final_topic:
+                    return final_topic, role
 
         if suffix_candidate:
-            return suffix_candidate, role
+            final_topic, role = self._finalise_topic_candidate(suffix_candidate, role)
+            if final_topic:
+                return final_topic, role
 
         LOGGER.debug(
             "Topic inference failed for subject %r; detected role=%s",
@@ -278,6 +266,54 @@ class KafkaTransport:
             role or "unknown",
         )
         return None, role
+
+    @staticmethod
+    def _detect_role_from_prefix(subject: str) -> Optional[str]:
+        lowered = subject.lower()
+        for prefix in ("key.", "value."):
+            if lowered.startswith(prefix):
+                return prefix[:-1]
+        return None
+
+    def _finalise_topic_candidate(
+        self, candidate: str, role: Optional[str]
+    ) -> Tuple[Optional[str], Optional[str]]:
+        if not isinstance(candidate, str):
+            return None, role
+
+        final_candidate = candidate.strip()
+        if not final_candidate:
+            return None, role
+
+        final_candidate, role = self._strip_role_prefix(final_candidate, role)
+        final_candidate = final_candidate.strip()
+        if not final_candidate:
+            return None, role
+
+        return final_candidate, role
+
+    @staticmethod
+    def _strip_role_prefix(
+        text: str, role: Optional[str]
+    ) -> Tuple[str, Optional[str]]:
+        lowered = text.lower()
+        for prefix_role in ("key", "value"):
+            prefix = f"{prefix_role}."
+            if not lowered.startswith(prefix):
+                continue
+
+            if role is not None and role.lower() != prefix_role:
+                continue
+
+            stripped = text[len(prefix) :]
+            stripped_clean = stripped.strip()
+            if stripped_clean:
+                if role is None:
+                    role = prefix_role
+                return stripped_clean, role
+            break
+
+        return text, role
 
     def _resolve_topic(
         self,
@@ -359,6 +395,75 @@ class KafkaTransport:
 
         return self._resolve_topic(explicit_topic, subject, client_properties)
 
+    def fetch_topic_partitions(
+        self,
+        topics: Iterable[str],
+        *,
+        client_properties: Mapping[str, str] | None = None,
+    ) -> Dict[str, int]:
+        """Return partition counts for the provided topics when available."""
+
+        cleaned: List[str] = []
+        seen: set[str] = set()
+        for entry in topics:
+            if not isinstance(entry, str):
+                continue
+            candidate = entry.strip()
+            if not candidate or candidate in seen:
+                continue
+            cleaned.append(candidate)
+            seen.add(candidate)
+
+        if not cleaned:
+            return {}
+
+        config = self._build_producer_config(client_properties)
+        if not config:
+            return {}
+
+        producer = self._get_producer(config)
+        if producer is None:
+            return {}
+
+        partition_counts: Dict[str, int] = {}
+
+        partitions_for = getattr(producer, "partitions_for", None)
+        if callable(partitions_for):
+            for topic in cleaned:
+                try:
+                    partitions = partitions_for(topic)
+                except Exception:  # pragma: no cover - backend quirks
+                    LOGGER.debug("Kafka partitions_for failed", exc_info=True)
+                    continue
+                count = self._count_partitions(partitions)
+                if count is not None:
+                    partition_counts[topic] = count
+
+        remaining = [topic for topic in cleaned if topic not in partition_counts]
+
+        list_topics_fn = getattr(producer, "list_topics", None)
+        if callable(list_topics_fn) and remaining:
+            metadata = self._invoke_list_topics(list_topics_fn)
+            if metadata is not None:
+                extracted = self._extract_partition_counts_from_metadata(metadata, remaining)
+                partition_counts.update(extracted)
+
+            missing = [topic for topic in remaining if topic not in partition_counts]
+            for topic in missing:
+                topic_metadata = self._invoke_list_topics(list_topics_fn, topic=topic)
+                if topic_metadata is None:
+                    continue
+                extracted = self._extract_partition_counts_from_metadata(
+                    topic_metadata, [topic]
+                )
+                partition_counts.update(extracted)
+
+        return {
+            topic: count
+            for topic, count in partition_counts.items()
+            if isinstance(count, int) and count >= 0
+        }
+
     @staticmethod
     def _normalise_subject_for_env(subject: str) -> str:
         return re.sub(r"[^A-Z0-9]+", "_", subject.upper())
@@ -438,6 +543,167 @@ class KafkaTransport:
         if config.get("client.id"):
             kwargs["client_id"] = config["client.id"]
         return kwargs
+
+    def _invoke_list_topics(
+        self,
+        list_topics_fn: Callable[..., Any],
+        *,
+        topic: Optional[str] = None,
+    ) -> Any:
+        attempts = []
+        timeout = self._delivery_timeout
+        if topic is None:
+            attempts = [
+                ([], {"timeout": timeout}),
+                ([], {}),
+            ]
+        else:
+            attempts = [
+                ([], {"topic": topic, "timeout": timeout}),
+                ([], {"topic": topic}),
+                ([topic], {"timeout": timeout}),
+                ([topic], {}),
+            ]
+
+        for args, kwargs in attempts:
+            try:
+                return list_topics_fn(*args, **kwargs)
+            except TypeError:
+                continue
+            except Exception:  # pragma: no cover - backend quirks
+                LOGGER.debug("Kafka list_topics invocation failed", exc_info=True)
+                return None
+        return None
+
+    def _extract_partition_counts_from_metadata(
+        self,
+        metadata: Any,
+        topics: Iterable[str],
+    ) -> Dict[str, int]:
+        result: Dict[str, int] = {}
+        topic_set = {topic for topic in topics if isinstance(topic, str) and topic}
+        if not topic_set:
+            return result
+
+        topic_map = self._normalise_metadata_topics(metadata)
+        if topic_map:
+            for topic in list(topic_set):
+                topic_meta = topic_map.get(topic)
+                if topic_meta is None:
+                    continue
+                partitions = self._extract_partitions(topic_meta)
+                count = self._count_partitions(partitions)
+                if count is not None:
+                    result[topic] = count
+            return result
+
+        for topic in topic_set:
+            topic_name = getattr(metadata, "topic", None)
+            if callable(topic_name):
+                try:
+                    topic_name = topic_name()
+                except Exception:  # pragma: no cover - backend quirks
+                    topic_name = None
+            if topic_name != topic:
+                continue
+            partitions = self._extract_partitions(metadata)
+            count = self._count_partitions(partitions)
+            if count is not None:
+                result[topic] = count
+
+        return result
+
+    @staticmethod
+    def _normalise_metadata_topics(metadata: Any) -> Optional[Dict[str, Any]]:
+        if metadata is None:
+            return None
+
+        if isinstance(metadata, dict):
+            if all(isinstance(key, str) for key in metadata.keys()):
+                return metadata  # type: ignore[return-value]
+            topics_value = metadata.get("topics")
+            if topics_value is not None:
+                return KafkaTransport._normalise_metadata_topics(topics_value)
+            return None
+
+        topics_attr = getattr(metadata, "topics", None)
+        if callable(topics_attr):
+            try:
+                topics_value = topics_attr()
+            except Exception:  # pragma: no cover - backend quirks
+                topics_value = None
+        else:
+            topics_value = topics_attr
+
+        if topics_value is None:
+            return None
+
+        if isinstance(topics_value, dict):
+            return topics_value
+
+        result: Dict[str, Any] = {}
+        try:
+            for entry in topics_value:
+                name: Optional[str] = None
+                topic_meta: Any = entry
+                if isinstance(entry, tuple) and len(entry) == 2 and isinstance(entry[0], str):
+                    name = entry[0]
+                    topic_meta = entry[1]
+                else:
+                    candidate = getattr(entry, "topic", None)
+                    if callable(candidate):
+                        try:
+                            candidate = candidate()
+                        except Exception:  # pragma: no cover - backend quirks
+                            candidate = None
+                    if isinstance(candidate, str) and candidate:
+                        name = candidate
+                    elif isinstance(getattr(entry, "topic", None), str):
+                        name = getattr(entry, "topic")
+                if isinstance(name, str) and name:
+                    result[name] = topic_meta
+        except TypeError:
+            return None
+        return result or None
+
+    @staticmethod
+    def _extract_partitions(metadata: Any) -> Any:
+        if metadata is None:
+            return None
+        if isinstance(metadata, dict) and "partitions" in metadata:
+            return metadata["partitions"]
+        partitions = getattr(metadata, "partitions", None)
+        if callable(partitions):
+            try:
+                partitions = partitions()
+            except Exception:  # pragma: no cover - backend quirks
+                return None
+        return partitions
+
+    @staticmethod
+    def _count_partitions(partitions: Any) -> Optional[int]:
+        if partitions is None:
+            return None
+        if isinstance(partitions, (list, tuple, set, frozenset)):
+            return len(partitions)
+        if isinstance(partitions, dict):
+            return len(partitions)
+        if hasattr(partitions, "__len__"):
+            try:
+                length = len(partitions)  # type: ignore[arg-type]
+            except Exception:  # pragma: no cover - backend quirks
+                length = None
+            if isinstance(length, int) and length >= 0:
+                return length
+        items = getattr(partitions, "items", None)
+        if callable(items):
+            try:
+                length = len(list(items()))
+            except Exception:  # pragma: no cover - backend quirks
+                length = None
+            if isinstance(length, int) and length >= 0:
+                return length
+        return None
 
     # ------------------------------------------------------------------
     # Delivery helpers

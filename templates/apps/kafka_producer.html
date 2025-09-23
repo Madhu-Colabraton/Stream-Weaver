@@ -78,7 +78,9 @@
       <input id="kafkaTopic" type="text" placeholder="Topic (optional)" autocomplete="off" list="kafkaTopicList" />
       <datalist id="kafkaTopicList"></datalist>
       <label for="kafkaPartition" class="visually-hidden">Kafka partition</label>
-      <input id="kafkaPartition" type="number" min="0" step="1" placeholder="Partition" autocomplete="off" />
+      <select id="kafkaPartition" disabled>
+        <option value="" selected>Partition (auto)</option>
+      </select>
       <label for="kafkaKey" class="visually-hidden">Kafka message key</label>
       <input id="kafkaKey" type="text" placeholder="Message key (optional)" autocomplete="off" />
     </div>
@@ -96,6 +98,6 @@
     </section>
   </section>
 
-  <script src="{{ url_for('static', filename='app.js', v=16) }}"></script>
+  <script src="{{ url_for('static', filename='app.js', v=17) }}"></script>
 </body>
 </html>

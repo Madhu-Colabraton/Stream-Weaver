@@ -57,13 +57,18 @@ def list_topics():
             requested_subjects.append(candidate)
 
     try:
-        topics, subject_topics = collect_subject_topics(
+        topics, subject_topics, topic_partitions = collect_subject_topics(
             session, subjects=requested_subjects if requested_subjects else None
         )
     except SchemaRegistryError as exc:
         return jsonify(error=str(exc)), 502
 
-    return jsonify(session=session_id, topics=topics, subject_topics=subject_topics)
+    return jsonify(
+        session=session_id,
+        topics=topics,
+        subject_topics=subject_topics,
+        topic_partitions=topic_partitions,
+    )
 
 
 @kafka_consumer.post("/api/consume")

@@ -3,18 +3,19 @@ from collections import OrderedDict
 from copy import deepcopy
 from urllib.parse import urldefrag
 
+from server.constants import SCHEMA_REFERENCE_RECURSION_LIMIT
 from server.utils import fetch_text_limit
 
-MAX_DEPTH = 8
-MAX_PASSES = 3
+MAX_DEPTH = SCHEMA_REFERENCE_RECURSION_LIMIT
+MAX_PASSES = SCHEMA_REFERENCE_RECURSION_LIMIT
 FETCH_LIMIT = 5 * 1024 * 1024  # 5 MB
 
 # ---------- Public ----------
 
 def flatten_refs_or_fail(schema: OrderedDict, kind: str) -> OrderedDict:
     """
-    JSON: inline http(s) $ref (no auth), abort if unreachable or unresolved after ≤3 passes.
-    Avro: inline named types from same doc or embedded definitions; abort if unresolved after ≤3 passes.
+    JSON: inline http(s) $ref (no auth), abort if unreachable or unresolved after ≤5 passes.
+    Avro: inline named types from same doc or embedded definitions; abort if unresolved after ≤5 passes.
     """
     work = deepcopy(schema)
 
@@ -26,7 +27,9 @@ def flatten_refs_or_fail(schema: OrderedDict, kind: str) -> OrderedDict:
                 break
             passes += 1
         if _contains_json_ref(work):
-            raise ValueError("Unresolved $ref remain after 3 passes (possible cycles or local fragments).")
+            raise ValueError(
+                f"Unresolved $ref remain after {MAX_PASSES} passes (possible cycles or local fragments)."
+            )
         return work
 
     # avro
@@ -52,7 +55,7 @@ def flatten_refs_or_fail(schema: OrderedDict, kind: str) -> OrderedDict:
             if remaining:
                 detail = ", ".join(remaining)
                 error_msg = (
-                    "Unresolved Avro named references remain after 3 passes: "
+                    f"Unresolved Avro named references remain after {MAX_PASSES} passes: "
                     f"{detail}."
                 )
                 raise ValueError(error_msg)
@@ -75,7 +78,7 @@ def _resolve_json_refs_once(schema: OrderedDict, depth=0, base_uri=None, documen
 
     def deref(node, depth, base_uri, root):
         nonlocal progress
-        if depth > MAX_DEPTH:
+        if depth >= MAX_DEPTH:
             return node
         if isinstance(node, dict):
             if "$ref" in node:
@@ -413,7 +416,7 @@ def _resolve_avro_named_once(schema: OrderedDict):
 
     def resolve_type(value, depth: int, enclosing_namespace: str | None):
         nonlocal progress
-        if depth > MAX_DEPTH:
+        if depth >= MAX_DEPTH:
             return value
         if isinstance(value, str):
             if value in PRIMITIVES:
@@ -441,7 +444,7 @@ def _resolve_avro_named_once(schema: OrderedDict):
 
     def deref(node, depth=0, enclosing_namespace: str | None = None):
         nonlocal progress
-        if depth > MAX_DEPTH:
+        if depth >= MAX_DEPTH:
             return node
         if isinstance(node, dict):
             node_type = node.get("type")

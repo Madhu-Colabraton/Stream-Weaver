@@ -29,13 +29,14 @@ def collect_subject_topics(
     subjects: Optional[Iterable[str]] = None,
     *,
     transport: Optional[KafkaTransport] = None,
-) -> Tuple[List[str], Dict[str, str]]:
+) -> Tuple[List[str], Dict[str, str], Dict[str, int]]:
     """Resolve Kafka topics for the provided Schema Registry session.
 
     When ``subjects`` is omitted or empty, the function queries the session for
     the full subject list. Duplicates and blank entries are ignored. The return
-    value contains the sorted list of unique topics as well as a mapping of
-    subject to resolved topic names.
+    value contains the sorted list of unique topics, a mapping of subject to
+    resolved topic names, and the partition counts discovered for the resolved
+    topics.
     """
 
     transport_instance = transport or KAFKA_TRANSPORT
@@ -64,4 +65,8 @@ def collect_subject_topics(
 
     unique_topics.sort()
 
-    return unique_topics, subject_topics
+    topic_partitions = transport_instance.fetch_topic_partitions(
+        unique_topics, client_properties=client_properties
+    )
+
+    return unique_topics, subject_topics, topic_partitions
