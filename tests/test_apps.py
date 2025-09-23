@@ -213,6 +213,7 @@ def test_kafka_producer_topics_endpoint_returns_subject_topics(client):
     assert payload["topics"] == ["customers-topic", "default-topic"]
     assert payload["subject_topics"]["stream-weaver.customer-value"] == "customers-topic"
     assert payload["subject_topics"]["stream-weaver.order-json"] == "default-topic"
+    assert payload["topic_partitions"] == {}
 
 
 def test_kafka_consumer_topics_endpoint_returns_subject_topics(client):
@@ -235,6 +236,7 @@ def test_kafka_consumer_topics_endpoint_returns_subject_topics(client):
     assert payload["topics"] == ["customers-topic", "default-topic"]
     assert payload["subject_topics"]["stream-weaver.customer-value"] == "customers-topic"
     assert payload["subject_topics"]["stream-weaver.order-json"] == "default-topic"
+    assert payload["topic_partitions"] == {}
 
 
 def test_producer_send_validates_and_enqueues(client, registry_session_id):
