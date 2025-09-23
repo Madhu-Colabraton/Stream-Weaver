@@ -471,14 +471,14 @@ def _resolve_avro_named_once(schema: OrderedDict):
                     fields = []
                     for field in value:
                         if isinstance(field, dict):
-                            fields.append(deref(field, depth + 1, child_namespace))
+                            fields.append(deref(field, depth, child_namespace))
                         else:
                             fields.append(field)
                     out[key] = fields
                 elif key == "items":
                     out[key] = resolve_type(value, depth + 1, child_namespace)
                 elif key == "values":
-                    out[key] = resolve_type(value, depth + 1, child_namespace)
+                    out[key] = resolve_type(value, depth, child_namespace)
                 elif key == "types":
                     if isinstance(value, list):
                         out[key] = [deref(x, depth + 1, child_namespace) for x in value]

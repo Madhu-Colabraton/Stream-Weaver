@@ -69,6 +69,68 @@ def test_flatten_avro_missing_named_type_raises():
     assert "Unknown" in str(excinfo.value)
 
 
+def test_flatten_avro_nested_map_values_resolve_named_types():
+    schema = OrderedDict(
+        json.loads(
+            """
+            {
+              "type": "record",
+              "name": "Example",
+              "namespace": "com.example",
+              "fields": [
+                {
+                  "name": "status",
+                  "type": {
+                    "type": "enum",
+                    "name": "status_enum",
+                    "symbols": ["NEW", "ACTIVE", "PAUSED", "CLOSED"],
+                    "doc": "Uppercase symbols enforce case sensitivity."
+                  },
+                  "default": "PAUSED"
+                },
+                {
+                  "name": "string_to_user_map",
+                  "type": { "type": "map", "values": {
+                    "type": "record",
+                    "name": "user",
+                    "fields": [
+                      { "name": "user_id", "type": "long"},
+                      { "name": "name", "type": "string"},
+                      { "name": "email", "type": "string"},
+                      { "name": "status", "type": "status_enum"}
+                    ]
+                  }},
+                  "default": {}
+                }
+              ]
+            }
+            """
+        )
+    )
+
+    flattened = flatten_refs_or_fail(schema, "avro")
+
+    fields = flattened.get("fields")
+    assert isinstance(fields, list)
+    assert len(fields) == 2
+
+    map_field = fields[1]
+    assert isinstance(map_field, dict)
+    map_type = map_field.get("type")
+    assert isinstance(map_type, dict)
+    values = map_type.get("values")
+    assert isinstance(values, dict)
+
+    values_fields = values.get("fields")
+    assert isinstance(values_fields, list)
+    status_field = values_fields[3]
+    assert status_field.get("name") == "status"
+    status_type = status_field.get("type")
+    assert isinstance(status_type, dict)
+    assert status_type.get("type") == "enum"
+    assert status_type.get("name") == "status_enum"
+
+
 def test_flatten_avro_protocol_types_use_default_namespace() -> None:
     schema = OrderedDict(
         json.loads(
