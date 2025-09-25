@@ -4072,7 +4072,7 @@ function createStructuralRow(node, astNode) {
 function createToggleButton(container, pathKey, collapseState, initiallyCollapsed) {
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "tree-toggle";
+  button.className = "tree-toggle has-tip";
 
   const applyState = (collapsed) => {
     const icon = collapsed ? "▸" : "▾";
@@ -4080,7 +4080,7 @@ function createToggleButton(container, pathKey, collapseState, initiallyCollapse
     button.textContent = icon;
     button.setAttribute("aria-label", label);
     button.setAttribute("aria-expanded", String(!collapsed));
-    button.title = label;
+    button.setAttribute("data-tip", label);
   };
 
   applyState(initiallyCollapsed);
