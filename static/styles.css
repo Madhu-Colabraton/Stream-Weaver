@@ -542,7 +542,10 @@ body.landing {
   border-radius: 6px;
   font-size: 12px;
   white-space: pre-wrap;
-  max-width: 560px;
+  display: inline-block;
+  width: max-content;
+  min-width: 220px;
+  max-width: min(720px, 70vw);
   box-shadow: 0 8px 20px rgba(0,0,0,0.15);
   z-index: 20;
 }
