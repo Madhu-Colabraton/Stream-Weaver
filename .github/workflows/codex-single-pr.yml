@@ -1,0 +1,82 @@
+name: Codex Single PR Maintenance
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 * * * *'
+  push:
+    branches:
+      - codex/batch-20250925-single-pr
+
+concurrency:
+  group: codex-single-pr
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  maintain:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+
+      - name: Ensure batch branch exists
+        env:
+          BATCH_BRANCH: codex/batch-20250925-single-pr
+        run: |
+          set -eo pipefail
+          git fetch origin main || true
+          if git ls-remote --heads origin "$BATCH_BRANCH" > /dev/null 2>&1; then
+            git fetch origin "$BATCH_BRANCH":"$BATCH_BRANCH"
+          else
+            git checkout -B "$BATCH_BRANCH" origin/main || git checkout -B "$BATCH_BRANCH" main
+            git push origin "$BATCH_BRANCH":"$BATCH_BRANCH"
+          fi
+          git checkout "$BATCH_BRANCH"
+
+      - name: Ensure checklist markers in PR body
+        uses: actions/github-script@v7
+        env:
+          BATCH_BRANCH: codex/batch-20250925-single-pr
+          CHECKLIST_TEMPLATE: |
+            <!-- CODEX-CHECKLIST-START -->
+            # Codex Batch Checklist
+
+            (You will keep an ordered list of tasks here)
+            <!-- CODEX-CHECKLIST-END -->
+        with:
+          script: |
+            const branch = process.env.BATCH_BRANCH;
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const { data: pulls } = await github.rest.pulls.list({
+              owner,
+              repo,
+              state: 'open',
+              head: `${owner}:${branch}`
+            });
+            if (!pulls.length) {
+              core.info(`No open PR found for ${branch}.`);
+              return;
+            }
+            const startMarker = '<!-- CODEX-CHECKLIST-START -->';
+            const endMarker = '<!-- CODEX-CHECKLIST-END -->';
+            const template = process.env.CHECKLIST_TEMPLATE.trim();
+            const pr = pulls[0];
+            let body = pr.body || '';
+            if (!body.includes(startMarker) || !body.includes(endMarker)) {
+              body = template;
+            }
+            await github.rest.pulls.update({
+              owner,
+              repo,
+              pull_number: pr.number,
+              body
+            });
+
