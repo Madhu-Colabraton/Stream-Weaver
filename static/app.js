@@ -6811,6 +6811,82 @@ if (btnSend) {
   btnSend.disabled = true;
 }
 
+const TIP_LONG_TEXT_THRESHOLD = 60;
+const TIP_MAX_WIDTH = 720;
+const TIP_MAX_VIEWPORT_RATIO = 0.7;
+const TIP_GAP = 12;
+
+function getTooltipTarget(event) {
+  const target = event.target;
+  if (!target) {
+    return null;
+  }
+
+  if (typeof target.closest === "function") {
+    return target.closest(".has-tip[data-tip]");
+  }
+
+  if (typeof target.matches === "function" && target.matches(".has-tip[data-tip]")) {
+    return target;
+  }
+
+  return null;
+}
+
+function getTooltipMaxWidth() {
+  const viewportWidth = window.innerWidth || document.documentElement.clientWidth || TIP_MAX_WIDTH;
+  return Math.min(TIP_MAX_WIDTH, viewportWidth * TIP_MAX_VIEWPORT_RATIO);
+}
+
+function shouldFlipTooltip(element) {
+  const tipText = element.getAttribute("data-tip") || "";
+  if (tipText.length < TIP_LONG_TEXT_THRESHOLD) {
+    return false;
+  }
+
+  const rect = element.getBoundingClientRect();
+  const availableSpaceLeft = rect.left;
+  const requiredSpace = getTooltipMaxWidth() + TIP_GAP;
+  return availableSpaceLeft < requiredSpace;
+}
+
+function handleTooltipEnter(event) {
+  const tipTarget = getTooltipTarget(event);
+  if (!tipTarget) {
+    return;
+  }
+
+  if (shouldFlipTooltip(tipTarget)) {
+    tipTarget.classList.add("tip-right");
+  } else {
+    tipTarget.classList.remove("tip-right");
+  }
+}
+
+function handleTooltipLeave(event) {
+  const tipTarget = getTooltipTarget(event);
+  if (!tipTarget) {
+    return;
+  }
+
+  tipTarget.classList.remove("tip-right");
+}
+
+document.addEventListener("pointerenter", handleTooltipEnter, true);
+document.addEventListener("pointerleave", handleTooltipLeave, true);
+document.addEventListener("focusin", handleTooltipEnter, true);
+document.addEventListener("focusout", handleTooltipLeave, true);
+
+window.addEventListener("resize", () => {
+  document
+    .querySelectorAll(".has-tip[data-tip].tip-right")
+    .forEach((element) => {
+      if (!shouldFlipTooltip(element)) {
+        element.classList.remove("tip-right");
+      }
+    });
+});
+
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
 
