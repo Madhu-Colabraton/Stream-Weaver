@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stream-weaver"
+version = "0.1.0"
+description = "Stream-Weaver developer tools for working with schemas and transports"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [
+    {name = "Stream-Weaver Contributors"},
+]
+license = {file = "LICENSE"}
+dependencies = [
+    "Flask>=2.3,<3.0",
+    "fastavro>=1.7,<2.0",
+    "jsonschema>=4.0,<5.0",
+    "requests>=2.31,<3.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/stream-weaver"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["stream_weaver", "stream_weaver.*", "server", "server.*"]
