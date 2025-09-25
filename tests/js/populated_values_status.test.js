@@ -132,6 +132,7 @@ function createDocumentStub() {
     ['treePane', 'div'],
   ]);
 
+  const listeners = new Map();
   const documentStub = {
     getElementById(id) {
       if (cache.has(id)) {
@@ -155,6 +156,22 @@ function createDocumentStub() {
     querySelectorAll() {
       return [];
     },
+    addEventListener(type, handler) {
+      if (!listeners.has(type)) {
+        listeners.set(type, new Set());
+      }
+      listeners.get(type).add(handler);
+    },
+    removeEventListener(type, handler) {
+      const handlers = listeners.get(type);
+      if (!handlers) {
+        return;
+      }
+      handlers.delete(handler);
+      if (handlers.size === 0) {
+        listeners.delete(type);
+      }
+    },
   };
 
   return { documentStub, cache };
@@ -172,6 +189,27 @@ function loadAppSandbox() {
     Blob: BlobCtor,
   };
   sandbox.window = sandbox;
+  const windowListeners = new Map();
+  const addWindowListener = (type, handler) => {
+    if (!windowListeners.has(type)) {
+      windowListeners.set(type, new Set());
+    }
+    windowListeners.get(type).add(handler);
+  };
+  const removeWindowListener = (type, handler) => {
+    const handlers = windowListeners.get(type);
+    if (!handlers) {
+      return;
+    }
+    handlers.delete(handler);
+    if (handlers.size === 0) {
+      windowListeners.delete(type);
+    }
+  };
+  sandbox.addEventListener = addWindowListener;
+  sandbox.removeEventListener = removeWindowListener;
+  sandbox.window.addEventListener = addWindowListener;
+  sandbox.window.removeEventListener = removeWindowListener;
 
   if (typeof sandbox.URL.createObjectURL !== 'function') {
     sandbox.URL.createObjectURL = () => 'blob:mock';
