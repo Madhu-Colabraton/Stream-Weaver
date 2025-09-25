@@ -97,6 +97,7 @@ function loadAppSandbox() {
     treePane: { querySelectorAll: () => [] },
   };
 
+  const documentListeners = new Map();
   const documentStub = {
     getElementById(id) {
       if (!elementCache[id]) {
@@ -112,6 +113,22 @@ function loadAppSandbox() {
     querySelectorAll() {
       return [];
     },
+    addEventListener(type, handler) {
+      if (!documentListeners.has(type)) {
+        documentListeners.set(type, new Set());
+      }
+      documentListeners.get(type).add(handler);
+    },
+    removeEventListener(type, handler) {
+      const handlers = documentListeners.get(type);
+      if (!handlers) {
+        return;
+      }
+      handlers.delete(handler);
+      if (handlers.size === 0) {
+        documentListeners.delete(type);
+      }
+    },
   };
 
   const sandbox = {
@@ -126,6 +143,27 @@ function loadAppSandbox() {
   };
 
   sandbox.window = sandbox;
+  const windowListeners = new Map();
+  const addWindowListener = (type, handler) => {
+    if (!windowListeners.has(type)) {
+      windowListeners.set(type, new Set());
+    }
+    windowListeners.get(type).add(handler);
+  };
+  const removeWindowListener = (type, handler) => {
+    const handlers = windowListeners.get(type);
+    if (!handlers) {
+      return;
+    }
+    handlers.delete(handler);
+    if (handlers.size === 0) {
+      windowListeners.delete(type);
+    }
+  };
+  sandbox.addEventListener = addWindowListener;
+  sandbox.removeEventListener = removeWindowListener;
+  sandbox.window.addEventListener = addWindowListener;
+  sandbox.window.removeEventListener = removeWindowListener;
 
   if (typeof sandbox.URL.createObjectURL !== 'function') {
     sandbox.URL.createObjectURL = () => 'blob:mock';
