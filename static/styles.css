@@ -543,8 +543,10 @@ body.landing {
   font-size: 12px;
   white-space: pre-wrap;
   display: inline-block;
+  width: auto;
   width: max-content;
   min-width: 220px;
+  max-width: 560px;
   max-width: min(720px, 70vw);
   box-shadow: 0 8px 20px rgba(0,0,0,0.15);
   z-index: 20;
