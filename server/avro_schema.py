@@ -135,8 +135,18 @@ def _handle_named_type(
             depth=next_depth,
         )
         candidate = _fingerprint(candidate_materialized)
-        if candidate != existing:
-            raise ValueError(f"Conflicting Avro named type definition: {full_name}")
+        if not isinstance(existing, Mapping):
+            raise ValueError(
+                f"Conflicting Avro named type definition: {full_name}"
+            )
+        if candidate != existing["fingerprint"]:
+            raise ValueError(
+                _format_named_type_conflict(
+                    full_name,
+                    existing["definition"],
+                    candidate_materialized,
+                )
+            )
         return full_name
 
     seen[full_name] = _SENTINEL
@@ -147,7 +157,10 @@ def _handle_named_type(
         child_namespace,
         depth=next_depth,
     )
-    seen[full_name] = _fingerprint(materialized)
+    seen[full_name] = {
+        "fingerprint": _fingerprint(materialized),
+        "definition": materialized,
+    }
     return materialized
 
 
@@ -213,6 +226,19 @@ def _namespace_for_children(
 
 def _fingerprint(node: Mapping[str, Any]) -> str:
     return json.dumps(node, sort_keys=True, separators=(",", ":"))
+
+
+def _format_named_type_conflict(
+    full_name: str,
+    first: Mapping[str, Any],
+    second: Mapping[str, Any],
+) -> str:
+    formatted_first = json.dumps(first, sort_keys=True, indent=2, ensure_ascii=False)
+    formatted_second = json.dumps(second, sort_keys=True, indent=2, ensure_ascii=False)
+    return (
+        f"Conflicting Avro named type definition: {full_name}. First definition:\n"
+        f"{formatted_first}\nConflicting definition:\n{formatted_second}"
+    )
 
 
 __all__ = ["dedupe_named_types"]
