@@ -32,7 +32,7 @@ jobs:
         run: |
           set -eo pipefail
           git fetch origin main || true
-          if git ls-remote --heads origin "$BATCH_BRANCH" > /dev/null 2>&1; then
+          if git ls-remote --exit-code --heads origin "$BATCH_BRANCH" > /dev/null 2>&1; then
             git fetch origin "$BATCH_BRANCH":"$BATCH_BRANCH"
           else
             git checkout -B "$BATCH_BRANCH" origin/main || git checkout -B "$BATCH_BRANCH" main
