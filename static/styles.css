@@ -542,9 +542,18 @@ body.landing {
   border-radius: 6px;
   font-size: 12px;
   white-space: pre-wrap;
+  display: inline-block;
+  width: auto;
+  width: max-content;
+  min-width: 220px;
   max-width: 560px;
+  max-width: min(720px, 70vw);
   box-shadow: 0 8px 20px rgba(0,0,0,0.15);
   z-index: 20;
+}
+.has-tip[data-tip].tip-right:hover::after {
+  left: calc(100% + 12px);
+  right: auto;
 }
 .has-tip[data-tip]:hover::before {
   content: "";
@@ -556,6 +565,11 @@ body.landing {
   border-style: solid;
   border-color: transparent transparent transparent #111827;
   z-index: 9;
+}
+.has-tip[data-tip].tip-right:hover::before {
+  left: calc(100% + 2px);
+  right: auto;
+  border-color: transparent #111827 transparent transparent;
 }
 .merged-control input.invalid, .merged-control select.invalid {
   border-color: #b00020;

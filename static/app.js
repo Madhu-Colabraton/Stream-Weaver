@@ -4072,7 +4072,7 @@ function createStructuralRow(node, astNode) {
 function createToggleButton(container, pathKey, collapseState, initiallyCollapsed) {
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "tree-toggle";
+  button.className = "tree-toggle has-tip";
 
   const applyState = (collapsed) => {
     const icon = collapsed ? "▸" : "▾";
@@ -4080,7 +4080,7 @@ function createToggleButton(container, pathKey, collapseState, initiallyCollapse
     button.textContent = icon;
     button.setAttribute("aria-label", label);
     button.setAttribute("aria-expanded", String(!collapsed));
-    button.title = label;
+    button.setAttribute("data-tip", label);
   };
 
   applyState(initiallyCollapsed);
@@ -6810,6 +6810,91 @@ if (btnSend) {
   btnSend.addEventListener("click", handleSendClick);
   btnSend.disabled = true;
 }
+
+const TIP_MAX_WIDTH = 720;
+const TIP_MAX_VIEWPORT_RATIO = 0.7;
+const TIP_GAP = 12;
+const TIP_MIN_WIDTH = 220;
+const TIP_APPROX_CHAR_WIDTH = 7;
+const TIP_HORIZONTAL_PADDING = 16;
+
+function getTooltipTarget(event) {
+  const target = event.target;
+  if (!target) {
+    return null;
+  }
+
+  if (typeof target.closest === "function") {
+    return target.closest(".has-tip[data-tip]");
+  }
+
+  if (typeof target.matches === "function" && target.matches(".has-tip[data-tip]")) {
+    return target;
+  }
+
+  return null;
+}
+
+function getTooltipMaxWidth() {
+  const viewportWidth = window.innerWidth || document.documentElement.clientWidth || TIP_MAX_WIDTH;
+  return Math.min(TIP_MAX_WIDTH, viewportWidth * TIP_MAX_VIEWPORT_RATIO);
+}
+
+function getTooltipRequiredWidth(element) {
+  const tipText = element.getAttribute("data-tip") || "";
+  const maxWidth = getTooltipMaxWidth();
+
+  if (!tipText) {
+    return Math.min(maxWidth, TIP_MIN_WIDTH);
+  }
+
+  const approxWidth = tipText.length * TIP_APPROX_CHAR_WIDTH + TIP_HORIZONTAL_PADDING;
+  return Math.min(maxWidth, Math.max(TIP_MIN_WIDTH, approxWidth));
+}
+
+function shouldFlipTooltip(element) {
+  const rect = element.getBoundingClientRect();
+  const availableSpaceLeft = rect.left;
+  const requiredSpace = getTooltipRequiredWidth(element) + TIP_GAP;
+  return availableSpaceLeft < requiredSpace;
+}
+
+function handleTooltipEnter(event) {
+  const tipTarget = getTooltipTarget(event);
+  if (!tipTarget) {
+    return;
+  }
+
+  if (shouldFlipTooltip(tipTarget)) {
+    tipTarget.classList.add("tip-right");
+  } else {
+    tipTarget.classList.remove("tip-right");
+  }
+}
+
+function handleTooltipLeave(event) {
+  const tipTarget = getTooltipTarget(event);
+  if (!tipTarget) {
+    return;
+  }
+
+  tipTarget.classList.remove("tip-right");
+}
+
+document.addEventListener("pointerenter", handleTooltipEnter, true);
+document.addEventListener("pointerleave", handleTooltipLeave, true);
+document.addEventListener("focusin", handleTooltipEnter, true);
+document.addEventListener("focusout", handleTooltipLeave, true);
+
+window.addEventListener("resize", () => {
+  document
+    .querySelectorAll(".has-tip[data-tip].tip-right")
+    .forEach((element) => {
+      if (!shouldFlipTooltip(element)) {
+        element.classList.remove("tip-right");
+      }
+    });
+});
 
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
