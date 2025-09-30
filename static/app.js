@@ -47,6 +47,134 @@ function setKafkaPreviewTip(tipText) {
     kafkaMessagePreview.removeAttribute("data-tip");
   }
 }
+
+function refreshKafkaPreview() {
+  if (!isKafkaProducer) {
+    return { ok: false, reason: "not-applicable" };
+  }
+
+  const previewEl = kafkaMessagePreview || null;
+  const applyPreviewText = (text) => {
+    if (!previewEl) return;
+    previewEl.textContent = text;
+    previewEl.scrollTop = 0;
+    previewEl.scrollLeft = 0;
+  };
+  const clearPreview = () => {
+    applyPreviewText(KAFKA_PREVIEW_PLACEHOLDER);
+    setKafkaPreviewTip("");
+  };
+
+  if (!CURRENT.kind) {
+    clearPreview();
+    return { ok: false, reason: "missing-schema" };
+  }
+
+  const subjectSource = CURRENT.metadata?.subject || registryState.selectedSubject || "";
+  const subject = typeof subjectSource === "string"
+    ? subjectSource.trim()
+    : String(subjectSource || "").trim();
+  if (!subject) {
+    clearPreview();
+    return { ok: false, reason: "missing-subject" };
+  }
+
+  const sessionSource = CURRENT.metadata?.session || registryState.sessionId || "";
+  const sessionId = typeof sessionSource === "string"
+    ? sessionSource.trim()
+    : String(sessionSource || "").trim();
+  if (!sessionId) {
+    clearPreview();
+    return { ok: false, reason: "missing-session" };
+  }
+
+  let instance;
+  try {
+    instance = buildInstanceFromForm();
+  } catch (err) {
+    const coercionErrors = Array.isArray(err?.coercionErrors) ? err.coercionErrors : [];
+    const primaryError = coercionErrors.length > 0 ? coercionErrors[0] : null;
+    const message = primaryError?.message || "Failed to prepare message payload.";
+    applyPreviewText(KAFKA_PREVIEW_ERROR_TEXT);
+    setKafkaPreviewTip(message || "");
+    if (coercionErrors.length > 0) {
+      return { ok: false, reason: "coercion-error", message, coercionErrors };
+    }
+    console.error("Failed to build message payload:", err);
+    return { ok: false, reason: "build-error", message, error: err };
+  }
+
+  const payload = {
+    subject,
+    instance,
+    session: sessionId,
+  };
+
+  const versionSource = CURRENT.metadata?.version ?? registryState.selectedVersion;
+  if (versionSource !== undefined && versionSource !== null && versionSource !== "") {
+    payload.version = versionSource;
+  }
+
+  const kafkaHeaderProps = getKafkaHeaderAppProperties();
+  if (kafkaHeaderProps && typeof kafkaHeaderProps === "object") {
+    const cloned = cloneAppProperties(kafkaHeaderProps);
+    if (cloned && Object.keys(cloned).length > 0) {
+      payload.app_properties = cloned;
+    }
+  }
+
+  const kafkaOptions = {};
+  const topicValue = kafkaTopicInput && typeof kafkaTopicInput.value === "string"
+    ? kafkaTopicInput.value.trim()
+    : "";
+  if (topicValue) {
+    kafkaOptions.topic = topicValue;
+  }
+
+  const partitionValueRaw = kafkaPartitionInput && typeof kafkaPartitionInput.value === "string"
+    ? kafkaPartitionInput.value.trim()
+    : "";
+  if (partitionValueRaw !== "") {
+    const parsedPartition = normalisePartitionCount(partitionValueRaw);
+    if (parsedPartition === null) {
+      applyPreviewText(KAFKA_PREVIEW_ERROR_TEXT);
+      const errorMessage = "Kafka partition must be a non-negative integer.";
+      setKafkaPreviewTip(errorMessage);
+      return { ok: false, reason: "invalid-partition", message: errorMessage };
+    }
+    kafkaOptions.partition = parsedPartition;
+  }
+
+  const keyValue = kafkaKeyInput && typeof kafkaKeyInput.value === "string"
+    ? kafkaKeyInput.value.trim()
+    : "";
+  if (keyValue) {
+    kafkaOptions.key = keyValue;
+  }
+
+  if (Object.keys(kafkaOptions).length > 0) {
+    payload.kafka = kafkaOptions;
+  }
+
+  if (previewEl) {
+    try {
+      const compactPayload = JSON.stringify(payload);
+      const prettyPayload = JSON.stringify(payload, null, 2);
+      if (typeof compactPayload !== "string" || typeof prettyPayload !== "string") {
+        throw new Error("Unable to serialize payload for preview");
+      }
+      applyPreviewText(compactPayload);
+      setKafkaPreviewTip(prettyPayload);
+    } catch (err) {
+      applyPreviewText(KAFKA_PREVIEW_ERROR_TEXT);
+      setKafkaPreviewTip("");
+      console.error("Failed to render payload preview:", err);
+      return { ok: false, reason: "serialization-error", error: err };
+    }
+  }
+
+  return { ok: true, payload };
+}
 const clientPropsInput = document.getElementById("clientPropsFile");
 const btnClientLoad    = document.getElementById("btnClientLoad");
 const btnConnect       = document.getElementById("btnConnect");
@@ -1471,6 +1599,7 @@ async function handleLoadResponse(res) {
 
   setStatus(statusMessage, statusKind);
   refreshAppPropertiesBindings({ silent: true });
+  refreshKafkaPreview();
   return { ok: true, data };
 }
 
@@ -5915,6 +6044,7 @@ function attachPerFieldValidation() {
       lastErrorByPath.delete(path);
       refreshStatus();
       refreshRecordSnapshotsForPath(path, { controlsByPath });
+      refreshKafkaPreview();
     }
     return ok;
   };
@@ -6519,6 +6649,7 @@ btnRegenerate.addEventListener("click", () => {
   if (!CURRENT.flattened_schema) { setStatus("Load a schema first.", "err"); return; }
   CURRENT.seedBase = (CURRENT.seedBase + 1) >>> 0;
   renderMergedFormTree();
+  refreshKafkaPreview();
   setStatus("Values regenerated.", "ok");
 });
 
@@ -6631,126 +6762,74 @@ async function handleSendClick() {
     return;
   }
 
-  const subjectSource = CURRENT.metadata?.subject || registryState.selectedSubject || "";
-  const subject = typeof subjectSource === "string" ? subjectSource.trim() : String(subjectSource || "").trim();
-  if (!subject) {
-    setStatus("Select a subject before sending a message.", "err");
-    return;
-  }
-
-  const sessionSource = CURRENT.metadata?.session || registryState.sessionId || "";
-  const sessionId = typeof sessionSource === "string" ? sessionSource.trim() : String(sessionSource || "").trim();
-  if (!sessionId) {
-    setStatus("Connect to the Schema Registry before sending.", "err");
-    return;
-  }
-
   const validity = enforceFormValidity();
   if (!validity.ok) {
     return;
   }
 
-  let instance;
-  try {
-    instance = buildInstanceFromForm();
-  } catch (err) {
-    if (err?.coercionErrors?.length) {
-      const first = err.coercionErrors[0];
-      setStatus(first.message, "err");
-      const target = queryAllTreePane("[data-path]").find((el) => el.dataset.path === first.path);
-      if (target) {
-        target.classList.add("invalid");
-        setTimeout(() => {
-          target.focus();
-          if (typeof target.select === "function") {
-            target.select();
+  const previewResult = refreshKafkaPreview();
+  if (!previewResult.ok) {
+    switch (previewResult.reason) {
+      case "missing-subject":
+        setStatus("Select a subject before sending a message.", "err");
+        return;
+      case "missing-session":
+        setStatus("Connect to the Schema Registry before sending.", "err");
+        return;
+      case "invalid-partition":
+        setStatus(previewResult.message || "Kafka partition must be a non-negative integer.", "err");
+        return;
+      case "coercion-error": {
+        const firstError = Array.isArray(previewResult.coercionErrors) && previewResult.coercionErrors.length > 0
+          ? previewResult.coercionErrors[0]
+          : null;
+        const message = firstError?.message || previewResult.message || "Failed to prepare message payload.";
+        setStatus(message, "err");
+        if (firstError?.path) {
+          const target = queryAllTreePane("[data-path]").find((el) => el.dataset.path === firstError.path);
+          if (target) {
+            target.classList.add("invalid");
+            setTimeout(() => {
+              target.focus();
+              if (typeof target.select === "function") {
+                target.select();
+              }
+            }, 0);
           }
-        }, 0);
+        }
+        return;
       }
-      return;
+      case "build-error":
+      case "serialization-error":
+        setStatus(previewResult.message || "Failed to prepare message payload.", "err");
+        return;
+      case "missing-schema":
+        setStatus("Load a schema first.", "err");
+        return;
+      default:
+        if (previewResult.message) {
+          setStatus(previewResult.message, "err");
+        }
+        return;
     }
-    console.error("Failed to build send payload:", err);
+  }
+
+  const payload = previewResult.payload;
+  if (!payload || typeof payload !== "object") {
     setStatus("Failed to prepare message payload.", "err");
     return;
   }
 
-  const payload = {
-    subject,
-    instance,
-    session: sessionId,
-  };
-
-  const versionSource = CURRENT.metadata?.version ?? registryState.selectedVersion;
-  if (versionSource !== undefined && versionSource !== null && versionSource !== "") {
-    payload.version = versionSource;
-  }
-
-  const kafkaHeaderProps = getKafkaHeaderAppProperties();
-  if (kafkaHeaderProps && typeof kafkaHeaderProps === "object") {
-    const cloned = cloneAppProperties(kafkaHeaderProps);
-    if (cloned && Object.keys(cloned).length > 0) {
-      payload.app_properties = cloned;
-    }
-  }
-
-  const kafkaOptions = {};
-  const topicValue = kafkaTopicInput && typeof kafkaTopicInput.value === "string"
-    ? kafkaTopicInput.value.trim()
-    : "";
-  if (isKafkaProducer && !topicValue) {
-    setStatus("Select or enter a Kafka topic before sending.", "err");
-    if (kafkaTopicInput) {
-      kafkaTopicInput.focus();
-    }
-    return;
-  }
-  if (topicValue) {
-    kafkaOptions.topic = topicValue;
-  }
-
-  const partitionValueRaw = kafkaPartitionInput && typeof kafkaPartitionInput.value === "string"
-    ? kafkaPartitionInput.value.trim()
-    : "";
-  if (partitionValueRaw !== "") {
-    const parsedPartition = normalisePartitionCount(partitionValueRaw);
-    if (parsedPartition === null) {
-      setStatus("Kafka partition must be a non-negative integer.", "err");
-      return;
-    }
-    kafkaOptions.partition = parsedPartition;
-  }
-
-  const keyValue = kafkaKeyInput && typeof kafkaKeyInput.value === "string"
-    ? kafkaKeyInput.value.trim()
-    : "";
-  if (keyValue) {
-    kafkaOptions.key = keyValue;
-  }
-
-  if (Object.keys(kafkaOptions).length > 0) {
-    payload.kafka = kafkaOptions;
-  }
-
-  if (kafkaMessagePreview) {
-    try {
-      const prettyPayload = JSON.stringify(payload, null, 2);
-      const compactPayload = JSON.stringify(payload);
-
-      if (typeof compactPayload !== "string" || typeof prettyPayload !== "string") {
-        throw new Error("Unable to serialize payload for preview");
+  if (isKafkaProducer) {
+    const topicValue = payload.kafka && typeof payload.kafka.topic === "string"
+      ? payload.kafka.topic.trim()
+      : "";
+    if (!topicValue) {
+      setStatus("Select or enter a Kafka topic before sending.", "err");
+      if (kafkaTopicInput) {
+        kafkaTopicInput.focus();
       }
-
-      kafkaMessagePreview.textContent = compactPayload;
-      kafkaMessagePreview.scrollTop = 0;
-      kafkaMessagePreview.scrollLeft = 0;
-
-      setKafkaPreviewTip(prettyPayload);
-    } catch (err) {
-      kafkaMessagePreview.textContent = KAFKA_PREVIEW_ERROR_TEXT;
-      kafkaMessagePreview.scrollTop = 0;
-      kafkaMessagePreview.scrollLeft = 0;
-      setKafkaPreviewTip("");
-      console.error("Failed to render payload preview:", err);
+      return;
     }
   }
 
