@@ -22,21 +22,19 @@
     </div>
   </section>
 
-  <!-- Status/messages line -->
-  <section class="statusbar">
-    <div id="statusMsg" class="status msg">Ready.</div>
-    <div class="status-actions">
-      <button id="btnRegenerate" title="Generate a fresh deterministic set of values" disabled>Regenerate</button>
-      <button id="btnExport" class="primary" disabled>Export</button>
-    </div>
-  </section>
-
   <!-- Main: single wide pane (merged) -->
   <section class="main single">
     <p class="schema-hint">
       Inputs tinted blue &mdash; the ones using the <code>.byte-input</code> style &mdash; represent byte fields that
       Stream-Weaver handles with special processing.
     </p>
+    <section class="statusbar">
+      <div id="statusMsg" class="status msg">Ready.</div>
+      <div class="status-actions">
+        <button id="btnRegenerate" title="Generate a fresh deterministic set of values" disabled>Regenerate</button>
+        <button id="btnExport" class="primary" disabled>Export</button>
+      </div>
+    </section>
     <div id="treePane" class="pane"></div>
   </section>
 
