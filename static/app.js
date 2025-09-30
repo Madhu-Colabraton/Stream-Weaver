@@ -3716,7 +3716,8 @@ function renderMergedFormTree() {
     schemaName = CURRENT.metadata.name.trim();
   }
   const headingSuffix = schemaName ? ` [${escapeHtml(schemaName)}]` : "";
-  treePane.innerHTML = `<h3>Schema & Values${headingSuffix}</h3>`;
+  const byteFieldHint = "Input area tinted blue - Represent byte fields&rsquo; data entry";
+  treePane.innerHTML = `<div class="tree-header"><h3>Schema & Values${headingSuffix}</h3><h5 class="schema-hint-inline">${byteFieldHint}</h5></div>`;
 
   const specMap = new Map();
   (CURRENT.fields || []).forEach((field) => {
