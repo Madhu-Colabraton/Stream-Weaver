@@ -4054,7 +4054,14 @@ function createStructuralRow(node, astNode) {
   if (summary && summary !== typeLabel) {
     const summarySpan = document.createElement("span");
     summarySpan.className = "structural-summary";
-    summarySpan.textContent = summary;
+    summarySpan.setAttribute("data-summary", summary);
+    summarySpan.textContent = "View schema";
+    summarySpan.tabIndex = 0;
+    summarySpan.setAttribute("aria-label", summary);
+    const hiddenSummary = document.createElement("span");
+    hiddenSummary.className = "visually-hidden";
+    hiddenSummary.textContent = summary;
+    summarySpan.appendChild(hiddenSummary);
     controlCell.appendChild(summarySpan);
   }
   row.appendChild(controlCell);
