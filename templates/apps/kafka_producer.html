@@ -41,14 +41,6 @@
     </div>
   </section>
 
-  <section class="statusbar">
-    <div id="statusMsg" class="status msg">Ready.</div>
-    <div class="status-actions">
-      <button id="btnRegenerate" title="Generate a fresh deterministic set of values" disabled>Regenerate</button>
-      <button id="btnSend" class="primary" disabled>Send</button>
-    </div>
-  </section>
-
   <section class="topbar">
     <div class="leftcluster">
       <span class="bar-label">Schema Registry ⇒ Subjects:</span>
@@ -94,6 +86,13 @@
     <section class="preview-section" aria-labelledby="kafkaPreviewHeading">
       <h2 id="kafkaPreviewHeading" class="preview-title">Message Preview</h2>
       <pre id="kafkaMessagePreview" class="preview-output" aria-live="polite">// Kafka payload preview will appear here.</pre>
+    </section>
+    <section class="statusbar">
+      <div id="statusMsg" class="status msg">Ready.</div>
+      <div class="status-actions">
+        <button id="btnRegenerate" title="Generate a fresh deterministic set of values" disabled>Regenerate</button>
+        <button id="btnSend" class="primary" disabled>Send</button>
+      </div>
     </section>
     <div id="treePane" class="pane"></div>
   </section>
