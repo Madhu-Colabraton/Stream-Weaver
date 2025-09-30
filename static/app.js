@@ -31,12 +31,18 @@ function setKafkaPreviewTip(tipText) {
 
   const hasDataset =
     kafkaMessagePreview.dataset && typeof kafkaMessagePreview.dataset === "object";
+  const hasClassList =
+    kafkaMessagePreview.classList && typeof kafkaMessagePreview.classList === "object";
+  const tooltipClass = "has-tip";
 
   if (tipText) {
     if (hasDataset) {
       kafkaMessagePreview.dataset.tip = tipText;
     } else if (typeof kafkaMessagePreview.setAttribute === "function") {
       kafkaMessagePreview.setAttribute("data-tip", tipText);
+    }
+    if (hasClassList && typeof kafkaMessagePreview.classList.add === "function") {
+      kafkaMessagePreview.classList.add(tooltipClass);
     }
     return;
   }
@@ -45,6 +51,9 @@ function setKafkaPreviewTip(tipText) {
     delete kafkaMessagePreview.dataset.tip;
   } else if (typeof kafkaMessagePreview.removeAttribute === "function") {
     kafkaMessagePreview.removeAttribute("data-tip");
+  }
+  if (hasClassList && typeof kafkaMessagePreview.classList.remove === "function") {
+    kafkaMessagePreview.classList.remove(tooltipClass);
   }
 }
 
