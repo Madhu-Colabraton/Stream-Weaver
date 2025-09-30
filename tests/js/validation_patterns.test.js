@@ -423,19 +423,28 @@ test('renderMergedFormTree reflects schema metadata name', () => {
   const treePane = sandbox.document.getElementById('treePane');
 
   vm.runInContext('renderMergedFormTree();', sandbox);
-  assert.equal(treePane.innerHTML, '<h3>Schema & Values</h3>');
+  assert.equal(
+    treePane.innerHTML,
+    '<div class="tree-header"><h3>Schema & Values</h3><h5 class="schema-hint-inline">Input area tinted blue - Represent byte fields&rsquo; data entry</h5></div>'
+  );
 
   vm.runInContext(
     'CURRENT.metadata = { name: "Customer Schema" }; CURRENT.fields = []; renderMergedFormTree();',
     sandbox,
   );
-  assert.equal(treePane.innerHTML, '<h3>Schema & Values [Customer Schema]</h3>');
+  assert.equal(
+    treePane.innerHTML,
+    '<div class="tree-header"><h3>Schema & Values [Customer Schema]</h3><h5 class="schema-hint-inline">Input area tinted blue - Represent byte fields&rsquo; data entry</h5></div>'
+  );
 
   vm.runInContext(
     'CURRENT.metadata = { name: "A & B" }; CURRENT.fields = []; renderMergedFormTree();',
     sandbox,
   );
-  assert.equal(treePane.innerHTML, '<h3>Schema & Values [A &amp; B]</h3>');
+  assert.equal(
+    treePane.innerHTML,
+    '<div class="tree-header"><h3>Schema & Values [A &amp; B]</h3><h5 class="schema-hint-inline">Input area tinted blue - Represent byte fields&rsquo; data entry</h5></div>'
+  );
 });
 
 test('handleLoadResponse persists metadata onto CURRENT', async () => {
@@ -462,5 +471,8 @@ test('handleLoadResponse persists metadata onto CURRENT', async () => {
   await sandbox.handleLoadResponse(response);
   const storedName = vm.runInContext('CURRENT.metadata.name', sandbox);
   assert.equal(storedName, 'Inline Schema');
-  assert.equal(treePane.innerHTML, '<h3>Schema & Values [Inline Schema]</h3>');
+  assert.equal(
+    treePane.innerHTML,
+    '<div class="tree-header"><h3>Schema & Values [Inline Schema]</h3><h5 class="schema-hint-inline">Input area tinted blue - Represent byte fields&rsquo; data entry</h5></div>'
+  );
 });

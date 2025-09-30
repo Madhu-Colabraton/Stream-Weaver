@@ -177,15 +177,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 /* Main: single wide pane (~95% width) */
 .main.single {
   display: block;
-  padding: 12px 16px;
-}
-.schema-hint {
-  margin: 0 0 12px;
-  font-size: 14px;
-  color: var(--muted);
-}
-.schema-hint code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  padding: 8px 12px;
 }
 .pane {
   width: 95vw;                 /* use most of the browser width */
@@ -193,7 +185,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   min-height: 520px;
   border: 1px solid var(--border);
   border-radius: 12px;
-  padding: 12px;
+  padding: 8px;
   background: #fff;
   overflow: auto;
 }
@@ -203,8 +195,9 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   width: 100%;
   max-width: 1600px;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: nowrap;
 }
 
 .preview-title {
@@ -212,6 +205,8 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   font-size: 16px;
   font-weight: 600;
   color: #111827;
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .preview-output {
@@ -223,10 +218,45 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 14px;
   line-height: 1.5;
-  width: 100%;
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
   white-space: nowrap;
   overflow-x: auto;
   overflow-y: hidden;
+}
+
+.tree-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.schema-hint-inline {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--muted);
+  text-align: right;
+  white-space: nowrap;
+}
+
+@media (max-width: 960px) {
+  .preview-section {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .preview-output {
+    width: 100%;
+  }
+
+  .schema-hint-inline {
+    white-space: normal;
+  }
 }
 
 /* Single-line merged list (compact) */
@@ -635,6 +665,19 @@ body.landing {
   left: calc(100% + 2px);
   right: auto;
   border-color: transparent #111827 transparent transparent;
+}
+
+.preview-output.has-tip[data-tip]:is(:hover, :focus)::after {
+  top: 0;
+  right: 0;
+  left: auto;
+  transform: translateY(0);
+  max-height: 100%;
+  overflow: auto;
+}
+
+.preview-output.has-tip[data-tip]:is(:hover, :focus)::before {
+  display: none;
 }
 .merged-control input.invalid, .merged-control select.invalid {
   border-color: #b00020;
