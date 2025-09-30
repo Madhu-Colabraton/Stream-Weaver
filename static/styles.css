@@ -210,18 +210,17 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .preview-output {
   margin: 0;
-  padding: 12px;
+  padding: 12px 16px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: #f9fafb;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 14px;
   line-height: 1.5;
-  max-height: 320px;
-  overflow: auto;
-  white-space: pre;
   width: 100%;
-  min-height: 140px;
+  white-space: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 /* Single-line merged list (compact) */
