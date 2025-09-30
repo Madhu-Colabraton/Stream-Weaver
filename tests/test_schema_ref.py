@@ -201,3 +201,56 @@ def test_flatten_avro_protocol_types_use_default_namespace() -> None:
     nested_type = nested_fields[0].get("type")
     assert isinstance(nested_type, dict)
     assert nested_type.get("name") == "DocumentDirectoryEntry"
+
+
+def test_flatten_json_refs_allow_boolean_targets() -> None:
+    schema = OrderedDict(
+        [
+            (
+                "$defs",
+                OrderedDict(
+                    [
+                        ("allow", True),
+                        ("forbid", False),
+                    ]
+                ),
+            ),
+            (
+                "properties",
+                OrderedDict(
+                    [
+                        (
+                            "accepted",
+                            OrderedDict(
+                                [
+                                    ("$ref", "#/$defs/allow"),
+                                    ("title", "Accepted value"),
+                                ]
+                            ),
+                        ),
+                        (
+                            "rejected",
+                            OrderedDict(
+                                [
+                                    ("$ref", "#/$defs/forbid"),
+                                    ("description", "Rejected value"),
+                                ]
+                            ),
+                        ),
+                    ]
+                ),
+            ),
+        ]
+    )
+
+    flattened = flatten_refs_or_fail(schema, "json")
+
+    accepted = flattened["properties"]["accepted"]
+    assert isinstance(accepted, OrderedDict)
+    assert accepted["title"] == "Accepted value"
+    assert "allOf" not in accepted
+
+    rejected = flattened["properties"]["rejected"]
+    assert isinstance(rejected, OrderedDict)
+    assert rejected["description"] == "Rejected value"
+    assert rejected.get("allOf") == [False]

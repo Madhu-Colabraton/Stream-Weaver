@@ -1,5 +1,6 @@
 import json
 from collections import OrderedDict, defaultdict
+from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from urllib.parse import urldefrag
@@ -157,10 +158,22 @@ def _resolve_json_pointer(document, pointer: str):
     return deepcopy(current)
 
 def _merge_override(base: OrderedDict, override: OrderedDict) -> OrderedDict:
-    out = deepcopy(base)
+    if not override:
+        return deepcopy(base)
+
+    if isinstance(base, Mapping):
+        container = base.__class__(deepcopy(base))
+    elif isinstance(base, bool):
+        if base is False:
+            container = OrderedDict([("allOf", [False])])
+        else:
+            container = OrderedDict()
+    else:
+        container = OrderedDict()
+
     for k, v in override.items():
-        out[k] = v
-    return out
+        container[k] = v
+    return container
 
 # ---------- Avro ----------
 
