@@ -23,6 +23,30 @@ const btnSend          = document.getElementById("btnSend");
 const statusMsg        = document.getElementById("statusMsg");
 const treePane         = document.getElementById("treePane");
 const kafkaMessagePreview = document.getElementById("kafkaMessagePreview");
+const KAFKA_PREVIEW_PLACEHOLDER = "// Kafka payload preview will appear here";
+const KAFKA_PREVIEW_ERROR_TEXT = "Unable to render payload preview.";
+
+function setKafkaPreviewTip(tipText) {
+  if (!kafkaMessagePreview) return;
+
+  const hasDataset =
+    kafkaMessagePreview.dataset && typeof kafkaMessagePreview.dataset === "object";
+
+  if (tipText) {
+    if (hasDataset) {
+      kafkaMessagePreview.dataset.tip = tipText;
+    } else if (typeof kafkaMessagePreview.setAttribute === "function") {
+      kafkaMessagePreview.setAttribute("data-tip", tipText);
+    }
+    return;
+  }
+
+  if (hasDataset && "tip" in kafkaMessagePreview.dataset) {
+    delete kafkaMessagePreview.dataset.tip;
+  } else if (typeof kafkaMessagePreview.removeAttribute === "function") {
+    kafkaMessagePreview.removeAttribute("data-tip");
+  }
+}
 const clientPropsInput = document.getElementById("clientPropsFile");
 const btnClientLoad    = document.getElementById("btnClientLoad");
 const btnConnect       = document.getElementById("btnConnect");
@@ -51,6 +75,17 @@ const isRegistryViewer = appFlavor === "registry-viewer";
 const isSchemaStudio = appFlavor === "schema-studio";
 const usesRegistryIntegration = isRegistryViewer || appFlavor === "kafka-producer";
 const usesLegacyExport = isRegistryViewer || isSchemaStudio;
+
+if (kafkaMessagePreview) {
+  const initialPreview = (kafkaMessagePreview.textContent || "").trim();
+  if (
+    !initialPreview ||
+    initialPreview === KAFKA_PREVIEW_PLACEHOLDER ||
+    initialPreview === KAFKA_PREVIEW_ERROR_TEXT
+  ) {
+    setKafkaPreviewTip("");
+  }
+}
 const primaryActionButton = usesLegacyExport
   ? (btnExport || btnSend || null)
   : (btnSend || null);
@@ -6698,10 +6733,23 @@ async function handleSendClick() {
 
   if (kafkaMessagePreview) {
     try {
-      kafkaMessagePreview.textContent = JSON.stringify(payload, null, 2);
+      const prettyPayload = JSON.stringify(payload, null, 2);
+      const compactPayload = JSON.stringify(payload);
+
+      if (typeof compactPayload !== "string" || typeof prettyPayload !== "string") {
+        throw new Error("Unable to serialize payload for preview");
+      }
+
+      kafkaMessagePreview.textContent = compactPayload;
       kafkaMessagePreview.scrollTop = 0;
+      kafkaMessagePreview.scrollLeft = 0;
+
+      setKafkaPreviewTip(prettyPayload);
     } catch (err) {
-      kafkaMessagePreview.textContent = "Unable to render payload preview.";
+      kafkaMessagePreview.textContent = KAFKA_PREVIEW_ERROR_TEXT;
+      kafkaMessagePreview.scrollTop = 0;
+      kafkaMessagePreview.scrollLeft = 0;
+      setKafkaPreviewTip("");
       console.error("Failed to render payload preview:", err);
     }
   }
