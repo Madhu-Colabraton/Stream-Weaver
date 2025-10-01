@@ -25,8 +25,10 @@ const treePane         = document.getElementById("treePane");
 const kafkaMessagePreview = document.getElementById("kafkaMessagePreview");
 const kafkaPreviewTooltip = document.getElementById("kafkaPreviewTooltip");
 const kafkaPreviewSection = document.querySelector(".preview-section");
+const kafkaPreviewToggle = document.getElementById("kafkaPreviewToggle");
 let kafkaPreviewHoverActive = false;
 let kafkaPreviewTooltipHoverActive = false;
+let kafkaPreviewPinnedActive = false;
 const KAFKA_PREVIEW_PLACEHOLDER = "// Kafka payload preview will appear here";
 const KAFKA_PREVIEW_ERROR_TEXT = "Unable to render payload preview.";
 
@@ -37,15 +39,34 @@ function updateKafkaPreviewTooltipVisibility() {
 
   const tipText = kafkaPreviewTooltip.textContent || "";
   const hasContent = tipText.trim().length > 0;
-  const shouldShow = hasContent && (kafkaPreviewHoverActive || kafkaPreviewTooltipHoverActive);
+  const shouldShow = hasContent && (
+    kafkaPreviewPinnedActive
+    || kafkaPreviewHoverActive
+    || kafkaPreviewTooltipHoverActive
+  );
 
+  if (kafkaPreviewToggle) {
+    kafkaPreviewToggle.setAttribute("aria-expanded", shouldShow ? "true" : "false");
+    if (typeof kafkaPreviewToggle.classList?.toggle === "function") {
+      kafkaPreviewToggle.classList.toggle("is-active", shouldShow);
+    }
+  }
+
+  kafkaPreviewTooltip.setAttribute("aria-hidden", shouldShow ? "false" : "true");
   if (shouldShow) {
     kafkaPreviewSection.classList.add("showing-preview-tip");
-    kafkaPreviewTooltip.setAttribute("aria-hidden", "false");
   } else {
     kafkaPreviewSection.classList.remove("showing-preview-tip");
-    kafkaPreviewTooltip.setAttribute("aria-hidden", "true");
   }
+}
+
+function setKafkaPreviewPinned(nextState) {
+  const desired = Boolean(nextState);
+  if (kafkaPreviewPinnedActive === desired) {
+    return;
+  }
+  kafkaPreviewPinnedActive = desired;
+  updateKafkaPreviewTooltipVisibility();
 }
 
 function syncKafkaPreviewTooltipText(tipText) {
@@ -57,6 +78,7 @@ function syncKafkaPreviewTooltipText(tipText) {
   kafkaPreviewTooltip.textContent = safeText;
 
   if (!safeText.trim()) {
+    setKafkaPreviewPinned(false);
     kafkaPreviewHoverActive = false;
     kafkaPreviewTooltipHoverActive = false;
     if (
@@ -302,14 +324,37 @@ if (kafkaMessagePreview && kafkaPreviewTooltip && kafkaPreviewSection) {
     if (event.key === "Escape") {
       kafkaPreviewTooltipHoverActive = false;
       kafkaPreviewHoverActive = false;
-      updateKafkaPreviewTooltipVisibility();
+      setKafkaPreviewPinned(false);
       if (typeof kafkaMessagePreview.focus === "function") {
-        kafkaMessagePreview.focus();
+        if (kafkaPreviewToggle && typeof kafkaPreviewToggle.focus === "function") {
+          kafkaPreviewToggle.focus();
+        } else {
+          kafkaMessagePreview.focus();
+        }
       }
     }
   });
 
   updateKafkaPreviewTooltipVisibility();
+}
+
+if (kafkaPreviewToggle && kafkaPreviewTooltip) {
+  kafkaPreviewToggle.addEventListener("click", (event) => {
+    event.preventDefault();
+    const tipText = kafkaPreviewTooltip.textContent || "";
+    if (!tipText.trim()) {
+      setKafkaPreviewPinned(false);
+      return;
+    }
+    const next = !kafkaPreviewPinnedActive;
+    setKafkaPreviewPinned(next);
+    if (next && typeof kafkaPreviewTooltip.focus === "function") {
+      kafkaPreviewTooltip.focus();
+    }
+    if (!next && kafkaMessagePreview && typeof kafkaMessagePreview.focus === "function") {
+      kafkaMessagePreview.focus();
+    }
+  });
 }
 const primaryActionButton = usesLegacyExport
   ? (btnExport || btnSend || null)
@@ -2942,7 +2987,10 @@ initializeRegistryIntegration();
 function clearUI() {
   releaseAppPropsMessageHeaderLocks({ silent: true });
   resetMergedFormState();
-  treePane.innerHTML = "";
+  if (treePane) {
+    treePane.innerHTML = "";
+    treePane.setAttribute("hidden", "");
+  }
   recordSummaryState.recordPaths = new Set();
   recordSummaryState.descendantsByPath = new Map();
   CURRENT.kind = null; CURRENT.fields = null; CURRENT.ast = null;
@@ -3859,6 +3907,16 @@ function getKafkaHeaderAppProperties() {
 
 // ---------- Single-line merged renderer (with tooltips) ----------
 function renderMergedFormTree() {
+  if (!treePane) return;
+  const hasSchemaLoaded = Boolean(CURRENT && CURRENT.kind);
+  if (!hasSchemaLoaded) {
+    treePane.innerHTML = "";
+    treePane.setAttribute("hidden", "");
+    return;
+  }
+
+  treePane.removeAttribute("hidden");
+
   let schemaName = "";
   if (CURRENT.metadata && typeof CURRENT.metadata.name === "string") {
     schemaName = CURRENT.metadata.name.trim();

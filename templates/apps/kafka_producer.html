@@ -80,7 +80,13 @@
 
   <section class="main single">
     <section class="preview-section" aria-labelledby="kafkaPreviewHeading">
-      <h2 id="kafkaPreviewHeading" class="preview-title">Message Preview</h2>
+      <div class="preview-label">
+        <h2 id="kafkaPreviewHeading" class="preview-title">Message Preview</h2>
+        <button id="kafkaPreviewToggle" class="preview-tip-toggle" type="button" aria-controls="kafkaPreviewTooltip" aria-expanded="false">
+          <span class="visually-hidden">Toggle full message preview tooltip</span>
+          ⓘ
+        </button>
+      </div>
       <pre id="kafkaMessagePreview" class="preview-output has-tip" aria-live="polite" aria-describedby="kafkaPreviewTooltip" tabindex="0">// Kafka payload preview will appear here.</pre>
       <div id="kafkaPreviewTooltip" class="preview-tooltip" role="tooltip" aria-hidden="true" tabindex="0"></div>
     </section>
@@ -91,7 +97,7 @@
         <button id="btnSend" class="primary" disabled>Send</button>
       </div>
     </section>
-    <div id="treePane" class="pane"></div>
+    <div id="treePane" class="pane" hidden></div>
   </section>
 
   <script src="{{ url_for('static', filename='app.js', v=17) }}"></script>
