@@ -3498,7 +3498,7 @@ function initializeRegistryIntegration() {
     btnConnect.addEventListener("click", handleRegistryConnectClick);
   }
 
-  if (registrySubjectSelect && isKafkaProducer) {
+  if (registrySubjectSelect && (isKafkaProducer || isRegistryViewer)) {
     registrySubjectSelect.addEventListener("change", async (event) => {
       const subject = event.target && event.target.value ? event.target.value.trim() : "";
       registryState.selectedSubject = subject;
@@ -3544,7 +3544,7 @@ function initializeRegistryIntegration() {
     });
   }
 
-  if (registrySchemaSelect && isKafkaProducer) {
+  if (registrySchemaSelect && (isKafkaProducer || isRegistryViewer)) {
     registrySchemaSelect.addEventListener("change", async (event) => {
       const versionValue = event.target && event.target.value ? event.target.value : "";
       if (!versionValue) {
