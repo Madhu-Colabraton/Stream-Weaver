@@ -1019,7 +1019,6 @@ function resolveConsumerRequestDetail(rawDetail) {
     && normalized.partition !== null
     && String(normalized.partition).trim() !== ""
   );
-
   return normalized;
 }
 
