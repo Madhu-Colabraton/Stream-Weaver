@@ -36,7 +36,14 @@ function createStubElement() {
 
 function loadAppSandbox() {
   if (loadAppSandbox.cache) {
-    return loadAppSandbox.cache;
+    const cached = loadAppSandbox.cache;
+    if (cached.document && cached.document.body && cached.document.body.dataset) {
+      cached.document.body.dataset.app = cached.document.body.dataset.app || 'kafka-producer';
+    }
+    if (cached.document && !cached.document.documentElement && cached.document.body) {
+      cached.document.documentElement = cached.document.body;
+    }
+    return cached;
   }
 
   const elementCache = {};
@@ -78,6 +85,10 @@ function loadAppSandbox() {
       }
     },
   };
+
+  documentStub.body = createStubElement();
+  documentStub.body.dataset = { app: 'kafka-producer' };
+  documentStub.documentElement = documentStub.body;
 
   const sandbox = {
     console,
@@ -124,7 +135,13 @@ function loadAppSandbox() {
 }
 
 const sandbox = loadAppSandbox();
-const { validateValueAgainstSpec, coerceBySpec, clearUI, document: sandboxDocument } = sandbox;
+const {
+  validateValueAgainstSpec,
+  coerceBySpec,
+  clearUI,
+  resetAppForFreshNavigation,
+  document: sandboxDocument,
+} = sandbox;
 
 function assertValid(spec, value, label) {
   const result = validateValueAgainstSpec(value, { ...spec });
@@ -463,6 +480,97 @@ test('clearUI repopulates tree header and hint after reset', () => {
   assert.ok(treePane.innerHTML.includes('tree-header'), 'tree header should be rendered');
   assert.ok(treePane.innerHTML.includes('schema-hint-inline'), 'schema hint should be rendered');
   assert.ok(treePane.innerHTML.includes('Schema & Values'), 'header text should be present');
+});
+
+test('resetAppForFreshNavigation clears cached registry state and UI', () => {
+  const treePane = sandboxDocument.getElementById('treePane');
+  const kafkaPreview = sandboxDocument.getElementById('kafkaMessagePreview');
+  const statusMsg = sandboxDocument.getElementById('statusMsg');
+  const btnClientLoad = sandboxDocument.getElementById('btnClientLoad');
+  const btnConnect = sandboxDocument.getElementById('btnConnect');
+  const btnSend = sandboxDocument.getElementById('btnSend');
+  const kafkaTopicInput = sandboxDocument.getElementById('kafkaTopic');
+  const kafkaKeyInput = sandboxDocument.getElementById('kafkaKey');
+  const kafkaTopicList = sandboxDocument.getElementById('kafkaTopicList');
+  const kafkaPartitionInput = sandboxDocument.getElementById('kafkaPartition');
+  const clientPropsInput = sandboxDocument.getElementById('clientPropsFile');
+  const appPropsFileInput = sandboxDocument.getElementById('appPropsFile');
+  const messageCheckbox = sandboxDocument.getElementById('chkAppPropsMessageHeader');
+  const kafkaCheckbox = sandboxDocument.getElementById('chkAppPropsKafkaHeader');
+
+  treePane.innerHTML = '<div class="tree-header">Old Tree</div>';
+  kafkaPreview.textContent = 'old preview payload';
+  kafkaPreview.dataset.tip = 'old tip';
+  statusMsg.textContent = 'Loaded schema';
+  btnClientLoad.disabled = false;
+  btnConnect.disabled = false;
+  btnSend.disabled = false;
+  kafkaTopicInput.value = 'orders';
+  kafkaTopicInput.dataset.autoTopic = 'orders';
+  kafkaKeyInput.value = 'abc123';
+  kafkaTopicList.innerHTML = '<option value="orders"></option>';
+  kafkaPartitionInput.value = '3';
+  kafkaPartitionInput.innerHTML = '<option value="3">3</option>';
+  clientPropsInput.value = 'client.properties';
+  appPropsFileInput.value = 'appProps.json';
+  messageCheckbox.checked = true;
+  kafkaCheckbox.checked = true;
+
+  vm.runInContext(
+    `
+      registryState.sessionId = 'session-1';
+      registryState.selectedSubject = 'subject-1';
+      registryState.availableTopics = ['orders'];
+      registryState.topicBySubject = new Map([['subject-1', 'orders']]);
+      registryState.partitionBySubject = new Map([['subject-1', '3']]);
+    `,
+    sandbox,
+  );
+
+  resetAppForFreshNavigation();
+
+  assert.ok(treePane.innerHTML.includes('Schema & Values'), 'tree header should reset');
+  assert.ok(!('tip' in kafkaPreview.dataset), 'preview tooltip should be cleared');
+  assert.ok(
+    kafkaPreview.textContent.includes('Kafka payload preview will appear here'),
+    'preview placeholder should be restored',
+  );
+  assert.equal(statusMsg.textContent, 'Ready.');
+  assert.equal(btnClientLoad.disabled, true);
+  assert.equal(btnConnect.disabled, true);
+  assert.equal(btnSend.disabled, true);
+  assert.equal(kafkaTopicInput.value, '');
+  assert.equal(kafkaTopicInput.dataset.autoTopic, '');
+  assert.equal(kafkaKeyInput.value, '');
+  assert.equal(kafkaTopicList.innerHTML, '');
+  assert.equal(kafkaPartitionInput.value, '');
+  assert.equal(clientPropsInput.value, '');
+  assert.equal(appPropsFileInput.value, '');
+  assert.equal(messageCheckbox.checked, false);
+  assert.equal(kafkaCheckbox.checked, false);
+  const registrySnapshot = vm.runInContext(
+    `({
+      sessionId: registryState.sessionId,
+      selectedSubject: registryState.selectedSubject,
+      availableTopics: Array.isArray(registryState.availableTopics)
+        ? registryState.availableTopics.slice()
+        : [],
+      topicBySubjectSize: registryState.topicBySubject instanceof Map
+        ? registryState.topicBySubject.size
+        : 0,
+      partitionBySubjectSize: registryState.partitionBySubject instanceof Map
+        ? registryState.partitionBySubject.size
+        : 0,
+    })`,
+    sandbox,
+  );
+
+  assert.equal(registrySnapshot.sessionId, null);
+  assert.equal(registrySnapshot.selectedSubject, '');
+  assert.ok(Array.isArray(registrySnapshot.availableTopics));
+  assert.equal(registrySnapshot.availableTopics.length, 0);
+  assert.equal(registrySnapshot.topicBySubjectSize, 0);
+  assert.equal(registrySnapshot.partitionBySubjectSize, 0);
 });
 
 test('handleLoadResponse persists metadata onto CURRENT', async () => {

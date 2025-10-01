@@ -2858,6 +2858,7 @@ function clearUI() {
   recordSummaryState.recordPaths = new Set();
   recordSummaryState.descendantsByPath = new Map();
   CURRENT.kind = null; CURRENT.fields = null; CURRENT.ast = null;
+  CURRENT.seedBase = 0;
   CURRENT.metadata = {};
   CURRENT.collapsedPaths = new Set();
   btnRegenerate.disabled = true;
@@ -3448,6 +3449,62 @@ function clearAppPropertiesState() {
   }
   updateAppPropsUseButtonState();
   updateAppPropsCheckboxState();
+}
+
+function resetAppForFreshNavigation({ preserveSchemaSources = false } = {}) {
+  clearAppPropertiesState();
+  resetRegistryWorkflow();
+  showReadyStatus();
+
+  if (kafkaMessagePreview) {
+    kafkaMessagePreview.textContent = KAFKA_PREVIEW_PLACEHOLDER;
+    kafkaMessagePreview.scrollTop = 0;
+    kafkaMessagePreview.scrollLeft = 0;
+  }
+  setKafkaPreviewTip("");
+
+  if (!preserveSchemaSources) {
+    if (fileInput) {
+      try {
+        fileInput.value = "";
+      } catch (err) {
+        /* Ignore environments that disallow programmatic clearing. */
+      }
+    }
+    if (schemaUrl) {
+      schemaUrl.value = "";
+    }
+  }
+  toggleLoadEnabled();
+
+  if (clientPropsInput) {
+    try {
+      clientPropsInput.value = "";
+    } catch (err) {
+      /* Ignore environments that disallow programmatic clearing. */
+    }
+  }
+  updateClientLoadButtonState();
+  if (btnClientLoad) {
+    btnClientLoad.disabled = true;
+  }
+  if (btnConnect) {
+    btnConnect.disabled = true;
+  }
+
+  if (!preserveSchemaSources && appPropsFileInput) {
+    try {
+      appPropsFileInput.value = "";
+    } catch (err) {
+      /* Ignore environments that disallow programmatic clearing. */
+    }
+  }
+  updateAppPropsUseButtonState();
+  updateAppPropsCheckboxState();
+
+  if (kafkaKeyInput) {
+    kafkaKeyInput.value = "";
+  }
 }
 
 function setAppProperties(raw, { fileName = "" } = {}) {
@@ -7026,6 +7083,16 @@ function handleTooltipLeave(event) {
   }
 
   tipTarget.classList.remove("tip-right");
+}
+
+resetAppForFreshNavigation({ preserveSchemaSources: false });
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("pageshow", (event) => {
+    if (event && event.persisted) {
+      resetAppForFreshNavigation({ preserveSchemaSources: false });
+    }
+  });
 }
 
 document.addEventListener("pointerenter", handleTooltipEnter, true);
