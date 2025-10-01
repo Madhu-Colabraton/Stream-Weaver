@@ -1018,10 +1018,6 @@ async function handleConsumerSubscribeEvent(event) {
       setStatus("Connect to Schema Registry before subscribing.", "err");
       return;
     }
-    if (!detail.subject) {
-      setStatus("Select a registry subject before subscribing.", "err");
-      return;
-    }
     if (!API_ENDPOINTS.subscribe) {
       setStatus("Subscribe endpoint is unavailable.", "err");
       return;
@@ -1081,10 +1077,6 @@ async function handleConsumerUnsubscribeEvent(event) {
     }
     if (!detail.session) {
       setStatus("Connect to Schema Registry before unsubscribing.", "err");
-      return;
-    }
-    if (!detail.subject) {
-      setStatus("Select a registry subject before unsubscribing.", "err");
       return;
     }
     if (!API_ENDPOINTS.unsubscribe) {
@@ -1154,10 +1146,6 @@ async function handleConsumerNextEvent(event) {
     }
     if (!detail.session) {
       setStatus("Connect to Schema Registry before requesting the next message.", "err");
-      return;
-    }
-    if (!detail.subject) {
-      setStatus("Select a registry subject before requesting the next message.", "err");
       return;
     }
     if (!API_ENDPOINTS.next) {
