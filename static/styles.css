@@ -195,6 +195,61 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   display: none !important;
 }
 
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  table-layout: fixed;
+}
+
+.data-table th,
+.data-table td {
+  border: 1px solid var(--border);
+  padding: 8px;
+  text-align: left;
+  vertical-align: top;
+  word-break: break-word;
+}
+
+.data-table thead th {
+  background: #f9fafb;
+  font-weight: 600;
+}
+
+.data-table tbody tr.ok {
+  background: #f0fdf4;
+}
+
+.data-table tbody tr.err {
+  background: #fef2f2;
+}
+
+.consumer-activity {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.consumer-activity-help {
+  margin: 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.consumer-activity-table {
+  flex: 1 1 auto;
+}
+
+.consumer-activity-table table {
+  min-width: 100%;
+}
+
+.consumer-activity-table code,
+.consumer-activity-table pre {
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+
 .preview-section {
   margin-top: 0;
   width: 100%;
