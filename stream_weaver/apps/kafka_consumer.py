@@ -334,8 +334,12 @@ class SubscriptionStore:
         self._lock = threading.RLock()
 
     def set(self, session_id: str, subscription: SubscriptionState) -> None:
+        previous: SubscriptionState | None = None
         with self._lock:
+            previous = self._items.get(session_id)
             self._items[session_id] = subscription
+        if previous is not None:
+            _close_subscription_consumer(previous, replacement=subscription)
 
     def get(self, session_id: str) -> Optional[SubscriptionState]:
         with self._lock:
@@ -343,18 +347,43 @@ class SubscriptionStore:
 
     def remove(self, session_id: str) -> Optional[SubscriptionState]:
         with self._lock:
-            return self._items.pop(session_id, None)
+            removed = self._items.pop(session_id, None)
+        if removed is not None:
+            _close_subscription_consumer(removed)
+        return removed
 
     def clear(self) -> None:
         with self._lock:
             subscriptions = list(self._items.values())
             self._items.clear()
+        for subscription in items:
+            _close_subscription_consumer(subscription)
+
+        for subscription in subscriptions:
+            _close_subscription(subscription)
 
         for subscription in subscriptions:
             _close_subscription(subscription)
 
 
 SUBSCRIPTIONS = SubscriptionStore()
+
+
+def _close_subscription_consumer(
+    subscription: SubscriptionState, *, replacement: SubscriptionState | None = None
+) -> None:
+    """Close the consumer associated with a subscription if present."""
+
+    consumer = getattr(subscription, "consumer", None)
+    if consumer is None:
+        return
+    if replacement is not None and getattr(replacement, "consumer", None) is consumer:
+        return
+
+    close_fn = getattr(consumer, "close", None)
+    if callable(close_fn):
+        with suppress(Exception):  # pragma: no cover - defensive cleanup
+            close_fn()
 
 
 def _extract_session(payload: Dict[str, Any]) -> str:
@@ -705,7 +734,6 @@ def _decode_message_value(raw_value: Any) -> Dict[str, Any]:
 
     return {"value": decoded}
 
-
 def _decode_kafka_headers(raw_headers: Any) -> Dict[str, Any]:
     result: Dict[str, Any] = {}
     if not raw_headers:
@@ -718,6 +746,236 @@ def _decode_kafka_headers(raw_headers: Any) -> Dict[str, Any]:
 
     for entry in iterable:
         if not isinstance(entry, (list, tuple)) or len(entry) != 2:
+            continue
+        key, value = entry
+        if not isinstance(key, str):
+            continue
+        if value is None:
+            result[key] = None
+            continue
+        if isinstance(value, bytes):
+            try:
+                result[key] = value.decode("utf-8")
+            except UnicodeDecodeError:
+                result[key] = value.decode("utf-8", errors="replace")
+            continue
+        if isinstance(value, str):
+            result[key] = value
+            continue
+        result[key] = str(value)
+    return result
+
+
+def _coerce_text(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        return text or None
+    if isinstance(value, bytes):
+        try:
+            text = value.decode("utf-8")
+        except UnicodeDecodeError:
+            text = value.decode("utf-8", errors="replace")
+        return text or None
+    text = str(value)
+    text = text.strip()
+    return text or None
+
+
+def _merge_transport_metadata(
+    subscription: SubscriptionState,
+    payload_transport: Dict[str, Any] | None,
+    *,
+    topic: Optional[str],
+    partition: Optional[int],
+    key_text: Optional[str],
+) -> Dict[str, Any]:
+    transport: Dict[str, Any] = dict(payload_transport or {})
+    if topic:
+        transport.setdefault("topic", topic)
+    if isinstance(partition, int) and partition >= 0:
+        transport.setdefault("partition", partition)
+    if key_text is not None:
+        transport.setdefault("key", key_text)
+    transport.setdefault("session", subscription.session_id)
+    transport.setdefault("subject", subscription.subject)
+    return transport
+
+
+def _find_next_message(subscription: SubscriptionState) -> Optional[Dict[str, Any]]:
+    consumer = subscription.consumer
+    if consumer is None:
+        return None
+
+    poll_fn = getattr(consumer, "poll", None)
+    if not callable(poll_fn):
+        return None
+
+    try:
+        message = poll_fn(0.1)
+    except TypeError:
+        message = poll_fn()
+
+    if message is None:
+        return None
+
+    error_fn = getattr(message, "error", None)
+    if callable(error_fn):
+        error = error_fn()
+        if error:  # pragma: no cover - backend error signalling
+            return None
+
+    topic = None
+    topic_fn = getattr(message, "topic", None)
+    if callable(topic_fn):
+        topic = topic_fn()
+
+    partition: Optional[int] = None
+    partition_fn = getattr(message, "partition", None)
+    if callable(partition_fn):
+        try:
+            partition_candidate = partition_fn()
+            if isinstance(partition_candidate, int):
+                partition = partition_candidate
+        except Exception:  # pragma: no cover - backend quirks
+            partition = None
+
+    offset: Optional[int] = None
+    offset_fn = getattr(message, "offset", None)
+    if callable(offset_fn):
+        try:
+            offset_candidate = offset_fn()
+            if isinstance(offset_candidate, int):
+                offset = offset_candidate
+        except Exception:  # pragma: no cover - backend quirks
+            offset = None
+
+    raw_value_fn = getattr(message, "value", None)
+    raw_value = raw_value_fn() if callable(raw_value_fn) else None
+    payload = _decode_message_value(raw_value)
+
+    headers_raw_fn = getattr(message, "headers", None)
+    headers_raw = headers_raw_fn() if callable(headers_raw_fn) else headers_raw_fn
+    headers_map = _decode_kafka_headers(headers_raw)
+
+    payload_headers = payload.get("headers") if isinstance(payload.get("headers"), dict) else {}
+    if headers_map:
+        kafka_headers = payload_headers.get("kafka") if isinstance(payload_headers.get("kafka"), dict) else {}
+        kafka_headers.update(headers_map)
+        payload_headers["kafka"] = kafka_headers
+        payload["headers"] = payload_headers
+
+    key_fn = getattr(message, "key", None)
+    key_value = key_fn() if callable(key_fn) else None
+    key_text = _coerce_text(key_value)
+
+    payload_transport = payload.get("transport") if isinstance(payload.get("transport"), dict) else None
+    transport_info = _merge_transport_metadata(
+        subscription,
+        payload_transport,
+        topic=topic if isinstance(topic, str) else None,
+        partition=partition,
+        key_text=key_text,
+    )
+    payload["transport"] = transport_info
+
+    metadata: Dict[str, Any] = {}
+    if isinstance(topic, str):
+        metadata["topic"] = topic
+    if isinstance(partition, int):
+        metadata["partition"] = partition
+    if isinstance(offset, int):
+        metadata["offset"] = offset
+        subscription.last_message_id = offset
+        if isinstance(partition, int):
+            subscription.resume_offsets[partition] = offset + 1
+
+    timestamp_fn = getattr(message, "timestamp", None)
+    if callable(timestamp_fn):
+        try:
+            timestamp_data = timestamp_fn()
+        except TypeError:
+            timestamp_data = timestamp_fn
+        if isinstance(timestamp_data, tuple) and len(timestamp_data) == 2:
+            ts_type, ts_value = timestamp_data
+            if ts_value is not None:
+                metadata["timestamp"] = ts_value
+            if ts_type is not None:
+                metadata["timestamp_type"] = ts_type
+
+    if key_text is not None:
+        metadata["key"] = key_text
+
+    metadata["transport"] = dict(transport_info)
+
+    return {
+        "id": offset,
+        "message": message,
+        "payload": payload,
+        "headers": payload_headers if headers_map else payload.get("headers"),
+        "transport": transport_info,
+        "metadata": metadata,
+        "topic": topic,
+        "partition": partition,
+        "offset": offset,
+    }
+
+
+def _commit_subscription_message(
+    subscription: SubscriptionState, message_entry: Dict[str, Any]
+) -> None:
+    consumer = subscription.consumer
+    if consumer is None:
+        return
+
+    commit_fn = getattr(consumer, "commit", None)
+    if not callable(commit_fn):
+        return
+
+    message = message_entry.get("message")
+
+    try:
+        if message is not None:
+            try:
+                commit_fn(message=message)
+            except TypeError:
+                commit_fn(message)
+            return
+    except Exception as exc:  # pragma: no cover - backend commit failure guard
+        raise RuntimeError(f"Kafka offset commit failed: {exc}") from exc
+
+    partition = message_entry.get("partition")
+    offset = message_entry.get("offset")
+    topic = message_entry.get("topic")
+    if not isinstance(topic, str) or not topic:
+        topic = subscription.topic
+
+    offsets: List[TopicPartition] = []
+    if isinstance(partition, int) and isinstance(offset, int):
+        offsets.append(TopicPartition(topic, partition, offset + 1))
+
+    if not offsets:
+        return
+
+    try:
+        commit_fn(offsets=offsets)
+    except TypeError:
+        commit_fn(offsets)
+    except Exception as exc:  # pragma: no cover - backend commit failure guard
+        raise RuntimeError(f"Kafka offset commit failed: {exc}") from exc
+
+
+def _persist_subscription_offsets(subscription: SubscriptionState) -> None:
+    if not subscription.resume_offsets:
+        return
+
+    valid_offsets: Dict[int, int] = {}
+    for partition, offset in subscription.resume_offsets.items():
+        if not isinstance(partition, int):
+            continue
+        if isinstance(offset, int) and offset >= 0:
+            valid_offsets[partition] = offset
             continue
         key, value = entry
         if not isinstance(key, str):
