@@ -356,11 +356,8 @@ class SubscriptionStore:
         with self._lock:
             subscriptions = list(self._items.values())
             self._items.clear()
-        for subscription in items:
-            _close_subscription_consumer(subscription)
-
         for subscription in subscriptions:
-            _close_subscription(subscription)
+            _close_subscription_consumer(subscription)
 
         for subscription in subscriptions:
             _close_subscription(subscription)
