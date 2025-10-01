@@ -23,38 +23,109 @@ const btnSend          = document.getElementById("btnSend");
 const statusMsg        = document.getElementById("statusMsg");
 const treePane         = document.getElementById("treePane");
 const kafkaMessagePreview = document.getElementById("kafkaMessagePreview");
-const KAFKA_PREVIEW_PLACEHOLDER = "// Kafka payload preview will appear here";
+const kafkaPreviewTooltip = document.getElementById("kafkaPreviewTooltip");
+const kafkaPreviewSection = document.querySelector(".preview-section");
+const kafkaPreviewToggle = document.getElementById("kafkaPreviewToggle");
+let kafkaPreviewToggleHoverActive = false;
+let kafkaPreviewTooltipHoverActive = false;
+let kafkaPreviewPinnedActive = false;
+const KAFKA_PREVIEW_PLACEHOLDER = "// Kafka payload preview will appear here.";
 const KAFKA_PREVIEW_ERROR_TEXT = "Unable to render payload preview.";
 
-function setKafkaPreviewTip(tipText) {
+function applyKafkaPreviewText(text) {
   if (!kafkaMessagePreview) return;
+  kafkaMessagePreview.textContent = text;
+  kafkaMessagePreview.scrollTop = 0;
+  kafkaMessagePreview.scrollLeft = 0;
+}
 
-  const hasDataset =
-    kafkaMessagePreview.dataset && typeof kafkaMessagePreview.dataset === "object";
-  const hasClassList =
-    kafkaMessagePreview.classList && typeof kafkaMessagePreview.classList === "object";
-  const tooltipClass = "has-tip";
+function clearKafkaPreview() {
+  applyKafkaPreviewText(KAFKA_PREVIEW_PLACEHOLDER);
+  if (kafkaMessagePreview) {
+    if (kafkaMessagePreview.dataset && "tip" in kafkaMessagePreview.dataset) {
+      delete kafkaMessagePreview.dataset.tip;
+    }
+    if (typeof kafkaMessagePreview.removeAttribute === "function") {
+      kafkaMessagePreview.removeAttribute("data-tip");
+    }
+    if (kafkaMessagePreview.classList && typeof kafkaMessagePreview.classList.remove === "function") {
+      kafkaMessagePreview.classList.remove("has-tip");
+    }
+  }
+  setKafkaPreviewTip("");
+}
 
-  if (tipText) {
-    if (hasDataset) {
-      kafkaMessagePreview.dataset.tip = tipText;
-    } else if (typeof kafkaMessagePreview.setAttribute === "function") {
-      kafkaMessagePreview.setAttribute("data-tip", tipText);
-    }
-    if (hasClassList && typeof kafkaMessagePreview.classList.add === "function") {
-      kafkaMessagePreview.classList.add(tooltipClass);
-    }
+function updateKafkaPreviewTooltipVisibility() {
+  if (!kafkaPreviewTooltip || !kafkaPreviewSection) {
     return;
   }
 
-  if (hasDataset && "tip" in kafkaMessagePreview.dataset) {
-    delete kafkaMessagePreview.dataset.tip;
-  } else if (typeof kafkaMessagePreview.removeAttribute === "function") {
-    kafkaMessagePreview.removeAttribute("data-tip");
+  const tipText = kafkaPreviewTooltip.textContent || "";
+  const hasContent = tipText.trim().length > 0;
+  const shouldShow = hasContent && (
+    kafkaPreviewPinnedActive
+    || kafkaPreviewToggleHoverActive
+    || kafkaPreviewTooltipHoverActive
+  );
+
+  if (kafkaPreviewToggle) {
+    if (typeof kafkaPreviewToggle.disabled === "boolean") {
+      kafkaPreviewToggle.disabled = !hasContent;
+    } else if (!hasContent && typeof kafkaPreviewToggle.setAttribute === "function") {
+      kafkaPreviewToggle.setAttribute("disabled", "");
+    } else if (hasContent && typeof kafkaPreviewToggle.removeAttribute === "function") {
+      kafkaPreviewToggle.removeAttribute("disabled");
+    }
+    kafkaPreviewToggle.setAttribute("aria-expanded", shouldShow ? "true" : "false");
+    if (typeof kafkaPreviewToggle.classList?.toggle === "function") {
+      kafkaPreviewToggle.classList.toggle("is-active", shouldShow);
+    }
   }
-  if (hasClassList && typeof kafkaMessagePreview.classList.remove === "function") {
-    kafkaMessagePreview.classList.remove(tooltipClass);
+
+  kafkaPreviewTooltip.setAttribute("aria-hidden", shouldShow ? "false" : "true");
+  if (shouldShow) {
+    kafkaPreviewSection.classList.add("showing-preview-tip");
+  } else {
+    kafkaPreviewSection.classList.remove("showing-preview-tip");
   }
+}
+
+function setKafkaPreviewPinned(nextState) {
+  const desired = Boolean(nextState);
+  if (kafkaPreviewPinnedActive === desired) {
+    return;
+  }
+  kafkaPreviewPinnedActive = desired;
+  updateKafkaPreviewTooltipVisibility();
+}
+
+function syncKafkaPreviewTooltipText(tipText) {
+  if (!kafkaPreviewTooltip) {
+    return;
+  }
+
+  const safeText = typeof tipText === "string" ? tipText : "";
+  kafkaPreviewTooltip.textContent = safeText;
+
+  if (!safeText.trim()) {
+    setKafkaPreviewPinned(false);
+    kafkaPreviewToggleHoverActive = false;
+    kafkaPreviewTooltipHoverActive = false;
+    if (
+      typeof document !== "undefined" &&
+      document.activeElement === kafkaPreviewTooltip &&
+      kafkaMessagePreview &&
+      typeof kafkaMessagePreview.focus === "function"
+    ) {
+      kafkaMessagePreview.focus();
+    }
+  }
+
+  updateKafkaPreviewTooltipVisibility();
+}
+
+function setKafkaPreviewTip(tipText) {
+  syncKafkaPreviewTooltipText(tipText);
 }
 
 function refreshKafkaPreview() {
@@ -62,20 +133,8 @@ function refreshKafkaPreview() {
     return { ok: false, reason: "not-applicable" };
   }
 
-  const previewEl = kafkaMessagePreview || null;
-  const applyPreviewText = (text) => {
-    if (!previewEl) return;
-    previewEl.textContent = text;
-    previewEl.scrollTop = 0;
-    previewEl.scrollLeft = 0;
-  };
-  const clearPreview = () => {
-    applyPreviewText(KAFKA_PREVIEW_PLACEHOLDER);
-    setKafkaPreviewTip("");
-  };
-
   if (!CURRENT.kind) {
-    clearPreview();
+    clearKafkaPreview();
     return { ok: false, reason: "missing-schema" };
   }
 
@@ -84,7 +143,7 @@ function refreshKafkaPreview() {
     ? subjectSource.trim()
     : String(subjectSource || "").trim();
   if (!subject) {
-    clearPreview();
+    clearKafkaPreview();
     return { ok: false, reason: "missing-subject" };
   }
 
@@ -93,7 +152,7 @@ function refreshKafkaPreview() {
     ? sessionSource.trim()
     : String(sessionSource || "").trim();
   if (!sessionId) {
-    clearPreview();
+    clearKafkaPreview();
     return { ok: false, reason: "missing-session" };
   }
 
@@ -104,7 +163,7 @@ function refreshKafkaPreview() {
     const coercionErrors = Array.isArray(err?.coercionErrors) ? err.coercionErrors : [];
     const primaryError = coercionErrors.length > 0 ? coercionErrors[0] : null;
     const message = primaryError?.message || "Failed to prepare message payload.";
-    applyPreviewText(KAFKA_PREVIEW_ERROR_TEXT);
+    applyKafkaPreviewText(KAFKA_PREVIEW_ERROR_TEXT);
     setKafkaPreviewTip(message || "");
     if (coercionErrors.length > 0) {
       return { ok: false, reason: "coercion-error", message, coercionErrors };
@@ -146,7 +205,7 @@ function refreshKafkaPreview() {
   if (partitionValueRaw !== "") {
     const parsedPartition = normalisePartitionCount(partitionValueRaw);
     if (parsedPartition === null) {
-      applyPreviewText(KAFKA_PREVIEW_ERROR_TEXT);
+      applyKafkaPreviewText(KAFKA_PREVIEW_ERROR_TEXT);
       const errorMessage = "Kafka partition must be a non-negative integer.";
       setKafkaPreviewTip(errorMessage);
       return { ok: false, reason: "invalid-partition", message: errorMessage };
@@ -165,21 +224,19 @@ function refreshKafkaPreview() {
     payload.kafka = kafkaOptions;
   }
 
-  if (previewEl) {
-    try {
-      const compactPayload = JSON.stringify(payload);
-      const prettyPayload = JSON.stringify(payload, null, 2);
-      if (typeof compactPayload !== "string" || typeof prettyPayload !== "string") {
-        throw new Error("Unable to serialize payload for preview");
-      }
-      applyPreviewText(compactPayload);
-      setKafkaPreviewTip(prettyPayload);
-    } catch (err) {
-      applyPreviewText(KAFKA_PREVIEW_ERROR_TEXT);
-      setKafkaPreviewTip("");
-      console.error("Failed to render payload preview:", err);
-      return { ok: false, reason: "serialization-error", error: err };
+  try {
+    const compactPayload = JSON.stringify(payload);
+    const prettyPayload = JSON.stringify(payload, null, 2);
+    if (typeof compactPayload !== "string" || typeof prettyPayload !== "string") {
+      throw new Error("Unable to serialize payload for preview");
     }
+    applyKafkaPreviewText(compactPayload);
+    setKafkaPreviewTip(prettyPayload);
+  } catch (err) {
+    applyKafkaPreviewText(KAFKA_PREVIEW_ERROR_TEXT);
+    setKafkaPreviewTip("");
+    console.error("Failed to render payload preview:", err);
+    return { ok: false, reason: "serialization-error", error: err };
   }
 
   return { ok: true, payload };
@@ -222,6 +279,81 @@ if (kafkaMessagePreview) {
   ) {
     setKafkaPreviewTip("");
   }
+}
+
+if (kafkaPreviewToggle && kafkaPreviewTooltip && kafkaPreviewSection) {
+  const handleToggleEnter = () => {
+    if (kafkaPreviewToggle.disabled) {
+      return;
+    }
+    kafkaPreviewToggleHoverActive = true;
+    updateKafkaPreviewTooltipVisibility();
+  };
+  const handleToggleLeave = () => {
+    if (kafkaPreviewToggle.disabled) {
+      kafkaPreviewToggleHoverActive = false;
+      updateKafkaPreviewTooltipVisibility();
+      return;
+    }
+    kafkaPreviewToggleHoverActive = false;
+    updateKafkaPreviewTooltipVisibility();
+  };
+  const handleTooltipEnter = () => {
+    kafkaPreviewTooltipHoverActive = true;
+    updateKafkaPreviewTooltipVisibility();
+  };
+  const handleTooltipLeave = () => {
+    kafkaPreviewTooltipHoverActive = false;
+    updateKafkaPreviewTooltipVisibility();
+  };
+
+  kafkaPreviewToggle.addEventListener("mouseenter", handleToggleEnter);
+  kafkaPreviewToggle.addEventListener("mouseleave", handleToggleLeave);
+  kafkaPreviewToggle.addEventListener("focus", handleToggleEnter);
+  kafkaPreviewToggle.addEventListener("blur", handleToggleLeave);
+
+  kafkaPreviewTooltip.addEventListener("mouseenter", handleTooltipEnter);
+  kafkaPreviewTooltip.addEventListener("mouseleave", handleTooltipLeave);
+  kafkaPreviewTooltip.addEventListener("focus", handleTooltipEnter);
+  kafkaPreviewTooltip.addEventListener("blur", handleTooltipLeave);
+  kafkaPreviewTooltip.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      kafkaPreviewTooltipHoverActive = false;
+      kafkaPreviewToggleHoverActive = false;
+      setKafkaPreviewPinned(false);
+      if (typeof kafkaMessagePreview.focus === "function") {
+        if (kafkaPreviewToggle && typeof kafkaPreviewToggle.focus === "function") {
+          kafkaPreviewToggle.focus();
+        } else {
+          kafkaMessagePreview.focus();
+        }
+      }
+    }
+  });
+
+  updateKafkaPreviewTooltipVisibility();
+}
+
+if (kafkaPreviewToggle && kafkaPreviewTooltip) {
+  kafkaPreviewToggle.addEventListener("click", (event) => {
+    event.preventDefault();
+    if (kafkaPreviewToggle.disabled) {
+      return;
+    }
+    const tipText = kafkaPreviewTooltip.textContent || "";
+    if (!tipText.trim()) {
+      setKafkaPreviewPinned(false);
+      return;
+    }
+    const next = !kafkaPreviewPinnedActive;
+    setKafkaPreviewPinned(next);
+    if (next && typeof kafkaPreviewTooltip.focus === "function") {
+      kafkaPreviewTooltip.focus();
+    }
+    if (!next && kafkaMessagePreview && typeof kafkaMessagePreview.focus === "function") {
+      kafkaMessagePreview.focus();
+    }
+  });
 }
 const primaryActionButton = usesLegacyExport
   ? (btnExport || btnSend || null)
@@ -2854,7 +2986,10 @@ initializeRegistryIntegration();
 function clearUI() {
   releaseAppPropsMessageHeaderLocks({ silent: true });
   resetMergedFormState();
-  treePane.innerHTML = "";
+  if (treePane) {
+    treePane.innerHTML = "";
+    treePane.setAttribute("hidden", "");
+  }
   recordSummaryState.recordPaths = new Set();
   recordSummaryState.descendantsByPath = new Map();
   CURRENT.kind = null; CURRENT.fields = null; CURRENT.ast = null;
@@ -2866,6 +3001,7 @@ function clearUI() {
     primaryActionButton.disabled = true;
   }
   updateSchemaMetadataDisplay(null);
+  clearKafkaPreview();
   if (typeof renderMergedFormTree === "function") {
     renderMergedFormTree();
   }
@@ -3456,12 +3592,7 @@ function resetAppForFreshNavigation({ preserveSchemaSources = false } = {}) {
   resetRegistryWorkflow();
   showReadyStatus();
 
-  if (kafkaMessagePreview) {
-    kafkaMessagePreview.textContent = KAFKA_PREVIEW_PLACEHOLDER;
-    kafkaMessagePreview.scrollTop = 0;
-    kafkaMessagePreview.scrollLeft = 0;
-  }
-  setKafkaPreviewTip("");
+  clearKafkaPreview();
 
   if (!preserveSchemaSources) {
     if (fileInput) {
@@ -3771,6 +3902,16 @@ function getKafkaHeaderAppProperties() {
 
 // ---------- Single-line merged renderer (with tooltips) ----------
 function renderMergedFormTree() {
+  if (!treePane) return;
+  const hasSchemaLoaded = Boolean(CURRENT && CURRENT.kind);
+  if (!hasSchemaLoaded) {
+    treePane.innerHTML = "";
+    treePane.setAttribute("hidden", "");
+    return;
+  }
+
+  treePane.removeAttribute("hidden");
+
   let schemaName = "";
   if (CURRENT.metadata && typeof CURRENT.metadata.name === "string") {
     schemaName = CURRENT.metadata.name.trim();
