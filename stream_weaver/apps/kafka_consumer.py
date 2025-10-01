@@ -476,9 +476,17 @@ def _build_consumer_config(
         group_id_value = config.get("group.id")
         if not group_id_value:
             properties = client_properties or {}
-            candidate = properties.get("group.id") if isinstance(properties, dict) else None
-            if isinstance(candidate, str) and candidate.strip():
-                group_id_value = candidate.strip()
+            candidate: Optional[str] = None
+            if isinstance(properties, dict):
+                raw_group_id = properties.get("group.id")
+                if isinstance(raw_group_id, str) and raw_group_id.strip():
+                    candidate = raw_group_id.strip()
+                else:
+                    raw_alias = properties.get("group_id")
+                    if isinstance(raw_alias, str) and raw_alias.strip():
+                        candidate = raw_alias.strip()
+            if candidate:
+                group_id_value = candidate
             else:
                 session_client_id = getattr(session, "client_id", None)
                 if isinstance(session_client_id, str) and session_client_id.strip():
@@ -609,6 +617,41 @@ def _prime_consumer_assignment(
         time.sleep(0.05)
 
 
+def _should_retry_seek(exc: Exception) -> bool:
+    """Determine whether a seek failure warrants retrying after polling."""
+
+    message = str(exc)
+    if "Erroneous state" in message:
+        return True
+
+    args = getattr(exc, "args", ())
+    for entry in args or ():
+        code_attr = getattr(entry, "code", None)
+        if callable(code_attr):
+            try:
+                code_value = code_attr()
+            except Exception:
+                code_value = None
+        else:
+            code_value = code_attr
+
+        if code_value is None:
+            continue
+
+        code_text = getattr(code_value, "name", None)
+        if isinstance(code_text, str) and code_text.upper() == "_STATE":
+            return True
+
+        try:
+            rendered = str(code_value)
+        except Exception:
+            rendered = ""
+        if rendered.upper() == "_STATE":
+            return True
+
+    return False
+
+
 def _initialise_consumer_assignment(
     consumer: Any,
     topic: str,
@@ -631,23 +674,36 @@ def _initialise_consumer_assignment(
 
     initial_offsets: Dict[int, Any] = {}
 
+    def _seek_with_assignment_retry(partition: int, offset: Any) -> None:
+        attempts = 0
+        while True:
+            try:
+                consumer.seek(TopicPartition(topic, partition, offset))
+                return
+            except Exception as exc:
+                attempts += 1
+                if not _should_retry_seek(exc) or attempts >= 3:
+                    raise
+                _prime_consumer_assignment(consumer, assignment)
+                time.sleep(0.05)
+
     try:
         if offset_mode == "beginning":
             if OFFSET_BEGINNING is None:
                 raise RuntimeError("Kafka consumer backend does not support beginning offset seek.")
             for partition in partition_list:
-                consumer.seek(TopicPartition(topic, partition, OFFSET_BEGINNING))
+                _seek_with_assignment_retry(partition, OFFSET_BEGINNING)
                 initial_offsets[partition] = "beginning"
         elif offset_mode == "latest":
             for partition in partition_list:
-                consumer.seek(TopicPartition(topic, partition, OFFSET_END))
+                _seek_with_assignment_retry(partition, OFFSET_END)
                 initial_offsets[partition] = "latest"
         else:  # resume
             resume_offsets = resume_state or {}
             for partition in partition_list:
                 offset = resume_offsets.get(partition)
                 if isinstance(offset, int) and offset >= 0:
-                    consumer.seek(TopicPartition(topic, partition, offset))
+                    _seek_with_assignment_retry(partition, offset)
                     initial_offsets[partition] = offset
 
             committed: Sequence[Any] = []
@@ -661,7 +717,7 @@ def _initialise_consumer_assignment(
                 partition = getattr(entry, "partition", None)
                 offset = getattr(entry, "offset", None)
                 if isinstance(partition, int) and isinstance(offset, int) and offset >= 0:
-                    consumer.seek(TopicPartition(topic, partition, offset))
+                    _seek_with_assignment_retry(partition, offset)
                     initial_offsets[partition] = offset
             for partition in partition_list:
                 initial_offsets.setdefault(partition, None)
