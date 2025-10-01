@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import threading
+from contextlib import suppress
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set
 
 from flask import Blueprint, jsonify, render_template, request, url_for
 from werkzeug.routing import BuildError
@@ -15,9 +16,65 @@ from stream_weaver.core import (
     SchemaSource,
 )
 
+try:  # pragma: no cover - optional dependency
+    from confluent_kafka import (
+        Consumer as ConfluentConsumer,
+        OFFSET_BEGINNING,
+        OFFSET_END,
+        TopicPartition,
+    )
+except ImportError:  # pragma: no cover - optional dependency
+    ConfluentConsumer = None  # type: ignore[assignment]
+
+    class TopicPartition:  # type: ignore[override]
+        """Lightweight substitute for :class:`confluent_kafka.TopicPartition`."""
+
+        def __init__(self, topic: str, partition: int, offset: int | None = None) -> None:
+            self.topic = topic
+            self.partition = partition
+            self.offset = offset if offset is not None else -1
+
+        def __repr__(self) -> str:  # pragma: no cover - debugging helper
+            return (
+                f"TopicPartition(topic={self.topic!r}, partition={self.partition}, "
+                f"offset={self.offset})"
+            )
+
+    OFFSET_BEGINNING = -2  # type: ignore[assignment]
+    OFFSET_END = -1  # type: ignore[assignment]
+
+
+class _InMemoryKafkaConsumer:
+    """Fallback consumer used when a Kafka backend is not available."""
+
+    def __init__(self, config: Dict[str, Any]) -> None:
+        self.config = dict(config)
+        self._assignment: List[TopicPartition] = []
+        self._positions: Dict[tuple[str, int], int] = {}
+
+    def assign(self, partitions: Iterable[TopicPartition]) -> None:
+        self._assignment = [TopicPartition(tp.topic, tp.partition, getattr(tp, "offset", -1)) for tp in partitions]
+
+    def seek(self, topic_partition: TopicPartition) -> None:
+        key = (topic_partition.topic, topic_partition.partition)
+        self._positions[key] = getattr(topic_partition, "offset", -1)
+
+    def committed(
+        self, partitions: Iterable[TopicPartition], timeout: float | None = None
+    ) -> List[TopicPartition]:
+        results: List[TopicPartition] = []
+        for entry in partitions:
+            key = (entry.topic, entry.partition)
+            offset = self._positions.get(key, -1)
+            results.append(TopicPartition(entry.topic, entry.partition, offset))
+        return results
+
+    def close(self) -> None:  # pragma: no cover - compatibility shim
+        return None
+
 from .registry import SESSION_STORE, SchemaRegistryError
 from .topics import collect_subject_topics
-from .transports import TRANSPORT
+from .transports import KAFKA_TRANSPORT, TRANSPORT
 from .workflows import ConsumerWorkflow
 
 kafka_consumer = Blueprint("kafka_consumer", __name__, url_prefix="/kafka-consumer")
@@ -40,6 +97,9 @@ class SubscriptionState:
     ast: Any | None = None
     metadata: Dict[str, Any] = field(default_factory=dict)
     last_message_id: int = 0
+    offset_mode: str = "latest"
+    consumer: Any | None = None
+    resume_offsets: Dict[int, Any] = field(default_factory=dict)
 
 
 class SubscriptionStore:
@@ -97,6 +157,175 @@ def _coerce_partition(value: Any) -> Optional[int]:
     if partition < 0:
         raise ValueError("Kafka partition must be a non-negative integer.")
     return partition
+
+
+def _normalise_offset_mode(value: Any) -> str:
+    """Return a validated Kafka offset mode identifier."""
+
+    if value in (None, ""):
+        return "latest"
+
+    text = str(value).strip().lower()
+    if not text:
+        return "latest"
+
+    aliases = {
+        "beginning": "beginning",
+        "earliest": "beginning",
+        "from_beginning": "beginning",
+        "from-beginning": "beginning",
+        "latest": "latest",
+        "end": "latest",
+        "resume": "resume",
+        "last_committed": "resume",
+        "last-committed": "resume",
+    }
+
+    normalised = aliases.get(text)
+    if normalised is None:
+        raise ValueError(
+            "Kafka offset mode must be one of: beginning, latest, resume."
+        )
+    return normalised
+
+
+def _build_consumer_config(
+    session: Any,
+    session_id: str,
+    *,
+    offset_mode: str,
+) -> Dict[str, Any]:
+    """Build Kafka consumer configuration for the provided session."""
+
+    client_properties = getattr(session, "client_properties", None)
+    transport = KAFKA_TRANSPORT
+    builder = getattr(transport, "_build_producer_config", None)
+    base_config = builder(client_properties) if callable(builder) else None
+    if not base_config and ConfluentConsumer is not None:
+        raise ValueError(
+            "Kafka client configuration for this session is incomplete."
+        )
+
+    config: Dict[str, Any] = dict(base_config or {})
+
+    client_id = config.get("client.id")
+    if not client_id:
+        session_client_id = getattr(session, "client_id", None)
+        if isinstance(session_client_id, str) and session_client_id.strip():
+            config["client.id"] = session_client_id.strip()
+
+    group_id = config.get("group.id")
+    if not group_id:
+        properties = client_properties or {}
+        candidate = properties.get("group.id") if isinstance(properties, dict) else None
+        if isinstance(candidate, str) and candidate.strip():
+            group_id = candidate.strip()
+        else:
+            session_client_id = getattr(session, "client_id", None)
+            if isinstance(session_client_id, str) and session_client_id.strip():
+                group_id = f"{session_client_id.strip()}-consumer"
+            else:
+                group_id = f"stream-weaver-{session_id}"
+    config["group.id"] = str(group_id)
+
+    config["enable.auto.commit"] = False
+    config["enable.auto.offset.store"] = False
+
+    if offset_mode == "beginning":
+        config["auto.offset.reset"] = "earliest"
+    elif offset_mode == "latest":
+        config["auto.offset.reset"] = "latest"
+    else:  # resume
+        config.setdefault("auto.offset.reset", "latest")
+
+    return config
+
+
+def _create_consumer_instance(config: Dict[str, Any]) -> Any:
+    """Instantiate a Kafka consumer for the provided configuration."""
+
+    if ConfluentConsumer is None:
+        return _InMemoryKafkaConsumer(config)
+
+    bootstrap = str(config.get("bootstrap.servers", "")).strip()
+    if not bootstrap:
+        raise RuntimeError(
+            "Kafka consumer configuration requires 'bootstrap.servers'."
+        )
+
+    try:
+        return ConfluentConsumer(dict(config))
+    except Exception as exc:  # pragma: no cover - backend error guard
+        raise RuntimeError(f"Failed to initialise Kafka consumer: {exc}") from exc
+
+
+def _resolve_requested_partitions(
+    topic: str,
+    partition: Optional[int],
+    topic_partitions: Dict[str, int],
+) -> List[int]:
+    """Determine which partitions should be assigned for the subscription."""
+
+    if partition is not None:
+        return [partition]
+
+    count = topic_partitions.get(topic)
+    if isinstance(count, int) and count > 0:
+        return list(range(count))
+
+    return [0]
+
+
+def _initialise_consumer_assignment(
+    consumer: Any,
+    topic: str,
+    partitions: Iterable[int],
+    *,
+    offset_mode: str,
+) -> Dict[int, Any]:
+    """Assign partitions to the consumer and seek to the requested offsets."""
+
+    partition_list = [int(p) for p in partitions]
+    assignment = [TopicPartition(topic, partition) for partition in partition_list]
+
+    try:
+        consumer.assign(assignment)
+    except Exception as exc:  # pragma: no cover - backend error guard
+        raise RuntimeError(f"Kafka consumer assignment failed: {exc}") from exc
+
+    initial_offsets: Dict[int, Any] = {}
+
+    try:
+        if offset_mode == "beginning":
+            if OFFSET_BEGINNING is None:
+                raise RuntimeError("Kafka consumer backend does not support beginning offset seek.")
+            for partition in partition_list:
+                consumer.seek(TopicPartition(topic, partition, OFFSET_BEGINNING))
+                initial_offsets[partition] = "beginning"
+        elif offset_mode == "latest":
+            for partition in partition_list:
+                consumer.seek(TopicPartition(topic, partition, OFFSET_END))
+                initial_offsets[partition] = "latest"
+        else:  # resume
+            committed: Sequence[Any] = []
+            committed_fn = getattr(consumer, "committed", None)
+            if callable(committed_fn):
+                try:
+                    committed = committed_fn(assignment, timeout=1.0)
+                except TypeError:
+                    committed = committed_fn(assignment)
+            for entry in committed or []:
+                partition = getattr(entry, "partition", None)
+                offset = getattr(entry, "offset", None)
+                if isinstance(partition, int) and isinstance(offset, int) and offset >= 0:
+                    consumer.seek(TopicPartition(topic, partition, offset))
+                    initial_offsets[partition] = offset
+            for partition in partition_list:
+                initial_offsets.setdefault(partition, None)
+    except Exception as exc:  # pragma: no cover - backend error guard
+        raise RuntimeError(f"Kafka consumer seek failed: {exc}") from exc
+
+    return initial_offsets
 
 
 def _select_subject_for_topic(mapping: Dict[str, str], topic: str) -> Optional[str]:
@@ -282,6 +511,11 @@ def api_subscribe():
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
+    try:
+        offset_mode = _normalise_offset_mode(payload.get("offset_mode"))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
     key_value = payload.get("key")
     if key_value is not None and not isinstance(key_value, str):
         key_value = str(key_value)
@@ -297,7 +531,7 @@ def api_subscribe():
     version = payload.get("version")
 
     try:
-        topics, subject_topics, _partitions = collect_subject_topics(
+        topics, subject_topics, topic_partitions = collect_subject_topics(
             session, subjects=[requested_subject] if requested_subject else None
         )
     except SchemaRegistryError as exc:
@@ -322,6 +556,14 @@ def api_subscribe():
             error="Unable to resolve the Schema Registry subject for the selected topic.",
         ), 404
 
+    if (
+        partition_value is not None
+        and isinstance(topic_partitions.get(topic), int)
+        and topic_partitions[topic] >= 0
+        and partition_value >= topic_partitions[topic]
+    ):
+        return jsonify(error="Requested partition is not available for this topic."), 400
+
     metadata: Dict[str, Any] = {"subject": resolved_subject, "session": session_id}
     if version not in (None, ""):
         metadata["version"] = version
@@ -339,6 +581,32 @@ def api_subscribe():
     enriched_metadata.setdefault("topic", topic)
     if partition_value is not None:
         enriched_metadata.setdefault("partition", partition_value)
+    enriched_metadata.setdefault("offset_mode", offset_mode)
+
+    try:
+        consumer_config = _build_consumer_config(
+            session, session_id, offset_mode=offset_mode
+        )
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+    try:
+        consumer = _create_consumer_instance(consumer_config)
+    except RuntimeError as exc:
+        return jsonify(error=str(exc)), 502
+
+    partitions = _resolve_requested_partitions(topic, partition_value, topic_partitions)
+
+    try:
+        resume_offsets = _initialise_consumer_assignment(
+            consumer, topic, partitions, offset_mode=offset_mode
+        )
+    except RuntimeError as exc:
+        close_fn = getattr(consumer, "close", None)
+        if callable(close_fn):
+            with suppress(Exception):  # pragma: no cover - defensive cleanup
+                close_fn()
+        return jsonify(error=str(exc)), 502
 
     subscription = SubscriptionState(
         session_id=session_id,
@@ -352,6 +620,9 @@ def api_subscribe():
         flattened_schema=load_result.flattened_schema,
         ast=load_result.ast,
         metadata=enriched_metadata,
+        offset_mode=offset_mode,
+        consumer=consumer,
+        resume_offsets=resume_offsets,
     )
 
     SUBSCRIPTIONS.set(session_id, subscription)
@@ -363,6 +634,7 @@ def api_subscribe():
         subject=resolved_subject,
         partition=partition_value,
         key=key_text,
+        offset_mode=offset_mode,
         schema=_build_schema_payload(subscription),
     )
 
