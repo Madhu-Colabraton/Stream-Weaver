@@ -1159,6 +1159,34 @@ if (kafkaMessagePreview) {
 const primaryActionButton = usesLegacyExport
   ? (btnExport || btnSend || null)
   : (btnSend || null);
+
+function setButtonAvailability(button, enabled) {
+  if (!button) {
+    return;
+  }
+  const shouldEnable = Boolean(enabled);
+  button.disabled = !shouldEnable;
+  if (shouldEnable) {
+    removeAttributeIfPossible(button, "aria-disabled");
+    return;
+  }
+  if (typeof button.setAttribute === "function") {
+    button.setAttribute("aria-disabled", "true");
+  }
+}
+
+function syncTreeDependentActionAvailability(treeReady) {
+  const schemaLoaded = Boolean(CURRENT && CURRENT.kind);
+  const enableActions = Boolean(schemaLoaded && treeReady);
+
+  if (btnRegenerate) {
+    setButtonAvailability(btnRegenerate, enableActions);
+  }
+
+  if (usesLegacyExport && primaryActionButton) {
+    setButtonAvailability(primaryActionButton, enableActions);
+  }
+}
 const registrySubjectSelect = document.getElementById("registrySubject");
 const registrySchemaSelect  = document.getElementById("registrySchema");
 const registrySchemaMeta    = document.getElementById("registrySchemaMeta");
@@ -2529,21 +2557,9 @@ async function handleLoadResponse(res) {
   }
   CURRENT.seedBase = hashString(JSON.stringify(CURRENT.flattened_schema));
 
-  if (btnRegenerate) {
-    btnRegenerate.disabled = !isKafkaProducer;
-    if (isKafkaProducer) {
-      removeAttributeIfPossible(btnRegenerate, "aria-disabled");
-    } else {
-      btnRegenerate.setAttribute("aria-disabled", "true");
-    }
-  }
-  if (primaryActionButton) {
-    primaryActionButton.disabled = !isKafkaProducer;
-    if (!isKafkaProducer && primaryActionButton === btnSend) {
-      primaryActionButton.setAttribute("aria-disabled", "true");
-    } else if (isKafkaProducer) {
-      removeAttributeIfPossible(primaryActionButton, "aria-disabled");
-    }
+  syncTreeDependentActionAvailability(false);
+  if (primaryActionButton && !usesLegacyExport) {
+    setButtonAvailability(primaryActionButton, isKafkaProducer);
   }
 
   renderMergedFormTree();  // compact single-line rows
@@ -3963,9 +3979,9 @@ function clearUI() {
   CURRENT.seedBase = 0;
   CURRENT.metadata = {};
   CURRENT.collapsedPaths = new Set();
-  btnRegenerate.disabled = true;
-  if (primaryActionButton) {
-    primaryActionButton.disabled = true;
+  syncTreeDependentActionAvailability(false);
+  if (primaryActionButton && !usesLegacyExport) {
+    setButtonAvailability(primaryActionButton, false);
   }
   updateSchemaMetadataDisplay(null);
   clearKafkaPreview();
@@ -4888,6 +4904,7 @@ function renderMergedFormTree() {
   treePane.innerHTML = `<div class="tree-header"><h3>Schema & Values${headingSuffix}</h3><h5 class="schema-hint-inline">${byteFieldHint}</h5></div>`;
 
   if (!hasSchemaLoaded) {
+    syncTreeDependentActionAvailability(false);
     return;
   }
 
@@ -4924,6 +4941,8 @@ function renderMergedFormTree() {
   }
 
   treePane.appendChild(list);
+
+  syncTreeDependentActionAvailability(true);
 
   attachPerFieldValidation();
   refreshAppPropertiesBindings({ silent: true });
@@ -7837,8 +7856,7 @@ if (btnRegenerate) {
       setStatus("Values regenerated.", "ok");
     });
   } else {
-    btnRegenerate.disabled = true;
-    btnRegenerate.setAttribute("aria-disabled", "true");
+    syncTreeDependentActionAvailability(false);
   }
 }
 
