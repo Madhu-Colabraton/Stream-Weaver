@@ -10,6 +10,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from stream_weaver import create_app
+from stream_weaver.apps.kafka_consumer import SUBSCRIPTIONS
 from stream_weaver.apps.registry import InMemorySchemaRegistrySession, SESSION_STORE
 from stream_weaver.apps.transports import TRANSPORT
 
@@ -62,6 +63,13 @@ def clear_transport():
     TRANSPORT.drain()
     yield
     TRANSPORT.drain()
+
+
+@pytest.fixture(autouse=True)
+def clear_consumer_subscriptions():
+    SUBSCRIPTIONS.clear()
+    yield
+    SUBSCRIPTIONS.clear()
 
 
 @pytest.fixture
@@ -237,6 +245,114 @@ def test_kafka_consumer_topics_endpoint_returns_subject_topics(client):
     assert payload["subject_topics"]["stream-weaver.customer-value"] == "stream"
     assert payload["subject_topics"]["stream-weaver.order-json"] == "stream-weaver.order"
     assert payload["topic_partitions"] == {}
+
+
+def test_kafka_consumer_subscribe_returns_schema_metadata(client, registry_session_id):
+    subject = "stream-weaver.customer-value"
+
+    topics_response = client.get(
+        f"/kafka-consumer/api/topics?session={registry_session_id}&subject={subject}"
+    )
+    assert topics_response.status_code == 200
+    topics_payload = topics_response.get_json()
+    topic = topics_payload["subject_topics"][subject]
+
+    response = client.post(
+        "/kafka-consumer/api/subscribe",
+        json={
+            "session": registry_session_id,
+            "subject": subject,
+            "topic": topic,
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["status"] == "subscribed"
+    assert payload["topic"] == topic
+    schema_payload = payload["schema"]
+    assert schema_payload["kind"] == "avro"
+    assert schema_payload["metadata"]["subject"] == subject
+    assert schema_payload["metadata"]["session"] == registry_session_id
+
+
+def test_kafka_consumer_next_consumes_transport_message(client, registry_session_id):
+    subject = "stream-weaver.customer-value"
+    topics_response = client.get(
+        f"/kafka-consumer/api/topics?session={registry_session_id}&subject={subject}"
+    )
+    topic = topics_response.get_json()["subject_topics"][subject]
+
+    subscribe_response = client.post(
+        "/kafka-consumer/api/subscribe",
+        json={"session": registry_session_id, "subject": subject, "topic": topic},
+    )
+    assert subscribe_response.status_code == 200
+
+    message_instance = {
+        "customer_id": "c-200",
+        "email": "example@example.com",
+        "is_premium": True,
+    }
+    TRANSPORT.send(
+        {
+            "transport": {
+                "session": registry_session_id,
+                "subject": subject,
+                "topic": topic,
+                "partition": 0,
+            },
+            "headers": {"kafka": {"source": "test"}},
+            "instance": message_instance,
+        }
+    )
+
+    next_response = client.post(
+        "/kafka-consumer/api/next",
+        json={"session": registry_session_id},
+    )
+    assert next_response.status_code == 200
+    next_payload = next_response.get_json()
+    assert next_payload["status"] == "ok"
+    assert next_payload["topic"] == topic
+    assert next_payload["validated_instance"] == message_instance
+    assert next_payload["metadata"]["topic"] == topic
+
+    empty_response = client.post(
+        "/kafka-consumer/api/next",
+        json={"session": registry_session_id},
+    )
+    assert empty_response.status_code == 200
+    assert empty_response.get_json()["status"] == "empty"
+
+
+def test_kafka_consumer_unsubscribe_clears_subscription(client, registry_session_id):
+    subject = "stream-weaver.customer-value"
+    topics_response = client.get(
+        f"/kafka-consumer/api/topics?session={registry_session_id}&subject={subject}"
+    )
+    topic = topics_response.get_json()["subject_topics"][subject]
+
+    subscribe_response = client.post(
+        "/kafka-consumer/api/subscribe",
+        json={"session": registry_session_id, "subject": subject, "topic": topic},
+    )
+    assert subscribe_response.status_code == 200
+
+    unsubscribe_response = client.post(
+        "/kafka-consumer/api/unsubscribe",
+        json={"session": registry_session_id},
+    )
+    assert unsubscribe_response.status_code == 200
+    assert unsubscribe_response.get_json()["status"] == "unsubscribed"
+
+    missing_response = client.post(
+        "/kafka-consumer/api/next",
+        json={"session": registry_session_id},
+    )
+    assert missing_response.status_code == 404
+    missing_payload = missing_response.get_json()
+    assert "error" in missing_payload
 
 
 def test_producer_send_validates_and_enqueues(client, registry_session_id):

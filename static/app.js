@@ -2460,7 +2460,7 @@ function populateRegistrySchemaSelectWithVersions(
     registrySchemaSelect.appendChild(opt);
   });
 
-  const allowManualSchemaSelection = isKafkaProducer;
+  const allowManualSchemaSelection = isKafkaProducer || isRegistryViewer;
   registrySchemaSelect.disabled = !allowManualSchemaSelection;
   if (registrySchemaSelect.disabled) {
     registrySchemaSelect.setAttribute("aria-disabled", "true");
@@ -3252,7 +3252,7 @@ function populateRegistrySubjects(subjects) {
     registrySubjectSelect.value = matched;
   }
 
-  const allowManualSelection = isKafkaProducer;
+  const allowManualSelection = !isKafkaConsumer;
   const canSelect = sessionActive && unique.length > 0 && allowManualSelection;
   registrySubjectSelect.disabled = !canSelect;
   if (registrySubjectSelect.disabled) {
@@ -3498,7 +3498,7 @@ function initializeRegistryIntegration() {
     btnConnect.addEventListener("click", handleRegistryConnectClick);
   }
 
-  if (registrySubjectSelect && isKafkaProducer) {
+  if (registrySubjectSelect && (isKafkaProducer || isRegistryViewer)) {
     registrySubjectSelect.addEventListener("change", async (event) => {
       const subject = event.target && event.target.value ? event.target.value.trim() : "";
       registryState.selectedSubject = subject;
@@ -3544,7 +3544,7 @@ function initializeRegistryIntegration() {
     });
   }
 
-  if (registrySchemaSelect && isKafkaProducer) {
+  if (registrySchemaSelect && (isKafkaProducer || isRegistryViewer)) {
     registrySchemaSelect.addEventListener("change", async (event) => {
       const versionValue = event.target && event.target.value ? event.target.value : "";
       if (!versionValue) {
