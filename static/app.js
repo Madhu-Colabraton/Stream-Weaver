@@ -930,24 +930,29 @@ function resolveConsumerRequestDetail(rawDetail) {
     ? registryState.topicBySubject
     : null;
   if (!normalized.subjectProvided && normalized.topic) {
-    if (subjectMapping && normalized.subject) {
-      const mapped = subjectMapping.get(normalized.subject);
-      if (mapped && mapped !== normalized.topic) {
-        normalized.subject = "";
-      }
-    }
-    if ((!normalized.subject || !normalized.subject.trim()) && subjectMapping) {
-      for (const [subjectKey, topicValue] of subjectMapping.entries()) {
-        if (topicValue === normalized.topic) {
-          normalized.subject = subjectKey;
-          break;
-        }
-      }
+    if (!registrySubjectMatchesTopic(normalized.subject, normalized.topic)) {
+      const inferredSubject = inferRegistrySubjectForTopic(normalized.topic);
+      normalized.subject = inferredSubject || "";
     }
   }
 
+  if (normalized.subjectProvided && !registrySubjectMatchesTopic(normalized.subject, normalized.topic)) {
+    normalized.subjectProvided = false;
+  }
+
   if (!normalized.subjectProvided && registryState.subjectManuallySelected && normalized.subject) {
-    normalized.subjectProvided = true;
+    if (registrySubjectMatchesTopic(normalized.subject, normalized.topic) || !normalized.topic) {
+      normalized.subjectProvided = true;
+    }
+  }
+
+  if (!normalized.subject && normalized.topic && subjectMapping && !registryState.subjectManuallySelected) {
+    for (const [subjectKey, topicValue] of subjectMapping.entries()) {
+      if (topicValue === normalized.topic) {
+        normalized.subject = subjectKey;
+        break;
+      }
+    }
   }
 
   if (!normalized.partitionProvided && consumerState.partitionManuallySelected) {
@@ -1724,6 +1729,7 @@ const registryState = {
   availableVersions: [],
   versionDetails: [],
   topicBySubject: new Map(),
+  subjectByTopic: new Map(),
   availableTopics: [],
   topicPartitions: new Map(),
   partitionBySubject: new Map(),
@@ -1791,8 +1797,30 @@ if (kafkaTopicInput && typeof kafkaTopicInput.addEventListener === "function") {
   kafkaTopicInput.addEventListener("change", () => {
     refreshKafkaPartitionForTopicInput();
     if (isKafkaConsumer) {
+      const nextTopic = getSelectedKafkaTopic();
       if (!consumerState.subscribed) {
-        consumerState.selectedTopic = getSelectedKafkaTopic();
+        consumerState.selectedTopic = nextTopic;
+      }
+      if (nextTopic) {
+        const inferredSubject = inferRegistrySubjectForTopic(nextTopic);
+        if (inferredSubject) {
+          registryState.selectedSubject = inferredSubject;
+          registryState.subjectManuallySelected = false;
+          if (registrySubjectSelect) {
+            ensureSelectHasOption(registrySubjectSelect, inferredSubject);
+            registrySubjectSelect.value = inferredSubject;
+          }
+        } else if (registryState.subjectManuallySelected) {
+          if (!registrySubjectMatchesTopic(registryState.selectedSubject, nextTopic)) {
+            registryState.selectedSubject = "";
+            if (registrySubjectSelect) {
+              registrySubjectSelect.value = "";
+            }
+          }
+          registryState.subjectManuallySelected = false;
+        }
+      } else if (registryState.subjectManuallySelected) {
+        registryState.subjectManuallySelected = false;
       }
       syncConsumerControls();
     }
@@ -3755,6 +3783,7 @@ function refreshKafkaPartitionForTopicInput() {
 function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
   if (!usesKafkaWorkflow) return;
   registryState.topicBySubject = new Map();
+  registryState.subjectByTopic = new Map();
   registryState.availableTopics = [];
   registryState.topicPartitions = new Map();
   if (clearInput) {
@@ -3816,12 +3845,107 @@ function applyKafkaTopicSuggestionForSubject(subject) {
   applyKafkaPartitionSuggestionForSubject(target);
 }
 
+function getRegistrySubjectsForTopic(topic) {
+  const topicKey = typeof topic === "string" ? topic.trim() : "";
+  if (!topicKey) {
+    return [];
+  }
+
+  const subjectMapping = registryState.topicBySubject instanceof Map
+    ? registryState.topicBySubject
+    : null;
+  const topicSubjectsMap = registryState.subjectByTopic instanceof Map
+    ? registryState.subjectByTopic
+    : null;
+
+  const collected = new Set();
+
+  if (topicSubjectsMap && topicSubjectsMap.has(topicKey)) {
+    const entry = topicSubjectsMap.get(topicKey);
+    if (entry instanceof Set) {
+      entry.forEach((value) => {
+        if (typeof value === "string") {
+          const trimmed = value.trim();
+          if (trimmed) {
+            collected.add(trimmed);
+          }
+        }
+      });
+    } else if (Array.isArray(entry)) {
+      entry.forEach((value) => {
+        if (typeof value === "string") {
+          const trimmed = value.trim();
+          if (trimmed) {
+            collected.add(trimmed);
+          }
+        }
+      });
+    } else if (typeof entry === "string") {
+      const trimmed = entry.trim();
+      if (trimmed) {
+        collected.add(trimmed);
+      }
+    }
+  }
+
+  if (subjectMapping) {
+    subjectMapping.forEach((mappedTopic, subjectKey) => {
+      if (mappedTopic === topicKey && typeof subjectKey === "string") {
+        const trimmed = subjectKey.trim();
+        if (trimmed) {
+          collected.add(trimmed);
+        }
+      }
+    });
+  }
+
+  return Array.from(collected);
+}
+
+function inferRegistrySubjectForTopic(topic) {
+  const candidates = getRegistrySubjectsForTopic(topic);
+  return candidates.length > 0 ? candidates[0] : "";
+}
+
+function registrySubjectMatchesTopic(subject, topic) {
+  const subjectValue = typeof subject === "string" ? subject.trim() : "";
+  const topicValue = typeof topic === "string" ? topic.trim() : "";
+  if (!subjectValue || !topicValue) {
+    return false;
+  }
+
+  const mapping = registryState.topicBySubject instanceof Map
+    ? registryState.topicBySubject
+    : null;
+  if (mapping && mapping.get(subjectValue) === topicValue) {
+    return true;
+  }
+
+  const candidates = getRegistrySubjectsForTopic(topicValue);
+  if (candidates.includes(subjectValue)) {
+    return true;
+  }
+
+  if (subjectValue === topicValue) {
+    return true;
+  }
+  if (subjectValue === `${topicValue}-value`) {
+    return true;
+  }
+  if (subjectValue === `${topicValue}-key`) {
+    return true;
+  }
+
+  return false;
+}
+
 function storeRegistryTopicsFromResponse(payload) {
   if (!usesKafkaWorkflow) return;
   const mappingSource = payload && typeof payload === "object"
     ? (payload.subject_topics || payload.subjectTopics)
     : null;
   const topicMap = new Map();
+  const topicSubjectsMap = new Map();
   if (mappingSource && typeof mappingSource === "object") {
     Object.entries(mappingSource).forEach(([subject, topic]) => {
       if (typeof subject !== "string") return;
@@ -3832,10 +3956,15 @@ function storeRegistryTopicsFromResponse(payload) {
         : String(topic || "").trim();
       if (!topicValue) return;
       topicMap.set(subjectKey, topicValue);
+      if (!topicSubjectsMap.has(topicValue)) {
+        topicSubjectsMap.set(topicValue, new Set());
+      }
+      topicSubjectsMap.get(topicValue).add(subjectKey);
     });
   }
 
   registryState.topicBySubject = topicMap;
+  registryState.subjectByTopic = topicSubjectsMap;
 
   const partitionsSource = payload && typeof payload === "object"
     ? (payload.topic_partitions || payload.topicPartitions)
