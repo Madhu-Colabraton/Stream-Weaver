@@ -1,10 +1,13 @@
 """Stream-Weaver Kafka-Consumer (App D)."""
 from __future__ import annotations
 
+import atexit
+import json
 import threading
+import time
 from contextlib import suppress
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from flask import Blueprint, jsonify, render_template, request, url_for
 from werkzeug.routing import BuildError
@@ -44,6 +47,51 @@ except ImportError:  # pragma: no cover - optional dependency
     OFFSET_END = -1  # type: ignore[assignment]
 
 
+class _InMemoryKafkaMessage:
+    """Lightweight message wrapper used by the in-memory consumer."""
+
+    def __init__(
+        self,
+        *,
+        topic: str,
+        partition: int,
+        offset: int,
+        value: bytes,
+        headers: Sequence[Tuple[str, Optional[bytes]]],
+        key: Optional[bytes],
+    ) -> None:
+        self._topic = topic
+        self._partition = partition
+        self._offset = offset
+        self._value = value
+        self._headers = list(headers)
+        self._key = key
+
+    def error(self) -> None:  # pragma: no cover - compat shim
+        return None
+
+    def topic(self) -> str:
+        return self._topic
+
+    def partition(self) -> int:
+        return self._partition
+
+    def offset(self) -> int:
+        return self._offset
+
+    def value(self) -> bytes:
+        return self._value
+
+    def headers(self) -> List[Tuple[str, Optional[bytes]]]:
+        return list(self._headers)
+
+    def key(self) -> Optional[bytes]:
+        return self._key
+
+    def timestamp(self) -> Tuple[int, int]:  # pragma: no cover - compat shim
+        return (0, int(time.time() * 1000))
+
+
 class _InMemoryKafkaConsumer:
     """Fallback consumer used when a Kafka backend is not available."""
 
@@ -51,13 +99,27 @@ class _InMemoryKafkaConsumer:
         self.config = dict(config)
         self._assignment: List[TopicPartition] = []
         self._positions: Dict[tuple[str, int], int] = {}
+        self._closed = False
 
     def assign(self, partitions: Iterable[TopicPartition]) -> None:
-        self._assignment = [TopicPartition(tp.topic, tp.partition, getattr(tp, "offset", -1)) for tp in partitions]
+        self._assignment = [
+            TopicPartition(tp.topic, tp.partition, getattr(tp, "offset", -1))
+            for tp in partitions
+        ]
 
     def seek(self, topic_partition: TopicPartition) -> None:
         key = (topic_partition.topic, topic_partition.partition)
-        self._positions[key] = getattr(topic_partition, "offset", -1)
+        offset = getattr(topic_partition, "offset", -1)
+        if offset == OFFSET_BEGINNING:
+            self._positions[key] = 0
+            return
+        if offset == OFFSET_END:
+            self._positions[key] = self._latest_transport_message_id(key) + 1
+            return
+        try:
+            self._positions[key] = max(int(offset), 0)
+        except (TypeError, ValueError):
+            self._positions[key] = 0
 
     def committed(
         self, partitions: Iterable[TopicPartition], timeout: float | None = None
@@ -69,8 +131,146 @@ class _InMemoryKafkaConsumer:
             results.append(TopicPartition(entry.topic, entry.partition, offset))
         return results
 
-    def close(self) -> None:  # pragma: no cover - compatibility shim
+    def poll(self, timeout: float | None = None) -> Optional[_InMemoryKafkaMessage]:
+        if self._closed:
+            return None
+
+        assigned = {
+            (tp.topic, tp.partition) for tp in self._assignment if isinstance(tp.partition, int)
+        }
+        if not assigned:
+            return None
+
+        for entry in TRANSPORT.messages:
+            payload = entry.get("payload") if isinstance(entry, dict) else None
+            if not isinstance(payload, dict):
+                continue
+            transport = payload.get("transport")
+            if not isinstance(transport, dict):
+                continue
+            topic = transport.get("topic")
+            partition = transport.get("partition")
+            if not isinstance(topic, str):
+                continue
+            try:
+                partition_value = int(partition) if partition is not None else 0
+            except (TypeError, ValueError):
+                partition_value = 0
+            key = (topic, partition_value)
+            if key not in assigned:
+                continue
+            offset = int(entry.get("id", 0))
+            next_offset = self._positions.get(key, 0)
+            if offset < next_offset:
+                continue
+
+            headers_mapping = {}
+            headers_container = payload.get("headers")
+            if isinstance(headers_container, dict):
+                kafka_headers = headers_container.get("kafka")
+                if isinstance(kafka_headers, dict):
+                    headers_mapping = dict(kafka_headers)
+
+            header_items: List[Tuple[str, Optional[bytes]]] = []
+            for header_key, header_value in headers_mapping.items():
+                if not isinstance(header_key, str):
+                    continue
+                if header_value is None:
+                    header_items.append((header_key, None))
+                    continue
+                if isinstance(header_value, bytes):
+                    header_items.append((header_key, header_value))
+                    continue
+                if isinstance(header_value, str):
+                    header_items.append((header_key, header_value.encode("utf-8")))
+                    continue
+                try:
+                    encoded = json.dumps(header_value).encode("utf-8")
+                except (TypeError, ValueError):
+                    encoded = str(header_value).encode("utf-8")
+                header_items.append((header_key, encoded))
+
+            key_value = transport.get("key")
+            if isinstance(key_value, bytes):
+                key_bytes = key_value
+            elif isinstance(key_value, str):
+                key_bytes = key_value.encode("utf-8")
+            elif key_value is None:
+                key_bytes = None
+            else:
+                key_bytes = str(key_value).encode("utf-8")
+
+            value_bytes = json.dumps(payload).encode("utf-8")
+
+            message = _InMemoryKafkaMessage(
+                topic=topic,
+                partition=partition_value,
+                offset=offset,
+                value=value_bytes,
+                headers=header_items,
+                key=key_bytes,
+            )
+            self._positions[key] = offset + 1
+            return message
+
         return None
+
+    def commit(
+        self,
+        message: Optional[_InMemoryKafkaMessage] = None,
+        offsets: Optional[Iterable[TopicPartition]] = None,
+        asynchronous: bool = False,
+    ) -> None:  # pragma: no cover - behaviour mirrors confluent
+        if message is not None:
+            key = (message.topic(), message.partition())
+            try:
+                message_offset = int(message.offset())
+            except Exception:
+                message_offset = None
+            if message_offset is not None:
+                current = self._positions.get(key, 0)
+                self._positions[key] = max(current, message_offset + 1)
+            return
+
+        if offsets is None:
+            return
+
+        for entry in offsets:
+            if not isinstance(entry, TopicPartition):
+                continue
+            key = (entry.topic, entry.partition)
+            try:
+                offset_value = int(getattr(entry, "offset", 0))
+            except (TypeError, ValueError):
+                offset_value = 0
+            if offset_value >= 0:
+                current = self._positions.get(key, 0)
+                self._positions[key] = max(current, offset_value)
+
+    def close(self) -> None:  # pragma: no cover - compatibility shim
+        self._closed = True
+
+    def _latest_transport_message_id(self, key: tuple[str, int]) -> int:
+        topic, partition = key
+        highest = 0
+        for entry in TRANSPORT.messages:
+            payload = entry.get("payload") if isinstance(entry, dict) else None
+            if not isinstance(payload, dict):
+                continue
+            transport = payload.get("transport")
+            if not isinstance(transport, dict):
+                continue
+            topic_candidate = transport.get("topic")
+            partition_candidate = transport.get("partition")
+            try:
+                partition_value = (
+                    int(partition_candidate) if partition_candidate is not None else 0
+                )
+            except (TypeError, ValueError):
+                partition_value = 0
+            if topic_candidate == topic and partition_value == partition:
+                highest = max(highest, int(entry.get("id", 0)))
+        return highest
 
 from .registry import SESSION_STORE, SchemaRegistryError
 from .topics import collect_subject_topics
@@ -79,6 +279,29 @@ from .workflows import ConsumerWorkflow
 
 kafka_consumer = Blueprint("kafka_consumer", __name__, url_prefix="/kafka-consumer")
 workflow = ConsumerWorkflow(session_store=SESSION_STORE)
+
+_ALLOW_SUBSCRIPTION_TEARDOWN = False
+
+
+def _teardown_consumer(exception: Optional[BaseException]) -> None:  # pragma: no cover - teardown
+    if not _ALLOW_SUBSCRIPTION_TEARDOWN:
+        return
+    SUBSCRIPTIONS.clear()
+
+
+def _force_consumer_cleanup() -> None:  # pragma: no cover - process exit hook
+    global _ALLOW_SUBSCRIPTION_TEARDOWN
+    _ALLOW_SUBSCRIPTION_TEARDOWN = True
+    _teardown_consumer(None)
+
+
+@kafka_consumer.record_once
+def _register_consumer_teardown(state: Any) -> None:  # pragma: no cover - framework hook
+    app = state.app
+    teardown_fn = getattr(app, "teardown_appcontext", None)
+    if callable(teardown_fn):
+        teardown_fn(_teardown_consumer)
+    atexit.register(_force_consumer_cleanup)
 
 
 @dataclass
@@ -98,6 +321,7 @@ class SubscriptionState:
     metadata: Dict[str, Any] = field(default_factory=dict)
     last_message_id: int = 0
     offset_mode: str = "latest"
+    auto_commit: bool = False
     consumer: Any | None = None
     resume_offsets: Dict[int, Any] = field(default_factory=dict)
 
@@ -123,7 +347,11 @@ class SubscriptionStore:
 
     def clear(self) -> None:
         with self._lock:
+            subscriptions = list(self._items.values())
             self._items.clear()
+
+        for subscription in subscriptions:
+            _close_subscription(subscription)
 
 
 SUBSCRIPTIONS = SubscriptionStore()
@@ -282,6 +510,7 @@ def _initialise_consumer_assignment(
     partitions: Iterable[int],
     *,
     offset_mode: str,
+    resume_state: Optional[Dict[int, Any]] = None,
 ) -> Dict[int, Any]:
     """Assign partitions to the consumer and seek to the requested offsets."""
 
@@ -307,6 +536,13 @@ def _initialise_consumer_assignment(
                 consumer.seek(TopicPartition(topic, partition, OFFSET_END))
                 initial_offsets[partition] = "latest"
         else:  # resume
+            resume_offsets = resume_state or {}
+            for partition in partition_list:
+                offset = resume_offsets.get(partition)
+                if isinstance(offset, int) and offset >= 0:
+                    consumer.seek(TopicPartition(topic, partition, offset))
+                    initial_offsets[partition] = offset
+
             committed: Sequence[Any] = []
             committed_fn = getattr(consumer, "committed", None)
             if callable(committed_fn):
@@ -389,26 +625,320 @@ def _matches_subscription(subscription: SubscriptionState, payload: Dict[str, An
     return True
 
 
+def _decode_message_value(raw_value: Any) -> Dict[str, Any]:
+    if raw_value is None:
+        return {}
+
+    if isinstance(raw_value, (bytes, bytearray)):
+        try:
+            text = raw_value.decode("utf-8")
+        except UnicodeDecodeError:
+            text = raw_value.decode("utf-8", errors="replace")
+    elif isinstance(raw_value, str):
+        text = raw_value
+    elif isinstance(raw_value, dict):
+        return dict(raw_value)
+    else:
+        return {"value": raw_value}
+
+    try:
+        decoded = json.loads(text)
+    except (TypeError, ValueError):
+        return {"value": text}
+
+    if isinstance(decoded, dict):
+        return decoded
+
+    return {"value": decoded}
+
+
+def _decode_kafka_headers(raw_headers: Any) -> Dict[str, Any]:
+    result: Dict[str, Any] = {}
+    if not raw_headers:
+        return result
+
+    try:
+        iterable = list(raw_headers)
+    except TypeError:
+        return result
+
+    for entry in iterable:
+        if not isinstance(entry, (list, tuple)) or len(entry) != 2:
+            continue
+        key, value = entry
+        if not isinstance(key, str):
+            continue
+        if value is None:
+            result[key] = None
+            continue
+        if isinstance(value, bytes):
+            try:
+                result[key] = value.decode("utf-8")
+            except UnicodeDecodeError:
+                result[key] = value.decode("utf-8", errors="replace")
+            continue
+        if isinstance(value, str):
+            result[key] = value
+            continue
+        result[key] = str(value)
+    return result
+
+
+def _coerce_text(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        return text or None
+    if isinstance(value, bytes):
+        try:
+            text = value.decode("utf-8")
+        except UnicodeDecodeError:
+            text = value.decode("utf-8", errors="replace")
+        return text or None
+    text = str(value)
+    text = text.strip()
+    return text or None
+
+
+def _merge_transport_metadata(
+    subscription: SubscriptionState,
+    payload_transport: Dict[str, Any] | None,
+    *,
+    topic: Optional[str],
+    partition: Optional[int],
+    key_text: Optional[str],
+) -> Dict[str, Any]:
+    transport: Dict[str, Any] = dict(payload_transport or {})
+    if topic:
+        transport.setdefault("topic", topic)
+    if isinstance(partition, int) and partition >= 0:
+        transport.setdefault("partition", partition)
+    if key_text is not None:
+        transport.setdefault("key", key_text)
+    transport.setdefault("session", subscription.session_id)
+    transport.setdefault("subject", subscription.subject)
+    return transport
+
+
 def _find_next_message(subscription: SubscriptionState) -> Optional[Dict[str, Any]]:
-    last_seen = subscription.last_message_id
+    consumer = subscription.consumer
+    if consumer is None:
+        return None
 
-    for entry in TRANSPORT.messages:
-        if not isinstance(entry, dict):
-            continue
-        message_id = entry.get("id")
-        if not isinstance(message_id, int):
-            continue
-        if message_id <= last_seen:
-            continue
-        payload = entry.get("payload")
-        if not isinstance(payload, dict):
-            continue
-        if not _matches_subscription(subscription, payload):
-            continue
-        subscription.last_message_id = message_id
-        return {"id": message_id, "payload": payload}
+    poll_fn = getattr(consumer, "poll", None)
+    if not callable(poll_fn):
+        return None
 
-    return None
+    try:
+        message = poll_fn(0.1)
+    except TypeError:
+        message = poll_fn()
+
+    if message is None:
+        return None
+
+    error_fn = getattr(message, "error", None)
+    if callable(error_fn):
+        error = error_fn()
+        if error:  # pragma: no cover - backend error signalling
+            return None
+
+    topic = None
+    topic_fn = getattr(message, "topic", None)
+    if callable(topic_fn):
+        topic = topic_fn()
+
+    partition: Optional[int] = None
+    partition_fn = getattr(message, "partition", None)
+    if callable(partition_fn):
+        try:
+            partition_candidate = partition_fn()
+            if isinstance(partition_candidate, int):
+                partition = partition_candidate
+        except Exception:  # pragma: no cover - backend quirks
+            partition = None
+
+    offset: Optional[int] = None
+    offset_fn = getattr(message, "offset", None)
+    if callable(offset_fn):
+        try:
+            offset_candidate = offset_fn()
+            if isinstance(offset_candidate, int):
+                offset = offset_candidate
+        except Exception:  # pragma: no cover - backend quirks
+            offset = None
+
+    raw_value_fn = getattr(message, "value", None)
+    raw_value = raw_value_fn() if callable(raw_value_fn) else None
+    payload = _decode_message_value(raw_value)
+
+    headers_raw_fn = getattr(message, "headers", None)
+    headers_raw = headers_raw_fn() if callable(headers_raw_fn) else headers_raw_fn
+    headers_map = _decode_kafka_headers(headers_raw)
+
+    payload_headers = payload.get("headers") if isinstance(payload.get("headers"), dict) else {}
+    if headers_map:
+        kafka_headers = payload_headers.get("kafka") if isinstance(payload_headers.get("kafka"), dict) else {}
+        kafka_headers.update(headers_map)
+        payload_headers["kafka"] = kafka_headers
+        payload["headers"] = payload_headers
+
+    key_fn = getattr(message, "key", None)
+    key_value = key_fn() if callable(key_fn) else None
+    key_text = _coerce_text(key_value)
+
+    payload_transport = payload.get("transport") if isinstance(payload.get("transport"), dict) else None
+    transport_info = _merge_transport_metadata(
+        subscription,
+        payload_transport,
+        topic=topic if isinstance(topic, str) else None,
+        partition=partition,
+        key_text=key_text,
+    )
+    payload["transport"] = transport_info
+
+    metadata: Dict[str, Any] = {}
+    if isinstance(topic, str):
+        metadata["topic"] = topic
+    if isinstance(partition, int):
+        metadata["partition"] = partition
+    if isinstance(offset, int):
+        metadata["offset"] = offset
+        subscription.last_message_id = offset
+        if isinstance(partition, int):
+            subscription.resume_offsets[partition] = offset + 1
+
+    timestamp_fn = getattr(message, "timestamp", None)
+    if callable(timestamp_fn):
+        try:
+            timestamp_data = timestamp_fn()
+        except TypeError:
+            timestamp_data = timestamp_fn
+        if isinstance(timestamp_data, tuple) and len(timestamp_data) == 2:
+            ts_type, ts_value = timestamp_data
+            if ts_value is not None:
+                metadata["timestamp"] = ts_value
+            if ts_type is not None:
+                metadata["timestamp_type"] = ts_type
+
+    if key_text is not None:
+        metadata["key"] = key_text
+
+    metadata["transport"] = dict(transport_info)
+
+    return {
+        "id": offset,
+        "message": message,
+        "payload": payload,
+        "headers": payload_headers if headers_map else payload.get("headers"),
+        "transport": transport_info,
+        "metadata": metadata,
+        "topic": topic,
+        "partition": partition,
+        "offset": offset,
+    }
+
+
+def _commit_subscription_message(
+    subscription: SubscriptionState, message_entry: Dict[str, Any]
+) -> None:
+    consumer = subscription.consumer
+    if consumer is None:
+        return
+
+    commit_fn = getattr(consumer, "commit", None)
+    if not callable(commit_fn):
+        return
+
+    message = message_entry.get("message")
+
+    try:
+        if message is not None:
+            try:
+                commit_fn(message=message)
+            except TypeError:
+                commit_fn(message)
+            return
+    except Exception as exc:  # pragma: no cover - backend commit failure guard
+        raise RuntimeError(f"Kafka offset commit failed: {exc}") from exc
+
+    partition = message_entry.get("partition")
+    offset = message_entry.get("offset")
+    topic = message_entry.get("topic")
+    if not isinstance(topic, str) or not topic:
+        topic = subscription.topic
+
+    offsets: List[TopicPartition] = []
+    if isinstance(partition, int) and isinstance(offset, int):
+        offsets.append(TopicPartition(topic, partition, offset + 1))
+
+    if not offsets:
+        return
+
+    try:
+        commit_fn(offsets=offsets)
+    except TypeError:
+        commit_fn(offsets)
+    except Exception as exc:  # pragma: no cover - backend commit failure guard
+        raise RuntimeError(f"Kafka offset commit failed: {exc}") from exc
+
+
+def _persist_subscription_offsets(subscription: SubscriptionState) -> None:
+    if not subscription.resume_offsets:
+        return
+
+    valid_offsets: Dict[int, int] = {}
+    for partition, offset in subscription.resume_offsets.items():
+        if not isinstance(partition, int):
+            continue
+        if isinstance(offset, int) and offset >= 0:
+            valid_offsets[partition] = offset
+
+    try:
+        session = SESSION_STORE.get(subscription.session_id)
+    except KeyError:
+        return
+
+    existing = getattr(session, "kafka_resume_offsets", None)
+    if not isinstance(existing, dict):
+        existing = {}
+
+    if valid_offsets:
+        topic_offsets = existing.get(subscription.topic)
+        if not isinstance(topic_offsets, dict):
+            topic_offsets = {}
+        for partition, offset in valid_offsets.items():
+            topic_offsets[partition] = offset
+        existing[subscription.topic] = topic_offsets
+    else:
+        existing.pop(subscription.topic, None)
+
+    # Remove empty topic entries to avoid stale resume data.
+    existing = {
+        topic: offsets
+        for topic, offsets in existing.items()
+        if isinstance(offsets, dict) and offsets
+    }
+
+    setattr(session, "kafka_resume_offsets", existing)
+
+
+def _close_subscription(subscription: Optional[SubscriptionState]) -> None:
+    if subscription is None:
+        return
+
+    _persist_subscription_offsets(subscription)
+
+    consumer = getattr(subscription, "consumer", None)
+    subscription.consumer = None
+    if consumer is None:
+        return
+
+    close_fn = getattr(consumer, "close", None)
+    if callable(close_fn):
+        with suppress(Exception):  # pragma: no cover - defensive cleanup
+            close_fn()
 
 
 @kafka_consumer.get("/")
@@ -597,9 +1127,30 @@ def api_subscribe():
 
     partitions = _resolve_requested_partitions(topic, partition_value, topic_partitions)
 
+    resume_state: Dict[int, Any] = {}
+    session_resume_offsets = getattr(session, "kafka_resume_offsets", None)
+    if isinstance(session_resume_offsets, dict):
+        topic_resume = session_resume_offsets.get(topic)
+        if isinstance(topic_resume, dict):
+            for partition_key, offset_value in topic_resume.items():
+                try:
+                    partition_index = int(partition_key)
+                except (TypeError, ValueError):
+                    continue
+                try:
+                    offset_number = int(offset_value)
+                except (TypeError, ValueError):
+                    continue
+                if partition_index >= 0 and offset_number >= 0:
+                    resume_state[partition_index] = offset_number
+
     try:
         resume_offsets = _initialise_consumer_assignment(
-            consumer, topic, partitions, offset_mode=offset_mode
+            consumer,
+            topic,
+            partitions,
+            offset_mode=offset_mode,
+            resume_state=resume_state if offset_mode == "resume" else None,
         )
     except RuntimeError as exc:
         close_fn = getattr(consumer, "close", None)
@@ -607,6 +1158,17 @@ def api_subscribe():
             with suppress(Exception):  # pragma: no cover - defensive cleanup
                 close_fn()
         return jsonify(error=str(exc)), 502
+
+    auto_commit_setting = consumer_config.get("enable.auto.commit")
+    if isinstance(auto_commit_setting, str):
+        auto_commit = auto_commit_setting.strip().lower() in {
+            "true",
+            "1",
+            "yes",
+            "on",
+        }
+    else:
+        auto_commit = bool(auto_commit_setting)
 
     subscription = SubscriptionState(
         session_id=session_id,
@@ -621,6 +1183,7 @@ def api_subscribe():
         ast=load_result.ast,
         metadata=enriched_metadata,
         offset_mode=offset_mode,
+        auto_commit=auto_commit,
         consumer=consumer,
         resume_offsets=resume_offsets,
     )
@@ -648,6 +1211,7 @@ def api_unsubscribe():
         return jsonify(error=str(exc)), 400
 
     removed = SUBSCRIPTIONS.remove(session_id)
+    _close_subscription(removed)
     response: Dict[str, Any] = {
         "status": "unsubscribed",
         "session": session_id,
@@ -685,25 +1249,64 @@ def api_next():
             subject=subscription.subject,
         )
 
-    payload_body = message_entry.get("payload", {})
-    transport_info = (
-        payload_body.get("transport")
-        if isinstance(payload_body.get("transport"), dict)
-        else None
-    )
-    headers_info = (
-        payload_body.get("headers")
-        if isinstance(payload_body.get("headers"), dict)
-        else None
-    )
+    commit_required = (not subscription.auto_commit) or subscription.offset_mode == "resume"
+    if commit_required:
+        try:
+            _commit_subscription_message(subscription, message_entry)
+        except RuntimeError as exc:
+            return jsonify(error=str(exc)), 502
+
+    payload_body = message_entry.get("payload")
+    if not isinstance(payload_body, dict):
+        payload_body = {"value": payload_body}
+
+    transport_info = None
+    if isinstance(payload_body.get("transport"), dict):
+        transport_info = payload_body.get("transport")
+    elif isinstance(message_entry.get("transport"), dict):
+        transport_info = message_entry.get("transport")
+    else:
+        candidate_transport: Dict[str, Any] = {}
+        topic_value = message_entry.get("topic") or subscription.topic
+        if isinstance(topic_value, str) and topic_value:
+            candidate_transport["topic"] = topic_value
+        partition_value = message_entry.get("partition")
+        if isinstance(partition_value, int):
+            candidate_transport["partition"] = partition_value
+        if candidate_transport:
+            transport_info = candidate_transport
+
+    headers_info = None
+    if isinstance(payload_body.get("headers"), dict):
+        headers_info = payload_body.get("headers")
+    elif isinstance(message_entry.get("headers"), dict):
+        headers_info = message_entry.get("headers")
 
     response_metadata = dict(subscription.metadata)
-    if transport_info:
-        response_metadata = {**response_metadata, **transport_info}
+    if isinstance(transport_info, dict):
+        for key, value in transport_info.items():
+            if value not in (None, ""):
+                response_metadata[key] = value
+
+    message_metadata = message_entry.get("metadata")
+    if isinstance(message_metadata, dict):
+        transport_meta = message_metadata.get("transport")
+        for key, value in message_metadata.items():
+            if key == "transport":
+                continue
+            response_metadata[key] = value
+        if isinstance(transport_meta, dict):
+            for key, value in transport_meta.items():
+                if value not in (None, ""):
+                    response_metadata[key] = value
 
     instance_payload = payload_body.get("instance")
     if not isinstance(instance_payload, dict):
         instance_payload = None
+
+    message_id = message_entry.get("id")
+    if not isinstance(message_id, int) and isinstance(message_entry.get("offset"), int):
+        message_id = message_entry.get("offset")
 
     return jsonify(
         status="ok",
@@ -714,7 +1317,7 @@ def api_next():
         key=subscription.key,
         schema=_build_schema_payload(subscription),
         metadata=response_metadata,
-        message_id=message_entry.get("id"),
+        message_id=message_id,
         payload=payload_body,
         headers=headers_info,
         transport=transport_info,
