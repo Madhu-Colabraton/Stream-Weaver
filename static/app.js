@@ -29,6 +29,7 @@ const kafkaPreviewSection = (typeof document !== "undefined"
   ? document.querySelector(".preview-section")
   : null;
 const kafkaPreviewToggle = document.getElementById("kafkaPreviewToggle");
+const kafkaOffsetModeInput = document.getElementById("kafkaOffsetMode");
 let kafkaPreviewToggleHoverActive = false;
 let kafkaPreviewTooltipHoverActive = false;
 let kafkaPreviewPinnedActive = false;
@@ -285,6 +286,20 @@ function dispatchConsumerEvent(eventName, detail = {}) {
   }
 }
 
+function normalizeKafkaOffsetMode(value) {
+  const raw = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (!raw) {
+    return "latest";
+  }
+  if (raw === "beginning" || raw === "earliest" || raw === "from_beginning" || raw === "from-beginning") {
+    return "beginning";
+  }
+  if (raw === "resume" || raw === "last_committed" || raw === "last-committed") {
+    return "resume";
+  }
+  return "latest";
+}
+
 function getSelectedKafkaTopic() {
   if (!kafkaTopicInput || typeof kafkaTopicInput.value !== "string") {
     return "";
@@ -297,6 +312,13 @@ function getSelectedKafkaPartition() {
     return "";
   }
   return kafkaPartitionInput.value.trim();
+}
+
+function getSelectedKafkaOffsetMode() {
+  if (!kafkaOffsetModeInput || typeof kafkaOffsetModeInput.value !== "string") {
+    return "latest";
+  }
+  return normalizeKafkaOffsetMode(kafkaOffsetModeInput.value);
 }
 
 function syncConsumerControls() {
@@ -388,6 +410,9 @@ function collectConsumerDispatchDetail(overrides = {}) {
     ? overrides.subject
     : (registryState.selectedSubject
       || (CURRENT.metadata && typeof CURRENT.metadata.subject === "string" ? CURRENT.metadata.subject : ""));
+  const offsetModeSource = overrides.offsetMode !== undefined
+    ? overrides.offsetMode
+    : getSelectedKafkaOffsetMode();
   const keyValue = kafkaKeyInput && typeof kafkaKeyInput.value === "string"
     ? kafkaKeyInput.value.trim()
     : "";
@@ -396,6 +421,7 @@ function collectConsumerDispatchDetail(overrides = {}) {
     topic: typeof topicSource === "string" ? topicSource.trim() : "",
     session: typeof sessionSource === "string" ? sessionSource.trim() : "",
     subject: typeof subjectSource === "string" ? subjectSource.trim() : "",
+    offsetMode: normalizeKafkaOffsetMode(offsetModeSource),
   };
   const partitionText = typeof partitionSource === "string" ? partitionSource.trim() : "";
   if (partitionText) {
@@ -653,6 +679,7 @@ function normalizeConsumerRequestDetail(rawDetail) {
     subject: typeof detail.subject === "string" ? detail.subject.trim() : "",
     partition: "",
     key: "",
+    offsetMode: normalizeKafkaOffsetMode(detail.offsetMode),
   };
 
   if (detail.partition !== undefined && detail.partition !== null) {
@@ -661,6 +688,10 @@ function normalizeConsumerRequestDetail(rawDetail) {
 
   if (detail.key !== undefined && detail.key !== null) {
     normalized.key = typeof detail.key === "string" ? detail.key : String(detail.key);
+  }
+
+  if (detail.offset_mode !== undefined && detail.offset_mode !== null && !detail.offsetMode) {
+    normalized.offsetMode = normalizeKafkaOffsetMode(detail.offset_mode);
   }
 
   return normalized;
@@ -710,6 +741,10 @@ function resolveConsumerRequestDetail(rawDetail) {
     normalized.key = kafkaKeyInput.value.trim();
   }
 
+  if (!normalized.offsetMode) {
+    normalized.offsetMode = getSelectedKafkaOffsetMode();
+  }
+
   return normalized;
 }
 
@@ -735,6 +770,9 @@ function buildConsumerRequestPayload(detail) {
     }
     if (detail.key) {
       payload.key = detail.key;
+    }
+    if (detail.offsetMode) {
+      payload.offset_mode = detail.offsetMode;
     }
   }
   return payload;
