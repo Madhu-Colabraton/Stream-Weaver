@@ -770,11 +770,181 @@ function extractConsumerErrorMessage(responseBody) {
   return "";
 }
 
+function snapshotForConsumerLog(value) {
+  if (value === null) {
+    return "null";
+  }
+  if (value === undefined) {
+    return "";
+  }
+  if (typeof value === "string") {
+    return value;
+  }
+  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return String(value);
+    }
+  }
+  if (typeof value === "object") {
+    if (typeof structuredClone === "function") {
+      try {
+        const cloned = structuredClone(value);
+        return JSON.stringify(cloned, null, 2);
+      } catch {
+        /* ignore clone failure and fall back */
+      }
+    }
+    try {
+      return JSON.stringify(value, null, 2);
+    } catch {
+      try {
+        return JSON.stringify(JSON.parse(JSON.stringify(value)), null, 2);
+      } catch {
+        return String(value);
+      }
+    }
+  }
+  return String(value);
+}
+
+function truncateConsumerLogText(text, limit = 4000) {
+  if (typeof text !== "string") {
+    return "";
+  }
+  if (text.length <= limit) {
+    return text;
+  }
+  return `${text.slice(0, Math.max(0, limit - 1))}…`;
+}
+
+function recordConsumerActivity({ action, request, response, ok, message, timestamp } = {}) {
+  if (!isKafkaConsumer) {
+    return;
+  }
+
+  const timeValue = timestamp instanceof Date ? timestamp : new Date();
+  const entry = {
+    id: `${timeValue.getTime()}-${Math.random().toString(36).slice(2, 8)}`,
+    timestamp: timeValue,
+    action: typeof action === "string" && action.trim() ? action.trim() : "action",
+    request: truncateConsumerLogText(
+      typeof request === "string" ? request : snapshotForConsumerLog(request),
+    ),
+    response: truncateConsumerLogText(
+      typeof response === "string" ? response : snapshotForConsumerLog(response),
+    ),
+    ok: Boolean(ok),
+    message: typeof message === "string" ? message : (message ? String(message) : ""),
+  };
+
+  consumerState.activityLog.unshift(entry);
+  if (consumerState.activityLog.length > CONSUMER_ACTIVITY_LIMIT) {
+    consumerState.activityLog.length = CONSUMER_ACTIVITY_LIMIT;
+  }
+  renderConsumerActivityLog();
+}
+
+function renderConsumerActivityLog() {
+  if (!isKafkaConsumer || !consumerActivityBody) {
+    return;
+  }
+
+  consumerActivityBody.innerHTML = "";
+  const entries = Array.isArray(consumerState.activityLog)
+    ? consumerState.activityLog
+    : [];
+
+  if (entries.length === 0) {
+    const emptyRow = document.createElement("tr");
+    emptyRow.className = "empty";
+    const cell = document.createElement("td");
+    cell.colSpan = 4;
+    cell.textContent = "No consumer activity captured yet.";
+    emptyRow.appendChild(cell);
+    consumerActivityBody.appendChild(emptyRow);
+    return;
+  }
+
+  const timeFormatter = (() => {
+    try {
+      return new Intl.DateTimeFormat(undefined, {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      });
+    } catch {
+      return null;
+    }
+  })();
+
+  entries.forEach((entry) => {
+    const row = document.createElement("tr");
+    row.classList.add(entry.ok ? "ok" : "err");
+
+    const timeCell = document.createElement("td");
+    const time = entry.timestamp instanceof Date
+      ? entry.timestamp
+      : new Date(entry.timestamp || Date.now());
+    timeCell.textContent = timeFormatter ? timeFormatter.format(time) : time.toLocaleTimeString();
+    timeCell.title = time.toISOString();
+    row.appendChild(timeCell);
+
+    const actionCell = document.createElement("td");
+    actionCell.textContent = entry.action;
+    row.appendChild(actionCell);
+
+    const requestCell = document.createElement("td");
+    if (entry.request) {
+      const pre = document.createElement("pre");
+      pre.textContent = entry.request;
+      requestCell.appendChild(pre);
+    } else {
+      requestCell.textContent = "—";
+    }
+    row.appendChild(requestCell);
+
+    const responseCell = document.createElement("td");
+    if (entry.response) {
+      const pre = document.createElement("pre");
+      pre.textContent = entry.response;
+      responseCell.appendChild(pre);
+    } else if (entry.message) {
+      responseCell.textContent = entry.message;
+    } else {
+      responseCell.textContent = entry.ok ? "Success" : "";
+    }
+    row.appendChild(responseCell);
+
+    consumerActivityBody.appendChild(row);
+  });
+}
+
+function clearConsumerActivityLog() {
+  if (!isKafkaConsumer) {
+    return;
+  }
+  consumerState.activityLog = [];
+  renderConsumerActivityLog();
+}
+
 async function postConsumerEndpoint(endpoint, payload, actionLabel) {
   const label = actionLabel || "perform this action";
+  const requestSnapshot = snapshotForConsumerLog(payload || {});
+  const startedAt = new Date();
 
   if (typeof fetch !== "function") {
-    setStatus(`Cannot ${label}; this browser does not support fetch().`, "err");
+    const message = `Cannot ${label}; this browser does not support fetch().`;
+    setStatus(message, "err");
+    recordConsumerActivity({
+      action: label,
+      request: requestSnapshot,
+      response: null,
+      ok: false,
+      message,
+      timestamp: startedAt,
+    });
     return { ok: false, body: null };
   }
 
@@ -805,13 +975,37 @@ async function postConsumerEndpoint(endpoint, payload, actionLabel) {
     if (!response.ok) {
       const message = extractConsumerErrorMessage(responseBody) || `Failed to ${label}.`;
       setStatus(message, "err");
+      recordConsumerActivity({
+        action: label,
+        request: requestSnapshot,
+        response: responseBody,
+        ok: false,
+        message,
+        timestamp: startedAt,
+      });
       return { ok: false, body: responseBody };
     }
 
+    recordConsumerActivity({
+      action: label,
+      request: requestSnapshot,
+      response: responseBody,
+      ok: true,
+      timestamp: startedAt,
+    });
     return { ok: true, body: responseBody };
   } catch (err) {
     console.error(`Failed to ${label}:`, err);
-    setStatus(`Network error while trying to ${label}.`, "err");
+    const message = `Network error while trying to ${label}.`;
+    setStatus(message, "err");
+    recordConsumerActivity({
+      action: label,
+      request: requestSnapshot,
+      response: err && err.message ? err.message : null,
+      ok: false,
+      message,
+      timestamp: startedAt,
+    });
     return { ok: false, body: null };
   }
 }
@@ -1018,6 +1212,7 @@ const kafkaPartitionInput = document.getElementById("kafkaPartition");
 const kafkaKeyInput     = document.getElementById("kafkaKey");
 const btnSubscribe      = document.getElementById("btnSubscribe");
 const btnNext           = document.getElementById("btnNext");
+const consumerActivityBody = document.getElementById("consumerActivityBody");
 const kafkaTopicIsSelect = !!(kafkaTopicInput && typeof kafkaTopicInput.tagName === "string"
   && kafkaTopicInput.tagName.toLowerCase() === "select");
 const kafkaTopicPlaceholderText = (() => {
@@ -1060,6 +1255,7 @@ const CONSUMER_EVENT_NAMES = {
   next: "stream-weaver:consumer-next",
   message: "stream-weaver:consumer-message",
 };
+const CONSUMER_ACTIVITY_LIMIT = 10;
 const consumerState = {
   subscribed: false,
   fetchingTopics: false,
@@ -1069,6 +1265,7 @@ const consumerState = {
   selectedTopic: "",
   selectedPartition: "",
   topicPlaceholder: kafkaTopicPlaceholderText || "Select topic…",
+  activityLog: [],
 };
 
 if (kafkaMessagePreview) {
@@ -4581,6 +4778,7 @@ function resetAppForFreshNavigation({ preserveSchemaSources = false } = {}) {
   showReadyStatus();
 
   clearKafkaPreview();
+  clearConsumerActivityLog();
 
   if (!preserveSchemaSources) {
     if (fileInput) {
@@ -7847,17 +8045,21 @@ function expandFlat(map) {
 
 // ---------- Regenerate ----------
 if (btnRegenerate) {
-  if (isKafkaProducer) {
-    btnRegenerate.addEventListener("click", () => {
-      if (!CURRENT.flattened_schema) { setStatus("Load a schema first.", "err"); return; }
-      CURRENT.seedBase = (CURRENT.seedBase + 1) >>> 0;
-      renderMergedFormTree();
+  btnRegenerate.addEventListener("click", () => {
+    if (!CURRENT.flattened_schema) {
+      setStatus("Load a schema first.", "err");
+      return;
+    }
+
+    CURRENT.seedBase = (CURRENT.seedBase + 1) >>> 0;
+    renderMergedFormTree();
+
+    if (usesKafkaWorkflow) {
       refreshKafkaPreview();
-      setStatus("Values regenerated.", "ok");
-    });
-  } else {
-    syncTreeDependentActionAvailability(false);
-  }
+    }
+
+    setStatus("Values regenerated.", "ok");
+  });
 }
 
 // ---------- Primary action ----------
