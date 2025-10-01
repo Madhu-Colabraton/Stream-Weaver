@@ -660,10 +660,38 @@ def _initialise_consumer_assignment(
     offset_mode: str,
     resume_state: Optional[Dict[int, Any]] = None,
 ) -> Dict[int, Any]:
-    """Assign partitions to the consumer and seek to the requested offsets."""
+    """Assign partitions to the consumer and position offsets as requested."""
 
     partition_list = [int(p) for p in partitions]
-    assignment = [TopicPartition(topic, partition) for partition in partition_list]
+
+    initial_offsets: Dict[int, Any] = {}
+    pending_committed: Set[int] = set()
+    assignment: List[Any] = []
+
+    resume_offsets = resume_state or {}
+
+    for partition in partition_list:
+        if offset_mode == "beginning":
+            if OFFSET_BEGINNING is None:
+                raise RuntimeError(
+                    "Kafka consumer backend does not support beginning offset seek."
+                )
+            assignment.append(TopicPartition(topic, partition, OFFSET_BEGINNING))
+            initial_offsets[partition] = "beginning"
+            continue
+
+        if offset_mode == "latest":
+            assignment.append(TopicPartition(topic, partition, OFFSET_END))
+            initial_offsets[partition] = "latest"
+            continue
+
+        offset = resume_offsets.get(partition)
+        if isinstance(offset, int) and offset >= 0:
+            assignment.append(TopicPartition(topic, partition, offset))
+            initial_offsets[partition] = offset
+        else:
+            assignment.append(TopicPartition(topic, partition))
+            pending_committed.add(partition)
 
     try:
         consumer.assign(assignment)
@@ -672,57 +700,44 @@ def _initialise_consumer_assignment(
 
     _prime_consumer_assignment(consumer, assignment)
 
-    initial_offsets: Dict[int, Any] = {}
-
-    def _seek_with_assignment_retry(partition: int, offset: Any) -> None:
-        attempts = 0
-        while True:
+    if pending_committed:
+        committed_fn = getattr(consumer, "committed", None)
+        committed: Sequence[Any] = []
+        if callable(committed_fn):
             try:
-                consumer.seek(TopicPartition(topic, partition, offset))
-                return
-            except Exception as exc:
-                attempts += 1
-                if not _should_retry_seek(exc) or attempts >= 3:
-                    raise
-                _prime_consumer_assignment(consumer, assignment)
-                time.sleep(0.05)
+                committed = committed_fn(assignment, timeout=1.0)
+            except TypeError:
+                committed = committed_fn(assignment)
 
-    try:
-        if offset_mode == "beginning":
-            if OFFSET_BEGINNING is None:
-                raise RuntimeError("Kafka consumer backend does not support beginning offset seek.")
-            for partition in partition_list:
-                _seek_with_assignment_retry(partition, OFFSET_BEGINNING)
-                initial_offsets[partition] = "beginning"
-        elif offset_mode == "latest":
-            for partition in partition_list:
-                _seek_with_assignment_retry(partition, OFFSET_END)
-                initial_offsets[partition] = "latest"
-        else:  # resume
-            resume_offsets = resume_state or {}
-            for partition in partition_list:
-                offset = resume_offsets.get(partition)
-                if isinstance(offset, int) and offset >= 0:
-                    _seek_with_assignment_retry(partition, offset)
-                    initial_offsets[partition] = offset
+        resolved_committed: Dict[int, int] = {}
+        for entry in committed or []:
+            partition = getattr(entry, "partition", None)
+            offset = getattr(entry, "offset", None)
+            if isinstance(partition, int) and isinstance(offset, int) and offset >= 0:
+                resolved_committed[partition] = offset
 
-            committed: Sequence[Any] = []
-            committed_fn = getattr(consumer, "committed", None)
-            if callable(committed_fn):
-                try:
-                    committed = committed_fn(assignment, timeout=1.0)
-                except TypeError:
-                    committed = committed_fn(assignment)
-            for entry in committed or []:
-                partition = getattr(entry, "partition", None)
-                offset = getattr(entry, "offset", None)
-                if isinstance(partition, int) and isinstance(offset, int) and offset >= 0:
-                    _seek_with_assignment_retry(partition, offset)
-                    initial_offsets[partition] = offset
-            for partition in partition_list:
-                initial_offsets.setdefault(partition, None)
-    except Exception as exc:  # pragma: no cover - backend error guard
-        raise RuntimeError(f"Kafka consumer seek failed: {exc}") from exc
+        if resolved_committed:
+            updated_assignment: List[Any] = []
+            for tp in assignment:
+                partition = getattr(tp, "partition", None)
+                if isinstance(partition, int) and partition in resolved_committed:
+                    updated_assignment.append(
+                        TopicPartition(topic, partition, resolved_committed[partition])
+                    )
+                    initial_offsets[partition] = resolved_committed[partition]
+                else:
+                    updated_assignment.append(tp)
+
+            try:
+                consumer.assign(updated_assignment)
+            except Exception as exc:  # pragma: no cover - backend error guard
+                raise RuntimeError(f"Kafka consumer assignment failed: {exc}") from exc
+
+            assignment = updated_assignment
+            _prime_consumer_assignment(consumer, assignment)
+
+        for partition in pending_committed:
+            initial_offsets.setdefault(partition, None)
 
     return initial_offsets
 
