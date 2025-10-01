@@ -84,6 +84,26 @@ function removeAttributeIfPossible(element, attribute) {
   }
 }
 
+function clearConsumerRenderedMessage({ preserveMetadata = true } = {}) {
+  resetMergedFormState();
+  if (treePane) {
+    treePane.innerHTML = "";
+    treePane.setAttribute("hidden", "");
+  }
+  CURRENT.kind = null;
+  CURRENT.fields = null;
+  CURRENT.ast = null;
+  CURRENT.flattened_schema = null;
+  CURRENT.seedBase = 0;
+  if (!preserveMetadata) {
+    CURRENT.metadata = {};
+  }
+  refreshRecordSummarySnapshots();
+  clearKafkaPreview();
+  syncTreeDependentActionAvailability(false);
+  refreshAppPropertiesBindings({ silent: true });
+}
+
 function updateKafkaPreviewTooltipVisibility() {
   if (!kafkaPreviewTooltip || !kafkaPreviewSection) {
     return;
@@ -389,6 +409,7 @@ function syncConsumerControls() {
       || !consumerState.subscribed
       || consumerState.isAdvancing
       || consumerState.pendingRequest
+      || !consumerState.canRequestNext
     );
     btnNext.disabled = disableNext;
     if (disableNext) {
@@ -427,10 +448,20 @@ function collectConsumerDispatchDetail(overrides = {}) {
     subject: typeof subjectSource === "string" ? subjectSource.trim() : "",
     offsetMode: normalizeKafkaOffsetMode(offsetModeSource),
     groupId: typeof groupIdSource === "string" ? groupIdSource.trim() : "",
+    subjectProvided: Object.prototype.hasOwnProperty.call(overrides, "subject")
+      ? Boolean(typeof subjectSource === "string" ? subjectSource.trim() : subjectSource)
+      : false,
+    partitionProvided: false,
   };
   const partitionText = typeof partitionSource === "string" ? partitionSource.trim() : "";
   if (partitionText) {
     detail.partition = partitionText;
+    if (Object.prototype.hasOwnProperty.call(overrides, "partition")) {
+      detail.partitionProvided = true;
+    }
+  }
+  if (!detail.partitionProvided && Object.prototype.hasOwnProperty.call(overrides, "partition")) {
+    detail.partitionProvided = false;
   }
   if (keyValue) {
     detail.key = keyValue;
@@ -469,7 +500,11 @@ async function handleConsumerSubscribeClick(event) {
   consumerState.selectedTopic = topicValue;
   consumerState.selectedPartition = getSelectedKafkaPartition();
   consumerState.isAdvancing = false;
-  const detail = collectConsumerDispatchDetail({ topic: topicValue, partition: consumerState.selectedPartition });
+  const overrides = { topic: topicValue };
+  if (consumerState.partitionManuallySelected && consumerState.selectedPartition) {
+    overrides.partition = consumerState.selectedPartition;
+  }
+  const detail = collectConsumerDispatchDetail(overrides);
   await handleConsumerSubscribeEvent({ detail });
 }
 
@@ -483,10 +518,11 @@ async function handleConsumerNextClick(event) {
   if (!consumerState.subscribed) {
     return;
   }
-  const detail = collectConsumerDispatchDetail({
-    topic: consumerState.subscribedTopic,
-    partition: consumerState.selectedPartition,
-  });
+  const overrides = { topic: consumerState.subscribedTopic };
+  if (consumerState.partitionManuallySelected && consumerState.selectedPartition) {
+    overrides.partition = consumerState.selectedPartition;
+  }
+  const detail = collectConsumerDispatchDetail(overrides);
   await handleConsumerNextEvent({ detail });
 }
 
@@ -516,6 +552,57 @@ function handleConsumerMessageEvent(event) {
   const payload = detail.payload && typeof detail.payload === "object" ? detail.payload : detail;
   if (!payload || typeof payload !== "object") {
     return;
+  }
+
+  const statusRaw = (() => {
+    if (typeof payload.status === "string") {
+      return payload.status.trim().toLowerCase();
+    }
+    if (typeof detail.status === "string") {
+      return detail.status.trim().toLowerCase();
+    }
+    return "";
+  })();
+
+  if (statusRaw === "empty") {
+    if (typeof payload.topic === "string" && payload.topic.trim()) {
+      consumerState.subscribedTopic = payload.topic.trim();
+    }
+    if (typeof payload.subject === "string" && payload.subject.trim()) {
+      registryState.selectedSubject = payload.subject.trim();
+      registryState.subjectManuallySelected = false;
+    }
+    consumerState.canRequestNext = false;
+    consumerState.pendingRequest = false;
+    consumerState.isAdvancing = false;
+    clearConsumerRenderedMessage();
+    const topicLabel = (() => {
+      if (typeof payload.topic === "string" && payload.topic.trim()) {
+        return payload.topic.trim();
+      }
+      if (typeof consumerState.subscribedTopic === "string" && consumerState.subscribedTopic.trim()) {
+        return consumerState.subscribedTopic.trim();
+      }
+      return "";
+    })();
+    const emptyMessage = topicLabel
+      ? `No messages available for “${topicLabel}”.`
+      : "No messages available for the current subscription.";
+    setStatus(emptyMessage, "info");
+    syncConsumerControls();
+    return;
+  }
+
+  if (statusRaw === "unsubscribed") {
+    consumerState.canRequestNext = false;
+    consumerState.partitionManuallySelected = false;
+    clearConsumerRenderedMessage({ preserveMetadata: false });
+    syncConsumerControls();
+    return;
+  }
+
+  if (statusRaw) {
+    consumerState.canRequestNext = true;
   }
 
   const schemaPayload = payload.schema && typeof payload.schema === "object" ? payload.schema : null;
@@ -587,12 +674,44 @@ function handleConsumerMessageEvent(event) {
     return "";
   })();
 
+  const offsetModeCandidate = (() => {
+    if (typeof payload.offset_mode === "string") {
+      return payload.offset_mode;
+    }
+    if (typeof detail.offset_mode === "string") {
+      return detail.offset_mode;
+    }
+    if (typeof detail.offsetMode === "string") {
+      return detail.offsetMode;
+    }
+    if (typeof metadata.offset_mode === "string") {
+      return metadata.offset_mode;
+    }
+    if (CURRENT.metadata && typeof CURRENT.metadata.offset_mode === "string") {
+      return CURRENT.metadata.offset_mode;
+    }
+    return "";
+  })();
+
+  const normalizedOffsetMode = normalizeKafkaOffsetMode(offsetModeCandidate);
+  if (normalizedOffsetMode) {
+    metadata.offset_mode = normalizedOffsetMode;
+  }
+
+  if (kafkaOffsetModeInput) {
+    const selectValue = normalizedOffsetMode === "beginning" ? "earliest" : normalizedOffsetMode;
+    if (selectValue && kafkaOffsetModeInput.value !== selectValue) {
+      kafkaOffsetModeInput.value = selectValue;
+    }
+  }
+
   if (sessionId) {
     registryState.sessionId = sessionId;
   }
 
   if (subject) {
     registryState.selectedSubject = subject;
+    registryState.subjectManuallySelected = false;
     if (registrySubjectSelect) {
       ensureSelectHasOption(registrySubjectSelect, subject);
       registrySubjectSelect.value = subject;
@@ -625,8 +744,10 @@ function handleConsumerMessageEvent(event) {
     });
     kafkaPartitionInput.value = partitionCandidate;
     consumerState.selectedPartition = partitionCandidate;
+    consumerState.partitionManuallySelected = false;
   } else {
     consumerState.selectedPartition = "";
+    consumerState.partitionManuallySelected = false;
   }
 
   CURRENT.kind = kindValue || CURRENT.kind;
@@ -723,6 +844,7 @@ function handleConsumerMessageEvent(event) {
   }
   consumerState.pendingRequest = false;
   consumerState.isAdvancing = false;
+  consumerState.canRequestNext = true;
   syncConsumerControls();
 }
 
@@ -736,10 +858,13 @@ function normalizeConsumerRequestDetail(rawDetail) {
     key: "",
     offsetMode: normalizeKafkaOffsetMode(detail.offsetMode),
     groupId: typeof detail.groupId === "string" ? detail.groupId.trim() : "",
+    subjectProvided: Boolean(detail && detail.subjectProvided === true),
+    partitionProvided: Boolean(detail && detail.partitionProvided === true),
   };
 
   if (detail.partition !== undefined && detail.partition !== null) {
     normalized.partition = String(detail.partition).trim();
+    normalized.partitionProvided = normalized.partitionProvided || normalized.partition !== "";
   }
 
   if (detail.key !== undefined && detail.key !== null) {
@@ -752,6 +877,10 @@ function normalizeConsumerRequestDetail(rawDetail) {
 
   if (!normalized.groupId && typeof detail.group_id === "string") {
     normalized.groupId = detail.group_id.trim();
+  }
+
+  if (Object.prototype.hasOwnProperty.call(detail, "subject")) {
+    normalized.subjectProvided = normalized.subjectProvided || Boolean(normalized.subject);
   }
 
   return normalized;
@@ -797,6 +926,40 @@ function resolveConsumerRequestDetail(rawDetail) {
     normalized.subject = registrySubject || metadataSubject;
   }
 
+  const subjectMapping = registryState.topicBySubject instanceof Map
+    ? registryState.topicBySubject
+    : null;
+  if (!normalized.subjectProvided && normalized.topic) {
+    if (subjectMapping && normalized.subject) {
+      const mapped = subjectMapping.get(normalized.subject);
+      if (mapped && mapped !== normalized.topic) {
+        normalized.subject = "";
+      }
+    }
+    if ((!normalized.subject || !normalized.subject.trim()) && subjectMapping) {
+      for (const [subjectKey, topicValue] of subjectMapping.entries()) {
+        if (topicValue === normalized.topic) {
+          normalized.subject = subjectKey;
+          break;
+        }
+      }
+    }
+  }
+
+  if (!normalized.subjectProvided && registryState.subjectManuallySelected && normalized.subject) {
+    normalized.subjectProvided = true;
+  }
+
+  if (!normalized.partitionProvided && consumerState.partitionManuallySelected) {
+    const manualPartition = typeof consumerState.selectedPartition === "string"
+      ? consumerState.selectedPartition.trim()
+      : "";
+    if (manualPartition) {
+      normalized.partition = manualPartition;
+      normalized.partitionProvided = true;
+    }
+  }
+
   if (!normalized.key && kafkaKeyInput && typeof kafkaKeyInput.value === "string") {
     normalized.key = kafkaKeyInput.value.trim();
   }
@@ -820,6 +983,20 @@ function resolveConsumerRequestDetail(rawDetail) {
   }
 
   if (!normalized.groupId) {
+    const props = registryState && registryState.clientProperties && typeof registryState.clientProperties === "object"
+      ? registryState.clientProperties
+      : null;
+    if (props) {
+      const direct = typeof props["group.id"] === "string" ? props["group.id"].trim() : "";
+      const alias = typeof props.group_id === "string" ? props.group_id.trim() : "";
+      const candidate = direct || alias;
+      if (candidate) {
+        normalized.groupId = candidate;
+      }
+    }
+  }
+
+  if (!normalized.groupId) {
     const sessionMeta = registryState && typeof registryState === "object" ? registryState.sessionMeta : null;
     const clientId = sessionMeta && typeof sessionMeta.client_id === "string" ? sessionMeta.client_id.trim() : "";
     if (clientId) {
@@ -835,6 +1012,13 @@ function resolveConsumerRequestDetail(rawDetail) {
     consumerState.groupId = normalized.groupId;
   }
 
+  normalized.subjectProvided = Boolean(normalized.subjectProvided && normalized.subject);
+  normalized.partitionProvided = Boolean(
+    normalized.partitionProvided
+    && normalized.partition !== undefined
+    && normalized.partition !== null
+    && String(normalized.partition).trim() !== ""
+  );
   return normalized;
 }
 
@@ -844,13 +1028,18 @@ function buildConsumerRequestPayload(detail) {
     if (detail.session) {
       payload.session = detail.session;
     }
-    if (detail.subject) {
+    if (detail.subjectProvided && detail.subject) {
       payload.subject = detail.subject;
     }
     if (detail.topic) {
       payload.topic = detail.topic;
     }
-    if (detail.partition !== undefined && detail.partition !== null && detail.partition !== "") {
+    if (
+      detail.partitionProvided
+      && detail.partition !== undefined
+      && detail.partition !== null
+      && detail.partition !== ""
+    ) {
       const numericPartition = Number(detail.partition);
       if (Number.isFinite(numericPartition) && !Number.isNaN(numericPartition)) {
         payload.partition = numericPartition;
@@ -1041,6 +1230,15 @@ function renderConsumerActivityLog() {
   });
 }
 
+if (kafkaOffsetModeInput && typeof kafkaOffsetModeInput.addEventListener === "function") {
+  kafkaOffsetModeInput.addEventListener("change", () => {
+    if (isKafkaConsumer) {
+      consumerState.canRequestNext = true;
+      syncConsumerControls();
+    }
+  });
+}
+
 function clearConsumerActivityLog() {
   if (!isKafkaConsumer) {
     return;
@@ -1228,6 +1426,8 @@ async function handleConsumerUnsubscribeEvent(event) {
     consumerState.isAdvancing = false;
     consumerState.selectedTopic = topic;
     consumerState.selectedPartition = "";
+    consumerState.partitionManuallySelected = false;
+    consumerState.canRequestNext = false;
 
     if (kafkaPartitionInput && typeof kafkaPartitionInput.value === "string") {
       kafkaPartitionInput.value = "";
@@ -1250,6 +1450,9 @@ async function handleConsumerUnsubscribeEvent(event) {
   } finally {
     consumerState.pendingRequest = false;
     consumerState.isAdvancing = false;
+    if (!consumerState.subscribed) {
+      consumerState.canRequestNext = false;
+    }
     syncConsumerControls();
   }
 }
@@ -1376,7 +1579,9 @@ const consumerState = {
   subscribedTopic: "",
   selectedTopic: "",
   selectedPartition: "",
+  partitionManuallySelected: false,
   groupId: "",
+  canRequestNext: false,
   topicPlaceholder: kafkaTopicPlaceholderText || "Select topic…",
   activityLog: [],
 };
@@ -1490,11 +1695,20 @@ function syncTreeDependentActionAvailability(treeReady) {
   const enableActions = Boolean(schemaLoaded && treeReady);
 
   if (btnRegenerate) {
-    setButtonAvailability(btnRegenerate, enableActions);
+    if (isKafkaConsumer) {
+      btnRegenerate.disabled = true;
+      btnRegenerate.setAttribute("aria-disabled", "true");
+    } else {
+      setButtonAvailability(btnRegenerate, enableActions);
+    }
   }
 
-  if (usesLegacyExport && primaryActionButton) {
-    setButtonAvailability(primaryActionButton, enableActions);
+  if (primaryActionButton) {
+    if (usesLegacyExport) {
+      setButtonAvailability(primaryActionButton, enableActions);
+    } else if (isKafkaConsumer || isKafkaProducer) {
+      setButtonAvailability(primaryActionButton, enableActions);
+    }
   }
 }
 const registrySubjectSelect = document.getElementById("registrySubject");
@@ -1513,6 +1727,8 @@ const registryState = {
   availableTopics: [],
   topicPartitions: new Map(),
   partitionBySubject: new Map(),
+  clientProperties: {},
+  subjectManuallySelected: false,
 };
 
 const appPropsState = {
@@ -1605,8 +1821,13 @@ if (kafkaPartitionInput && typeof kafkaPartitionInput.addEventListener === "func
       }
     }
     if (isKafkaConsumer) {
-      if (!consumerState.subscribed) {
-        consumerState.selectedPartition = getSelectedKafkaPartition();
+      const value = typeof kafkaPartitionInput.value === "string"
+        ? kafkaPartitionInput.value.trim()
+        : "";
+      consumerState.selectedPartition = value;
+      consumerState.partitionManuallySelected = Boolean(value);
+      if (value) {
+        consumerState.canRequestNext = true;
       }
       syncConsumerControls();
     }
@@ -3262,6 +3483,8 @@ function resetRegistryWorkflow({ keepProperties = false } = {}) {
     registryState.propertiesText = null;
     registryState.lastLoadedFileName = "";
   }
+  registryState.clientProperties = {};
+  registryState.subjectManuallySelected = false;
   registryState.selectedSubject = "";
   registryState.selectedVersion = "";
   registryState.availableVersions = [];
@@ -3275,8 +3498,10 @@ function resetRegistryWorkflow({ keepProperties = false } = {}) {
     consumerState.subscribedTopic = "";
     consumerState.selectedTopic = "";
     consumerState.selectedPartition = "";
+    consumerState.partitionManuallySelected = false;
     consumerState.fetchingTopics = false;
     consumerState.isAdvancing = false;
+    consumerState.canRequestNext = false;
     syncConsumerControls();
   }
 }
@@ -3752,6 +3977,38 @@ async function readClientPropertiesFile(file) {
   });
 }
 
+function parseClientPropertiesText(text) {
+  if (typeof text !== "string") {
+    return {};
+  }
+  const result = {};
+  const lines = text.split(/\r?\n/);
+  lines.forEach((line) => {
+    if (typeof line !== "string") return;
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("//")) {
+      return;
+    }
+    const delimiterIndex = (() => {
+      const eqIndex = trimmed.indexOf("=");
+      if (eqIndex >= 0) return eqIndex;
+      const colonIndex = trimmed.indexOf(":");
+      if (colonIndex >= 0) return colonIndex;
+      return -1;
+    })();
+    if (delimiterIndex === -1) {
+      return;
+    }
+    const key = trimmed.slice(0, delimiterIndex).trim();
+    const value = trimmed.slice(delimiterIndex + 1).trim();
+    if (!key) {
+      return;
+    }
+    result[key] = value;
+  });
+  return result;
+}
+
 function resetRegistrySchemaSelect(placeholderText) {
   if (!registrySchemaSelect) return;
   registryState.availableVersions = [];
@@ -3812,12 +4069,14 @@ async function handleClientPropsLoadClick() {
     const text = await readClientPropertiesFile(file);
     if (!text || !text.trim()) {
       registryState.propertiesText = null;
+      registryState.clientProperties = {};
       if (btnConnect) btnConnect.disabled = true;
       setStatus("Client properties file was empty.", "err");
       return;
     }
 
     registryState.propertiesText = text;
+    registryState.clientProperties = parseClientPropertiesText(text);
     registryState.sessionId = null;
     registryState.sessionMeta = null;
     if (btnConnect) btnConnect.disabled = false;
@@ -4202,13 +4461,17 @@ function initializeRegistryIntegration() {
     btnConnect.addEventListener("click", handleRegistryConnectClick);
   }
 
-  if (registrySubjectSelect && (isKafkaProducer || isRegistryViewer)) {
+  if (registrySubjectSelect && (isKafkaProducer || isRegistryViewer || isKafkaConsumer)) {
     registrySubjectSelect.addEventListener("change", async (event) => {
       const subject = event.target && event.target.value ? event.target.value.trim() : "";
       registryState.selectedSubject = subject;
       registryState.selectedVersion = "";
+      registryState.subjectManuallySelected = Boolean(subject);
       if (isKafkaProducer) {
         applyKafkaTopicSuggestionForSubject(subject);
+      }
+      if (isKafkaConsumer && subject) {
+        consumerState.partitionManuallySelected = false;
       }
       if (!subject) {
         clearUI();
@@ -4278,26 +4541,16 @@ initializeRegistryIntegration();
 
 function clearUI() {
   releaseAppPropsMessageHeaderLocks({ silent: true });
-  resetMergedFormState();
-  if (treePane) {
-    treePane.innerHTML = "";
-    treePane.setAttribute("hidden", "");
-  }
+  clearConsumerRenderedMessage({ preserveMetadata: false });
   recordSummaryState.recordPaths = new Set();
   recordSummaryState.descendantsByPath = new Map();
-  CURRENT.kind = null; CURRENT.fields = null; CURRENT.ast = null;
-  CURRENT.seedBase = 0;
-  CURRENT.metadata = {};
   CURRENT.collapsedPaths = new Set();
   if (consumerState) {
     consumerState.groupId = "";
-  }
-  syncTreeDependentActionAvailability(false);
-  if (primaryActionButton && !usesLegacyExport) {
-    setButtonAvailability(primaryActionButton, false);
+    consumerState.partitionManuallySelected = false;
+    consumerState.canRequestNext = false;
   }
   updateSchemaMetadataDisplay(null);
-  clearKafkaPreview();
   if (typeof renderMergedFormTree === "function") {
     renderMergedFormTree();
   }

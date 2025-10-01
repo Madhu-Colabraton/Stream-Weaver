@@ -87,6 +87,12 @@
       </select>
       <label for="kafkaKey" class="visually-hidden">Kafka message key</label>
       <input id="kafkaKey" type="text" placeholder="Message key (optional)" autocomplete="off" />
+      <label for="kafkaOffsetMode" class="visually-hidden">Offset mode</label>
+      <select id="kafkaOffsetMode" aria-label="Kafka offset mode">
+        <option value="latest" selected>Offset: Latest</option>
+        <option value="earliest">Offset: Earliest</option>
+        <option value="resume">Offset: Resume committed</option>
+      </select>
       <button id="btnSubscribe" class="primary" disabled>Subscribe</button>
       <button id="btnNext" class="secondary" disabled>Next</button>
     </div>
