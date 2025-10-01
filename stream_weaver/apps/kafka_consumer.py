@@ -334,8 +334,12 @@ class SubscriptionStore:
         self._lock = threading.RLock()
 
     def set(self, session_id: str, subscription: SubscriptionState) -> None:
+        previous: SubscriptionState | None = None
         with self._lock:
+            previous = self._items.get(session_id)
             self._items[session_id] = subscription
+        if previous is not None:
+            _close_subscription_consumer(previous, replacement=subscription)
 
     def get(self, session_id: str) -> Optional[SubscriptionState]:
         with self._lock:
@@ -343,18 +347,41 @@ class SubscriptionStore:
 
     def remove(self, session_id: str) -> Optional[SubscriptionState]:
         with self._lock:
-            return self._items.pop(session_id, None)
+            removed = self._items.pop(session_id, None)
+        if removed is not None:
+            _close_subscription_consumer(removed)
+        return removed
 
     def clear(self) -> None:
         with self._lock:
             subscriptions = list(self._items.values())
+            items = list(self._items.values())
             self._items.clear()
+        for subscription in items:
+            _close_subscription_consumer(subscription)
 
         for subscription in subscriptions:
             _close_subscription(subscription)
 
 
 SUBSCRIPTIONS = SubscriptionStore()
+
+
+def _close_subscription_consumer(
+    subscription: SubscriptionState, *, replacement: SubscriptionState | None = None
+) -> None:
+    """Close the consumer associated with a subscription if present."""
+
+    consumer = getattr(subscription, "consumer", None)
+    if consumer is None:
+        return
+    if replacement is not None and getattr(replacement, "consumer", None) is consumer:
+        return
+
+    close_fn = getattr(consumer, "close", None)
+    if callable(close_fn):
+        with suppress(Exception):  # pragma: no cover - defensive cleanup
+            close_fn()
 
 
 def _extract_session(payload: Dict[str, Any]) -> str:
