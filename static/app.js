@@ -313,7 +313,13 @@ function syncConsumerControls() {
     && registryState.availableTopics.length > 0;
 
   if (kafkaTopicInput) {
-    const disableTopic = !sessionReady || consumerState.fetchingTopics || consumerState.subscribed || !hasTopics;
+    const disableTopic = (
+      !sessionReady
+      || consumerState.fetchingTopics
+      || consumerState.subscribed
+      || consumerState.pendingRequest
+      || !hasTopics
+    );
     kafkaTopicInput.disabled = disableTopic;
     if (disableTopic) {
       kafkaTopicInput.setAttribute("aria-disabled", "true");
@@ -323,7 +329,13 @@ function syncConsumerControls() {
   }
 
   if (kafkaPartitionInput) {
-    const disablePartition = !sessionReady || consumerState.fetchingTopics || !topicValue || consumerState.subscribed;
+    const disablePartition = (
+      !sessionReady
+      || consumerState.fetchingTopics
+      || !topicValue
+      || consumerState.subscribed
+      || consumerState.pendingRequest
+    );
     kafkaPartitionInput.disabled = disablePartition;
     if (disablePartition) {
       kafkaPartitionInput.setAttribute("aria-disabled", "true");
@@ -333,7 +345,12 @@ function syncConsumerControls() {
   }
 
   if (btnSubscribe) {
-    const disableSubscribe = !sessionReady || consumerState.fetchingTopics || !topicValue;
+    const disableSubscribe = (
+      !sessionReady
+      || consumerState.fetchingTopics
+      || !topicValue
+      || consumerState.pendingRequest
+    );
     btnSubscribe.disabled = disableSubscribe;
     btnSubscribe.setAttribute("aria-pressed", consumerState.subscribed ? "true" : "false");
     const label = consumerState.subscribed ? "Unsubscribe" : "Subscribe";
@@ -345,7 +362,12 @@ function syncConsumerControls() {
   }
 
   if (btnNext) {
-    const disableNext = !sessionReady || !consumerState.subscribed || consumerState.isAdvancing;
+    const disableNext = (
+      !sessionReady
+      || !consumerState.subscribed
+      || consumerState.isAdvancing
+      || consumerState.pendingRequest
+    );
     btnNext.disabled = disableNext;
     if (disableNext) {
       btnNext.setAttribute("aria-disabled", "true");
@@ -400,13 +422,14 @@ function handleConsumerSubscribeClick(event) {
         topic,
         partition: consumerState.selectedPartition,
       });
+      consumerState.pendingRequest = true;
+      consumerState.isAdvancing = false;
+      syncConsumerControls();
       dispatchConsumerEvent(CONSUMER_EVENT_NAMES.unsubscribe, detail);
+      setStatus(`Unsubscribing from “${topic}”…`, "info");
+    } else {
+      setStatus("No active subscription to cancel.", "info");
     }
-    consumerState.subscribed = false;
-    consumerState.subscribedTopic = "";
-    consumerState.isAdvancing = false;
-    syncConsumerControls();
-    setStatus("Subscription cancelled.", "info");
     return;
   }
 
@@ -416,15 +439,14 @@ function handleConsumerSubscribeClick(event) {
     return;
   }
 
-  consumerState.subscribed = true;
-  consumerState.subscribedTopic = topicValue;
   consumerState.selectedTopic = topicValue;
   consumerState.selectedPartition = getSelectedKafkaPartition();
   consumerState.isAdvancing = false;
+  consumerState.pendingRequest = true;
   const detail = collectConsumerDispatchDetail({ topic: topicValue, partition: consumerState.selectedPartition });
   dispatchConsumerEvent(CONSUMER_EVENT_NAMES.subscribe, detail);
   syncConsumerControls();
-  setStatus(`Subscribed to “${topicValue}”.`, "ok");
+  setStatus(`Subscribing to “${topicValue}”…`, "info");
 }
 
 function handleConsumerNextClick(event) {
@@ -438,6 +460,7 @@ function handleConsumerNextClick(event) {
     return;
   }
   consumerState.isAdvancing = true;
+  consumerState.pendingRequest = true;
   const detail = collectConsumerDispatchDetail({
     topic: consumerState.subscribedTopic,
     partition: consumerState.selectedPartition,
@@ -628,8 +651,359 @@ function handleConsumerMessageEvent(event) {
   if (consumerState.subscribed && partitionCandidate) {
     consumerState.selectedPartition = partitionCandidate;
   }
+  consumerState.pendingRequest = false;
   consumerState.isAdvancing = false;
   syncConsumerControls();
+}
+
+function normalizeConsumerRequestDetail(rawDetail) {
+  const detail = rawDetail && typeof rawDetail === "object" ? rawDetail : {};
+  const normalized = {
+    topic: typeof detail.topic === "string" ? detail.topic.trim() : "",
+    session: typeof detail.session === "string" ? detail.session.trim() : "",
+    subject: typeof detail.subject === "string" ? detail.subject.trim() : "",
+    partition: "",
+    key: "",
+  };
+
+  if (detail.partition !== undefined && detail.partition !== null) {
+    normalized.partition = String(detail.partition).trim();
+  }
+
+  if (detail.key !== undefined && detail.key !== null) {
+    normalized.key = typeof detail.key === "string" ? detail.key : String(detail.key);
+  }
+
+  return normalized;
+}
+
+function resolveConsumerRequestDetail(rawDetail) {
+  const normalized = normalizeConsumerRequestDetail(rawDetail);
+
+  if (!normalized.topic) {
+    const activeTopic = typeof consumerState.subscribedTopic === "string"
+      ? consumerState.subscribedTopic.trim()
+      : "";
+    const selectedTopic = typeof consumerState.selectedTopic === "string"
+      ? consumerState.selectedTopic.trim()
+      : "";
+    normalized.topic = activeTopic || selectedTopic;
+  }
+
+  if (!normalized.partition) {
+    const selectedPartition = typeof consumerState.selectedPartition === "string"
+      ? consumerState.selectedPartition.trim()
+      : "";
+    normalized.partition = selectedPartition;
+  }
+
+  if (!normalized.session) {
+    const registrySession = typeof registryState.sessionId === "string"
+      ? registryState.sessionId.trim()
+      : "";
+    const metadataSession = CURRENT.metadata && typeof CURRENT.metadata.session === "string"
+      ? CURRENT.metadata.session.trim()
+      : "";
+    normalized.session = registrySession || metadataSession;
+  }
+
+  if (!normalized.subject) {
+    const registrySubject = typeof registryState.selectedSubject === "string"
+      ? registryState.selectedSubject.trim()
+      : "";
+    const metadataSubject = CURRENT.metadata && typeof CURRENT.metadata.subject === "string"
+      ? CURRENT.metadata.subject.trim()
+      : "";
+    normalized.subject = registrySubject || metadataSubject;
+  }
+
+  if (!normalized.key && kafkaKeyInput && typeof kafkaKeyInput.value === "string") {
+    normalized.key = kafkaKeyInput.value.trim();
+  }
+
+  return normalized;
+}
+
+function buildConsumerRequestPayload(detail) {
+  const payload = {};
+  if (detail && typeof detail === "object") {
+    if (detail.session) {
+      payload.session = detail.session;
+    }
+    if (detail.subject) {
+      payload.subject = detail.subject;
+    }
+    if (detail.topic) {
+      payload.topic = detail.topic;
+    }
+    if (detail.partition !== undefined && detail.partition !== null && detail.partition !== "") {
+      const numericPartition = Number(detail.partition);
+      if (Number.isFinite(numericPartition) && !Number.isNaN(numericPartition)) {
+        payload.partition = numericPartition;
+      } else {
+        payload.partition = detail.partition;
+      }
+    }
+    if (detail.key) {
+      payload.key = detail.key;
+    }
+  }
+  return payload;
+}
+
+function extractConsumerErrorMessage(responseBody) {
+  if (!responseBody) {
+    return "";
+  }
+  if (typeof responseBody === "string") {
+    const trimmed = responseBody.trim();
+    return trimmed;
+  }
+  if (typeof responseBody === "object") {
+    if (typeof responseBody.error === "string" && responseBody.error.trim()) {
+      return responseBody.error.trim();
+    }
+    if (typeof responseBody.message === "string" && responseBody.message.trim()) {
+      return responseBody.message.trim();
+    }
+  }
+  return "";
+}
+
+async function postConsumerEndpoint(endpoint, payload, actionLabel) {
+  const label = actionLabel || "perform this action";
+
+  if (typeof fetch !== "function") {
+    setStatus(`Cannot ${label}; this browser does not support fetch().`, "err");
+    return { ok: false, body: null };
+  }
+
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload || {}),
+    });
+
+    let responseBody = null;
+    const contentType = typeof response.headers?.get === "function"
+      ? response.headers.get("content-type") || ""
+      : "";
+
+    if (contentType.includes("application/json")) {
+      try {
+        responseBody = await response.json();
+      } catch (err) {
+        console.error("Failed to parse consumer response JSON:", err);
+        responseBody = null;
+      }
+    } else {
+      const text = await response.text();
+      responseBody = text && text.trim() ? text : null;
+    }
+
+    if (!response.ok) {
+      const message = extractConsumerErrorMessage(responseBody) || `Failed to ${label}.`;
+      setStatus(message, "err");
+      return { ok: false, body: responseBody };
+    }
+
+    return { ok: true, body: responseBody };
+  } catch (err) {
+    console.error(`Failed to ${label}:`, err);
+    setStatus(`Network error while trying to ${label}.`, "err");
+    return { ok: false, body: null };
+  }
+}
+
+async function handleConsumerSubscribeEvent(event) {
+  if (!isKafkaConsumer) {
+    return;
+  }
+
+  consumerState.pendingRequest = true;
+  syncConsumerControls();
+
+  try {
+    const detail = resolveConsumerRequestDetail(event?.detail);
+
+    if (!detail.topic) {
+      setStatus("Select a topic before subscribing.", "err");
+      return;
+    }
+    if (!detail.session) {
+      setStatus("Connect to Schema Registry before subscribing.", "err");
+      return;
+    }
+    if (!detail.subject) {
+      setStatus("Select a registry subject before subscribing.", "err");
+      return;
+    }
+    if (!API_ENDPOINTS.subscribe) {
+      setStatus("Subscribe endpoint is unavailable.", "err");
+      return;
+    }
+
+    const payload = buildConsumerRequestPayload(detail);
+    const result = await postConsumerEndpoint(API_ENDPOINTS.subscribe, payload, "subscribe");
+    if (!result.ok) {
+      return;
+    }
+
+    consumerState.subscribed = true;
+    consumerState.subscribedTopic = detail.topic;
+    consumerState.selectedTopic = detail.topic;
+    consumerState.selectedPartition = detail.partition || "";
+    consumerState.isAdvancing = false;
+
+    if (detail.partition && kafkaPartitionInput && typeof kafkaPartitionInput.value === "string") {
+      kafkaPartitionInput.value = detail.partition;
+    }
+
+    const body = result.body;
+    if (body && typeof body === "object") {
+      const messageDetail = { ...body };
+      if (messageDetail.topic === undefined && detail.topic) {
+        messageDetail.topic = detail.topic;
+      }
+      if (messageDetail.partition === undefined && detail.partition) {
+        messageDetail.partition = detail.partition;
+      }
+      dispatchConsumerEvent(CONSUMER_EVENT_NAMES.message, messageDetail);
+    }
+
+    setStatus(`Subscribed to “${detail.topic}”.`, "ok");
+  } finally {
+    consumerState.pendingRequest = false;
+    syncConsumerControls();
+  }
+}
+
+async function handleConsumerUnsubscribeEvent(event) {
+  if (!isKafkaConsumer) {
+    return;
+  }
+
+  consumerState.pendingRequest = true;
+  syncConsumerControls();
+
+  try {
+    const detail = resolveConsumerRequestDetail(event?.detail);
+    const topic = detail.topic || consumerState.subscribedTopic || "";
+
+    if (!topic) {
+      setStatus("No active subscription to cancel.", "info");
+      return;
+    }
+    if (!detail.session) {
+      setStatus("Connect to Schema Registry before unsubscribing.", "err");
+      return;
+    }
+    if (!detail.subject) {
+      setStatus("Select a registry subject before unsubscribing.", "err");
+      return;
+    }
+    if (!API_ENDPOINTS.unsubscribe) {
+      setStatus("Unsubscribe endpoint is unavailable.", "err");
+      return;
+    }
+
+    detail.topic = topic;
+    const payload = buildConsumerRequestPayload(detail);
+    const result = await postConsumerEndpoint(API_ENDPOINTS.unsubscribe, payload, "unsubscribe");
+    if (!result.ok) {
+      return;
+    }
+
+    consumerState.subscribed = false;
+    consumerState.subscribedTopic = "";
+    consumerState.isAdvancing = false;
+    consumerState.selectedTopic = topic;
+    consumerState.selectedPartition = "";
+
+    if (kafkaPartitionInput && typeof kafkaPartitionInput.value === "string") {
+      kafkaPartitionInput.value = "";
+    }
+
+    const body = result.body;
+    if (body && typeof body === "object") {
+      const messageDetail = { ...body };
+      if (messageDetail.topic === undefined && topic) {
+        messageDetail.topic = topic;
+      }
+      dispatchConsumerEvent(CONSUMER_EVENT_NAMES.message, messageDetail);
+    }
+
+    if (topic) {
+      setStatus(`Unsubscribed from “${topic}”.`, "info");
+    } else {
+      setStatus("Unsubscribed.", "info");
+    }
+  } finally {
+    consumerState.pendingRequest = false;
+    consumerState.isAdvancing = false;
+    syncConsumerControls();
+  }
+}
+
+async function handleConsumerNextEvent(event) {
+  if (!isKafkaConsumer) {
+    return;
+  }
+
+  consumerState.pendingRequest = true;
+  syncConsumerControls();
+
+  try {
+    const detail = resolveConsumerRequestDetail(event?.detail);
+    const topic = detail.topic || consumerState.subscribedTopic || "";
+
+    if (!consumerState.subscribed && !topic) {
+      setStatus("Subscribe to a topic before requesting the next message.", "err");
+      return;
+    }
+    if (!topic) {
+      setStatus("Select a topic before requesting the next message.", "err");
+      return;
+    }
+    if (!detail.session) {
+      setStatus("Connect to Schema Registry before requesting the next message.", "err");
+      return;
+    }
+    if (!detail.subject) {
+      setStatus("Select a registry subject before requesting the next message.", "err");
+      return;
+    }
+    if (!API_ENDPOINTS.next) {
+      setStatus("Next endpoint is unavailable.", "err");
+      return;
+    }
+
+    detail.topic = topic;
+    const payload = buildConsumerRequestPayload(detail);
+    const result = await postConsumerEndpoint(API_ENDPOINTS.next, payload, "fetch the next message");
+    if (!result.ok) {
+      return;
+    }
+
+    const body = result.body;
+    if (body && typeof body === "object") {
+      const messageDetail = { ...body };
+      if (messageDetail.topic === undefined && topic) {
+        messageDetail.topic = topic;
+      }
+      if (detail.partition && messageDetail.partition === undefined) {
+        messageDetail.partition = detail.partition;
+      }
+      dispatchConsumerEvent(CONSUMER_EVENT_NAMES.message, messageDetail);
+    } else {
+      setStatus("No messages available for the current subscription.", "info");
+    }
+  } finally {
+    consumerState.pendingRequest = false;
+    consumerState.isAdvancing = false;
+    syncConsumerControls();
+  }
 }
 const clientPropsInput = document.getElementById("clientPropsFile");
 const btnClientLoad    = document.getElementById("btnClientLoad");
@@ -668,6 +1042,9 @@ const API_ENDPOINTS = {
   topics: dataset.endpointTopics || "",
   subjectVersions: dataset.endpointVersions || "",
   consume: dataset.endpointConsume || "",
+  subscribe: dataset.endpointSubscribe || "",
+  unsubscribe: dataset.endpointUnsubscribe || "",
+  next: dataset.endpointNext || "",
 };
 const appFlavor = (dataset.app || "").toString().toLowerCase();
 const isKafkaProducer = appFlavor === "kafka-producer";
@@ -687,6 +1064,7 @@ const consumerState = {
   subscribed: false,
   fetchingTopics: false,
   isAdvancing: false,
+  pendingRequest: false,
   subscribedTopic: "",
   selectedTopic: "",
   selectedPartition: "",
@@ -7769,6 +8147,9 @@ if (isKafkaConsumer) {
     btnNext.addEventListener("click", handleConsumerNextClick);
   }
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener(CONSUMER_EVENT_NAMES.subscribe, handleConsumerSubscribeEvent);
+    window.addEventListener(CONSUMER_EVENT_NAMES.unsubscribe, handleConsumerUnsubscribeEvent);
+    window.addEventListener(CONSUMER_EVENT_NAMES.next, handleConsumerNextEvent);
     window.addEventListener(CONSUMER_EVENT_NAMES.message, handleConsumerMessageEvent);
   }
 }

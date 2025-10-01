@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Set
 
 from flask import Blueprint, jsonify, render_template, request, url_for
+from werkzeug.routing import BuildError
 
 from stream_weaver.core import FetchError, FieldValidationError, SchemaProcessingError
 
@@ -56,17 +57,26 @@ def index():
 
     subjects.sort()
 
+    def safe_url(endpoint: str, **values: object) -> str:
+        try:
+            return url_for(endpoint, **values)
+        except BuildError:
+            return ""
+
     endpoints = {
-        "load": url_for("kafka_registry_schema_viewer.api_load"),
-        "export": url_for("kafka_registry_schema_viewer.api_export"),
-        "session": url_for("kafka_registry_schema_viewer.create_session"),
-        "subjects": url_for("kafka_registry_schema_viewer.list_subjects"),
-        "topics": url_for("kafka_consumer.list_topics"),
-        "versions": url_for(
+        "load": safe_url("kafka_registry_schema_viewer.api_load"),
+        "export": safe_url("kafka_registry_schema_viewer.api_export"),
+        "session": safe_url("kafka_registry_schema_viewer.create_session"),
+        "subjects": safe_url("kafka_registry_schema_viewer.list_subjects"),
+        "topics": safe_url("kafka_consumer.list_topics"),
+        "versions": safe_url(
             "kafka_registry_schema_viewer.list_subject_versions",
             subject="__SUBJECT__",
         ),
-        "send": url_for("kafka_producer.api_send"),
+        "send": safe_url("kafka_producer.api_send"),
+        "subscribe": safe_url("kafka_consumer.api_subscribe"),
+        "unsubscribe": safe_url("kafka_consumer.api_unsubscribe"),
+        "next": safe_url("kafka_consumer.api_next"),
     }
 
     return render_template(
