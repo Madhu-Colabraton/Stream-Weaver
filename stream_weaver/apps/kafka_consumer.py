@@ -9,7 +9,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-from flask import Blueprint, jsonify, render_template, request, url_for
+from flask import Blueprint, jsonify, render_template, request, url_for, current_app
 from werkzeug.routing import BuildError
 
 from stream_weaver.core import (
@@ -25,9 +25,13 @@ try:  # pragma: no cover - optional dependency
         OFFSET_BEGINNING,
         OFFSET_END,
         TopicPartition,
+        KafkaError,
+        KafkaException,
     )
 except ImportError:  # pragma: no cover - optional dependency
     ConfluentConsumer = None  # type: ignore[assignment]
+    KafkaException = None  # type: ignore[assignment]
+    KafkaError = None  # type: ignore[assignment]
 
     class TopicPartition:  # type: ignore[override]
         """Lightweight substitute for :class:`confluent_kafka.TopicPartition`."""
@@ -45,6 +49,15 @@ except ImportError:  # pragma: no cover - optional dependency
 
     OFFSET_BEGINNING = -2  # type: ignore[assignment]
     OFFSET_END = -1  # type: ignore[assignment]
+
+
+def _log_consumer_warning(message: str) -> None:
+    """Log Kafka consumer warnings without failing when no app context exists."""
+
+    with suppress(RuntimeError):
+        logger = getattr(current_app, "logger", None)
+        if logger is not None:
+            logger.warning(message)
 
 
 class _InMemoryKafkaMessage:
@@ -659,6 +672,7 @@ def _initialise_consumer_assignment(
     *,
     offset_mode: str,
     resume_state: Optional[Dict[int, Any]] = None,
+    allow_committed_lookup: bool = True,
 ) -> Dict[int, Any]:
     """Assign partitions to the consumer and position offsets as requested."""
 
@@ -700,7 +714,7 @@ def _initialise_consumer_assignment(
 
     _prime_consumer_assignment(consumer, assignment)
 
-    if pending_committed:
+    if pending_committed and allow_committed_lookup:
         committed_fn = getattr(consumer, "committed", None)
         committed: Sequence[Any] = []
         if callable(committed_fn):
@@ -708,6 +722,24 @@ def _initialise_consumer_assignment(
                 committed = committed_fn(assignment, timeout=1.0)
             except TypeError:
                 committed = committed_fn(assignment)
+            except Exception as exc:  # pragma: no cover - backend error guard
+                handled_timeout = False
+                if KafkaException is not None and isinstance(exc, KafkaException):
+                    error = exc.args[0] if exc.args else None
+                    code = None
+                    if KafkaError is not None and isinstance(error, KafkaError):
+                        try:
+                            code = error.code()
+                        except Exception:  # pragma: no cover - defensive
+                            code = None
+                    if code == getattr(KafkaError, "_TIMED_OUT", None):
+                        _log_consumer_warning(
+                            "Kafka consumer committed() timed out; continuing without committed offsets.",
+                        )
+                        committed = []
+                        handled_timeout = True
+                if not handled_timeout:
+                    raise
 
         resolved_committed: Dict[int, int] = {}
         for entry in committed or []:
@@ -736,6 +768,10 @@ def _initialise_consumer_assignment(
             assignment = updated_assignment
             _prime_consumer_assignment(consumer, assignment)
 
+        for partition in pending_committed:
+            initial_offsets.setdefault(partition, None)
+
+    elif pending_committed:
         for partition in pending_committed:
             initial_offsets.setdefault(partition, None)
 
@@ -1564,21 +1600,6 @@ def api_subscribe():
                 if partition_index >= 0 and offset_number >= 0:
                     resume_state[partition_index] = offset_number
 
-    try:
-        resume_offsets = _initialise_consumer_assignment(
-            consumer,
-            topic,
-            partitions,
-            offset_mode=offset_mode,
-            resume_state=resume_state if offset_mode == "resume" else None,
-        )
-    except RuntimeError as exc:
-        close_fn = getattr(consumer, "close", None)
-        if callable(close_fn):
-            with suppress(Exception):  # pragma: no cover - defensive cleanup
-                close_fn()
-        return jsonify(error=str(exc)), 502
-
     auto_commit_setting = consumer_config.get("enable.auto.commit")
     if isinstance(auto_commit_setting, str):
         auto_commit = auto_commit_setting.strip().lower() in {
@@ -1589,6 +1610,56 @@ def api_subscribe():
         }
     else:
         auto_commit = bool(auto_commit_setting)
+
+    allow_committed_lookup = offset_mode != "resume"
+    committed_skip_message: Optional[str] = None
+    if offset_mode == "resume":
+        fallback_raw = consumer_config.get("auto.offset.reset")
+        if isinstance(fallback_raw, str):
+            fallback_value = fallback_raw.strip().lower()
+        elif fallback_raw is None:
+            fallback_value = "latest"
+        else:
+            fallback_value = str(fallback_raw).strip().lower() or "latest"
+
+        if not fallback_value:
+            fallback_value = "latest"
+
+        # Only trust committed offsets when the consumer would otherwise fall back
+        # to the latest messages and auto-commit is active.
+        if fallback_value != "latest":
+            allow_committed_lookup = False
+            committed_skip_message = (
+                "Kafka consumer resume request will skip committed offsets because "
+                f"auto.offset.reset is configured as {fallback_raw!r}."
+            )
+        elif not auto_commit:
+            allow_committed_lookup = False
+            committed_skip_message = (
+                "Kafka consumer resume request will skip committed offsets because "
+                "enable.auto.commit is disabled."
+            )
+        else:
+            allow_committed_lookup = True
+
+    if committed_skip_message:
+        _log_consumer_warning(committed_skip_message)
+
+    try:
+        resume_offsets = _initialise_consumer_assignment(
+            consumer,
+            topic,
+            partitions,
+            offset_mode=offset_mode,
+            resume_state=resume_state if offset_mode == "resume" else None,
+            allow_committed_lookup=allow_committed_lookup,
+        )
+    except RuntimeError as exc:
+        close_fn = getattr(consumer, "close", None)
+        if callable(close_fn):
+            with suppress(Exception):  # pragma: no cover - defensive cleanup
+                close_fn()
+        return jsonify(error=str(exc)), 502
 
     subscription = SubscriptionState(
         session_id=session_id,
