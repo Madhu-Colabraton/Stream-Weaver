@@ -275,6 +275,7 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
         self.client_id = settings.client_id
         self._timeout = timeout
         self.client_properties = dict(client_properties or {})
+        self.kafka_resume_offsets: Dict[str, Dict[int, int]] = {}
 
     # ----------------- HTTP helpers -----------------
     def _request(self, method: str, path: str) -> Response:
@@ -416,6 +417,7 @@ class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
         self._subjects: Dict[str, list[str]] = {
             subject: list(versions) for subject, versions in subjects.items()
         }
+        self.kafka_resume_offsets: Dict[str, Dict[int, int]] = {}
 
     def list_subjects(self) -> Sequence[str]:
         return sorted(self._subjects.keys())
