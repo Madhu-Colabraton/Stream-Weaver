@@ -3252,7 +3252,7 @@ function populateRegistrySubjects(subjects) {
     registrySubjectSelect.value = matched;
   }
 
-  const allowManualSelection = isKafkaProducer;
+  const allowManualSelection = !isKafkaConsumer;
   const canSelect = sessionActive && unique.length > 0 && allowManualSelection;
   registrySubjectSelect.disabled = !canSelect;
   if (registrySubjectSelect.disabled) {
