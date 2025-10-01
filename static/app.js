@@ -7847,17 +7847,21 @@ function expandFlat(map) {
 
 // ---------- Regenerate ----------
 if (btnRegenerate) {
-  if (isKafkaProducer) {
-    btnRegenerate.addEventListener("click", () => {
-      if (!CURRENT.flattened_schema) { setStatus("Load a schema first.", "err"); return; }
-      CURRENT.seedBase = (CURRENT.seedBase + 1) >>> 0;
-      renderMergedFormTree();
+  btnRegenerate.addEventListener("click", () => {
+    if (!CURRENT.flattened_schema) {
+      setStatus("Load a schema first.", "err");
+      return;
+    }
+
+    CURRENT.seedBase = (CURRENT.seedBase + 1) >>> 0;
+    renderMergedFormTree();
+
+    if (usesKafkaWorkflow) {
       refreshKafkaPreview();
-      setStatus("Values regenerated.", "ok");
-    });
-  } else {
-    syncTreeDependentActionAvailability(false);
-  }
+    }
+
+    setStatus("Values regenerated.", "ok");
+  });
 }
 
 // ---------- Primary action ----------
