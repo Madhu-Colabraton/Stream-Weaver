@@ -23,10 +23,57 @@ const btnSend          = document.getElementById("btnSend");
 const statusMsg        = document.getElementById("statusMsg");
 const treePane         = document.getElementById("treePane");
 const kafkaMessagePreview = document.getElementById("kafkaMessagePreview");
+const kafkaPreviewTooltip = document.getElementById("kafkaPreviewTooltip");
+const kafkaPreviewSection = document.querySelector(".preview-section");
+let kafkaPreviewHoverActive = false;
+let kafkaPreviewTooltipHoverActive = false;
 const KAFKA_PREVIEW_PLACEHOLDER = "// Kafka payload preview will appear here";
 const KAFKA_PREVIEW_ERROR_TEXT = "Unable to render payload preview.";
 
+function updateKafkaPreviewTooltipVisibility() {
+  if (!kafkaPreviewTooltip || !kafkaPreviewSection) {
+    return;
+  }
+
+  const tipText = kafkaPreviewTooltip.textContent || "";
+  const hasContent = tipText.trim().length > 0;
+  const shouldShow = hasContent && (kafkaPreviewHoverActive || kafkaPreviewTooltipHoverActive);
+
+  if (shouldShow) {
+    kafkaPreviewSection.classList.add("showing-preview-tip");
+    kafkaPreviewTooltip.setAttribute("aria-hidden", "false");
+  } else {
+    kafkaPreviewSection.classList.remove("showing-preview-tip");
+    kafkaPreviewTooltip.setAttribute("aria-hidden", "true");
+  }
+}
+
+function syncKafkaPreviewTooltipText(tipText) {
+  if (!kafkaPreviewTooltip) {
+    return;
+  }
+
+  const safeText = typeof tipText === "string" ? tipText : "";
+  kafkaPreviewTooltip.textContent = safeText;
+
+  if (!safeText.trim()) {
+    kafkaPreviewHoverActive = false;
+    kafkaPreviewTooltipHoverActive = false;
+    if (
+      typeof document !== "undefined" &&
+      document.activeElement === kafkaPreviewTooltip &&
+      kafkaMessagePreview &&
+      typeof kafkaMessagePreview.focus === "function"
+    ) {
+      kafkaMessagePreview.focus();
+    }
+  }
+
+  updateKafkaPreviewTooltipVisibility();
+}
+
 function setKafkaPreviewTip(tipText) {
+  syncKafkaPreviewTooltipText(tipText);
   if (!kafkaMessagePreview) return;
 
   const hasDataset =
@@ -222,6 +269,47 @@ if (kafkaMessagePreview) {
   ) {
     setKafkaPreviewTip("");
   }
+}
+
+if (kafkaMessagePreview && kafkaPreviewTooltip && kafkaPreviewSection) {
+  const handlePreviewEnter = () => {
+    kafkaPreviewHoverActive = true;
+    updateKafkaPreviewTooltipVisibility();
+  };
+  const handlePreviewLeave = () => {
+    kafkaPreviewHoverActive = false;
+    updateKafkaPreviewTooltipVisibility();
+  };
+  const handleTooltipEnter = () => {
+    kafkaPreviewTooltipHoverActive = true;
+    updateKafkaPreviewTooltipVisibility();
+  };
+  const handleTooltipLeave = () => {
+    kafkaPreviewTooltipHoverActive = false;
+    updateKafkaPreviewTooltipVisibility();
+  };
+
+  kafkaMessagePreview.addEventListener("mouseenter", handlePreviewEnter);
+  kafkaMessagePreview.addEventListener("mouseleave", handlePreviewLeave);
+  kafkaMessagePreview.addEventListener("focus", handlePreviewEnter);
+  kafkaMessagePreview.addEventListener("blur", handlePreviewLeave);
+
+  kafkaPreviewTooltip.addEventListener("mouseenter", handleTooltipEnter);
+  kafkaPreviewTooltip.addEventListener("mouseleave", handleTooltipLeave);
+  kafkaPreviewTooltip.addEventListener("focus", handleTooltipEnter);
+  kafkaPreviewTooltip.addEventListener("blur", handleTooltipLeave);
+  kafkaPreviewTooltip.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      kafkaPreviewTooltipHoverActive = false;
+      kafkaPreviewHoverActive = false;
+      updateKafkaPreviewTooltipVisibility();
+      if (typeof kafkaMessagePreview.focus === "function") {
+        kafkaMessagePreview.focus();
+      }
+    }
+  });
+
+  updateKafkaPreviewTooltipVisibility();
 }
 const primaryActionButton = usesLegacyExport
   ? (btnExport || btnSend || null)
