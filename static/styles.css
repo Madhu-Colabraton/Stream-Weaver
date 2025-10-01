@@ -196,7 +196,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 }
 
 .preview-section {
-  margin-top: 16px;
+  margin-top: 0;
   width: 100%;
   max-width: 1600px;
   display: grid;
@@ -211,6 +211,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   align-items: center;
   gap: 10px;
   grid-column: 1;
+  position: relative;
 }
 
 .preview-title {
@@ -235,6 +236,11 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   line-height: 1;
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.preview-tip-toggle:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .preview-tip-toggle:hover,
@@ -266,8 +272,10 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 }
 
 .preview-tooltip {
-  grid-column: 3;
-  align-self: stretch;
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 12px);
+  transform: translateY(-50%);
   width: var(--preview-tip-width);
   padding: 16px 18px;
   border-radius: 12px;
@@ -281,15 +289,11 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   display: none;
   max-height: none;
   overflow: auto;
+  z-index: 10;
 }
 
 .preview-section.showing-preview-tip {
-  grid-template-columns: auto minmax(0, 1fr) minmax(220px, var(--preview-tip-width));
-  align-items: start;
-}
-
-.preview-section.showing-preview-tip .preview-label {
-  align-self: center;
+  align-items: center;
 }
 
 .preview-section.showing-preview-tip .preview-output {
@@ -298,12 +302,6 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .preview-section.showing-preview-tip .preview-tooltip {
   display: block;
-}
-
-.preview-output.has-tip[data-tip]:is(:hover, :focus)::after,
-.preview-output.has-tip[data-tip]:is(:hover, :focus)::before {
-  content: none;
-  display: none;
 }
 
 .tree-header {
@@ -348,8 +346,10 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   }
 
   .preview-tooltip {
+    position: static;
+    transform: none;
     width: 100%;
-    margin-top: 4px;
+    margin-top: 8px;
   }
 }
 

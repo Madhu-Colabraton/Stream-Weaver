@@ -79,23 +79,23 @@
   </section>
 
   <section class="main single">
-    <section class="preview-section" aria-labelledby="kafkaPreviewHeading">
-      <div class="preview-label">
-        <h2 id="kafkaPreviewHeading" class="preview-title">Message Preview</h2>
-        <button id="kafkaPreviewToggle" class="preview-tip-toggle" type="button" aria-controls="kafkaPreviewTooltip" aria-expanded="false">
-          <span class="visually-hidden">Toggle full message preview tooltip</span>
-          ⓘ
-        </button>
-      </div>
-      <pre id="kafkaMessagePreview" class="preview-output has-tip" aria-live="polite" aria-describedby="kafkaPreviewTooltip" tabindex="0">// Kafka payload preview will appear here.</pre>
-      <div id="kafkaPreviewTooltip" class="preview-tooltip" role="tooltip" aria-hidden="true" tabindex="0"></div>
-    </section>
     <section class="statusbar">
       <div id="statusMsg" class="status msg">Ready.</div>
       <div class="status-actions">
         <button id="btnRegenerate" title="Generate a fresh deterministic set of values" disabled>Regenerate</button>
         <button id="btnSend" class="primary" disabled>Send</button>
       </div>
+    </section>
+    <section class="preview-section" aria-labelledby="kafkaPreviewHeading">
+      <div class="preview-label">
+        <h2 id="kafkaPreviewHeading" class="preview-title">Message Preview</h2>
+        <button id="kafkaPreviewToggle" class="preview-tip-toggle" type="button" aria-controls="kafkaPreviewTooltip" aria-expanded="false" disabled>
+          <span class="visually-hidden">Toggle full message preview tooltip</span>
+          ⓘ
+        </button>
+        <div id="kafkaPreviewTooltip" class="preview-tooltip" role="tooltip" aria-hidden="true" tabindex="0"></div>
+      </div>
+      <pre id="kafkaMessagePreview" class="preview-output" aria-live="polite" tabindex="0">// Kafka payload preview will appear here.</pre>
     </section>
     <div id="treePane" class="pane" hidden></div>
   </section>
