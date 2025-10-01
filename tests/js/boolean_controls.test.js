@@ -53,6 +53,12 @@ class StubElement {
     return child;
   }
 
+  prepend(child) {
+    this.children.unshift(child);
+    child.parentNode = this;
+    return child;
+  }
+
   setAttribute(name, value) {
     this.attributes[name] = value;
     if (name === 'aria-label') this.ariaLabel = value;

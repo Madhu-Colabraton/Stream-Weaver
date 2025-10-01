@@ -25,6 +25,7 @@ function createStubElement() {
     addEventListener: () => {},
     removeEventListener: () => {},
     appendChild: () => {},
+    prepend: () => {},
     querySelectorAll: () => [],
     setAttribute: () => {},
     focus: () => {},
@@ -122,7 +123,8 @@ function loadAppSandbox() {
   return sandbox;
 }
 
-const { validateValueAgainstSpec, coerceBySpec } = loadAppSandbox();
+const sandbox = loadAppSandbox();
+const { validateValueAgainstSpec, coerceBySpec, clearUI, document: sandboxDocument } = sandbox;
 
 function assertValid(spec, value, label) {
   const result = validateValueAgainstSpec(value, { ...spec });
@@ -445,6 +447,22 @@ test('renderMergedFormTree reflects schema metadata name', () => {
     treePane.innerHTML,
     '<div class="tree-header"><h3>Schema & Values [A &amp; B]</h3><h5 class="schema-hint-inline">Input area tinted blue - Represent byte fields&rsquo; data entry</h5></div>'
   );
+});
+
+test('clearUI repopulates tree header and hint after reset', () => {
+  const treePane = sandboxDocument.getElementById('treePane');
+  treePane.innerHTML = '<span>old</span>';
+
+  vm.runInContext(
+    'CURRENT.kind = "json"; CURRENT.fields = [{ path: "foo", name: "foo" }]; CURRENT.metadata = { name: "Old Schema" };',
+    sandbox,
+  );
+
+  clearUI();
+
+  assert.ok(treePane.innerHTML.includes('tree-header'), 'tree header should be rendered');
+  assert.ok(treePane.innerHTML.includes('schema-hint-inline'), 'schema hint should be rendered');
+  assert.ok(treePane.innerHTML.includes('Schema & Values'), 'header text should be present');
 });
 
 test('handleLoadResponse persists metadata onto CURRENT', async () => {

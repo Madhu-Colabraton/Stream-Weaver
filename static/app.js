@@ -2865,6 +2865,9 @@ function clearUI() {
     primaryActionButton.disabled = true;
   }
   updateSchemaMetadataDisplay(null);
+  if (typeof renderMergedFormTree === "function") {
+    renderMergedFormTree();
+  }
 }
 
 function escapeHtml(value) {
