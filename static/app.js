@@ -413,6 +413,10 @@ function collectConsumerDispatchDetail(overrides = {}) {
   const offsetModeSource = overrides.offsetMode !== undefined
     ? overrides.offsetMode
     : getSelectedKafkaOffsetMode();
+  const groupIdSource = overrides.groupId !== undefined
+    ? overrides.groupId
+    : ((typeof consumerState?.groupId === "string" && consumerState.groupId)
+      || (CURRENT.metadata && typeof CURRENT.metadata.group_id === "string" ? CURRENT.metadata.group_id : ""));
   const keyValue = kafkaKeyInput && typeof kafkaKeyInput.value === "string"
     ? kafkaKeyInput.value.trim()
     : "";
@@ -422,6 +426,7 @@ function collectConsumerDispatchDetail(overrides = {}) {
     session: typeof sessionSource === "string" ? sessionSource.trim() : "",
     subject: typeof subjectSource === "string" ? subjectSource.trim() : "",
     offsetMode: normalizeKafkaOffsetMode(offsetModeSource),
+    groupId: typeof groupIdSource === "string" ? groupIdSource.trim() : "",
   };
   const partitionText = typeof partitionSource === "string" ? partitionSource.trim() : "";
   if (partitionText) {
@@ -513,18 +518,41 @@ function handleConsumerMessageEvent(event) {
     return;
   }
 
-  const metadata = payload.metadata && typeof payload.metadata === "object" ? { ...payload.metadata } : {};
+  const schemaPayload = payload.schema && typeof payload.schema === "object" ? payload.schema : null;
+  const schemaMetadata = schemaPayload && typeof schemaPayload.metadata === "object"
+    ? schemaPayload.metadata
+    : null;
+  const metadata = {};
+  if (schemaMetadata) {
+    Object.assign(metadata, schemaMetadata);
+  }
+  if (payload.metadata && typeof payload.metadata === "object") {
+    Object.assign(metadata, payload.metadata);
+  }
   const subject = typeof metadata.subject === "string"
     ? metadata.subject.trim()
     : (typeof payload.subject === "string" ? payload.subject.trim() : "");
   const sessionId = typeof metadata.session === "string"
     ? metadata.session.trim()
     : (typeof payload.session === "string" ? payload.session.trim() : "");
-  const versionValue = metadata.version ?? payload.version ?? metadata.schema_version ?? metadata.schemaVersion;
-  const kindValue = typeof payload.kind === "string" ? payload.kind : CURRENT.kind;
-  const flattened = payload.flattened_schema || payload.flattenedSchema || CURRENT.flattened_schema;
-  const fields = Array.isArray(payload.fields) ? payload.fields : (CURRENT.fields || []);
-  const ast = payload.ast !== undefined ? payload.ast : CURRENT.ast;
+  const versionValue = metadata.version
+    ?? payload.version
+    ?? metadata.schema_version
+    ?? metadata.schemaVersion
+    ?? (schemaMetadata && schemaMetadata.version);
+  const kindValue = typeof payload.kind === "string"
+    ? payload.kind
+    : (schemaPayload && typeof schemaPayload.kind === "string" ? schemaPayload.kind : CURRENT.kind);
+  const flattened = payload.flattened_schema
+    || payload.flattenedSchema
+    || (schemaPayload ? (schemaPayload.flattened_schema || schemaPayload.flattenedSchema) : null)
+    || CURRENT.flattened_schema;
+  const fields = Array.isArray(payload.fields)
+    ? payload.fields
+    : (Array.isArray(schemaPayload?.fields) ? schemaPayload.fields : (CURRENT.fields || []));
+  const ast = payload.ast !== undefined
+    ? payload.ast
+    : (schemaPayload && Object.prototype.hasOwnProperty.call(schemaPayload, "ast") ? schemaPayload.ast : CURRENT.ast);
   const instance = payload.validated_instance
     ?? payload.instance
     ?? payload.message
@@ -607,6 +635,30 @@ function handleConsumerMessageEvent(event) {
     CURRENT.flattened_schema = flattened;
   }
   CURRENT.fields = Array.isArray(fields) ? fields : CURRENT.fields;
+  const payloadGroupId = (() => {
+    const fromMetadata = typeof metadata.group_id === "string" ? metadata.group_id.trim() : "";
+    if (fromMetadata) {
+      return fromMetadata;
+    }
+    if (typeof payload.group_id === "string") {
+      return payload.group_id.trim();
+    }
+    if (typeof payload.groupId === "string") {
+      return payload.groupId.trim();
+    }
+    if (typeof detail.group_id === "string") {
+      return detail.group_id.trim();
+    }
+    if (typeof detail.groupId === "string") {
+      return detail.groupId.trim();
+    }
+    return "";
+  })();
+  if (payloadGroupId) {
+    metadata.group_id = payloadGroupId;
+    consumerState.groupId = payloadGroupId;
+  }
+
   CURRENT.metadata = {
     ...((CURRENT.metadata && typeof CURRENT.metadata === "object") ? CURRENT.metadata : {}),
     ...metadata,
@@ -619,6 +671,9 @@ function handleConsumerMessageEvent(event) {
   }
   if (versionValue !== undefined && versionValue !== null && versionValue !== "") {
     CURRENT.metadata.version = versionValue;
+  }
+  if (payloadGroupId) {
+    CURRENT.metadata.group_id = payloadGroupId;
   }
 
   if (flattened && typeof flattened === "object") {
@@ -680,6 +735,7 @@ function normalizeConsumerRequestDetail(rawDetail) {
     partition: "",
     key: "",
     offsetMode: normalizeKafkaOffsetMode(detail.offsetMode),
+    groupId: typeof detail.groupId === "string" ? detail.groupId.trim() : "",
   };
 
   if (detail.partition !== undefined && detail.partition !== null) {
@@ -692,6 +748,10 @@ function normalizeConsumerRequestDetail(rawDetail) {
 
   if (detail.offset_mode !== undefined && detail.offset_mode !== null && !detail.offsetMode) {
     normalized.offsetMode = normalizeKafkaOffsetMode(detail.offset_mode);
+  }
+
+  if (!normalized.groupId && typeof detail.group_id === "string") {
+    normalized.groupId = detail.group_id.trim();
   }
 
   return normalized;
@@ -745,6 +805,36 @@ function resolveConsumerRequestDetail(rawDetail) {
     normalized.offsetMode = getSelectedKafkaOffsetMode();
   }
 
+  if (!normalized.groupId) {
+    const metadataGroupId = CURRENT.metadata && typeof CURRENT.metadata.group_id === "string"
+      ? CURRENT.metadata.group_id.trim()
+      : "";
+    normalized.groupId = metadataGroupId;
+  }
+
+  if (!normalized.groupId) {
+    const stateGroupId = typeof consumerState.groupId === "string" ? consumerState.groupId.trim() : "";
+    if (stateGroupId) {
+      normalized.groupId = stateGroupId;
+    }
+  }
+
+  if (!normalized.groupId) {
+    const sessionMeta = registryState && typeof registryState === "object" ? registryState.sessionMeta : null;
+    const clientId = sessionMeta && typeof sessionMeta.client_id === "string" ? sessionMeta.client_id.trim() : "";
+    if (clientId) {
+      normalized.groupId = `${clientId}-consumer`;
+    }
+  }
+
+  if (!normalized.groupId && normalized.session) {
+    normalized.groupId = `stream-weaver-${normalized.session}`;
+  }
+
+  if (normalized.groupId) {
+    consumerState.groupId = normalized.groupId;
+  }
+
   return normalized;
 }
 
@@ -773,6 +863,9 @@ function buildConsumerRequestPayload(detail) {
     }
     if (detail.offsetMode) {
       payload.offset_mode = detail.offsetMode;
+    }
+    if (detail.groupId) {
+      payload.group_id = detail.groupId;
     }
   }
   return payload;
@@ -1283,6 +1376,7 @@ const consumerState = {
   subscribedTopic: "",
   selectedTopic: "",
   selectedPartition: "",
+  groupId: "",
   topicPlaceholder: kafkaTopicPlaceholderText || "Select topic…",
   activityLog: [],
 };
@@ -4195,6 +4289,9 @@ function clearUI() {
   CURRENT.seedBase = 0;
   CURRENT.metadata = {};
   CURRENT.collapsedPaths = new Set();
+  if (consumerState) {
+    consumerState.groupId = "";
+  }
   syncTreeDependentActionAvailability(false);
   if (primaryActionButton && !usesLegacyExport) {
     setButtonAvailability(primaryActionButton, false);

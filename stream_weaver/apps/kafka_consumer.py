@@ -448,6 +448,7 @@ def _build_consumer_config(
     session_id: str,
     *,
     offset_mode: str,
+    group_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build Kafka consumer configuration for the provided session."""
 
@@ -468,19 +469,31 @@ def _build_consumer_config(
         if isinstance(session_client_id, str) and session_client_id.strip():
             config["client.id"] = session_client_id.strip()
 
-    group_id = config.get("group.id")
-    if not group_id:
-        properties = client_properties or {}
-        candidate = properties.get("group.id") if isinstance(properties, dict) else None
-        if isinstance(candidate, str) and candidate.strip():
-            group_id = candidate.strip()
-        else:
-            session_client_id = getattr(session, "client_id", None)
-            if isinstance(session_client_id, str) and session_client_id.strip():
-                group_id = f"{session_client_id.strip()}-consumer"
+    group_id_config = (group_id or "").strip() if isinstance(group_id, str) else ""
+    if group_id_config:
+        config["group.id"] = group_id_config
+    else:
+        group_id_value = config.get("group.id")
+        if not group_id_value:
+            properties = client_properties or {}
+            candidate: Optional[str] = None
+            if isinstance(properties, dict):
+                raw_group_id = properties.get("group.id")
+                if isinstance(raw_group_id, str) and raw_group_id.strip():
+                    candidate = raw_group_id.strip()
+                else:
+                    raw_alias = properties.get("group_id")
+                    if isinstance(raw_alias, str) and raw_alias.strip():
+                        candidate = raw_alias.strip()
+            if candidate:
+                group_id_value = candidate
             else:
-                group_id = f"stream-weaver-{session_id}"
-    config["group.id"] = str(group_id)
+                session_client_id = getattr(session, "client_id", None)
+                if isinstance(session_client_id, str) and session_client_id.strip():
+                    group_id_value = f"{session_client_id.strip()}-consumer"
+                else:
+                    group_id_value = f"stream-weaver-{session_id}"
+        config["group.id"] = str(group_id_value)
 
     config["enable.auto.commit"] = False
     config["enable.auto.offset.store"] = False
@@ -530,7 +543,9 @@ def _resolve_requested_partitions(
     return [0]
 
 
-def _prime_consumer_assignment(consumer: Any) -> None:
+def _prime_consumer_assignment(
+    consumer: Any, expected_assignment: Iterable[Any] | None = None
+) -> None:
     """Trigger enough polling so backend consumers activate assignments."""
 
     if consumer.__class__.__name__ == "_InMemoryKafkaConsumer":
@@ -541,6 +556,13 @@ def _prime_consumer_assignment(consumer: Any) -> None:
 
     if not callable(poll_fn):
         return
+
+    expected_keys: Set[Tuple[str, int]] = set()
+    for entry in expected_assignment or ():
+        topic = getattr(entry, "topic", None)
+        partition = getattr(entry, "partition", None)
+        if isinstance(topic, str) and isinstance(partition, int):
+            expected_keys.add((topic, partition))
 
     def _assignment_ready() -> bool:
         if not callable(assignment_fn):
@@ -553,10 +575,23 @@ def _prime_consumer_assignment(consumer: Any) -> None:
             return True
         if assigned is None:
             return False
+        if not expected_keys:
+            try:
+                return bool(list(assigned))
+            except TypeError:
+                return bool(assigned)
+
+        current: Set[Tuple[str, int]] = set()
         try:
-            return bool(list(assigned))
+            iterator = list(assigned)
         except TypeError:
-            return bool(assigned)
+            iterator = assigned if isinstance(assigned, Iterable) else []
+        for entry in iterator:
+            topic = getattr(entry, "topic", None)
+            partition = getattr(entry, "partition", None)
+            if isinstance(topic, str) and isinstance(partition, int):
+                current.add((topic, partition))
+        return expected_keys.issubset(current)
 
     if _assignment_ready():
         return
@@ -582,6 +617,41 @@ def _prime_consumer_assignment(consumer: Any) -> None:
         time.sleep(0.05)
 
 
+def _should_retry_seek(exc: Exception) -> bool:
+    """Determine whether a seek failure warrants retrying after polling."""
+
+    message = str(exc)
+    if "Erroneous state" in message:
+        return True
+
+    args = getattr(exc, "args", ())
+    for entry in args or ():
+        code_attr = getattr(entry, "code", None)
+        if callable(code_attr):
+            try:
+                code_value = code_attr()
+            except Exception:
+                code_value = None
+        else:
+            code_value = code_attr
+
+        if code_value is None:
+            continue
+
+        code_text = getattr(code_value, "name", None)
+        if isinstance(code_text, str) and code_text.upper() == "_STATE":
+            return True
+
+        try:
+            rendered = str(code_value)
+        except Exception:
+            rendered = ""
+        if rendered.upper() == "_STATE":
+            return True
+
+    return False
+
+
 def _initialise_consumer_assignment(
     consumer: Any,
     topic: str,
@@ -590,56 +660,84 @@ def _initialise_consumer_assignment(
     offset_mode: str,
     resume_state: Optional[Dict[int, Any]] = None,
 ) -> Dict[int, Any]:
-    """Assign partitions to the consumer and seek to the requested offsets."""
+    """Assign partitions to the consumer and position offsets as requested."""
 
     partition_list = [int(p) for p in partitions]
-    assignment = [TopicPartition(topic, partition) for partition in partition_list]
+
+    initial_offsets: Dict[int, Any] = {}
+    pending_committed: Set[int] = set()
+    assignment: List[Any] = []
+
+    resume_offsets = resume_state or {}
+
+    for partition in partition_list:
+        if offset_mode == "beginning":
+            if OFFSET_BEGINNING is None:
+                raise RuntimeError(
+                    "Kafka consumer backend does not support beginning offset seek."
+                )
+            assignment.append(TopicPartition(topic, partition, OFFSET_BEGINNING))
+            initial_offsets[partition] = "beginning"
+            continue
+
+        if offset_mode == "latest":
+            assignment.append(TopicPartition(topic, partition, OFFSET_END))
+            initial_offsets[partition] = "latest"
+            continue
+
+        offset = resume_offsets.get(partition)
+        if isinstance(offset, int) and offset >= 0:
+            assignment.append(TopicPartition(topic, partition, offset))
+            initial_offsets[partition] = offset
+        else:
+            assignment.append(TopicPartition(topic, partition))
+            pending_committed.add(partition)
 
     try:
         consumer.assign(assignment)
     except Exception as exc:  # pragma: no cover - backend error guard
         raise RuntimeError(f"Kafka consumer assignment failed: {exc}") from exc
 
-    _prime_consumer_assignment(consumer)
+    _prime_consumer_assignment(consumer, assignment)
 
-    initial_offsets: Dict[int, Any] = {}
+    if pending_committed:
+        committed_fn = getattr(consumer, "committed", None)
+        committed: Sequence[Any] = []
+        if callable(committed_fn):
+            try:
+                committed = committed_fn(assignment, timeout=1.0)
+            except TypeError:
+                committed = committed_fn(assignment)
 
-    try:
-        if offset_mode == "beginning":
-            if OFFSET_BEGINNING is None:
-                raise RuntimeError("Kafka consumer backend does not support beginning offset seek.")
-            for partition in partition_list:
-                consumer.seek(TopicPartition(topic, partition, OFFSET_BEGINNING))
-                initial_offsets[partition] = "beginning"
-        elif offset_mode == "latest":
-            for partition in partition_list:
-                consumer.seek(TopicPartition(topic, partition, OFFSET_END))
-                initial_offsets[partition] = "latest"
-        else:  # resume
-            resume_offsets = resume_state or {}
-            for partition in partition_list:
-                offset = resume_offsets.get(partition)
-                if isinstance(offset, int) and offset >= 0:
-                    consumer.seek(TopicPartition(topic, partition, offset))
-                    initial_offsets[partition] = offset
+        resolved_committed: Dict[int, int] = {}
+        for entry in committed or []:
+            partition = getattr(entry, "partition", None)
+            offset = getattr(entry, "offset", None)
+            if isinstance(partition, int) and isinstance(offset, int) and offset >= 0:
+                resolved_committed[partition] = offset
 
-            committed: Sequence[Any] = []
-            committed_fn = getattr(consumer, "committed", None)
-            if callable(committed_fn):
-                try:
-                    committed = committed_fn(assignment, timeout=1.0)
-                except TypeError:
-                    committed = committed_fn(assignment)
-            for entry in committed or []:
-                partition = getattr(entry, "partition", None)
-                offset = getattr(entry, "offset", None)
-                if isinstance(partition, int) and isinstance(offset, int) and offset >= 0:
-                    consumer.seek(TopicPartition(topic, partition, offset))
-                    initial_offsets[partition] = offset
-            for partition in partition_list:
-                initial_offsets.setdefault(partition, None)
-    except Exception as exc:  # pragma: no cover - backend error guard
-        raise RuntimeError(f"Kafka consumer seek failed: {exc}") from exc
+        if resolved_committed:
+            updated_assignment: List[Any] = []
+            for tp in assignment:
+                partition = getattr(tp, "partition", None)
+                if isinstance(partition, int) and partition in resolved_committed:
+                    updated_assignment.append(
+                        TopicPartition(topic, partition, resolved_committed[partition])
+                    )
+                    initial_offsets[partition] = resolved_committed[partition]
+                else:
+                    updated_assignment.append(tp)
+
+            try:
+                consumer.assign(updated_assignment)
+            except Exception as exc:  # pragma: no cover - backend error guard
+                raise RuntimeError(f"Kafka consumer assignment failed: {exc}") from exc
+
+            assignment = updated_assignment
+            _prime_consumer_assignment(consumer, assignment)
+
+        for partition in pending_committed:
+            initial_offsets.setdefault(partition, None)
 
     return initial_offsets
 
@@ -1354,6 +1452,14 @@ def api_subscribe():
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
+    group_id_value = payload.get("group_id")
+    if isinstance(group_id_value, str):
+        group_id_text = group_id_value.strip()
+    elif group_id_value is None:
+        group_id_text = ""
+    else:
+        group_id_text = str(group_id_value).strip()
+
     key_value = payload.get("key")
     if key_value is not None and not isinstance(key_value, str):
         key_value = str(key_value)
@@ -1420,13 +1526,19 @@ def api_subscribe():
     if partition_value is not None:
         enriched_metadata.setdefault("partition", partition_value)
     enriched_metadata.setdefault("offset_mode", offset_mode)
+    if group_id_text:
+        enriched_metadata.setdefault("group_id", group_id_text)
 
     try:
         consumer_config = _build_consumer_config(
-            session, session_id, offset_mode=offset_mode
+            session, session_id, offset_mode=offset_mode, group_id=group_id_text
         )
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
+
+    resolved_group_id = consumer_config.get("group.id")
+    if isinstance(resolved_group_id, str) and resolved_group_id.strip():
+        enriched_metadata.setdefault("group_id", resolved_group_id.strip())
 
     try:
         consumer = _create_consumer_instance(consumer_config)
@@ -1506,6 +1618,7 @@ def api_subscribe():
         partition=partition_value,
         key=key_text,
         offset_mode=offset_mode,
+        group_id=resolved_group_id.strip() if isinstance(resolved_group_id, str) else None,
         schema=_build_schema_payload(subscription),
     )
 

@@ -10,7 +10,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from stream_weaver import create_app
-from stream_weaver.apps.kafka_consumer import SUBSCRIPTIONS
+from stream_weaver.apps.kafka_consumer import SUBSCRIPTIONS, _build_consumer_config
 from stream_weaver.apps.registry import InMemorySchemaRegistrySession, SESSION_STORE
 from stream_weaver.apps.transports import TRANSPORT
 
@@ -247,6 +247,28 @@ def test_kafka_consumer_topics_endpoint_returns_subject_topics(client):
     assert payload["topic_partitions"] == {}
 
 
+def test_kafka_consumer_config_uses_group_id_from_client_properties():
+    properties = {"bootstrap.servers": "localhost:9092", "group.id": "explicit-group"}
+    session = InMemorySchemaRegistrySession(
+        SAMPLE_REGISTRY_SCHEMAS, client_properties=properties
+    )
+
+    config = _build_consumer_config(session, "session-123", offset_mode="latest")
+
+    assert config["group.id"] == "explicit-group"
+
+
+def test_kafka_consumer_config_accepts_group_id_alias_from_client_properties():
+    properties = {"bootstrap.servers": "localhost:9092", "group_id": "alias-group"}
+    session = InMemorySchemaRegistrySession(
+        SAMPLE_REGISTRY_SCHEMAS, client_properties=properties
+    )
+
+    config = _build_consumer_config(session, "session-456", offset_mode="latest")
+
+    assert config["group.id"] == "alias-group"
+
+
 def test_kafka_consumer_subscribe_returns_schema_metadata(client, registry_session_id):
     subject = "stream-weaver.customer-value"
 
@@ -270,10 +292,42 @@ def test_kafka_consumer_subscribe_returns_schema_metadata(client, registry_sessi
     payload = response.get_json()
     assert payload["status"] == "subscribed"
     assert payload["topic"] == topic
+    expected_group_id = f"stream-weaver-{registry_session_id}"
+    assert payload["group_id"] == expected_group_id
     schema_payload = payload["schema"]
     assert schema_payload["kind"] == "avro"
     assert schema_payload["metadata"]["subject"] == subject
     assert schema_payload["metadata"]["session"] == registry_session_id
+    assert schema_payload["metadata"]["group_id"] == expected_group_id
+
+
+def test_kafka_consumer_subscribe_respects_request_group_id(client, registry_session_id):
+    subject = "stream-weaver.customer-value"
+    topics_response = client.get(
+        f"/kafka-consumer/api/topics?session={registry_session_id}&subject={subject}"
+    )
+    assert topics_response.status_code == 200
+    topics_payload = topics_response.get_json()
+    topic = topics_payload["subject_topics"][subject]
+
+    custom_group = "custom-consumer-group"
+    response = client.post(
+        "/kafka-consumer/api/subscribe",
+        json={
+            "session": registry_session_id,
+            "subject": subject,
+            "topic": topic,
+            "group_id": custom_group,
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["status"] == "subscribed"
+    assert payload["topic"] == topic
+    assert payload["group_id"] == custom_group
+    schema_payload = payload["schema"]
+    assert schema_payload["metadata"]["group_id"] == custom_group
 
 
 def test_kafka_consumer_next_consumes_transport_message(client, registry_session_id):
