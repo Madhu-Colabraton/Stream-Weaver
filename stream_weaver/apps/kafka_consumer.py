@@ -9,7 +9,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-from flask import Blueprint, jsonify, render_template, request, url_for
+from flask import Blueprint, jsonify, render_template, request, url_for, current_app
 from werkzeug.routing import BuildError
 
 from stream_weaver.core import (
@@ -25,9 +25,13 @@ try:  # pragma: no cover - optional dependency
         OFFSET_BEGINNING,
         OFFSET_END,
         TopicPartition,
+        KafkaError,
+        KafkaException,
     )
 except ImportError:  # pragma: no cover - optional dependency
     ConfluentConsumer = None  # type: ignore[assignment]
+    KafkaException = None  # type: ignore[assignment]
+    KafkaError = None  # type: ignore[assignment]
 
     class TopicPartition:  # type: ignore[override]
         """Lightweight substitute for :class:`confluent_kafka.TopicPartition`."""
@@ -45,6 +49,15 @@ except ImportError:  # pragma: no cover - optional dependency
 
     OFFSET_BEGINNING = -2  # type: ignore[assignment]
     OFFSET_END = -1  # type: ignore[assignment]
+
+
+def _log_consumer_warning(message: str) -> None:
+    """Log Kafka consumer warnings without failing when no app context exists."""
+
+    with suppress(RuntimeError):
+        logger = getattr(current_app, "logger", None)
+        if logger is not None:
+            logger.warning(message)
 
 
 class _InMemoryKafkaMessage:
@@ -708,6 +721,24 @@ def _initialise_consumer_assignment(
                 committed = committed_fn(assignment, timeout=1.0)
             except TypeError:
                 committed = committed_fn(assignment)
+            except Exception as exc:  # pragma: no cover - backend error guard
+                handled_timeout = False
+                if KafkaException is not None and isinstance(exc, KafkaException):
+                    error = exc.args[0] if exc.args else None
+                    code = None
+                    if KafkaError is not None and isinstance(error, KafkaError):
+                        try:
+                            code = error.code()
+                        except Exception:  # pragma: no cover - defensive
+                            code = None
+                    if code == getattr(KafkaError, "_TIMED_OUT", None):
+                        _log_consumer_warning(
+                            "Kafka consumer committed() timed out; continuing without committed offsets.",
+                        )
+                        committed = []
+                        handled_timeout = True
+                if not handled_timeout:
+                    raise
 
         resolved_committed: Dict[int, int] = {}
         for entry in committed or []:
