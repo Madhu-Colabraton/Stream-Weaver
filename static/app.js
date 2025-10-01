@@ -24,7 +24,10 @@ const statusMsg        = document.getElementById("statusMsg");
 const treePane         = document.getElementById("treePane");
 const kafkaMessagePreview = document.getElementById("kafkaMessagePreview");
 const kafkaPreviewTooltip = document.getElementById("kafkaPreviewTooltip");
-const kafkaPreviewSection = document.querySelector(".preview-section");
+const kafkaPreviewSection = (typeof document !== "undefined"
+  && typeof document.querySelector === "function")
+  ? document.querySelector(".preview-section")
+  : null;
 const kafkaPreviewToggle = document.getElementById("kafkaPreviewToggle");
 let kafkaPreviewToggleHoverActive = false;
 let kafkaPreviewTooltipHoverActive = false;
@@ -45,14 +48,39 @@ function clearKafkaPreview() {
     if (kafkaMessagePreview.dataset && "tip" in kafkaMessagePreview.dataset) {
       delete kafkaMessagePreview.dataset.tip;
     }
-    if (typeof kafkaMessagePreview.removeAttribute === "function") {
-      kafkaMessagePreview.removeAttribute("data-tip");
-    }
+    removeAttributeIfPossible(kafkaMessagePreview, "data-tip");
     if (kafkaMessagePreview.classList && typeof kafkaMessagePreview.classList.remove === "function") {
       kafkaMessagePreview.classList.remove("has-tip");
     }
   }
   setKafkaPreviewTip("");
+}
+
+function removeAttributeIfPossible(element, attribute) {
+  if (!element || !attribute) {
+    return;
+  }
+  if (typeof element.removeAttribute === "function") {
+    element.removeAttribute(attribute);
+    return;
+  }
+  if (attribute === "hidden") {
+    if ("hidden" in element) {
+      element.hidden = false;
+    }
+    return;
+  }
+  if (attribute === "disabled") {
+    if ("disabled" in element) {
+      element.disabled = false;
+    }
+    return;
+  }
+  if (attribute.startsWith("aria-")) {
+    if (typeof element.setAttribute === "function") {
+      element.setAttribute(attribute, "false");
+    }
+  }
 }
 
 function updateKafkaPreviewTooltipVisibility() {
@@ -73,8 +101,8 @@ function updateKafkaPreviewTooltipVisibility() {
       kafkaPreviewToggle.disabled = !hasContent;
     } else if (!hasContent && typeof kafkaPreviewToggle.setAttribute === "function") {
       kafkaPreviewToggle.setAttribute("disabled", "");
-    } else if (hasContent && typeof kafkaPreviewToggle.removeAttribute === "function") {
-      kafkaPreviewToggle.removeAttribute("disabled");
+    } else if (hasContent) {
+      removeAttributeIfPossible(kafkaPreviewToggle, "disabled");
     }
     kafkaPreviewToggle.setAttribute("aria-expanded", shouldShow ? "true" : "false");
     if (typeof kafkaPreviewToggle.classList?.toggle === "function") {
@@ -129,7 +157,7 @@ function setKafkaPreviewTip(tipText) {
 }
 
 function refreshKafkaPreview() {
-  if (!isKafkaProducer) {
+  if (!usesKafkaWorkflow) {
     return { ok: false, reason: "not-applicable" };
   }
 
@@ -241,6 +269,368 @@ function refreshKafkaPreview() {
 
   return { ok: true, payload };
 }
+
+function dispatchConsumerEvent(eventName, detail = {}) {
+  if (!isKafkaConsumer) {
+    return;
+  }
+  if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") {
+    return;
+  }
+  try {
+    const event = new CustomEvent(eventName, { detail });
+    window.dispatchEvent(event);
+  } catch (err) {
+    console.error("Failed to dispatch consumer event:", err);
+  }
+}
+
+function getSelectedKafkaTopic() {
+  if (!kafkaTopicInput || typeof kafkaTopicInput.value !== "string") {
+    return "";
+  }
+  return kafkaTopicInput.value.trim();
+}
+
+function getSelectedKafkaPartition() {
+  if (!kafkaPartitionInput || typeof kafkaPartitionInput.value !== "string") {
+    return "";
+  }
+  return kafkaPartitionInput.value.trim();
+}
+
+function syncConsumerControls() {
+  if (!isKafkaConsumer) {
+    return;
+  }
+
+  const sessionReady = hasRegistrySession();
+  const topicValue = getSelectedKafkaTopic();
+  consumerState.selectedTopic = topicValue;
+  const partitionValue = getSelectedKafkaPartition();
+  consumerState.selectedPartition = partitionValue;
+  const hasTopics = Array.isArray(registryState.availableTopics)
+    && registryState.availableTopics.length > 0;
+
+  if (kafkaTopicInput) {
+    const disableTopic = !sessionReady || consumerState.fetchingTopics || consumerState.subscribed || !hasTopics;
+    kafkaTopicInput.disabled = disableTopic;
+    if (disableTopic) {
+      kafkaTopicInput.setAttribute("aria-disabled", "true");
+    } else {
+      removeAttributeIfPossible(kafkaTopicInput, "aria-disabled");
+    }
+  }
+
+  if (kafkaPartitionInput) {
+    const disablePartition = !sessionReady || consumerState.fetchingTopics || !topicValue || consumerState.subscribed;
+    kafkaPartitionInput.disabled = disablePartition;
+    if (disablePartition) {
+      kafkaPartitionInput.setAttribute("aria-disabled", "true");
+    } else {
+      removeAttributeIfPossible(kafkaPartitionInput, "aria-disabled");
+    }
+  }
+
+  if (btnSubscribe) {
+    const disableSubscribe = !sessionReady || consumerState.fetchingTopics || !topicValue;
+    btnSubscribe.disabled = disableSubscribe;
+    btnSubscribe.setAttribute("aria-pressed", consumerState.subscribed ? "true" : "false");
+    const label = consumerState.subscribed ? "Unsubscribe" : "Subscribe";
+    btnSubscribe.textContent = label;
+    btnSubscribe.setAttribute(
+      "aria-label",
+      consumerState.subscribed ? "Unsubscribe from selected topic" : "Subscribe to selected topic",
+    );
+  }
+
+  if (btnNext) {
+    const disableNext = !sessionReady || !consumerState.subscribed || consumerState.isAdvancing;
+    btnNext.disabled = disableNext;
+    if (disableNext) {
+      btnNext.setAttribute("aria-disabled", "true");
+    } else {
+      removeAttributeIfPossible(btnNext, "aria-disabled");
+    }
+  }
+}
+
+function collectConsumerDispatchDetail(overrides = {}) {
+  const topicSource = overrides.topic !== undefined ? overrides.topic : getSelectedKafkaTopic();
+  const partitionSource = overrides.partition !== undefined ? overrides.partition : getSelectedKafkaPartition();
+  const sessionSource = overrides.session !== undefined
+    ? overrides.session
+    : (registryState.sessionId
+      || (CURRENT.metadata && typeof CURRENT.metadata.session === "string" ? CURRENT.metadata.session : ""));
+  const subjectSource = overrides.subject !== undefined
+    ? overrides.subject
+    : (registryState.selectedSubject
+      || (CURRENT.metadata && typeof CURRENT.metadata.subject === "string" ? CURRENT.metadata.subject : ""));
+  const keyValue = kafkaKeyInput && typeof kafkaKeyInput.value === "string"
+    ? kafkaKeyInput.value.trim()
+    : "";
+
+  const detail = {
+    topic: typeof topicSource === "string" ? topicSource.trim() : "",
+    session: typeof sessionSource === "string" ? sessionSource.trim() : "",
+    subject: typeof subjectSource === "string" ? subjectSource.trim() : "",
+  };
+  const partitionText = typeof partitionSource === "string" ? partitionSource.trim() : "";
+  if (partitionText) {
+    detail.partition = partitionText;
+  }
+  if (keyValue) {
+    detail.key = keyValue;
+  }
+  return detail;
+}
+
+function handleConsumerSubscribeClick(event) {
+  if (!isKafkaConsumer) {
+    return;
+  }
+  if (event) {
+    event.preventDefault();
+  }
+
+  if (consumerState.subscribed) {
+    const topic = consumerState.subscribedTopic || getSelectedKafkaTopic();
+    if (topic) {
+      const detail = collectConsumerDispatchDetail({
+        topic,
+        partition: consumerState.selectedPartition,
+      });
+      dispatchConsumerEvent(CONSUMER_EVENT_NAMES.unsubscribe, detail);
+    }
+    consumerState.subscribed = false;
+    consumerState.subscribedTopic = "";
+    consumerState.isAdvancing = false;
+    syncConsumerControls();
+    setStatus("Subscription cancelled.", "info");
+    return;
+  }
+
+  const topicValue = getSelectedKafkaTopic();
+  if (!topicValue) {
+    setStatus("Select a topic before subscribing.", "err");
+    return;
+  }
+
+  consumerState.subscribed = true;
+  consumerState.subscribedTopic = topicValue;
+  consumerState.selectedTopic = topicValue;
+  consumerState.selectedPartition = getSelectedKafkaPartition();
+  consumerState.isAdvancing = false;
+  const detail = collectConsumerDispatchDetail({ topic: topicValue, partition: consumerState.selectedPartition });
+  dispatchConsumerEvent(CONSUMER_EVENT_NAMES.subscribe, detail);
+  syncConsumerControls();
+  setStatus(`Subscribed to “${topicValue}”.`, "ok");
+}
+
+function handleConsumerNextClick(event) {
+  if (!isKafkaConsumer) {
+    return;
+  }
+  if (event) {
+    event.preventDefault();
+  }
+  if (!consumerState.subscribed) {
+    return;
+  }
+  consumerState.isAdvancing = true;
+  const detail = collectConsumerDispatchDetail({
+    topic: consumerState.subscribedTopic,
+    partition: consumerState.selectedPartition,
+  });
+  dispatchConsumerEvent(CONSUMER_EVENT_NAMES.next, detail);
+  syncConsumerControls();
+  setStatus("Requesting next message…", "info");
+}
+
+function ensureSelectHasOption(selectEl, value) {
+  if (!selectEl || !value) {
+    return;
+  }
+  const options = Array.from(selectEl.options || []);
+  if (options.some((opt) => opt.value === value)) {
+    return;
+  }
+  const option = document.createElement("option");
+  option.value = value;
+  option.textContent = value;
+  selectEl.appendChild(option);
+}
+
+function handleConsumerMessageEvent(event) {
+  if (!isKafkaConsumer) {
+    return;
+  }
+  const detail = event && typeof event.detail === "object" ? event.detail : null;
+  if (!detail) {
+    return;
+  }
+
+  const payload = detail.payload && typeof detail.payload === "object" ? detail.payload : detail;
+  if (!payload || typeof payload !== "object") {
+    return;
+  }
+
+  const metadata = payload.metadata && typeof payload.metadata === "object" ? { ...payload.metadata } : {};
+  const subject = typeof metadata.subject === "string"
+    ? metadata.subject.trim()
+    : (typeof payload.subject === "string" ? payload.subject.trim() : "");
+  const sessionId = typeof metadata.session === "string"
+    ? metadata.session.trim()
+    : (typeof payload.session === "string" ? payload.session.trim() : "");
+  const versionValue = metadata.version ?? payload.version ?? metadata.schema_version ?? metadata.schemaVersion;
+  const kindValue = typeof payload.kind === "string" ? payload.kind : CURRENT.kind;
+  const flattened = payload.flattened_schema || payload.flattenedSchema || CURRENT.flattened_schema;
+  const fields = Array.isArray(payload.fields) ? payload.fields : (CURRENT.fields || []);
+  const ast = payload.ast !== undefined ? payload.ast : CURRENT.ast;
+  const instance = payload.validated_instance
+    ?? payload.instance
+    ?? payload.message
+    ?? null;
+  const transportAck = payload.transport_ack || payload.transportAck || null;
+  const topicCandidate = (() => {
+    if (typeof payload.topic === "string") return payload.topic.trim();
+    if (typeof detail.topic === "string") return detail.topic.trim();
+    const transportInfo = payload.transport && typeof payload.transport === "object" ? payload.transport : null;
+    if (transportInfo && typeof transportInfo.topic === "string") return transportInfo.topic.trim();
+    const ackTransport = transportAck && typeof transportAck === "object" ? transportAck.transport : null;
+    if (ackTransport && typeof ackTransport === "object" && typeof ackTransport.topic === "string") {
+      return ackTransport.topic.trim();
+    }
+    return "";
+  })();
+  const partitionCandidate = (() => {
+    if (typeof payload.partition === "string" || typeof payload.partition === "number") {
+      return String(payload.partition).trim();
+    }
+    if (typeof detail.partition === "string" || typeof detail.partition === "number") {
+      return String(detail.partition).trim();
+    }
+    const transportInfo = payload.transport && typeof payload.transport === "object" ? payload.transport : null;
+    if (transportInfo && transportInfo.partition !== undefined && transportInfo.partition !== null) {
+      return String(transportInfo.partition).trim();
+    }
+    const ackTransport = transportAck && typeof transportAck === "object" ? transportAck.transport : null;
+    if (ackTransport && ackTransport.partition !== undefined && ackTransport.partition !== null) {
+      return String(ackTransport.partition).trim();
+    }
+    return "";
+  })();
+
+  if (sessionId) {
+    registryState.sessionId = sessionId;
+  }
+
+  if (subject) {
+    registryState.selectedSubject = subject;
+    if (registrySubjectSelect) {
+      ensureSelectHasOption(registrySubjectSelect, subject);
+      registrySubjectSelect.value = subject;
+    }
+  }
+
+  if (versionValue !== undefined && registrySchemaSelect) {
+    ensureSelectHasOption(registrySchemaSelect, String(versionValue));
+    setRegistrySchemaSelectValue(versionValue);
+  }
+
+  if (kafkaTopicInput && topicCandidate) {
+    if (kafkaTopicIsSelect) {
+      ensureSelectHasOption(kafkaTopicInput, topicCandidate);
+      kafkaTopicInput.value = topicCandidate;
+      consumerState.selectedTopic = topicCandidate;
+    } else {
+      kafkaTopicInput.value = topicCandidate;
+    }
+  }
+
+  if (topicCandidate) {
+    consumerState.selectedTopic = topicCandidate;
+  }
+
+  if (partitionCandidate && kafkaPartitionInput) {
+    populateKafkaPartitionOptionsForTopic(topicCandidate || kafkaTopicInput?.value || "", {
+      subject,
+      autoSelect: false,
+    });
+    kafkaPartitionInput.value = partitionCandidate;
+    consumerState.selectedPartition = partitionCandidate;
+  } else {
+    consumerState.selectedPartition = "";
+  }
+
+  CURRENT.kind = kindValue || CURRENT.kind;
+  CURRENT.ast = ast;
+  if (flattened && typeof flattened === "object") {
+    CURRENT.flattened_schema = flattened;
+  }
+  CURRENT.fields = Array.isArray(fields) ? fields : CURRENT.fields;
+  CURRENT.metadata = {
+    ...((CURRENT.metadata && typeof CURRENT.metadata === "object") ? CURRENT.metadata : {}),
+    ...metadata,
+  };
+  if (subject) {
+    CURRENT.metadata.subject = subject;
+  }
+  if (sessionId) {
+    CURRENT.metadata.session = sessionId;
+  }
+  if (versionValue !== undefined && versionValue !== null && versionValue !== "") {
+    CURRENT.metadata.version = versionValue;
+  }
+
+  if (flattened && typeof flattened === "object") {
+    try {
+      CURRENT.seedBase = hashString(JSON.stringify(CURRENT.flattened_schema));
+    } catch {
+      CURRENT.seedBase = CURRENT.seedBase >>> 0;
+    }
+  }
+
+  renderMergedFormTree();
+
+  if (instance && typeof instance === "object") {
+    populateFieldsFromProvided(instance, { allowPrefillFallbacks: false });
+  }
+
+  refreshRecordSummarySnapshots();
+  refreshAppPropertiesBindings({ silent: true });
+  updateSchemaMetadataDisplay(CURRENT.metadata);
+  refreshKafkaPreview();
+
+  const ackValue = transportAck;
+  if (ackValue && typeof ackValue === "object") {
+    const ackMessages = buildAckMessages(ackValue);
+    const kafkaAck = ackValue.kafka;
+    const statusKind = assessKafkaAckStatus(kafkaAck);
+    let prefix = "Message received.";
+    if (topicCandidate) {
+      prefix = `Message received for “${topicCandidate}”.`;
+    }
+    let suffix = "";
+    if (Array.isArray(ackMessages) && ackMessages.length > 0) {
+      suffix = ackMessages.join(" ");
+    }
+    const finalMessage = suffix ? `${prefix} ${suffix}`.trim() : prefix;
+    setStatus(finalMessage, statusKind);
+  } else {
+    const prefix = topicCandidate ? `Message received for “${topicCandidate}”.` : "Message received.";
+    setStatus(prefix, "ok");
+  }
+
+  if (consumerState.subscribed && topicCandidate) {
+    consumerState.subscribedTopic = topicCandidate;
+  }
+  if (consumerState.subscribed && partitionCandidate) {
+    consumerState.selectedPartition = partitionCandidate;
+  }
+  consumerState.isAdvancing = false;
+  syncConsumerControls();
+}
 const clientPropsInput = document.getElementById("clientPropsFile");
 const btnClientLoad    = document.getElementById("btnClientLoad");
 const btnConnect       = document.getElementById("btnConnect");
@@ -252,6 +642,21 @@ const kafkaTopicInput   = document.getElementById("kafkaTopic");
 const kafkaTopicList    = document.getElementById("kafkaTopicList");
 const kafkaPartitionInput = document.getElementById("kafkaPartition");
 const kafkaKeyInput     = document.getElementById("kafkaKey");
+const btnSubscribe      = document.getElementById("btnSubscribe");
+const btnNext           = document.getElementById("btnNext");
+const kafkaTopicIsSelect = !!(kafkaTopicInput && typeof kafkaTopicInput.tagName === "string"
+  && kafkaTopicInput.tagName.toLowerCase() === "select");
+const kafkaTopicPlaceholderText = (() => {
+  if (!kafkaTopicIsSelect || !kafkaTopicInput) {
+    return "";
+  }
+  const firstOption = kafkaTopicInput.querySelector("option");
+  if (firstOption && typeof firstOption.textContent === "string") {
+    const text = firstOption.textContent.trim();
+    return text || "Select topic…";
+  }
+  return "Select topic…";
+})();
 const appRoot       = document.body || document.documentElement;
 const dataset       = appRoot && appRoot.dataset ? appRoot.dataset : {};
 const API_ENDPOINTS = {
@@ -262,13 +667,31 @@ const API_ENDPOINTS = {
   session: dataset.endpointSession || "",
   topics: dataset.endpointTopics || "",
   subjectVersions: dataset.endpointVersions || "",
+  consume: dataset.endpointConsume || "",
 };
 const appFlavor = (dataset.app || "").toString().toLowerCase();
 const isKafkaProducer = appFlavor === "kafka-producer";
+const isKafkaConsumer = appFlavor === "kafka-consumer";
 const isRegistryViewer = appFlavor === "registry-viewer";
 const isSchemaStudio = appFlavor === "schema-studio";
-const usesRegistryIntegration = isRegistryViewer || appFlavor === "kafka-producer";
+const usesRegistryIntegration = isRegistryViewer || isKafkaProducer || isKafkaConsumer;
 const usesLegacyExport = isRegistryViewer || isSchemaStudio;
+const usesKafkaWorkflow = isKafkaProducer || isKafkaConsumer;
+const CONSUMER_EVENT_NAMES = {
+  subscribe: "stream-weaver:consumer-subscribe",
+  unsubscribe: "stream-weaver:consumer-unsubscribe",
+  next: "stream-weaver:consumer-next",
+  message: "stream-weaver:consumer-message",
+};
+const consumerState = {
+  subscribed: false,
+  fetchingTopics: false,
+  isAdvancing: false,
+  subscribedTopic: "",
+  selectedTopic: "",
+  selectedPartition: "",
+  topicPlaceholder: kafkaTopicPlaceholderText || "Select topic…",
+};
 
 if (kafkaMessagePreview) {
   const initialPreview = (kafkaMessagePreview.textContent || "").trim();
@@ -281,11 +704,11 @@ if (kafkaMessagePreview) {
   }
 }
 
-if (kafkaPreviewToggle && kafkaPreviewTooltip && kafkaPreviewSection) {
-  const handleToggleEnter = () => {
-    if (kafkaPreviewToggle.disabled) {
-      return;
-    }
+  if (kafkaPreviewToggle && kafkaPreviewTooltip && kafkaPreviewSection) {
+    const handleToggleEnter = () => {
+      if (kafkaPreviewToggle.disabled) {
+        return;
+      }
     kafkaPreviewToggleHoverActive = true;
     updateKafkaPreviewTooltipVisibility();
   };
@@ -307,15 +730,15 @@ if (kafkaPreviewToggle && kafkaPreviewTooltip && kafkaPreviewSection) {
     updateKafkaPreviewTooltipVisibility();
   };
 
-  kafkaPreviewToggle.addEventListener("mouseenter", handleToggleEnter);
-  kafkaPreviewToggle.addEventListener("mouseleave", handleToggleLeave);
-  kafkaPreviewToggle.addEventListener("focus", handleToggleEnter);
-  kafkaPreviewToggle.addEventListener("blur", handleToggleLeave);
+      kafkaPreviewToggle.addEventListener("mouseenter", handleToggleEnter);
+      kafkaPreviewToggle.addEventListener("mouseleave", handleToggleLeave);
+      kafkaPreviewToggle.addEventListener("focus", handleToggleEnter);
+      kafkaPreviewToggle.addEventListener("blur", handleToggleLeave);
 
-  kafkaPreviewTooltip.addEventListener("mouseenter", handleTooltipEnter);
-  kafkaPreviewTooltip.addEventListener("mouseleave", handleTooltipLeave);
-  kafkaPreviewTooltip.addEventListener("focus", handleTooltipEnter);
-  kafkaPreviewTooltip.addEventListener("blur", handleTooltipLeave);
+      kafkaPreviewTooltip.addEventListener("mouseenter", handleTooltipEnter);
+      kafkaPreviewTooltip.addEventListener("mouseleave", handleTooltipLeave);
+      kafkaPreviewTooltip.addEventListener("focus", handleTooltipEnter);
+      kafkaPreviewTooltip.addEventListener("blur", handleTooltipLeave);
   kafkaPreviewTooltip.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       kafkaPreviewTooltipHoverActive = false;
@@ -334,12 +757,12 @@ if (kafkaPreviewToggle && kafkaPreviewTooltip && kafkaPreviewSection) {
   updateKafkaPreviewTooltipVisibility();
 }
 
-if (kafkaPreviewToggle && kafkaPreviewTooltip) {
-  kafkaPreviewToggle.addEventListener("click", (event) => {
-    event.preventDefault();
-    if (kafkaPreviewToggle.disabled) {
-      return;
-    }
+  if (kafkaPreviewToggle && kafkaPreviewTooltip) {
+    kafkaPreviewToggle.addEventListener("click", (event) => {
+      event.preventDefault();
+      if (kafkaPreviewToggle.disabled) {
+        return;
+      }
     const tipText = kafkaPreviewTooltip.textContent || "";
     if (!tipText.trim()) {
       setKafkaPreviewPinned(false);
@@ -416,46 +839,60 @@ function refreshRecordSnapshotsForPath(_path, _options = {}) {
 
 const STATUS_READY_TEXT = "Ready.";
 
-if (kafkaTopicInput && kafkaTopicInput.dataset) {
-  if (kafkaTopicInput.dataset.autoTopic === undefined) {
-    kafkaTopicInput.dataset.autoTopic = "";
-  }
-  kafkaTopicInput.addEventListener("input", () => {
-    const dataset = kafkaTopicInput.dataset || {};
-    const autoValue = dataset.autoTopic || "";
-    const currentValue = typeof kafkaTopicInput.value === "string"
-      ? kafkaTopicInput.value.trim()
-      : "";
-    if (autoValue && (!currentValue || currentValue !== autoValue)) {
-      dataset.autoTopic = "";
+if (kafkaTopicInput && typeof kafkaTopicInput.addEventListener === "function") {
+  if (isKafkaProducer && kafkaTopicInput.dataset) {
+    if (kafkaTopicInput.dataset.autoTopic === undefined) {
+      kafkaTopicInput.dataset.autoTopic = "";
     }
-    refreshKafkaPartitionForTopicInput();
-  });
+    kafkaTopicInput.addEventListener("input", () => {
+      const dataset = kafkaTopicInput.dataset || {};
+      const autoValue = dataset.autoTopic || "";
+      const currentValue = typeof kafkaTopicInput.value === "string"
+        ? kafkaTopicInput.value.trim()
+        : "";
+      if (autoValue && (!currentValue || currentValue !== autoValue)) {
+        dataset.autoTopic = "";
+      }
+      refreshKafkaPartitionForTopicInput();
+    });
+  }
   kafkaTopicInput.addEventListener("change", () => {
     refreshKafkaPartitionForTopicInput();
+    if (isKafkaConsumer) {
+      if (!consumerState.subscribed) {
+        consumerState.selectedTopic = getSelectedKafkaTopic();
+      }
+      syncConsumerControls();
+    }
   });
 }
 
 if (kafkaPartitionInput && typeof kafkaPartitionInput.addEventListener === "function") {
   kafkaPartitionInput.addEventListener("change", () => {
-    if (!isKafkaProducer) return;
-    const subjectKey = typeof registryState.selectedSubject === "string"
-      ? registryState.selectedSubject.trim()
-      : "";
-    if (!registryState.partitionBySubject || !(registryState.partitionBySubject instanceof Map)) {
-      registryState.partitionBySubject = new Map();
+    if (isKafkaProducer) {
+      const subjectKey = typeof registryState.selectedSubject === "string"
+        ? registryState.selectedSubject.trim()
+        : "";
+      if (subjectKey) {
+        if (!registryState.partitionBySubject || !(registryState.partitionBySubject instanceof Map)) {
+          registryState.partitionBySubject = new Map();
+        }
+        const mapping = registryState.partitionBySubject;
+        const value = typeof kafkaPartitionInput.value === "string"
+          ? kafkaPartitionInput.value.trim()
+          : "";
+        if (!value) {
+          mapping.delete(subjectKey);
+        } else {
+          mapping.set(subjectKey, value);
+        }
+      }
     }
-    const mapping = registryState.partitionBySubject;
-    const value = typeof kafkaPartitionInput.value === "string"
-      ? kafkaPartitionInput.value.trim()
-      : "";
-    if (!subjectKey) {
-      return;
-    }
-    if (!value) {
-      mapping.delete(subjectKey);
-    } else {
-      mapping.set(subjectKey, value);
+    if (isKafkaConsumer) {
+      if (!consumerState.subscribed) {
+        consumerState.selectedPartition = getSelectedKafkaPartition();
+      }
+      syncConsumerControls();
     }
   });
 }
@@ -1241,9 +1678,17 @@ function sampleBase64String({ rnd, byteLength, minChars, maxChars, exactChars })
 
 // ---------- Status helper ----------
 function setStatus(text, kind = "info") {
+  if (!statusMsg) return;
   statusMsg.textContent = text;
-  statusMsg.classList.remove("ok", "err", "info");
-  statusMsg.classList.add(kind);
+  const hasClassListApi = Boolean(
+    statusMsg.classList
+    && typeof statusMsg.classList.remove === "function"
+    && typeof statusMsg.classList.add === "function"
+  );
+  if (hasClassListApi) {
+    statusMsg.classList.remove("ok", "err", "info");
+    statusMsg.classList.add(kind);
+  }
 }
 
 function showReadyStatus() {
@@ -1706,9 +2151,21 @@ async function handleLoadResponse(res) {
   }
   CURRENT.seedBase = hashString(JSON.stringify(CURRENT.flattened_schema));
 
-  btnRegenerate.disabled = false;
+  if (btnRegenerate) {
+    btnRegenerate.disabled = !isKafkaProducer;
+    if (isKafkaProducer) {
+      removeAttributeIfPossible(btnRegenerate, "aria-disabled");
+    } else {
+      btnRegenerate.setAttribute("aria-disabled", "true");
+    }
+  }
   if (primaryActionButton) {
-    primaryActionButton.disabled = false;
+    primaryActionButton.disabled = !isKafkaProducer;
+    if (!isKafkaProducer && primaryActionButton === btnSend) {
+      primaryActionButton.setAttribute("aria-disabled", "true");
+    } else if (isKafkaProducer) {
+      removeAttributeIfPossible(primaryActionButton, "aria-disabled");
+    }
   }
 
   renderMergedFormTree();  // compact single-line rows
@@ -1716,8 +2173,10 @@ async function handleLoadResponse(res) {
   const providedValues = extractPopulatedValues(data);
   let statusKind = "ok";
   const kindLabel = schemaKind.toUpperCase();
-  let statusMessage = `Loaded ${kindLabel} schema. Prefilled values are ready.`;
-  if (providedValues) {
+  let statusMessage = isKafkaProducer
+    ? `Loaded ${kindLabel} schema. Prefilled values are ready.`
+    : `Loaded ${kindLabel} schema.`;
+  if (isKafkaProducer && providedValues) {
     const result = populateFieldsFromProvided(providedValues);
     if (result && result.total > 0) {
       const base = `Loaded ${CURRENT.kind.toUpperCase()} schema.`;
@@ -1782,6 +2241,11 @@ function updateSchemaMetadataDisplay(metadata) {
   const hasVersion = rawVersion !== undefined && rawVersion !== null && rawVersion !== "";
   const idLabel = hasId ? rawId : "Not available";
   const versionLabel = hasVersion ? rawVersion : "Not available";
+  const supportsClassList = Boolean(
+    registrySchemaMeta.classList
+    && typeof registrySchemaMeta.classList.add === "function"
+    && typeof registrySchemaMeta.classList.remove === "function"
+  );
 
   const idHtml = `<span class="schema-meta-id">ID: ${escapeHtml(String(idLabel))}</span>`;
   const versionHtml = `<span class="schema-meta-version">Version: ${escapeHtml(String(versionLabel))}</span>`;
@@ -1799,7 +2263,9 @@ function updateSchemaMetadataDisplay(metadata) {
   }
 
   if (!hasId || !hasVersion) {
-    registrySchemaMeta.classList.add("missing-metadata");
+    if (supportsClassList) {
+      registrySchemaMeta.classList.add("missing-metadata");
+    }
     registrySchemaMeta.title = meta
       ? `Schema metadata received: ${JSON.stringify(meta)}`
       : "Schema metadata is unavailable. Load a schema to view details.";
@@ -1807,7 +2273,9 @@ function updateSchemaMetadataDisplay(metadata) {
       console.warn("Schema metadata missing ID or version:", meta);
     }
   } else {
-    registrySchemaMeta.classList.remove("missing-metadata");
+    if (supportsClassList) {
+      registrySchemaMeta.classList.remove("missing-metadata");
+    }
     registrySchemaMeta.title = `Schema ID ${idLabel}, version ${versionLabel}`;
   }
 }
@@ -1992,7 +2460,13 @@ function populateRegistrySchemaSelectWithVersions(
     registrySchemaSelect.appendChild(opt);
   });
 
-  registrySchemaSelect.disabled = false;
+  const allowManualSchemaSelection = isKafkaProducer;
+  registrySchemaSelect.disabled = !allowManualSchemaSelection;
+  if (registrySchemaSelect.disabled) {
+    registrySchemaSelect.setAttribute("aria-disabled", "true");
+  } else {
+    removeAttributeIfPossible(registrySchemaSelect, "aria-disabled");
+  }
 
   const desired = (() => {
     if (selected !== undefined && selected !== null) {
@@ -2092,24 +2566,91 @@ function resetRegistryWorkflow({ keepProperties = false } = {}) {
   resetRegistrySchemaSelect();
   clearUI();
   resetKafkaTopicSuggestions({ clearInput: true });
+  if (isKafkaConsumer) {
+    consumerState.subscribed = false;
+    consumerState.subscribedTopic = "";
+    consumerState.selectedTopic = "";
+    consumerState.selectedPartition = "";
+    consumerState.fetchingTopics = false;
+    consumerState.isAdvancing = false;
+    syncConsumerControls();
+  }
 }
 
 function populateKafkaTopicDatalist(topics) {
-  if (!isKafkaProducer || !kafkaTopicList) return;
-  kafkaTopicList.innerHTML = "";
+  if (!kafkaTopicInput) return;
+
   const entries = Array.isArray(topics) ? topics : [];
+  const seen = new Set();
+  const normalized = [];
   entries.forEach((topic) => {
     if (typeof topic !== "string") return;
     const value = topic.trim();
-    if (!value) return;
-    const option = document.createElement("option");
-    option.value = value;
-    kafkaTopicList.appendChild(option);
+    if (!value || seen.has(value)) return;
+    seen.add(value);
+    normalized.push(value);
   });
+
+  if (isKafkaConsumer && consumerState.subscribed && consumerState.subscribedTopic) {
+    const subscribed = consumerState.subscribedTopic.trim();
+    if (subscribed && !seen.has(subscribed)) {
+      normalized.push(subscribed);
+      seen.add(subscribed);
+    }
+  }
+
+  normalized.sort((a, b) => a.localeCompare(b));
+
+  if (kafkaTopicIsSelect) {
+    const previousValue = typeof kafkaTopicInput.value === "string"
+      ? kafkaTopicInput.value
+      : "";
+    kafkaTopicInput.innerHTML = "";
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.disabled = true;
+    placeholder.textContent = consumerState.topicPlaceholder || "Select topic…";
+    placeholder.dataset.placeholder = "true";
+    kafkaTopicInput.appendChild(placeholder);
+    consumerState.topicPlaceholder = placeholder.textContent || consumerState.topicPlaceholder;
+
+    normalized.forEach((topic) => {
+      const option = document.createElement("option");
+      option.value = topic;
+      option.textContent = topic;
+      kafkaTopicInput.appendChild(option);
+    });
+
+    let desired = "";
+    if (isKafkaConsumer && consumerState.subscribed && consumerState.subscribedTopic) {
+      desired = consumerState.subscribedTopic;
+    }
+    if (!desired && previousValue && normalized.includes(previousValue)) {
+      desired = previousValue;
+    }
+    if (desired) {
+      kafkaTopicInput.value = desired;
+      placeholder.selected = false;
+    } else {
+      kafkaTopicInput.value = "";
+      placeholder.selected = true;
+    }
+  } else if (kafkaTopicList) {
+    kafkaTopicList.innerHTML = "";
+    normalized.forEach((topic) => {
+      const option = document.createElement("option");
+      option.value = topic;
+      kafkaTopicList.appendChild(option);
+    });
+  }
+
+  if (isKafkaConsumer) {
+    syncConsumerControls();
+  }
 }
 
 function resetKafkaPartitionSelect() {
-  if (!isKafkaProducer || !kafkaPartitionInput) return;
+  if (!usesKafkaWorkflow || !kafkaPartitionInput) return;
   kafkaPartitionInput.innerHTML = "";
   const option = document.createElement("option");
   option.value = "";
@@ -2118,6 +2659,7 @@ function resetKafkaPartitionSelect() {
   kafkaPartitionInput.appendChild(option);
   kafkaPartitionInput.disabled = true;
   kafkaPartitionInput.value = "";
+  kafkaPartitionInput.setAttribute("aria-disabled", "true");
 }
 
 function normalisePartitionCount(value) {
@@ -2138,7 +2680,7 @@ function normalisePartitionCount(value) {
 }
 
 function populateKafkaPartitionOptionsForTopic(topic, { subject = "", autoSelect = true } = {}) {
-  if (!isKafkaProducer || !kafkaPartitionInput) return;
+  if (!usesKafkaWorkflow || !kafkaPartitionInput) return;
   const topicKey = typeof topic === "string" ? topic.trim() : "";
   if (!topicKey) {
     resetKafkaPartitionSelect();
@@ -2173,6 +2715,7 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = "", autoSelect
   }
 
   kafkaPartitionInput.disabled = false;
+  removeAttributeIfPossible(kafkaPartitionInput, "aria-disabled");
 
   const subjectKey = typeof subject === "string" ? subject.trim() : "";
   const partitionMemory = registryState.partitionBySubject instanceof Map
@@ -2215,7 +2758,7 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = "", autoSelect
 }
 
 function applyKafkaPartitionSuggestionForSubject(subject) {
-  if (!isKafkaProducer || !kafkaPartitionInput) return;
+  if (!usesKafkaWorkflow || !kafkaPartitionInput) return;
   const subjectKey = typeof subject === "string" ? subject.trim() : "";
   if (!subjectKey) {
     resetKafkaPartitionSelect();
@@ -2243,7 +2786,7 @@ function applyKafkaPartitionSuggestionForSubject(subject) {
 }
 
 function refreshKafkaPartitionForTopicInput() {
-  if (!isKafkaProducer || !kafkaTopicInput) return;
+  if (!usesKafkaWorkflow || !kafkaTopicInput) return;
   const topicValue = typeof kafkaTopicInput.value === "string"
     ? kafkaTopicInput.value.trim()
     : "";
@@ -2262,7 +2805,7 @@ function refreshKafkaPartitionForTopicInput() {
 }
 
 function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
-  if (!isKafkaProducer) return;
+  if (!usesKafkaWorkflow) return;
   registryState.topicBySubject = new Map();
   registryState.availableTopics = [];
   registryState.topicPartitions = new Map();
@@ -2272,12 +2815,24 @@ function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
   populateKafkaTopicDatalist([]);
   resetKafkaPartitionSelect();
   if (!kafkaTopicInput) return;
-  const dataset = kafkaTopicInput.dataset || {};
-  if (clearInput) {
-    kafkaTopicInput.value = "";
-  }
-  if (dataset) {
-    dataset.autoTopic = "";
+  if (isKafkaProducer) {
+    const dataset = kafkaTopicInput.dataset || {};
+    if (clearInput) {
+      kafkaTopicInput.value = "";
+    }
+    if (dataset) {
+      dataset.autoTopic = "";
+    }
+  } else if (isKafkaConsumer) {
+    if (clearInput) {
+      kafkaTopicInput.value = "";
+      consumerState.selectedTopic = "";
+      consumerState.subscribedTopic = "";
+      consumerState.subscribed = false;
+      consumerState.isAdvancing = false;
+      consumerState.fetchingTopics = false;
+    }
+    syncConsumerControls();
   }
 }
 
@@ -2314,7 +2869,7 @@ function applyKafkaTopicSuggestionForSubject(subject) {
 }
 
 function storeRegistryTopicsFromResponse(payload) {
-  if (!isKafkaProducer) return;
+  if (!usesKafkaWorkflow) return;
   const mappingSource = payload && typeof payload === "object"
     ? (payload.subject_topics || payload.subjectTopics)
     : null;
@@ -2374,11 +2929,15 @@ function storeRegistryTopicsFromResponse(payload) {
   uniqueTopics.sort((a, b) => a.localeCompare(b));
   registryState.availableTopics = uniqueTopics;
   populateKafkaTopicDatalist(uniqueTopics);
-  applyKafkaTopicSuggestionForSubject(registryState.selectedSubject);
+  if (isKafkaProducer) {
+    applyKafkaTopicSuggestionForSubject(registryState.selectedSubject);
+  } else if (isKafkaConsumer) {
+    syncConsumerControls();
+  }
 }
 
 async function refreshKafkaTopics(subjects) {
-  if (!isKafkaProducer || !API_ENDPOINTS.topics) return;
+  if (!usesKafkaWorkflow || !API_ENDPOINTS.topics) return;
   if (!hasRegistrySession()) {
     resetKafkaTopicSuggestions({ clearInput: true });
     return;
@@ -2390,6 +2949,11 @@ async function refreshKafkaTopics(subjects) {
     .filter((entry) => entry.length > 0);
 
   resetKafkaTopicSuggestions({ clearInput: false });
+
+  if (isKafkaConsumer) {
+    consumerState.fetchingTopics = true;
+    syncConsumerControls();
+  }
 
   const params = { session: registryState.sessionId };
   if (normalizedSubjects.length > 0) {
@@ -2422,6 +2986,11 @@ async function refreshKafkaTopics(subjects) {
     storeRegistryTopicsFromResponse(data);
   } catch (err) {
     console.error("Failed to fetch Kafka topics:", err);
+  } finally {
+    if (isKafkaConsumer) {
+      consumerState.fetchingTopics = false;
+      syncConsumerControls();
+    }
   }
 }
 
@@ -2494,6 +3063,7 @@ function resetRegistrySchemaSelect(placeholderText) {
   option.selected = true;
   registrySchemaSelect.appendChild(option);
   registrySchemaSelect.disabled = true;
+  registrySchemaSelect.setAttribute("aria-disabled", "true");
   updateSchemaMetadataDisplay(null);
 }
 
@@ -2618,9 +3188,15 @@ async function handleRegistryConnectClick() {
         const raw = session && typeof session.client_id === "string" ? session.client_id.trim() : "";
         return raw ? ` (client: ${raw})` : "";
       })();
-      setStatus(`Connected to ${label}${clientLabel}. Select a subject to load its schema.`, "ok");
+      if (isKafkaConsumer) {
+        setStatus(`Connected to ${label}${clientLabel}. Select a topic to subscribe when ready.`, "ok");
+      } else {
+        setStatus(`Connected to ${label}${clientLabel}. Select a subject to load its schema.`, "ok");
+      }
     } else {
-      setStatus("Connected. Select a subject to load its schema.", "ok");
+      setStatus(isKafkaConsumer
+        ? "Connected. Select a topic to subscribe when ready."
+        : "Connected. Select a subject to load its schema.", "ok");
     }
   } catch (err) {
     console.error("Failed to create Schema Registry session:", err);
@@ -2676,7 +3252,14 @@ function populateRegistrySubjects(subjects) {
     registrySubjectSelect.value = matched;
   }
 
-  registrySubjectSelect.disabled = !sessionActive || unique.length === 0;
+  const allowManualSelection = isKafkaProducer;
+  const canSelect = sessionActive && unique.length > 0 && allowManualSelection;
+  registrySubjectSelect.disabled = !canSelect;
+  if (registrySubjectSelect.disabled) {
+    registrySubjectSelect.setAttribute("aria-disabled", "true");
+  } else {
+    removeAttributeIfPossible(registrySubjectSelect, "aria-disabled");
+  }
   if (!sessionActive) {
     resetRegistrySchemaSelect();
     registryState.selectedSubject = "";
@@ -2689,12 +3272,18 @@ function populateRegistrySubjects(subjects) {
     registryState.selectedSubject = "";
   }
 
-  if (isKafkaProducer) {
+  if (usesKafkaWorkflow) {
     if (!sessionActive || unique.length === 0) {
       resetKafkaTopicSuggestions({ clearInput: true });
-      applyKafkaTopicSuggestionForSubject("");
+      if (isKafkaProducer) {
+        applyKafkaTopicSuggestionForSubject("");
+      } else if (isKafkaConsumer) {
+        syncConsumerControls();
+      }
     } else {
-      applyKafkaTopicSuggestionForSubject(registryState.selectedSubject);
+      if (isKafkaProducer) {
+        applyKafkaTopicSuggestionForSubject(registryState.selectedSubject);
+      }
       refreshKafkaTopics(unique).catch((err) => {
         console.error("Failed to refresh Kafka topics:", err);
       });
@@ -2909,7 +3498,7 @@ function initializeRegistryIntegration() {
     btnConnect.addEventListener("click", handleRegistryConnectClick);
   }
 
-  if (registrySubjectSelect) {
+  if (registrySubjectSelect && isKafkaProducer) {
     registrySubjectSelect.addEventListener("change", async (event) => {
       const subject = event.target && event.target.value ? event.target.value.trim() : "";
       registryState.selectedSubject = subject;
@@ -2955,7 +3544,7 @@ function initializeRegistryIntegration() {
     });
   }
 
-  if (registrySchemaSelect) {
+  if (registrySchemaSelect && isKafkaProducer) {
     registrySchemaSelect.addEventListener("change", async (event) => {
       const versionValue = event.target && event.target.value ? event.target.value : "";
       if (!versionValue) {
@@ -3374,7 +3963,8 @@ function setControlGroupValue(controls, value, spec) {
   return true;
 }
 
-function populateFieldsFromProvided(raw) {
+function populateFieldsFromProvided(raw, options = {}) {
+  const { allowPrefillFallbacks = isKafkaProducer } = options;
   const builtMap = buildPopulatedValueMap(raw);
   const valueMap = builtMap instanceof Map ? builtMap : new Map();
 
@@ -3450,6 +4040,10 @@ function populateFieldsFromProvided(raw) {
     }
 
     if (assigned.has(path)) return;
+
+    if (!allowPrefillFallbacks) {
+      return;
+    }
 
     if (typeof field.pattern === "string" && field.pattern !== "") {
       const sample = prefillValue(field, prefillContext);
@@ -3904,21 +4498,20 @@ function getKafkaHeaderAppProperties() {
 function renderMergedFormTree() {
   if (!treePane) return;
   const hasSchemaLoaded = Boolean(CURRENT && CURRENT.kind);
-  if (!hasSchemaLoaded) {
-    treePane.innerHTML = "";
-    treePane.setAttribute("hidden", "");
-    return;
-  }
+  removeAttributeIfPossible(treePane, "hidden");
 
-  treePane.removeAttribute("hidden");
-
-  let schemaName = "";
-  if (CURRENT.metadata && typeof CURRENT.metadata.name === "string") {
-    schemaName = CURRENT.metadata.name.trim();
-  }
+  const schemaName = CURRENT
+    && CURRENT.metadata
+    && typeof CURRENT.metadata.name === "string"
+      ? CURRENT.metadata.name.trim()
+      : "";
   const headingSuffix = schemaName ? ` [${escapeHtml(schemaName)}]` : "";
   const byteFieldHint = "Input area tinted blue - Represent byte fields&rsquo; data entry";
   treePane.innerHTML = `<div class="tree-header"><h3>Schema & Values${headingSuffix}</h3><h5 class="schema-hint-inline">${byteFieldHint}</h5></div>`;
+
+  if (!hasSchemaLoaded) {
+    return;
+  }
 
   const specMap = new Map();
   (CURRENT.fields || []).forEach((field) => {
@@ -6856,13 +7449,20 @@ function expandFlat(map) {
 }
 
 // ---------- Regenerate ----------
-btnRegenerate.addEventListener("click", () => {
-  if (!CURRENT.flattened_schema) { setStatus("Load a schema first.", "err"); return; }
-  CURRENT.seedBase = (CURRENT.seedBase + 1) >>> 0;
-  renderMergedFormTree();
-  refreshKafkaPreview();
-  setStatus("Values regenerated.", "ok");
-});
+if (btnRegenerate) {
+  if (isKafkaProducer) {
+    btnRegenerate.addEventListener("click", () => {
+      if (!CURRENT.flattened_schema) { setStatus("Load a schema first.", "err"); return; }
+      CURRENT.seedBase = (CURRENT.seedBase + 1) >>> 0;
+      renderMergedFormTree();
+      refreshKafkaPreview();
+      setStatus("Values regenerated.", "ok");
+    });
+  } else {
+    btnRegenerate.disabled = true;
+    btnRegenerate.setAttribute("aria-disabled", "true");
+  }
+}
 
 // ---------- Primary action ----------
 if (primaryActionButton && usesLegacyExport) {
@@ -7152,8 +7752,25 @@ if (appPropsKafkaCheckbox) {
 }
 
 if (btnSend) {
-  btnSend.addEventListener("click", handleSendClick);
   btnSend.disabled = true;
+  if (isKafkaProducer) {
+    btnSend.addEventListener("click", handleSendClick);
+  } else {
+    btnSend.setAttribute("aria-disabled", "true");
+  }
+}
+
+if (isKafkaConsumer) {
+  syncConsumerControls();
+  if (btnSubscribe) {
+    btnSubscribe.addEventListener("click", handleConsumerSubscribeClick);
+  }
+  if (btnNext) {
+    btnNext.addEventListener("click", handleConsumerNextClick);
+  }
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener(CONSUMER_EVENT_NAMES.message, handleConsumerMessageEvent);
+  }
 }
 
 const TIP_MAX_WIDTH = 720;
