@@ -270,10 +270,42 @@ def test_kafka_consumer_subscribe_returns_schema_metadata(client, registry_sessi
     payload = response.get_json()
     assert payload["status"] == "subscribed"
     assert payload["topic"] == topic
+    expected_group_id = f"stream-weaver-{registry_session_id}"
+    assert payload["group_id"] == expected_group_id
     schema_payload = payload["schema"]
     assert schema_payload["kind"] == "avro"
     assert schema_payload["metadata"]["subject"] == subject
     assert schema_payload["metadata"]["session"] == registry_session_id
+    assert schema_payload["metadata"]["group_id"] == expected_group_id
+
+
+def test_kafka_consumer_subscribe_respects_request_group_id(client, registry_session_id):
+    subject = "stream-weaver.customer-value"
+    topics_response = client.get(
+        f"/kafka-consumer/api/topics?session={registry_session_id}&subject={subject}"
+    )
+    assert topics_response.status_code == 200
+    topics_payload = topics_response.get_json()
+    topic = topics_payload["subject_topics"][subject]
+
+    custom_group = "custom-consumer-group"
+    response = client.post(
+        "/kafka-consumer/api/subscribe",
+        json={
+            "session": registry_session_id,
+            "subject": subject,
+            "topic": topic,
+            "group_id": custom_group,
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["status"] == "subscribed"
+    assert payload["topic"] == topic
+    assert payload["group_id"] == custom_group
+    schema_payload = payload["schema"]
+    assert schema_payload["metadata"]["group_id"] == custom_group
 
 
 def test_kafka_consumer_next_consumes_transport_message(client, registry_session_id):

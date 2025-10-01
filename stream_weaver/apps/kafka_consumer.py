@@ -448,6 +448,7 @@ def _build_consumer_config(
     session_id: str,
     *,
     offset_mode: str,
+    group_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build Kafka consumer configuration for the provided session."""
 
@@ -468,19 +469,23 @@ def _build_consumer_config(
         if isinstance(session_client_id, str) and session_client_id.strip():
             config["client.id"] = session_client_id.strip()
 
-    group_id = config.get("group.id")
-    if not group_id:
-        properties = client_properties or {}
-        candidate = properties.get("group.id") if isinstance(properties, dict) else None
-        if isinstance(candidate, str) and candidate.strip():
-            group_id = candidate.strip()
-        else:
-            session_client_id = getattr(session, "client_id", None)
-            if isinstance(session_client_id, str) and session_client_id.strip():
-                group_id = f"{session_client_id.strip()}-consumer"
+    group_id_config = (group_id or "").strip() if isinstance(group_id, str) else ""
+    if group_id_config:
+        config["group.id"] = group_id_config
+    else:
+        group_id_value = config.get("group.id")
+        if not group_id_value:
+            properties = client_properties or {}
+            candidate = properties.get("group.id") if isinstance(properties, dict) else None
+            if isinstance(candidate, str) and candidate.strip():
+                group_id_value = candidate.strip()
             else:
-                group_id = f"stream-weaver-{session_id}"
-    config["group.id"] = str(group_id)
+                session_client_id = getattr(session, "client_id", None)
+                if isinstance(session_client_id, str) and session_client_id.strip():
+                    group_id_value = f"{session_client_id.strip()}-consumer"
+                else:
+                    group_id_value = f"stream-weaver-{session_id}"
+        config["group.id"] = str(group_id_value)
 
     config["enable.auto.commit"] = False
     config["enable.auto.offset.store"] = False
@@ -1376,6 +1381,14 @@ def api_subscribe():
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
+    group_id_value = payload.get("group_id")
+    if isinstance(group_id_value, str):
+        group_id_text = group_id_value.strip()
+    elif group_id_value is None:
+        group_id_text = ""
+    else:
+        group_id_text = str(group_id_value).strip()
+
     key_value = payload.get("key")
     if key_value is not None and not isinstance(key_value, str):
         key_value = str(key_value)
@@ -1442,13 +1455,19 @@ def api_subscribe():
     if partition_value is not None:
         enriched_metadata.setdefault("partition", partition_value)
     enriched_metadata.setdefault("offset_mode", offset_mode)
+    if group_id_text:
+        enriched_metadata.setdefault("group_id", group_id_text)
 
     try:
         consumer_config = _build_consumer_config(
-            session, session_id, offset_mode=offset_mode
+            session, session_id, offset_mode=offset_mode, group_id=group_id_text
         )
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
+
+    resolved_group_id = consumer_config.get("group.id")
+    if isinstance(resolved_group_id, str) and resolved_group_id.strip():
+        enriched_metadata.setdefault("group_id", resolved_group_id.strip())
 
     try:
         consumer = _create_consumer_instance(consumer_config)
@@ -1528,6 +1547,7 @@ def api_subscribe():
         partition=partition_value,
         key=key_text,
         offset_mode=offset_mode,
+        group_id=resolved_group_id.strip() if isinstance(resolved_group_id, str) else None,
         schema=_build_schema_payload(subscription),
     )
 

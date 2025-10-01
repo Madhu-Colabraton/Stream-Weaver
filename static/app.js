@@ -413,6 +413,9 @@ function collectConsumerDispatchDetail(overrides = {}) {
   const offsetModeSource = overrides.offsetMode !== undefined
     ? overrides.offsetMode
     : getSelectedKafkaOffsetMode();
+  const groupIdSource = overrides.groupId !== undefined
+    ? overrides.groupId
+    : (CURRENT.metadata && typeof CURRENT.metadata.group_id === "string" ? CURRENT.metadata.group_id : "");
   const keyValue = kafkaKeyInput && typeof kafkaKeyInput.value === "string"
     ? kafkaKeyInput.value.trim()
     : "";
@@ -422,6 +425,7 @@ function collectConsumerDispatchDetail(overrides = {}) {
     session: typeof sessionSource === "string" ? sessionSource.trim() : "",
     subject: typeof subjectSource === "string" ? subjectSource.trim() : "",
     offsetMode: normalizeKafkaOffsetMode(offsetModeSource),
+    groupId: typeof groupIdSource === "string" ? groupIdSource.trim() : "",
   };
   const partitionText = typeof partitionSource === "string" ? partitionSource.trim() : "";
   if (partitionText) {
@@ -680,6 +684,7 @@ function normalizeConsumerRequestDetail(rawDetail) {
     partition: "",
     key: "",
     offsetMode: normalizeKafkaOffsetMode(detail.offsetMode),
+    groupId: typeof detail.groupId === "string" ? detail.groupId.trim() : "",
   };
 
   if (detail.partition !== undefined && detail.partition !== null) {
@@ -692,6 +697,10 @@ function normalizeConsumerRequestDetail(rawDetail) {
 
   if (detail.offset_mode !== undefined && detail.offset_mode !== null && !detail.offsetMode) {
     normalized.offsetMode = normalizeKafkaOffsetMode(detail.offset_mode);
+  }
+
+  if (!normalized.groupId && typeof detail.group_id === "string") {
+    normalized.groupId = detail.group_id.trim();
   }
 
   return normalized;
@@ -745,6 +754,13 @@ function resolveConsumerRequestDetail(rawDetail) {
     normalized.offsetMode = getSelectedKafkaOffsetMode();
   }
 
+  if (!normalized.groupId) {
+    const metadataGroupId = CURRENT.metadata && typeof CURRENT.metadata.group_id === "string"
+      ? CURRENT.metadata.group_id.trim()
+      : "";
+    normalized.groupId = metadataGroupId;
+  }
+
   return normalized;
 }
 
@@ -773,6 +789,9 @@ function buildConsumerRequestPayload(detail) {
     }
     if (detail.offsetMode) {
       payload.offset_mode = detail.offsetMode;
+    }
+    if (detail.groupId) {
+      payload.group_id = detail.groupId;
     }
   }
   return payload;
