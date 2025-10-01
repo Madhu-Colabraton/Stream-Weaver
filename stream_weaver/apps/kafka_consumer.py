@@ -731,7 +731,6 @@ def _decode_message_value(raw_value: Any) -> Dict[str, Any]:
 
     if isinstance(decoded, dict):
         return decoded
-
     return {"value": decoded}
 
 def _decode_kafka_headers(raw_headers: Any) -> Dict[str, Any]:
