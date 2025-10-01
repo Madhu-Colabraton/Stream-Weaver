@@ -356,11 +356,8 @@ class SubscriptionStore:
         with self._lock:
             subscriptions = list(self._items.values())
             self._items.clear()
-        for subscription in items:
-            _close_subscription_consumer(subscription)
-
         for subscription in subscriptions:
-            _close_subscription(subscription)
+            _close_subscription_consumer(subscription)
 
         for subscription in subscriptions:
             _close_subscription(subscription)
@@ -533,7 +530,9 @@ def _resolve_requested_partitions(
     return [0]
 
 
-def _prime_consumer_assignment(consumer: Any) -> None:
+def _prime_consumer_assignment(
+    consumer: Any, expected_assignment: Iterable[Any] | None = None
+) -> None:
     """Trigger enough polling so backend consumers activate assignments."""
 
     if consumer.__class__.__name__ == "_InMemoryKafkaConsumer":
@@ -544,6 +543,13 @@ def _prime_consumer_assignment(consumer: Any) -> None:
 
     if not callable(poll_fn):
         return
+
+    expected_keys: Set[Tuple[str, int]] = set()
+    for entry in expected_assignment or ():
+        topic = getattr(entry, "topic", None)
+        partition = getattr(entry, "partition", None)
+        if isinstance(topic, str) and isinstance(partition, int):
+            expected_keys.add((topic, partition))
 
     def _assignment_ready() -> bool:
         if not callable(assignment_fn):
@@ -556,10 +562,23 @@ def _prime_consumer_assignment(consumer: Any) -> None:
             return True
         if assigned is None:
             return False
+        if not expected_keys:
+            try:
+                return bool(list(assigned))
+            except TypeError:
+                return bool(assigned)
+
+        current: Set[Tuple[str, int]] = set()
         try:
-            return bool(list(assigned))
+            iterator = list(assigned)
         except TypeError:
-            return bool(assigned)
+            iterator = assigned if isinstance(assigned, Iterable) else []
+        for entry in iterator:
+            topic = getattr(entry, "topic", None)
+            partition = getattr(entry, "partition", None)
+            if isinstance(topic, str) and isinstance(partition, int):
+                current.add((topic, partition))
+        return expected_keys.issubset(current)
 
     if _assignment_ready():
         return
@@ -603,7 +622,7 @@ def _initialise_consumer_assignment(
     except Exception as exc:  # pragma: no cover - backend error guard
         raise RuntimeError(f"Kafka consumer assignment failed: {exc}") from exc
 
-    _prime_consumer_assignment(consumer)
+    _prime_consumer_assignment(consumer, assignment)
 
     initial_offsets: Dict[int, Any] = {}
 
