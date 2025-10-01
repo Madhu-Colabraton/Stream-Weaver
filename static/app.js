@@ -2824,6 +2824,21 @@ function findValidMultipleCandidate(constraints, multipleOf, integer) {
   return alignNumberToMultiple(step, multipleOf, integer);
 }
 
+const DEFAULT_INTEGER_RANGE = 1000;
+const DEFAULT_FLOAT_RANGE = 1000;
+const FALLBACK_RANGE_CAP = 1_000_000;
+
+function fallbackSpan(bound, defaultSpan) {
+  if (!Number.isFinite(bound)) {
+    return defaultSpan;
+  }
+  const magnitude = Math.abs(bound);
+  if (!magnitude) {
+    return defaultSpan;
+  }
+  return Math.min(FALLBACK_RANGE_CAP, Math.max(defaultSpan, magnitude));
+}
+
 function pickNumberWithinConstraints(spec, rnd, { integer, multipleOf }) {
   const minInc = num(spec?.minimum ?? spec?.min);
   const maxInc = num(spec?.maximum ?? spec?.max);
@@ -2853,11 +2868,13 @@ function pickNumberWithinConstraints(spec, rnd, { integer, multipleOf }) {
         candidate = low + offset;
       }
     } else if (low !== undefined) {
-      candidate = low;
+      const span = Math.max(1, Math.round(fallbackSpan(low, DEFAULT_INTEGER_RANGE)));
+      candidate = low + Math.floor(rnd() * (span + 1));
     } else if (high !== undefined) {
-      candidate = high;
+      const span = Math.max(1, Math.round(fallbackSpan(high, DEFAULT_INTEGER_RANGE)));
+      candidate = high - Math.floor(rnd() * (span + 1));
     } else {
-      candidate = Math.floor(rnd() * 1000);
+      candidate = Math.floor(rnd() * (DEFAULT_INTEGER_RANGE + 1));
     }
     candidate = Math.trunc(candidate);
   } else {
@@ -2880,11 +2897,13 @@ function pickNumberWithinConstraints(spec, rnd, { integer, multipleOf }) {
         candidate = (span <= 0) ? low : (low + rnd() * span);
       }
     } else if (low !== undefined) {
-      candidate = low;
+      const span = fallbackSpan(low, DEFAULT_FLOAT_RANGE);
+      candidate = low + rnd() * span;
     } else if (high !== undefined) {
-      candidate = high;
+      const span = fallbackSpan(high, DEFAULT_FLOAT_RANGE);
+      candidate = high - rnd() * span;
     } else {
-      candidate = rnd() * 1000;
+      candidate = rnd() * DEFAULT_FLOAT_RANGE;
     }
   }
 
