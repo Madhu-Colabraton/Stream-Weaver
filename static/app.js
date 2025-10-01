@@ -407,7 +407,7 @@ function collectConsumerDispatchDetail(overrides = {}) {
   return detail;
 }
 
-function handleConsumerSubscribeClick(event) {
+async function handleConsumerSubscribeClick(event) {
   if (!isKafkaConsumer) {
     return;
   }
@@ -422,11 +422,7 @@ function handleConsumerSubscribeClick(event) {
         topic,
         partition: consumerState.selectedPartition,
       });
-      consumerState.pendingRequest = true;
-      consumerState.isAdvancing = false;
-      syncConsumerControls();
-      dispatchConsumerEvent(CONSUMER_EVENT_NAMES.unsubscribe, detail);
-      setStatus(`Unsubscribing from “${topic}”…`, "info");
+      await handleConsumerUnsubscribeEvent({ detail });
     } else {
       setStatus("No active subscription to cancel.", "info");
     }
@@ -442,14 +438,11 @@ function handleConsumerSubscribeClick(event) {
   consumerState.selectedTopic = topicValue;
   consumerState.selectedPartition = getSelectedKafkaPartition();
   consumerState.isAdvancing = false;
-  consumerState.pendingRequest = true;
   const detail = collectConsumerDispatchDetail({ topic: topicValue, partition: consumerState.selectedPartition });
-  dispatchConsumerEvent(CONSUMER_EVENT_NAMES.subscribe, detail);
-  syncConsumerControls();
-  setStatus(`Subscribing to “${topicValue}”…`, "info");
+  await handleConsumerSubscribeEvent({ detail });
 }
 
-function handleConsumerNextClick(event) {
+async function handleConsumerNextClick(event) {
   if (!isKafkaConsumer) {
     return;
   }
@@ -459,15 +452,11 @@ function handleConsumerNextClick(event) {
   if (!consumerState.subscribed) {
     return;
   }
-  consumerState.isAdvancing = true;
-  consumerState.pendingRequest = true;
   const detail = collectConsumerDispatchDetail({
     topic: consumerState.subscribedTopic,
     partition: consumerState.selectedPartition,
   });
-  dispatchConsumerEvent(CONSUMER_EVENT_NAMES.next, detail);
-  syncConsumerControls();
-  setStatus("Requesting next message…", "info");
+  await handleConsumerNextEvent({ detail });
 }
 
 function ensureSelectHasOption(selectEl, value) {
@@ -1038,6 +1027,7 @@ async function handleConsumerSubscribeEvent(event) {
       return;
     }
 
+    setStatus(`Subscribing to “${detail.topic}”…`, "info");
     const payload = buildConsumerRequestPayload(detail);
     const result = await postConsumerEndpoint(API_ENDPOINTS.subscribe, payload, "subscribe");
     if (!result.ok) {
@@ -1103,6 +1093,7 @@ async function handleConsumerUnsubscribeEvent(event) {
     }
 
     detail.topic = topic;
+    setStatus(`Unsubscribing from “${topic}”…`, "info");
     const payload = buildConsumerRequestPayload(detail);
     const result = await postConsumerEndpoint(API_ENDPOINTS.unsubscribe, payload, "unsubscribe");
     if (!result.ok) {
@@ -1146,6 +1137,7 @@ async function handleConsumerNextEvent(event) {
   }
 
   consumerState.pendingRequest = true;
+  consumerState.isAdvancing = true;
   syncConsumerControls();
 
   try {
@@ -1174,6 +1166,7 @@ async function handleConsumerNextEvent(event) {
     }
 
     detail.topic = topic;
+    setStatus("Requesting next message…", "info");
     const payload = buildConsumerRequestPayload(detail);
     const result = await postConsumerEndpoint(API_ENDPOINTS.next, payload, "fetch the next message");
     if (!result.ok) {
