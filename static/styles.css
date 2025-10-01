@@ -672,7 +672,6 @@ body.landing {
   right: 0;
   left: auto;
   transform: translateY(0);
-  max-height: 100%;
   overflow: auto;
 }
 
