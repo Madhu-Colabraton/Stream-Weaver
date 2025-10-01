@@ -2460,7 +2460,7 @@ function populateRegistrySchemaSelectWithVersions(
     registrySchemaSelect.appendChild(opt);
   });
 
-  const allowManualSchemaSelection = isKafkaProducer;
+  const allowManualSchemaSelection = isKafkaProducer || isRegistryViewer;
   registrySchemaSelect.disabled = !allowManualSchemaSelection;
   if (registrySchemaSelect.disabled) {
     registrySchemaSelect.setAttribute("aria-disabled", "true");
