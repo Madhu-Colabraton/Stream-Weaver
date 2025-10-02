@@ -25,8 +25,15 @@
 
   <section class="topbar">
     <div class="leftcluster">
-      <p>This consumer validates incoming payloads with the shared pipeline before forwarding them via the producer&#39;s delivery step.</p>
-      <p>POST <code>{{ url_for('kafka_consumer.api_consume') }}</code> with JSON <code>{"subject": "stream-weaver.customer-value", "instance": {...}}</code>.</p>
+      <details class="help-card" open>
+        <summary>
+          <span class="help-card-title">How this consumer works</span>
+        </summary>
+        <div class="help-card-body">
+          <p>This consumer validates incoming payloads with the shared pipeline before forwarding them via the producer&#39;s delivery step.</p>
+          <p>POST <code>{{ url_for('kafka_consumer.api_consume') }}</code> with JSON <code>{"subject": "stream-weaver.customer-value", "instance": {...}}</code> to exercise the API directly, or use the controls below to connect a Kafka client and stream records live.</p>
+        </div>
+      </details>
     </div>
   </section>
 
@@ -123,8 +130,8 @@
   <section class="main single">
     <div class="pane">
       <h2>Consumer workflow</h2>
-      <p>This view shares the producer&#39;s layout to make inspecting payloads consistent across both apps while still validating incoming records first.</p>
-      <p>The consume endpoint returns the validated instance, reusable AST metadata, and the transport acknowledgement produced by App C&#39;s delivery stage.</p>
+      <p>This view mirrors the producer layout so you can inspect and regenerate payloads using the same tooling while verifying that records conform to the schema before they are forwarded.</p>
+      <p>When you call <code>{{ url_for('kafka_consumer.api_consume') }}</code> or stream via the controls above, the response includes the validated instance, reusable AST metadata, and the transport acknowledgement produced by App C&#39;s delivery stage.</p>
     </div>
   </section>
 
