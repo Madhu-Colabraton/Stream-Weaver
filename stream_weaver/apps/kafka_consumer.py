@@ -370,13 +370,34 @@ def _record_subscription_progress(
 ) -> None:
     """Update resume tracking after a message has been delivered."""
 
-    offset = message_entry.get("offset")
+    offset: Optional[int] = message_entry.get("offset")
     if not isinstance(offset, int):
+        message_id = message_entry.get("id")
+        offset = message_id if isinstance(message_id, int) else None
+
+    if offset is None:
+        metadata = message_entry.get("metadata")
+        if isinstance(metadata, dict):
+            meta_offset = metadata.get("offset")
+            if isinstance(meta_offset, int):
+                offset = meta_offset
+
+    if offset is None:
         return
 
     subscription.last_message_id = offset
 
-    partition = message_entry.get("partition")
+    partition: Optional[int] = message_entry.get("partition")
+    if not isinstance(partition, int):
+        metadata = message_entry.get("metadata")
+        if isinstance(metadata, dict):
+            meta_partition = metadata.get("partition")
+            if isinstance(meta_partition, int):
+                partition = meta_partition
+    if not isinstance(partition, int):
+        if isinstance(subscription.partition, int):
+            partition = subscription.partition
+
     if isinstance(partition, int):
         subscription.resume_offsets[partition] = offset + 1
 
