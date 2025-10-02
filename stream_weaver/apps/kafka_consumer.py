@@ -138,7 +138,8 @@ class _InMemoryKafkaConsumer:
             self._positions[key] = 0
             return
         if offset == OFFSET_END:
-            self._positions[key] = self._latest_transport_message_id(key) + 1
+            latest = self._latest_transport_message_id(key)
+            self._positions[key] = max(latest + 1, 0)
             return
         try:
             self._positions[key] = max(int(offset), 0)
@@ -276,7 +277,7 @@ class _InMemoryKafkaConsumer:
 
     def _latest_transport_message_id(self, key: tuple[str, int]) -> int:
         topic, partition = key
-        highest = 0
+        highest = -1
         for entry in TRANSPORT.messages:
             payload = entry.get("payload") if isinstance(entry, dict) else None
             if not isinstance(payload, dict):
@@ -789,6 +790,7 @@ def _initialise_consumer_assignment(
     initial_offsets: Dict[int, Any] = {}
     pending_committed: Set[int] = set()
     assignment: List[Any] = []
+    requested_offsets: Dict[int, Any] = {}
 
     resume_offsets = resume_state or {}
 
@@ -799,17 +801,20 @@ def _initialise_consumer_assignment(
                     "Kafka consumer backend does not support beginning offset seek."
                 )
             assignment.append(TopicPartition(topic, partition, OFFSET_BEGINNING))
+            requested_offsets[partition] = OFFSET_BEGINNING
             initial_offsets[partition] = "beginning"
             continue
 
         if offset_mode == "latest":
             assignment.append(TopicPartition(topic, partition, OFFSET_END))
+            requested_offsets[partition] = OFFSET_END
             initial_offsets[partition] = "latest"
             continue
 
         offset = resume_offsets.get(partition)
         if isinstance(offset, int) and offset >= 0:
             assignment.append(TopicPartition(topic, partition, offset))
+            requested_offsets[partition] = offset
             initial_offsets[partition] = offset
         else:
             assignment.append(TopicPartition(topic, partition))
@@ -864,6 +869,7 @@ def _initialise_consumer_assignment(
                     updated_assignment.append(
                         TopicPartition(topic, partition, resolved_committed[partition])
                     )
+                    requested_offsets[partition] = resolved_committed[partition]
                     initial_offsets[partition] = resolved_committed[partition]
                 else:
                     updated_assignment.append(tp)
@@ -882,6 +888,69 @@ def _initialise_consumer_assignment(
     elif pending_committed:
         for partition in pending_committed:
             initial_offsets.setdefault(partition, None)
+
+    seek_fn = getattr(consumer, "seek", None)
+    if callable(seek_fn) and requested_offsets:
+        poll_fn = getattr(consumer, "poll", None)
+
+        def _is_sentinel(value: Any) -> bool:
+            for sentinel in (OFFSET_BEGINNING, OFFSET_END):
+                if sentinel is None:
+                    continue
+                if value is sentinel:
+                    return True
+                try:
+                    if value == sentinel:
+                        return True
+                except Exception:  # pragma: no cover - defensive
+                    continue
+            return False
+
+        for entry in assignment:
+            partition_value = getattr(entry, "partition", None)
+            if not isinstance(partition_value, int):
+                continue
+            if partition_value not in requested_offsets:
+                continue
+
+            requested = requested_offsets[partition_value]
+            sentinel_requested = _is_sentinel(requested)
+
+            if not sentinel_requested:
+                try:
+                    requested_int = int(requested)
+                except (TypeError, ValueError):
+                    continue
+                if requested_int < 0:
+                    continue
+                seek_target = TopicPartition(topic, partition_value, requested_int)
+            else:
+                seek_target = TopicPartition(topic, partition_value, requested)
+
+            attempts = 0
+            while True:
+                try:
+                    seek_fn(seek_target)
+                    break
+                except Exception as exc:  # pragma: no cover - backend error guard
+                    attempts += 1
+                    should_retry = _should_retry_seek(exc)
+                    if (
+                        not should_retry
+                        or not callable(poll_fn)
+                        or attempts >= 5
+                    ):
+                        raise RuntimeError(
+                            f"Kafka consumer seek failed: {exc}"
+                        ) from exc
+                    try:
+                        poll_fn(0.1)
+                    except TypeError:
+                        poll_fn()
+                    except Exception as poll_exc:  # pragma: no cover - defensive
+                        raise RuntimeError(
+                            f"Kafka consumer seek failed while polling: {poll_exc}"
+                        ) from poll_exc
 
     return initial_offsets
 
@@ -1065,129 +1134,7 @@ def _message_entry_is_meaningful(entry: Dict[str, Any]) -> bool:
     return False
 
 
-def _find_next_message(
-    subscription: SubscriptionState, poll_timeout: float | None = 0.1
-) -> Optional[Dict[str, Any]]:
-    consumer = subscription.consumer
-    if consumer is None:
-        return None
-
-    poll_fn = getattr(consumer, "poll", None)
-    if not callable(poll_fn):
-        return None
-
-    try:
-        if poll_timeout is None:
-            message = poll_fn()
-        else:
-            message = poll_fn(poll_timeout)
-    except TypeError:
-        message = poll_fn()
-
-    if message is None:
-        return None
-
-    error_fn = getattr(message, "error", None)
-    if callable(error_fn):
-        error = error_fn()
-        if error:  # pragma: no cover - backend error signalling
-            return None
-
-    topic = None
-    topic_fn = getattr(message, "topic", None)
-    if callable(topic_fn):
-        topic = topic_fn()
-
-    partition: Optional[int] = None
-    partition_fn = getattr(message, "partition", None)
-    if callable(partition_fn):
-        try:
-            partition_candidate = partition_fn()
-            if isinstance(partition_candidate, int):
-                partition = partition_candidate
-        except Exception:  # pragma: no cover - backend quirks
-            partition = None
-
-    offset: Optional[int] = None
-    offset_fn = getattr(message, "offset", None)
-    if callable(offset_fn):
-        try:
-            offset_candidate = offset_fn()
-            if isinstance(offset_candidate, int):
-                offset = offset_candidate
-        except Exception:  # pragma: no cover - backend quirks
-            offset = None
-
-    raw_value_fn = getattr(message, "value", None)
-    raw_value = raw_value_fn() if callable(raw_value_fn) else None
-    payload = _decode_message_value(raw_value)
-
-    headers_raw_fn = getattr(message, "headers", None)
-    headers_raw = headers_raw_fn() if callable(headers_raw_fn) else headers_raw_fn
-    headers_map = _decode_kafka_headers(headers_raw)
-
-    payload_headers = payload.get("headers") if isinstance(payload.get("headers"), dict) else {}
-    if headers_map:
-        kafka_headers = payload_headers.get("kafka") if isinstance(payload_headers.get("kafka"), dict) else {}
-        kafka_headers.update(headers_map)
-        payload_headers["kafka"] = kafka_headers
-        payload["headers"] = payload_headers
-
-    key_fn = getattr(message, "key", None)
-    key_value = key_fn() if callable(key_fn) else None
-    key_text = _coerce_text(key_value)
-
-    payload_transport = payload.get("transport") if isinstance(payload.get("transport"), dict) else None
-    transport_info = _merge_transport_metadata(
-        subscription,
-        payload_transport,
-        topic=topic if isinstance(topic, str) else None,
-        partition=partition,
-        key_text=key_text,
-    )
-    payload["transport"] = transport_info
-
-    metadata: Dict[str, Any] = {}
-    if isinstance(topic, str):
-        metadata["topic"] = topic
-    if isinstance(partition, int):
-        metadata["partition"] = partition
-    if isinstance(offset, int):
-        metadata["offset"] = offset
-
-    timestamp_fn = getattr(message, "timestamp", None)
-    if callable(timestamp_fn):
-        try:
-            timestamp_data = timestamp_fn()
-        except TypeError:
-            timestamp_data = timestamp_fn
-        if isinstance(timestamp_data, tuple) and len(timestamp_data) == 2:
-            ts_type, ts_value = timestamp_data
-            if ts_value is not None:
-                metadata["timestamp"] = ts_value
-            if ts_type is not None:
-                metadata["timestamp_type"] = ts_type
-
-    if key_text is not None:
-        metadata["key"] = key_text
-
-    metadata["transport"] = dict(transport_info)
-
-    return {
-        "id": offset,
-        "message": message,
-        "has_value": raw_value is not None,
-        "payload": payload,
-        "headers": payload_headers if headers_map else payload.get("headers"),
-        "transport": transport_info,
-        "metadata": metadata,
-        "topic": topic,
-        "partition": partition,
-        "offset": offset,
-    }
-
-
-def _buffer_next_message(
+def _prefetch_subscription_messages(
     subscription: SubscriptionState, *, poll_timeout: float = 60.0
 ) -> Optional[Dict[str, Any]]:
     """Poll Kafka once and enqueue the record when it contains data."""
@@ -1394,7 +1341,9 @@ def _merge_transport_metadata(
     transport.setdefault("subject", subscription.subject)
     return transport
 
-def _find_next_message(subscription: SubscriptionState) -> Optional[Dict[str, Any]]:
+def _find_next_message(
+    subscription: SubscriptionState, poll_timeout: float | None = 0.1
+) -> Optional[Dict[str, Any]]:
     consumer = subscription.consumer
     if consumer is None:
         return None
@@ -1404,7 +1353,10 @@ def _find_next_message(subscription: SubscriptionState) -> Optional[Dict[str, An
         return None
 
     try:
-        message = poll_fn(0.1)
+        if poll_timeout is None:
+            message = poll_fn()
+        else:
+            message = poll_fn(poll_timeout)
     except TypeError:
         message = poll_fn()
 
