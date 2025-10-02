@@ -381,6 +381,16 @@ def _dequeue_subscription_message(
         return message
 
 
+def _requeue_subscription_message(
+    subscription: SubscriptionState, message_entry: Dict[str, Any]
+) -> None:
+    """Push a message back onto the front of the subscription buffer."""
+
+    _ensure_subscription_queue(subscription)
+    with subscription.queue_lock:
+        subscription.message_queue.appendleft(message_entry)
+
+
 def _record_subscription_progress(
     subscription: SubscriptionState, message_entry: Dict[str, Any]
 ) -> None:
@@ -1235,6 +1245,38 @@ def _buffer_next_message(
     return message_entry, None
 
 
+def _buffer_next_message(
+    subscription: SubscriptionState, *, commit_required: bool
+) -> Tuple[Optional[Dict[str, Any]], Optional[Tuple[Any, int]]]:
+    """Retrieve the next deliverable message, skipping empty Kafka records."""
+
+    message_entry = _dequeue_subscription_message(subscription)
+    if message_entry is None:
+        _prefetch_subscription_messages(subscription)
+        message_entry = _dequeue_subscription_message(subscription)
+        if message_entry is None:
+            return None, None
+
+    has_value = message_entry.get("has_value")
+    if has_value is None:
+        has_value = True
+    else:
+        has_value = bool(has_value)
+
+    if not has_value:
+        if commit_required:
+            try:
+                _commit_subscription_message(subscription, message_entry)
+            except RuntimeError as exc:
+                _requeue_subscription_message(subscription, message_entry)
+                return None, _build_commit_error_response(exc)
+
+        _record_subscription_progress(subscription, message_entry)
+        return None, None
+
+    return message_entry, None
+
+
 def _commit_subscription_message(
     subscription: SubscriptionState, message_entry: Dict[str, Any]
 ) -> None:
@@ -1277,6 +1319,13 @@ def _commit_subscription_message(
         commit_fn(offsets)
     except Exception as exc:  # pragma: no cover - backend commit failure guard
         raise RuntimeError(f"Kafka offset commit failed: {exc}") from exc
+
+
+def _build_commit_error_response(exc: RuntimeError) -> Tuple[Any, int]:
+    """Create a standardised error response for Kafka commit failures."""
+
+    message = str(exc) if str(exc) else "Kafka offset commit failed."
+    return jsonify(error=message), 502
 
 
 def _persist_subscription_offsets(subscription: SubscriptionState) -> None:
@@ -1951,7 +2000,7 @@ def api_next():
         try:
             _commit_subscription_message(subscription, message_entry)
         except RuntimeError as exc:
-            return jsonify(error=str(exc)), 502
+            return _build_commit_error_response(exc)
 
     _record_subscription_progress(subscription, message_entry)
 
