@@ -25,13 +25,6 @@
 
   <section class="topbar">
     <div class="leftcluster">
-      <p>This consumer validates incoming payloads with the shared pipeline before forwarding them via the producer&#39;s delivery step.</p>
-      <p>POST <code>{{ url_for('kafka_consumer.api_consume') }}</code> with JSON <code>{"subject": "stream-weaver.customer-value", "instance": {...}}</code>.</p>
-    </div>
-  </section>
-
-  <section class="topbar">
-    <div class="leftcluster">
       <span class="bar-label">Client Properties</span>
       <input id="clientPropsFile" type="file" accept=".properties,.txt,.json" />
       <button id="btnClientLoad" class="secondary" disabled>Load</button>
@@ -118,14 +111,6 @@
       <pre id="kafkaMessagePreview" class="preview-output" aria-live="polite" tabindex="0">// Kafka payload preview will appear here.</pre>
     </section>
     <div id="treePane" class="pane" hidden></div>
-  </section>
-
-  <section class="main single">
-    <div class="pane">
-      <h2>Consumer workflow</h2>
-      <p>This view shares the producer&#39;s layout to make inspecting payloads consistent across both apps while still validating incoming records first.</p>
-      <p>The consume endpoint returns the validated instance, reusable AST metadata, and the transport acknowledgement produced by App C&#39;s delivery stage.</p>
-    </div>
   </section>
 
   <section class="main single">

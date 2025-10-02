@@ -409,6 +409,7 @@ function syncConsumerControls() {
       || !consumerState.subscribed
       || consumerState.isAdvancing
       || consumerState.pendingRequest
+      || consumerState.awaitingNextRecord
       || !consumerState.canRequestNext
     );
     btnNext.disabled = disableNext;
@@ -572,6 +573,7 @@ function handleConsumerMessageEvent(event) {
       registryState.selectedSubject = payload.subject.trim();
       registryState.subjectManuallySelected = false;
     }
+    consumerState.awaitingNextRecord = true;
     consumerState.canRequestNext = false;
     consumerState.pendingRequest = false;
     consumerState.isAdvancing = false;
@@ -596,11 +598,13 @@ function handleConsumerMessageEvent(event) {
   if (statusRaw === "unsubscribed") {
     consumerState.canRequestNext = false;
     consumerState.partitionManuallySelected = false;
+    consumerState.awaitingNextRecord = false;
     clearConsumerRenderedMessage({ preserveMetadata: false });
     syncConsumerControls();
     return;
   }
 
+  consumerState.awaitingNextRecord = false;
   if (statusRaw) {
     consumerState.canRequestNext = true;
   }
@@ -845,6 +849,7 @@ function handleConsumerMessageEvent(event) {
   consumerState.pendingRequest = false;
   consumerState.isAdvancing = false;
   consumerState.canRequestNext = true;
+  consumerState.awaitingNextRecord = false;
   syncConsumerControls();
 }
 
@@ -1238,6 +1243,7 @@ function renderConsumerActivityLog() {
 if (kafkaOffsetModeInput && typeof kafkaOffsetModeInput.addEventListener === "function") {
   kafkaOffsetModeInput.addEventListener("change", () => {
     if (isKafkaConsumer) {
+      consumerState.awaitingNextRecord = false;
       consumerState.canRequestNext = true;
       syncConsumerControls();
     }
@@ -1433,6 +1439,7 @@ async function handleConsumerUnsubscribeEvent(event) {
     consumerState.selectedPartition = "";
     consumerState.partitionManuallySelected = false;
     consumerState.canRequestNext = false;
+    consumerState.awaitingNextRecord = false;
 
     if (kafkaPartitionInput && typeof kafkaPartitionInput.value === "string") {
       kafkaPartitionInput.value = "";
@@ -1457,6 +1464,7 @@ async function handleConsumerUnsubscribeEvent(event) {
     consumerState.isAdvancing = false;
     if (!consumerState.subscribed) {
       consumerState.canRequestNext = false;
+      consumerState.awaitingNextRecord = false;
     }
     syncConsumerControls();
   }
@@ -1587,6 +1595,7 @@ const consumerState = {
   partitionManuallySelected: false,
   groupId: "",
   canRequestNext: false,
+  awaitingNextRecord: false,
   topicPlaceholder: kafkaTopicPlaceholderText || "Select topic…",
   activityLog: [],
 };
@@ -1797,6 +1806,7 @@ if (kafkaTopicInput && typeof kafkaTopicInput.addEventListener === "function") {
   kafkaTopicInput.addEventListener("change", () => {
     refreshKafkaPartitionForTopicInput();
     if (isKafkaConsumer) {
+      consumerState.awaitingNextRecord = false;
       const nextTopic = getSelectedKafkaTopic();
       if (!consumerState.subscribed) {
         consumerState.selectedTopic = nextTopic;
@@ -1854,6 +1864,7 @@ if (kafkaPartitionInput && typeof kafkaPartitionInput.addEventListener === "func
         : "";
       consumerState.selectedPartition = value;
       consumerState.partitionManuallySelected = Boolean(value);
+      consumerState.awaitingNextRecord = false;
       if (value) {
         consumerState.canRequestNext = true;
       }
@@ -3549,6 +3560,7 @@ function resetRegistryWorkflow({ keepProperties = false } = {}) {
     consumerState.fetchingTopics = false;
     consumerState.isAdvancing = false;
     consumerState.canRequestNext = false;
+    consumerState.awaitingNextRecord = false;
     syncConsumerControls();
   }
 }
@@ -4697,6 +4709,7 @@ function clearUI() {
     consumerState.groupId = "";
     consumerState.partitionManuallySelected = false;
     consumerState.canRequestNext = false;
+    consumerState.awaitingNextRecord = false;
   }
   updateSchemaMetadataDisplay(null);
   if (typeof renderMergedFormTree === "function") {
