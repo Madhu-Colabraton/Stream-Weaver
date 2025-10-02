@@ -351,9 +351,6 @@ function scheduleConsumerNextAutoPollTimer(options = {}) {
   if (!force && (!consumerState.awaitingNextRecord || !consumerState.msgNotifiedToJS)) {
     return;
   }
-  if (!consumerState.msgNotifiedToJS) {
-    return;
-  }
   if (consumerState.pendingRequest) {
     return;
   }
@@ -389,31 +386,6 @@ function scheduleConsumerNextAutoPollTimer(options = {}) {
     }
     dispatchConsumerEvent(CONSUMER_EVENT_NAMES.next, { ...detail, auto: true });
   }, derivedDelay);
-}
-
-function handleConsumerNextErrorResponse(result) {
-  if (!isKafkaConsumer) {
-    return;
-  }
-
-  const statusCode = typeof result?.status === "number" ? result.status : null;
-  const message = typeof result?.error === "string"
-    ? result.error
-    : extractConsumerErrorMessage(result?.body) || "";
-  const normalized = typeof message === "string" ? message.toLowerCase() : "";
-
-  if (statusCode === 404 && normalized.includes("no active subscription")) {
-    clearConsumerNextAutoPollTimer();
-    consumerState.subscribed = false;
-    consumerState.subscribedTopic = "";
-    consumerState.partitionManuallySelected = false;
-    consumerState.canRequestNext = false;
-    consumerState.awaitingNextRecord = false;
-    consumerState.msgNotifiedToJS = false;
-    consumerState.isAdvancing = false;
-    clearConsumerRenderedMessage({ preserveMetadata: false, clearBuffer: true });
-    syncConsumerControls();
-  }
 }
 
 function handleConsumerNextErrorResponse(result) {

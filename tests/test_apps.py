@@ -506,6 +506,76 @@ def test_kafka_consumer_next_uses_server_buffer(client, registry_session_id):
     assert second_payload["validated_instance"] == second_instance
 
 
+def test_kafka_consumer_skips_empty_messages_but_advances_progress(
+    client, registry_session_id
+):
+    subject = "stream-weaver.customer-value"
+    topics_response = client.get(
+        f"/kafka-consumer/api/topics?session={registry_session_id}&subject={subject}"
+    )
+    topic = topics_response.get_json()["subject_topics"][subject]
+
+    subscribe_response = client.post(
+        "/kafka-consumer/api/subscribe",
+        json={"session": registry_session_id, "subject": subject, "topic": topic},
+    )
+    assert subscribe_response.status_code == 200
+
+    # Tombstone-style payload with only transport metadata should not be delivered
+    TRANSPORT.send(
+        {
+            "transport": {
+                "session": registry_session_id,
+                "subject": subject,
+                "topic": topic,
+                "partition": 0,
+            }
+        }
+    )
+
+    empty_response = client.post(
+        "/kafka-consumer/api/next",
+        json={"session": registry_session_id},
+    )
+    assert empty_response.status_code == 200
+    empty_payload = empty_response.get_json()
+    assert empty_payload["status"] == "empty"
+    assert empty_payload["msgNotifiedToJS"] is False
+
+    subscription = SUBSCRIPTIONS.get(registry_session_id)
+    assert subscription is not None
+    assert subscription.last_message_id == 1
+    assert subscription.resume_offsets.get(0) == 2
+    assert len(subscription.message_queue) == 0
+
+    message_instance = {
+        "customer_id": "c-203",
+        "email": "third@example.com",
+        "is_premium": False,
+    }
+
+    TRANSPORT.send(
+        {
+            "transport": {
+                "session": registry_session_id,
+                "subject": subject,
+                "topic": topic,
+                "partition": 0,
+            },
+            "instance": message_instance,
+        }
+    )
+
+    message_response = client.post(
+        "/kafka-consumer/api/next",
+        json={"session": registry_session_id},
+    )
+    assert message_response.status_code == 200
+    message_payload = message_response.get_json()
+    assert message_payload["status"] == "ok"
+    assert message_payload["validated_instance"] == message_instance
+    assert message_payload["message_id"] == 2
+
 def test_kafka_consumer_unsubscribe_clears_subscription(client, registry_session_id):
     subject = "stream-weaver.customer-value"
     topics_response = client.get(

@@ -1182,7 +1182,16 @@ def _buffer_next_message(
     message_entry = _find_next_message(subscription, poll_timeout=poll_timeout)
     if not message_entry:
         return None
+
     if not _message_entry_is_meaningful(message_entry):
+        _record_subscription_progress(subscription, message_entry)
+
+        commit_required = (not subscription.auto_commit) or (
+            subscription.offset_mode == "resume"
+        )
+        if commit_required:
+            _commit_subscription_message(subscription, message_entry)
+
         return None
 
     _ensure_subscription_queue(subscription)
