@@ -20,6 +20,8 @@ from stream_weaver.core import (
     SchemaSource,
 )
 
+_PREFETCH_BATCH_LIMIT = 50
+
 try:  # pragma: no cover - optional dependency
     from confluent_kafka import (
         Consumer as ConfluentConsumer,
@@ -1096,12 +1098,14 @@ def _prefetch_subscription_messages(subscription: SubscriptionState) -> None:
     """Poll Kafka and enqueue any immediately available records."""
 
     _ensure_subscription_queue(subscription)
-    while True:
+    prefetched = 0
+    while prefetched < _PREFETCH_BATCH_LIMIT:
         with subscription.queue_lock:
             message_entry = _find_next_message(subscription)
             if message_entry is None:
-                return
+                break
             subscription.message_queue.append(message_entry)
+            prefetched += 1
 
 
 def _commit_subscription_message(
