@@ -84,7 +84,7 @@ function removeAttributeIfPossible(element, attribute) {
   }
 }
 
-function clearConsumerRenderedMessage({ preserveMetadata = true } = {}) {
+function clearConsumerRenderedMessage({ preserveMetadata = true, clearBuffer = false } = {}) {
   resetMergedFormState();
   if (treePane) {
     treePane.innerHTML = "";
@@ -97,6 +97,9 @@ function clearConsumerRenderedMessage({ preserveMetadata = true } = {}) {
   CURRENT.seedBase = 0;
   if (!preserveMetadata) {
     CURRENT.metadata = {};
+  }
+  if (clearBuffer) {
+    clearConsumerMessageBuffer();
   }
   refreshRecordSummarySnapshots();
   clearKafkaPreview();
@@ -363,6 +366,56 @@ function scheduleConsumerNextAutoPollTimer() {
   }, delay || CONSUMER_NEXT_AUTO_POLL_DELAY_MS);
 }
 
+function getConsumerMessageBuffer() {
+  if (!isKafkaConsumer) {
+    return [];
+  }
+  if (!Array.isArray(consumerState.messageBuffer)) {
+    consumerState.messageBuffer = [];
+  }
+  return consumerState.messageBuffer;
+}
+
+function clearConsumerMessageBuffer() {
+  if (!isKafkaConsumer) {
+    return;
+  }
+  const buffer = getConsumerMessageBuffer();
+  buffer.length = 0;
+}
+
+function bufferConsumerMessage(entry) {
+  if (!isKafkaConsumer) {
+    return;
+  }
+  if (!entry || typeof entry !== "object") {
+    return;
+  }
+  const buffer = getConsumerMessageBuffer();
+  buffer.push(entry);
+  if (buffer.length > CONSUMER_MESSAGE_BUFFER_LIMIT) {
+    buffer.splice(0, buffer.length - CONSUMER_MESSAGE_BUFFER_LIMIT);
+  }
+}
+
+function dequeueConsumerMessage() {
+  if (!isKafkaConsumer) {
+    return null;
+  }
+  const buffer = getConsumerMessageBuffer();
+  if (buffer.length === 0) {
+    return null;
+  }
+  return buffer.shift() || null;
+}
+
+function hasBufferedConsumerMessages() {
+  if (!isKafkaConsumer) {
+    return false;
+  }
+  return getConsumerMessageBuffer().length > 0;
+}
+
 function normalizeKafkaOffsetMode(value) {
   const raw = typeof value === "string" ? value.trim().toLowerCase() : "";
   if (!raw) {
@@ -576,6 +629,16 @@ async function handleConsumerNextClick(event) {
   if (!consumerState.subscribed) {
     return;
   }
+  if (hasBufferedConsumerMessages()) {
+    if (deliverNextBufferedConsumerMessage()) {
+      consumerState.awaitingNextRecord = false;
+      consumerState.isAdvancing = false;
+      consumerState.pendingRequest = false;
+      consumerState.canRequestNext = true;
+      syncConsumerControls();
+      return;
+    }
+  }
   const overrides = { topic: consumerState.subscribedTopic };
   if (consumerState.partitionManuallySelected && consumerState.selectedPartition) {
     overrides.partition = consumerState.selectedPartition;
@@ -602,12 +665,14 @@ function handleConsumerMessageEvent(event) {
   if (!isKafkaConsumer) {
     return;
   }
-  const detail = event && typeof event.detail === "object" ? event.detail : null;
-  if (!detail) {
+  const messageDetail = event && typeof event.detail === "object" ? event.detail : null;
+  if (!messageDetail) {
     return;
   }
 
-  const payload = detail.payload && typeof detail.payload === "object" ? detail.payload : detail;
+  const payload = messageDetail.payload && typeof messageDetail.payload === "object"
+    ? messageDetail.payload
+    : messageDetail;
   if (!payload || typeof payload !== "object") {
     return;
   }
@@ -616,8 +681,8 @@ function handleConsumerMessageEvent(event) {
     if (typeof payload.status === "string") {
       return payload.status.trim().toLowerCase();
     }
-    if (typeof detail.status === "string") {
-      return detail.status.trim().toLowerCase();
+    if (typeof messageDetail.status === "string") {
+      return messageDetail.status.trim().toLowerCase();
     }
     return "";
   })();
@@ -660,7 +725,8 @@ function handleConsumerMessageEvent(event) {
     consumerState.canRequestNext = false;
     consumerState.partitionManuallySelected = false;
     consumerState.awaitingNextRecord = false;
-    clearConsumerRenderedMessage({ preserveMetadata: false });
+    clearConsumerMessageBuffer();
+    clearConsumerRenderedMessage({ preserveMetadata: false, clearBuffer: true });
     syncConsumerControls();
     return;
   }
@@ -668,6 +734,30 @@ function handleConsumerMessageEvent(event) {
   consumerState.subscribed = true;
   consumerState.awaitingNextRecord = false;
   consumerState.canRequestNext = true;
+
+  bufferConsumerMessage({ detail: messageDetail, payload });
+  deliverNextBufferedConsumerMessage();
+  syncConsumerControls();
+}
+
+function renderKafkaConsumerRecord(entry) {
+  if (!isKafkaConsumer) {
+    return false;
+  }
+  if (!entry || typeof entry !== "object") {
+    return false;
+  }
+
+  const payload = entry.payload && typeof entry.payload === "object"
+    ? entry.payload
+    : entry;
+  if (!payload || typeof payload !== "object") {
+    return false;
+  }
+
+  const eventDetail = entry.detail && typeof entry.detail === "object"
+    ? entry.detail
+    : (typeof entry === "object" ? entry : {});
 
   const schemaPayload = payload.schema && typeof payload.schema === "object" ? payload.schema : null;
   const schemaMetadata = schemaPayload && typeof schemaPayload.metadata === "object"
@@ -711,7 +801,7 @@ function handleConsumerMessageEvent(event) {
   const transportAck = payload.transport_ack || payload.transportAck || null;
   const topicCandidate = (() => {
     if (typeof payload.topic === "string") return payload.topic.trim();
-    if (typeof detail.topic === "string") return detail.topic.trim();
+    if (typeof eventDetail.topic === "string") return eventDetail.topic.trim();
     const transportInfo = payload.transport && typeof payload.transport === "object" ? payload.transport : null;
     if (transportInfo && typeof transportInfo.topic === "string") return transportInfo.topic.trim();
     const ackTransport = transportAck && typeof transportAck === "object" ? transportAck.transport : null;
@@ -724,8 +814,8 @@ function handleConsumerMessageEvent(event) {
     if (typeof payload.partition === "string" || typeof payload.partition === "number") {
       return String(payload.partition).trim();
     }
-    if (typeof detail.partition === "string" || typeof detail.partition === "number") {
-      return String(detail.partition).trim();
+    if (typeof eventDetail.partition === "string" || typeof eventDetail.partition === "number") {
+      return String(eventDetail.partition).trim();
     }
     const transportInfo = payload.transport && typeof payload.transport === "object" ? payload.transport : null;
     if (transportInfo && transportInfo.partition !== undefined && transportInfo.partition !== null) {
@@ -742,11 +832,11 @@ function handleConsumerMessageEvent(event) {
     if (typeof payload.offset_mode === "string") {
       return payload.offset_mode;
     }
-    if (typeof detail.offset_mode === "string") {
-      return detail.offset_mode;
+    if (typeof eventDetail.offset_mode === "string") {
+      return eventDetail.offset_mode;
     }
-    if (typeof detail.offsetMode === "string") {
-      return detail.offsetMode;
+    if (typeof eventDetail.offsetMode === "string") {
+      return eventDetail.offsetMode;
     }
     if (typeof metadata.offset_mode === "string") {
       return metadata.offset_mode;
@@ -831,11 +921,11 @@ function handleConsumerMessageEvent(event) {
     if (typeof payload.groupId === "string") {
       return payload.groupId.trim();
     }
-    if (typeof detail.group_id === "string") {
-      return detail.group_id.trim();
+    if (typeof eventDetail.group_id === "string") {
+      return eventDetail.group_id.trim();
     }
-    if (typeof detail.groupId === "string") {
-      return detail.groupId.trim();
+    if (typeof eventDetail.groupId === "string") {
+      return eventDetail.groupId.trim();
     }
     return "";
   })();
@@ -875,11 +965,6 @@ function handleConsumerMessageEvent(event) {
     populateFieldsFromProvided(instance, { allowPrefillFallbacks: false });
   }
 
-  refreshRecordSummarySnapshots();
-  refreshAppPropertiesBindings({ silent: true });
-  updateSchemaMetadataDisplay(CURRENT.metadata);
-  refreshKafkaPreview();
-
   const ackValue = transportAck;
   if (ackValue && typeof ackValue === "object") {
     const ackMessages = buildAckMessages(ackValue);
@@ -906,12 +991,29 @@ function handleConsumerMessageEvent(event) {
   if (consumerState.subscribed && partitionCandidate) {
     consumerState.selectedPartition = partitionCandidate;
   }
-  consumerState.pendingRequest = false;
-  consumerState.isAdvancing = false;
-  consumerState.canRequestNext = true;
-  consumerState.awaitingNextRecord = false;
-  syncConsumerControls();
+
+  refreshRecordSummarySnapshots();
+  refreshAppPropertiesBindings({ silent: true });
+  updateSchemaMetadataDisplay(CURRENT.metadata);
+  refreshKafkaPreview();
+  return true;
 }
+
+function deliverNextBufferedConsumerMessage() {
+  if (!isKafkaConsumer) {
+    return false;
+  }
+  let delivered = false;
+  while (hasBufferedConsumerMessages() && !delivered) {
+    const entry = dequeueConsumerMessage();
+    if (!entry) {
+      continue;
+    }
+    delivered = Boolean(renderKafkaConsumerRecord(entry));
+  }
+  return delivered;
+}
+
 
 function normalizeConsumerRequestDetail(rawDetail) {
   const detail = rawDetail && typeof rawDetail === "object" ? rawDetail : {};
@@ -1855,6 +1957,7 @@ async function handleConsumerUnsubscribeEvent(event) {
     consumerState.partitionManuallySelected = false;
     consumerState.canRequestNext = false;
     consumerState.awaitingNextRecord = false;
+    clearConsumerMessageBuffer();
 
     if (kafkaPartitionInput && typeof kafkaPartitionInput.value === "string") {
       kafkaPartitionInput.value = "";
@@ -1891,6 +1994,16 @@ async function handleConsumerNextEvent(event) {
   }
 
   const isAutoRequest = Boolean(event && event.detail && event.detail.auto === true);
+  if (!isAutoRequest && hasBufferedConsumerMessages()) {
+    if (deliverNextBufferedConsumerMessage()) {
+      consumerState.awaitingNextRecord = false;
+      consumerState.isAdvancing = false;
+      consumerState.pendingRequest = false;
+      consumerState.canRequestNext = true;
+      syncConsumerControls();
+      return;
+    }
+  }
   clearConsumerNextAutoPollTimer();
   consumerState.pendingRequest = true;
   consumerState.isAdvancing = true;
@@ -2016,7 +2129,8 @@ const CONSUMER_EVENT_NAMES = {
   next: "stream-weaver:consumer-next",
   message: "stream-weaver:consumer-message",
 };
-const CONSUMER_NEXT_AUTO_POLL_DELAY_MS = 2000;
+const CONSUMER_NEXT_AUTO_POLL_DELAY_MS = 10000;
+const CONSUMER_MESSAGE_BUFFER_LIMIT = 100;
 const consumerState = {
   subscribed: false,
   fetchingTopics: false,
@@ -2032,6 +2146,7 @@ const consumerState = {
   awaitingNextTimerId: null,
   awaitingNextPollMs: CONSUMER_NEXT_AUTO_POLL_DELAY_MS,
   topicPlaceholder: kafkaTopicPlaceholderText || "Select topic…",
+  messageBuffer: [],
 };
 
 if (kafkaMessagePreview) {
@@ -3998,6 +4113,7 @@ function resetRegistryWorkflow({ keepProperties = false } = {}) {
     consumerState.awaitingNextRecord = false;
     consumerState.awaitingNextTimerId = null;
     consumerState.awaitingNextPollMs = CONSUMER_NEXT_AUTO_POLL_DELAY_MS;
+    clearConsumerMessageBuffer();
     syncConsumerControls();
   }
 }
@@ -5139,7 +5255,7 @@ initializeRegistryIntegration();
 
 function clearUI() {
   releaseAppPropsMessageHeaderLocks({ silent: true });
-  clearConsumerRenderedMessage({ preserveMetadata: false });
+  clearConsumerRenderedMessage({ preserveMetadata: false, clearBuffer: true });
   recordSummaryState.recordPaths = new Set();
   recordSummaryState.descendantsByPath = new Map();
   CURRENT.collapsedPaths = new Set();
