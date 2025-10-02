@@ -283,30 +283,40 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   background: #fef2f2;
 }
 
-.consumer-activity {
+.http-debug {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
-.consumer-activity-help {
+.http-debug-help {
   margin: 0;
   font-size: 14px;
   color: var(--muted);
 }
 
-.consumer-activity-table {
+.http-debug-table {
   flex: 1 1 auto;
 }
 
-.consumer-activity-table table {
+.http-debug-table table {
   min-width: 100%;
 }
 
-.consumer-activity-table code,
-.consumer-activity-table pre {
+.http-debug-table code,
+.http-debug-table pre {
   font-size: 13px;
   white-space: pre-wrap;
+}
+
+.http-debug-table code {
+  display: inline-block;
+}
+
+.http-debug-status {
+  margin-bottom: 4px;
+  font-size: 13px;
+  color: var(--muted);
 }
 
 .preview-section {

@@ -1,5 +1,5 @@
 /* app.js loaded */
-console.log("app.js loaded v17 (partition select support)");
+console.log("app.js loaded v18 (http debug)");
 
 // ---------- State ----------
 let CURRENT = {
@@ -605,9 +605,7 @@ function handleConsumerMessageEvent(event) {
   }
 
   consumerState.awaitingNextRecord = false;
-  if (statusRaw) {
-    consumerState.canRequestNext = true;
-  }
+  consumerState.canRequestNext = true;
 
   const schemaPayload = payload.schema && typeof payload.schema === "object" ? payload.schema : null;
   const schemaMetadata = schemaPayload && typeof schemaPayload.metadata === "object"
@@ -1089,7 +1087,7 @@ function extractConsumerErrorMessage(responseBody) {
   return "";
 }
 
-function snapshotForConsumerLog(value) {
+function snapshotForDebugLog(value) {
   if (value === null) {
     return "null";
   }
@@ -1128,7 +1126,7 @@ function snapshotForConsumerLog(value) {
   return String(value);
 }
 
-function truncateConsumerLogText(text, limit = 4000) {
+function truncateDebugLogText(text, limit = 4000) {
   if (typeof text !== "string") {
     return "";
   }
@@ -1138,41 +1136,292 @@ function truncateConsumerLogText(text, limit = 4000) {
   return `${text.slice(0, Math.max(0, limit - 1))}…`;
 }
 
-function recordConsumerActivity({ action, request, response, ok, message, timestamp } = {}) {
-  if (!isKafkaConsumer) {
+function formatHttpDebugBody(value, contentType) {
+  const text = typeof value === "string" ? value : snapshotForDebugLog(value);
+  if (typeof text !== "string") {
+    return "";
+  }
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return "";
+  }
+  const lowered = typeof contentType === "string" ? contentType.toLowerCase() : "";
+  const looksJson = lowered.includes("json") || trimmed.startsWith("{") || trimmed.startsWith("[");
+  if (looksJson && trimmed.length <= 200000) {
+    try {
+      return JSON.stringify(JSON.parse(trimmed), null, 2);
+    } catch {
+      /* ignore parse failure */
+    }
+  }
+  return trimmed;
+}
+
+function deriveHttpDebugDisplayUrl(url) {
+  if (typeof url !== "string" || !url) {
+    return "";
+  }
+  if (typeof window === "undefined" || typeof window.location === "undefined") {
+    return url;
+  }
+  try {
+    const normalized = new URL(url, window.location.href);
+    if (normalized.origin === window.location.origin) {
+      const suffix = `${normalized.pathname}${normalized.search}${normalized.hash}`;
+      return suffix || normalized.pathname || normalized.href;
+    }
+    return normalized.href;
+  } catch {
+    return url;
+  }
+}
+
+function normalizeHeaderValue(headers, name) {
+  if (!headers || !name) {
+    return "";
+  }
+  const target = name.toLowerCase();
+
+  try {
+    if (typeof headers.get === "function") {
+      const direct = headers.get(name);
+      if (direct) {
+        return direct;
+      }
+      if (name.toLowerCase() !== name) {
+        const lower = headers.get(name.toLowerCase());
+        if (lower) {
+          return lower;
+        }
+      }
+      return "";
+    }
+  } catch {
+    /* ignore header access failures */
+  }
+
+  if (Array.isArray(headers)) {
+    for (const entry of headers) {
+      if (!entry) continue;
+      if (Array.isArray(entry) && entry.length >= 2) {
+        const [key, value] = entry;
+        if (typeof key === "string" && key.toLowerCase() === target) {
+          return value != null ? String(value) : "";
+        }
+      } else if (typeof entry === "string") {
+        const idx = entry.indexOf(":");
+        if (idx !== -1) {
+          const key = entry.slice(0, idx).trim().toLowerCase();
+          if (key === target) {
+            return entry.slice(idx + 1).trim();
+          }
+        }
+      }
+    }
+    return "";
+  }
+
+  if (typeof headers === "object") {
+    for (const [key, value] of Object.entries(headers)) {
+      if (typeof key === "string" && key.toLowerCase() === target) {
+        if (Array.isArray(value)) {
+          return value.map((entry) => (entry == null ? "" : String(entry))).join(", ");
+        }
+        return value != null ? String(value) : "";
+      }
+    }
+  }
+
+  return "";
+}
+
+function resolveHttpDebugUrl(input, request) {
+  if (request && typeof request.url === "string") {
+    return request.url;
+  }
+  if (typeof input === "string") {
+    return input;
+  }
+  if (typeof URL !== "undefined" && input instanceof URL) {
+    return input.href;
+  }
+  if (input && typeof input.url === "string") {
+    return input.url;
+  }
+  try {
+    return String(input || "");
+  } catch {
+    return "";
+  }
+}
+
+function resolveRequestContentType(request, init) {
+  const fromInit = normalizeHeaderValue(init && init.headers, "content-type");
+  if (fromInit) {
+    return fromInit;
+  }
+  if (request && typeof request.headers?.get === "function") {
+    try {
+      return request.headers.get("content-type") || "";
+    } catch {
+      return "";
+    }
+  }
+  return "";
+}
+
+function serializeFormData(formData) {
+  if (!formData) {
+    return "";
+  }
+  const entries = [];
+  formData.forEach((value, key) => {
+    if (typeof File !== "undefined" && value instanceof File) {
+      const label = value.name ? value.name : "blob";
+      entries.push(`${key}=[File: ${label}]`);
+    } else if (typeof Blob !== "undefined" && value instanceof Blob) {
+      entries.push(`${key}=[Blob]`);
+    } else {
+      entries.push(`${key}=${value}`);
+    }
+  });
+  return entries.join("&");
+}
+
+async function readHttpDebugRequestBody(request, init, method) {
+  const upperMethod = typeof method === "string" ? method.toUpperCase() : "GET";
+  if (upperMethod === "GET") {
+    return null;
+  }
+
+  const bodyFromInit = init && init.body;
+  if (typeof bodyFromInit === "string") {
+    return bodyFromInit;
+  }
+
+  if (bodyFromInit && typeof URLSearchParams !== "undefined" && bodyFromInit instanceof URLSearchParams) {
+    return bodyFromInit.toString();
+  }
+
+  if (bodyFromInit && typeof FormData !== "undefined" && bodyFromInit instanceof FormData) {
+    return serializeFormData(bodyFromInit);
+  }
+
+  if (bodyFromInit && typeof Blob !== "undefined" && bodyFromInit instanceof Blob) {
+    return `[Blob length: ${bodyFromInit.size}]`;
+  }
+
+  if (request && typeof request.clone === "function") {
+    try {
+      const clone = request.clone();
+      if (typeof clone.text === "function") {
+        return await clone.text();
+      }
+    } catch {
+      /* ignore clone failures */
+    }
+  }
+
+  return null;
+}
+
+async function readHttpDebugResponseBody(response) {
+  const details = {
+    body: null,
+    contentType: "",
+    status: null,
+    statusText: "",
+  };
+
+  if (!response) {
+    return details;
+  }
+
+  if (typeof response.status === "number") {
+    details.status = response.status;
+  }
+  if (typeof response.statusText === "string") {
+    details.statusText = response.statusText;
+  }
+  try {
+    if (typeof response.headers?.get === "function") {
+      details.contentType = response.headers.get("content-type") || "";
+    }
+  } catch {
+    details.contentType = "";
+  }
+
+  if (typeof response.clone === "function") {
+    try {
+      const clone = response.clone();
+      if (typeof clone.text === "function") {
+        details.body = await clone.text();
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  return details;
+}
+
+function recordHttpDebugEntry({
+  method,
+  url,
+  requestBody,
+  requestContentType,
+  responseBody,
+  responseContentType,
+  ok,
+  status,
+  statusText,
+  error,
+  timestamp,
+  durationMs,
+} = {}) {
+  if (!httpDebugState.enabled || !httpDebugTableBody) {
     return;
   }
 
   const timeValue = timestamp instanceof Date ? timestamp : new Date();
+  const normalizedMethod = typeof method === "string" && method.trim()
+    ? method.trim().toUpperCase()
+    : "GET";
+  const rawUrl = typeof url === "string" ? url : (url != null ? String(url) : "");
+  const displayUrl = deriveHttpDebugDisplayUrl(rawUrl);
+
   const entry = {
     id: `${timeValue.getTime()}-${Math.random().toString(36).slice(2, 8)}`,
     timestamp: timeValue,
-    action: typeof action === "string" && action.trim() ? action.trim() : "action",
-    request: truncateConsumerLogText(
-      typeof request === "string" ? request : snapshotForConsumerLog(request),
-    ),
-    response: truncateConsumerLogText(
-      typeof response === "string" ? response : snapshotForConsumerLog(response),
-    ),
+    method: normalizedMethod,
+    url: rawUrl,
+    displayUrl,
+    requestBody: truncateDebugLogText(formatHttpDebugBody(requestBody, requestContentType)),
+    responseBody: truncateDebugLogText(formatHttpDebugBody(responseBody, responseContentType)),
     ok: Boolean(ok),
-    message: typeof message === "string" ? message : (message ? String(message) : ""),
+    status: typeof status === "number" ? status : null,
+    statusText: typeof statusText === "string" ? statusText : "",
+    error: typeof error === "string" ? error : (error ? String(error) : ""),
+    durationMs: typeof durationMs === "number" && Number.isFinite(durationMs)
+      ? Math.max(0, Math.round(durationMs))
+      : null,
   };
 
-  consumerState.activityLog.unshift(entry);
-  if (consumerState.activityLog.length > CONSUMER_ACTIVITY_LIMIT) {
-    consumerState.activityLog.length = CONSUMER_ACTIVITY_LIMIT;
+  httpDebugState.entries.unshift(entry);
+  if (httpDebugState.entries.length > HTTP_DEBUG_LIMIT) {
+    httpDebugState.entries.length = HTTP_DEBUG_LIMIT;
   }
-  renderConsumerActivityLog();
+  renderHttpDebugLog();
 }
 
-function renderConsumerActivityLog() {
-  if (!isKafkaConsumer || !consumerActivityBody) {
+function renderHttpDebugLog() {
+  if (!httpDebugState.enabled || !httpDebugTableBody) {
     return;
   }
 
-  consumerActivityBody.innerHTML = "";
-  const entries = Array.isArray(consumerState.activityLog)
-    ? consumerState.activityLog
+  httpDebugTableBody.innerHTML = "";
+  const entries = Array.isArray(httpDebugState.entries)
+    ? httpDebugState.entries
     : [];
 
   if (entries.length === 0) {
@@ -1180,9 +1429,9 @@ function renderConsumerActivityLog() {
     emptyRow.className = "empty";
     const cell = document.createElement("td");
     cell.colSpan = 4;
-    cell.textContent = "No consumer activity captured yet.";
+    cell.textContent = "No HTTP activity captured yet.";
     emptyRow.appendChild(cell);
-    consumerActivityBody.appendChild(emptyRow);
+    httpDebugTableBody.appendChild(emptyRow);
     return;
   }
 
@@ -1210,33 +1459,58 @@ function renderConsumerActivityLog() {
     timeCell.title = time.toISOString();
     row.appendChild(timeCell);
 
-    const actionCell = document.createElement("td");
-    actionCell.textContent = entry.action;
-    row.appendChild(actionCell);
-
     const requestCell = document.createElement("td");
-    if (entry.request) {
-      const pre = document.createElement("pre");
-      pre.textContent = entry.request;
-      requestCell.appendChild(pre);
-    } else {
-      requestCell.textContent = "—";
+    const requestCode = document.createElement("code");
+    const displayUrl = entry.displayUrl || entry.url || "";
+    requestCode.textContent = `${entry.method} ${displayUrl || "/"}`.trim();
+    if (entry.url) {
+      requestCode.title = entry.url;
     }
+    requestCell.appendChild(requestCode);
     row.appendChild(requestCell);
 
-    const responseCell = document.createElement("td");
-    if (entry.response) {
+    const requestBodyCell = document.createElement("td");
+    if (entry.requestBody) {
       const pre = document.createElement("pre");
-      pre.textContent = entry.response;
+      pre.textContent = entry.requestBody;
+      requestBodyCell.appendChild(pre);
+    } else {
+      requestBodyCell.textContent = "—";
+    }
+    row.appendChild(requestBodyCell);
+
+    const responseCell = document.createElement("td");
+    const statusParts = [];
+    if (typeof entry.status === "number") {
+      statusParts.push(`Status ${entry.status}`);
+    }
+    if (entry.statusText) {
+      statusParts.push(entry.statusText);
+    }
+    if (typeof entry.durationMs === "number" && entry.durationMs >= 0) {
+      statusParts.push(`${entry.durationMs} ms`);
+    }
+    if (statusParts.length > 0) {
+      const statusLine = document.createElement("div");
+      statusLine.className = "http-debug-status";
+      statusLine.textContent = statusParts.join(" · ");
+      responseCell.appendChild(statusLine);
+    }
+
+    if (entry.responseBody) {
+      const pre = document.createElement("pre");
+      pre.textContent = entry.responseBody;
       responseCell.appendChild(pre);
-    } else if (entry.message) {
-      responseCell.textContent = entry.message;
+    } else if (entry.error) {
+      responseCell.textContent = entry.error;
+    } else if (!entry.ok && statusParts.length === 0) {
+      responseCell.textContent = "Request failed.";
     } else {
       responseCell.textContent = entry.ok ? "Success" : "";
     }
     row.appendChild(responseCell);
 
-    consumerActivityBody.appendChild(row);
+    httpDebugTableBody.appendChild(row);
   });
 }
 
@@ -1250,28 +1524,129 @@ if (kafkaOffsetModeInput && typeof kafkaOffsetModeInput.addEventListener === "fu
   });
 }
 
-function clearConsumerActivityLog() {
-  if (!isKafkaConsumer) {
+function clearHttpDebugLog() {
+  httpDebugState.entries = [];
+  if (!httpDebugState.enabled || !httpDebugTableBody) {
     return;
   }
-  consumerState.activityLog = [];
-  renderConsumerActivityLog();
+  httpDebugTableBody.innerHTML = "";
+  const emptyRow = document.createElement("tr");
+  emptyRow.className = "empty";
+  const cell = document.createElement("td");
+  cell.colSpan = 4;
+  cell.textContent = "No HTTP activity captured yet.";
+  emptyRow.appendChild(cell);
+  httpDebugTableBody.appendChild(emptyRow);
+}
+
+function installHttpDebugFetchInterceptor() {
+  if (!httpDebugState.enabled) {
+    return;
+  }
+  if (typeof window === "undefined" || typeof window.fetch !== "function") {
+    return;
+  }
+
+  const FLAG = "__streamWeaverHttpDebugWrapped__";
+  if (window[FLAG]) {
+    return;
+  }
+  window[FLAG] = true;
+
+  const originalFetch = window.fetch.bind(window);
+
+  window.fetch = async function httpDebugFetch(input, init) {
+    const request = typeof Request !== "undefined" && input instanceof Request
+      ? input
+      : (typeof Request !== "undefined"
+        ? (() => {
+            try {
+              return new Request(input, init);
+            } catch {
+              return null;
+            }
+          })()
+        : null);
+
+    const methodSource = request ? request.method : init?.method;
+    const method = typeof methodSource === "string" && methodSource.trim()
+      ? methodSource.trim().toUpperCase()
+      : "GET";
+
+    if (!HTTP_DEBUG_CAPTURE_METHODS.has(method)) {
+      return originalFetch(input, init);
+    }
+
+    const url = resolveHttpDebugUrl(input, request);
+    const timestamp = new Date();
+    const requestContentType = resolveRequestContentType(request, init);
+    const requestBodyPromise = readHttpDebugRequestBody(request, init, method);
+
+    const performanceNow = (typeof performance !== "undefined" && typeof performance.now === "function")
+      ? () => performance.now()
+      : null;
+    const startMark = performanceNow ? performanceNow() : null;
+
+    try {
+      const response = await originalFetch(input, init);
+      const durationMs = performanceNow && startMark !== null
+        ? Math.round(Math.max(0, performanceNow() - startMark))
+        : null;
+      const requestBody = await requestBodyPromise;
+      const responseInfo = await readHttpDebugResponseBody(response);
+
+      recordHttpDebugEntry({
+        method,
+        url,
+        requestBody,
+        requestContentType,
+        responseBody: responseInfo.body,
+        responseContentType: responseInfo.contentType,
+        ok: response.ok,
+        status: responseInfo.status,
+        statusText: responseInfo.statusText,
+        timestamp,
+        durationMs,
+      });
+
+      return response;
+    } catch (error) {
+      const requestBody = await requestBodyPromise;
+      recordHttpDebugEntry({
+        method,
+        url,
+        requestBody,
+        requestContentType,
+        responseBody: null,
+        responseContentType: "",
+        ok: false,
+        status: null,
+        statusText: "",
+        error: error && typeof error.message === "string" ? error.message : (error ? String(error) : ""),
+        timestamp,
+      });
+      throw error;
+    }
+  };
 }
 
 async function postConsumerEndpoint(endpoint, payload, actionLabel) {
   const label = actionLabel || "perform this action";
-  const requestSnapshot = snapshotForConsumerLog(payload || {});
   const startedAt = new Date();
 
   if (typeof fetch !== "function") {
     const message = `Cannot ${label}; this browser does not support fetch().`;
     setStatus(message, "err");
-    recordConsumerActivity({
-      action: label,
-      request: requestSnapshot,
-      response: null,
+    recordHttpDebugEntry({
+      method: "POST",
+      url: endpoint,
+      requestBody: payload,
+      requestContentType: "application/json",
+      responseBody: null,
       ok: false,
-      message,
+      status: null,
+      statusText: "",
+      error: message,
       timestamp: startedAt,
     });
     return { ok: false, body: null };
@@ -1304,37 +1679,14 @@ async function postConsumerEndpoint(endpoint, payload, actionLabel) {
     if (!response.ok) {
       const message = extractConsumerErrorMessage(responseBody) || `Failed to ${label}.`;
       setStatus(message, "err");
-      recordConsumerActivity({
-        action: label,
-        request: requestSnapshot,
-        response: responseBody,
-        ok: false,
-        message,
-        timestamp: startedAt,
-      });
       return { ok: false, body: responseBody };
     }
 
-    recordConsumerActivity({
-      action: label,
-      request: requestSnapshot,
-      response: responseBody,
-      ok: true,
-      timestamp: startedAt,
-    });
     return { ok: true, body: responseBody };
   } catch (err) {
     console.error(`Failed to ${label}:`, err);
     const message = `Network error while trying to ${label}.`;
     setStatus(message, "err");
-    recordConsumerActivity({
-      action: label,
-      request: requestSnapshot,
-      response: err && err.message ? err.message : null,
-      ok: false,
-      message,
-      timestamp: startedAt,
-    });
     return { ok: false, body: null };
   }
 }
@@ -1540,7 +1892,13 @@ const kafkaPartitionInput = document.getElementById("kafkaPartition");
 const kafkaKeyInput     = document.getElementById("kafkaKey");
 const btnSubscribe      = document.getElementById("btnSubscribe");
 const btnNext           = document.getElementById("btnNext");
-const consumerActivityBody = document.getElementById("consumerActivityBody");
+const httpDebugTableBody = document.getElementById("httpDebugTableBody");
+const HTTP_DEBUG_LIMIT = 10;
+const HTTP_DEBUG_CAPTURE_METHODS = new Set(["GET", "POST"]);
+const httpDebugState = {
+  enabled: false,
+  entries: [],
+};
 const kafkaTopicIsSelect = !!(kafkaTopicInput && typeof kafkaTopicInput.tagName === "string"
   && kafkaTopicInput.tagName.toLowerCase() === "select");
 const kafkaTopicPlaceholderText = (() => {
@@ -1556,6 +1914,14 @@ const kafkaTopicPlaceholderText = (() => {
 })();
 const appRoot       = document.body || document.documentElement;
 const dataset       = appRoot && appRoot.dataset ? appRoot.dataset : {};
+const httpDebugEnabledFlag = String(dataset.httpDebug || dataset.httpdebug || "")
+  .toLowerCase() === "true";
+httpDebugState.enabled = Boolean(httpDebugEnabledFlag && httpDebugTableBody);
+if (httpDebugState.enabled) {
+  installHttpDebugFetchInterceptor();
+} else {
+  httpDebugState.entries = [];
+}
 const API_ENDPOINTS = {
   load: dataset.endpointLoad || "/api/load",
   export: dataset.endpointExport || "/api/export",
@@ -1583,7 +1949,6 @@ const CONSUMER_EVENT_NAMES = {
   next: "stream-weaver:consumer-next",
   message: "stream-weaver:consumer-message",
 };
-const CONSUMER_ACTIVITY_LIMIT = 10;
 const consumerState = {
   subscribed: false,
   fetchingTopics: false,
@@ -1597,7 +1962,6 @@ const consumerState = {
   canRequestNext: false,
   awaitingNextRecord: false,
   topicPlaceholder: kafkaTopicPlaceholderText || "Select topic…",
-  activityLog: [],
 };
 
 if (kafkaMessagePreview) {
@@ -5308,7 +5672,7 @@ function resetAppForFreshNavigation({ preserveSchemaSources = false } = {}) {
   showReadyStatus();
 
   clearKafkaPreview();
-  clearConsumerActivityLog();
+  clearHttpDebugLog();
 
   if (!preserveSchemaSources) {
     if (fileInput) {
@@ -8881,10 +9245,9 @@ if (appPropsKafkaCheckbox) {
 
 if (btnSend) {
   btnSend.disabled = true;
-  if (isKafkaProducer) {
+  btnSend.setAttribute("aria-disabled", "true");
+  if (usesKafkaWorkflow) {
     btnSend.addEventListener("click", handleSendClick);
-  } else {
-    btnSend.setAttribute("aria-disabled", "true");
   }
 }
 

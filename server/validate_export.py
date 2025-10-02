@@ -8,7 +8,7 @@ from jsonschema import Draft202012Validator, Draft7Validator, exceptions as js_e
 from fastavro.schema import parse_schema
 from fastavro.validation import validate as avro_validate
 
-from server.avro_schema import dedupe_named_types
+from server.avro_schema import prepare_named_types_for_parsing
 from server.constants import SCHEMA_REFERENCE_RECURSION_LIMIT
 
 
@@ -40,7 +40,7 @@ def _validate_json_instance(schema, instance):
 
 def _validate_avro_instance(schema, instance):
     try:
-        prepared = dedupe_named_types(schema)
+        prepared = prepare_named_types_for_parsing(schema)
         parsed = parse_schema(prepared)
     except Exception:
         raise ValueError(
@@ -182,7 +182,6 @@ def _normalize_avro_nulls(
             )
 
     return datum
-
 
 def _is_null_branch(branch, named_schemas=None, *, depth: int = 0):
     if depth >= SCHEMA_REFERENCE_RECURSION_LIMIT:

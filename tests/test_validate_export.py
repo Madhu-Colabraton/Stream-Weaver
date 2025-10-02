@@ -139,3 +139,23 @@ def test_avro_named_type_deduplication_before_validation():
 
     assert cleaned["primary_text"]["content"] == "hello"
     assert cleaned["secondary_text"]["content"] is None
+
+
+def test_avro_union_default_wrapped_by_field_name_is_scrubbed():
+    schema = {
+        "type": "record",
+        "name": "UnionRecord",
+        "fields": [
+            {
+                "name": "union_example",
+                "type": ["null", "string", "double"],
+                "default": {"union_example": 123.456},
+            },
+        ],
+    }
+
+    instance = {"union_example": None}
+
+    cleaned = validate_and_render_export("avro", schema, dict(instance))
+
+    assert cleaned["union_example"] is None

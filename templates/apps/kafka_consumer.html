@@ -8,6 +8,7 @@
 </head>
 <body class="info"
       data-app="kafka-consumer"
+      data-http-debug="{{ 'true' if http_debug_enabled else 'false' }}"
       data-endpoint-load="{{ endpoints.load }}"
       data-endpoint-export="{{ endpoints.export }}"
       data-endpoint-session="{{ endpoints.session }}"
@@ -113,30 +114,8 @@
     <div id="treePane" class="pane" hidden></div>
   </section>
 
-  <section class="main single">
-    <div class="pane consumer-activity">
-      <h2>Consumer activity</h2>
-      <p class="consumer-activity-help">Recent actions against the consumer endpoints, including the exact payload that was sent and the body that came back. The newest entry appears first.</p>
-      <div class="consumer-activity-table" role="region" aria-live="polite">
-        <table id="consumerActivityTable" class="data-table">
-          <thead>
-            <tr>
-              <th scope="col">Time</th>
-              <th scope="col">Action</th>
-              <th scope="col">Request payload</th>
-              <th scope="col">Response</th>
-            </tr>
-          </thead>
-          <tbody id="consumerActivityBody">
-            <tr class="empty">
-              <td colspan="4">No consumer activity captured yet.</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </section>
+  {% include "partials/http_debug.html" %}
 
-  <script src="{{ url_for('static', filename='app.js', v=17) }}"></script>
+  <script src="{{ url_for('static', filename='app.js', v=18) }}"></script>
 </body>
 </html>
