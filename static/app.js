@@ -741,7 +741,6 @@ function handleConsumerMessageEvent(event) {
   consumerState.pendingRequest = false;
   consumerState.isAdvancing = false;
 
-
   const rendered = renderKafkaConsumerRecord({ detail: messageDetail, payload });
   if (!rendered) {
     clearConsumerRenderedMessage({ preserveMetadata: false });
