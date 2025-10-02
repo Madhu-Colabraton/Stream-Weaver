@@ -2029,16 +2029,23 @@ async function postConsumerEndpoint(endpoint, payload, actionLabel) {
       let message = extractConsumerErrorMessage(responseBody) || `Failed to ${label}.`;
       const normalized = typeof message === "string" ? message.toLowerCase() : "";
       let sessionExpired = false;
+      let registryConnectionLost = false;
       if (normalized.includes("unknown schema registry session")) {
         message = `${message} Please reconnect to the Schema Registry.`;
         sessionExpired = true;
       } else if (normalized.includes("schema registry session is no longer active")) {
         message = `${message} Please reconnect to the Schema Registry and subscribe again.`;
         sessionExpired = true;
+      } else if (
+        normalized.includes("unable to reach the schema registry") ||
+        normalized.includes("failed to reach the schema registry")
+      ) {
+        message = `${message} Please verify the Schema Registry connection and try again.`;
+        registryConnectionLost = true;
       } else if (statusCode === 404 && normalized.includes("no active subscription")) {
         message = `${message} Please subscribe again.`;
       }
-      if (sessionExpired) {
+      if (sessionExpired || registryConnectionLost) {
         resetRegistryWorkflow({ keepProperties: true });
       }
       setStatus(message, "err");
