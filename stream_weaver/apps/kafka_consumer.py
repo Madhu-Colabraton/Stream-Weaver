@@ -340,6 +340,7 @@ class SubscriptionState:
     resume_offsets: Dict[int, Any] = field(default_factory=dict)
     message_queue: Deque[Dict[str, Any]] = field(default_factory=deque)
     queue_lock: threading.Lock = field(default_factory=threading.Lock)
+    message_notified: bool = False
 
 
 def _ensure_subscription_queue(subscription: SubscriptionState) -> None:
@@ -359,8 +360,48 @@ def _dequeue_subscription_message(
     _ensure_subscription_queue(subscription)
     with subscription.queue_lock:
         if not subscription.message_queue:
+            subscription.message_notified = False
             return None
-        return subscription.message_queue.popleft()
+        message = subscription.message_queue.popleft()
+        subscription.message_notified = bool(subscription.message_queue)
+        return message
+
+
+def _record_subscription_progress(
+    subscription: SubscriptionState, message_entry: Dict[str, Any]
+) -> None:
+    """Update resume tracking after a message has been delivered."""
+
+    offset: Optional[int] = message_entry.get("offset")
+    if not isinstance(offset, int):
+        message_id = message_entry.get("id")
+        offset = message_id if isinstance(message_id, int) else None
+
+    if offset is None:
+        metadata = message_entry.get("metadata")
+        if isinstance(metadata, dict):
+            meta_offset = metadata.get("offset")
+            if isinstance(meta_offset, int):
+                offset = meta_offset
+
+    if offset is None:
+        return
+
+    subscription.last_message_id = offset
+
+    partition: Optional[int] = message_entry.get("partition")
+    if not isinstance(partition, int):
+        metadata = message_entry.get("metadata")
+        if isinstance(metadata, dict):
+            meta_partition = metadata.get("partition")
+            if isinstance(meta_partition, int):
+                partition = meta_partition
+    if not isinstance(partition, int):
+        if isinstance(subscription.partition, int):
+            partition = subscription.partition
+
+    if isinstance(partition, int):
+        subscription.resume_offsets[partition] = offset + 1
 
 
 def _clear_subscription_queue(subscription: SubscriptionState | None) -> None:
@@ -374,6 +415,7 @@ def _clear_subscription_queue(subscription: SubscriptionState | None) -> None:
         return
     with lock:
         queue.clear()
+        subscription.message_notified = False
 
 
 class SubscriptionStore:
@@ -973,7 +1015,33 @@ def _merge_transport_metadata(
     return transport
 
 
-def _find_next_message(subscription: SubscriptionState) -> Optional[Dict[str, Any]]:
+def _message_entry_is_meaningful(entry: Dict[str, Any]) -> bool:
+    """Return ``True`` when the decoded Kafka payload contains data."""
+
+    if not isinstance(entry, dict):
+        return False
+
+    payload = entry.get("payload")
+    if not isinstance(payload, dict):
+        return bool(payload)
+
+    meaningful_keys = [
+        key
+        for key in payload.keys()
+        if key not in {"transport", "headers", "metadata"}
+    ]
+
+    for key in meaningful_keys:
+        value = payload.get(key)
+        if value not in (None, "", {}, [], ()): 
+            return True
+
+    return False
+
+
+def _find_next_message(
+    subscription: SubscriptionState, poll_timeout: float | None = 0.1
+) -> Optional[Dict[str, Any]]:
     consumer = subscription.consumer
     if consumer is None:
         return None
@@ -983,7 +1051,10 @@ def _find_next_message(subscription: SubscriptionState) -> Optional[Dict[str, An
         return None
 
     try:
-        message = poll_fn(0.1)
+        if poll_timeout is None:
+            message = poll_fn()
+        else:
+            message = poll_fn(poll_timeout)
     except TypeError:
         message = poll_fn()
 
@@ -1057,9 +1128,6 @@ def _find_next_message(subscription: SubscriptionState) -> Optional[Dict[str, An
         metadata["partition"] = partition
     if isinstance(offset, int):
         metadata["offset"] = offset
-        subscription.last_message_id = offset
-        if isinstance(partition, int):
-            subscription.resume_offsets[partition] = offset + 1
 
     timestamp_fn = getattr(message, "timestamp", None)
     if callable(timestamp_fn):
@@ -1092,16 +1160,22 @@ def _find_next_message(subscription: SubscriptionState) -> Optional[Dict[str, An
     }
 
 
-def _prefetch_subscription_messages(subscription: SubscriptionState) -> None:
-    """Poll Kafka and enqueue any immediately available records."""
+def _buffer_next_message(
+    subscription: SubscriptionState, *, poll_timeout: float = 60.0
+) -> Optional[Dict[str, Any]]:
+    """Poll Kafka once and enqueue the record when it contains data."""
+
+    message_entry = _find_next_message(subscription, poll_timeout=poll_timeout)
+    if not message_entry:
+        return None
+    if not _message_entry_is_meaningful(message_entry):
+        return None
 
     _ensure_subscription_queue(subscription)
-    while True:
-        with subscription.queue_lock:
-            message_entry = _find_next_message(subscription)
-            if message_entry is None:
-                return
-            subscription.message_queue.append(message_entry)
+    with subscription.queue_lock:
+        subscription.message_queue.append(message_entry)
+        subscription.message_notified = True
+        return message_entry
 
 
 def _commit_subscription_message(
@@ -1213,125 +1287,6 @@ def _merge_transport_metadata(
     transport.setdefault("session", subscription.session_id)
     transport.setdefault("subject", subscription.subject)
     return transport
-
-
-def _find_next_message(subscription: SubscriptionState) -> Optional[Dict[str, Any]]:
-    consumer = subscription.consumer
-    if consumer is None:
-        return None
-
-    poll_fn = getattr(consumer, "poll", None)
-    if not callable(poll_fn):
-        return None
-
-    try:
-        message = poll_fn(0.1)
-    except TypeError:
-        message = poll_fn()
-
-    if message is None:
-        return None
-
-    error_fn = getattr(message, "error", None)
-    if callable(error_fn):
-        error = error_fn()
-        if error:  # pragma: no cover - backend error signalling
-            return None
-
-    topic = None
-    topic_fn = getattr(message, "topic", None)
-    if callable(topic_fn):
-        topic = topic_fn()
-
-    partition: Optional[int] = None
-    partition_fn = getattr(message, "partition", None)
-    if callable(partition_fn):
-        try:
-            partition_candidate = partition_fn()
-            if isinstance(partition_candidate, int):
-                partition = partition_candidate
-        except Exception:  # pragma: no cover - backend quirks
-            partition = None
-
-    offset: Optional[int] = None
-    offset_fn = getattr(message, "offset", None)
-    if callable(offset_fn):
-        try:
-            offset_candidate = offset_fn()
-            if isinstance(offset_candidate, int):
-                offset = offset_candidate
-        except Exception:  # pragma: no cover - backend quirks
-            offset = None
-
-    raw_value_fn = getattr(message, "value", None)
-    raw_value = raw_value_fn() if callable(raw_value_fn) else None
-    payload = _decode_message_value(raw_value)
-
-    headers_raw_fn = getattr(message, "headers", None)
-    headers_raw = headers_raw_fn() if callable(headers_raw_fn) else headers_raw_fn
-    headers_map = _decode_kafka_headers(headers_raw)
-
-    payload_headers = payload.get("headers") if isinstance(payload.get("headers"), dict) else {}
-    if headers_map:
-        kafka_headers = payload_headers.get("kafka") if isinstance(payload_headers.get("kafka"), dict) else {}
-        kafka_headers.update(headers_map)
-        payload_headers["kafka"] = kafka_headers
-        payload["headers"] = payload_headers
-
-    key_fn = getattr(message, "key", None)
-    key_value = key_fn() if callable(key_fn) else None
-    key_text = _coerce_text(key_value)
-
-    payload_transport = payload.get("transport") if isinstance(payload.get("transport"), dict) else None
-    transport_info = _merge_transport_metadata(
-        subscription,
-        payload_transport,
-        topic=topic if isinstance(topic, str) else None,
-        partition=partition,
-        key_text=key_text,
-    )
-    payload["transport"] = transport_info
-
-    metadata: Dict[str, Any] = {}
-    if isinstance(topic, str):
-        metadata["topic"] = topic
-    if isinstance(partition, int):
-        metadata["partition"] = partition
-    if isinstance(offset, int):
-        metadata["offset"] = offset
-        subscription.last_message_id = offset
-        if isinstance(partition, int):
-            subscription.resume_offsets[partition] = offset + 1
-
-    timestamp_fn = getattr(message, "timestamp", None)
-    if callable(timestamp_fn):
-        try:
-            timestamp_data = timestamp_fn()
-        except TypeError:
-            timestamp_data = timestamp_fn
-        if isinstance(timestamp_data, tuple) and len(timestamp_data) == 2:
-            ts_type, ts_value = timestamp_data
-            if ts_value is not None:
-                metadata["timestamp"] = ts_value
-            if ts_type is not None:
-                metadata["timestamp_type"] = ts_type
-
-    if key_text is not None:
-        metadata["key"] = key_text
-
-    metadata["transport"] = dict(transport_info)
-
-    return {
-        "id": offset,
-        "message": message,
-        "payload": payload,
-        "headers": payload_headers if headers_map else payload.get("headers"),
-        "transport": transport_info,
-        "metadata": metadata,
-        "topic": topic,
-        "partition": partition,
-        "offset": offset,
-    }
 
 
 def _commit_subscription_message(
@@ -1744,6 +1699,7 @@ def api_subscribe():
         offset_mode=offset_mode,
         group_id=resolved_group_id.strip() if isinstance(resolved_group_id, str) else None,
         schema=_build_schema_payload(subscription),
+        msgNotifiedToJS=False,
     )
 
 
@@ -1760,6 +1716,7 @@ def api_unsubscribe():
     response: Dict[str, Any] = {
         "status": "unsubscribed",
         "session": session_id,
+        "msgNotifiedToJS": False,
     }
     if removed is not None:
         response.update({
@@ -1787,14 +1744,16 @@ def api_next():
 
     message_entry = _dequeue_subscription_message(subscription)
     if message_entry is None:
-        _prefetch_subscription_messages(subscription)
-        message_entry = _dequeue_subscription_message(subscription)
+        buffered = _buffer_next_message(subscription)
+        if buffered is not None:
+            message_entry = _dequeue_subscription_message(subscription)
     if message_entry is None:
         return jsonify(
             status="empty",
             session=session_id,
             topic=subscription.topic,
             subject=subscription.subject,
+            msgNotifiedToJS=subscription.message_notified,
         )
 
     commit_required = (not subscription.auto_commit) or subscription.offset_mode == "resume"
@@ -1803,6 +1762,8 @@ def api_next():
             _commit_subscription_message(subscription, message_entry)
         except RuntimeError as exc:
             return jsonify(error=str(exc)), 502
+
+    _record_subscription_progress(subscription, message_entry)
 
     payload_body = message_entry.get("payload")
     if not isinstance(payload_body, dict):
@@ -1870,6 +1831,7 @@ def api_next():
         headers=headers_info,
         transport=transport_info,
         validated_instance=instance_payload,
+        msgNotifiedToJS=subscription.message_notified,
     )
 
 
