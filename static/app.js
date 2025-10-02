@@ -366,6 +366,56 @@ function scheduleConsumerNextAutoPollTimer() {
   }, delay || CONSUMER_NEXT_AUTO_POLL_DELAY_MS);
 }
 
+function getConsumerMessageBuffer() {
+  if (!isKafkaConsumer) {
+    return [];
+  }
+  if (!Array.isArray(consumerState.messageBuffer)) {
+    consumerState.messageBuffer = [];
+  }
+  return consumerState.messageBuffer;
+}
+
+function clearConsumerMessageBuffer() {
+  if (!isKafkaConsumer) {
+    return;
+  }
+  const buffer = getConsumerMessageBuffer();
+  buffer.length = 0;
+}
+
+function bufferConsumerMessage(entry) {
+  if (!isKafkaConsumer) {
+    return;
+  }
+  if (!entry || typeof entry !== "object") {
+    return;
+  }
+  const buffer = getConsumerMessageBuffer();
+  buffer.push(entry);
+  if (buffer.length > CONSUMER_MESSAGE_BUFFER_LIMIT) {
+    buffer.splice(0, buffer.length - CONSUMER_MESSAGE_BUFFER_LIMIT);
+  }
+}
+
+function dequeueConsumerMessage() {
+  if (!isKafkaConsumer) {
+    return null;
+  }
+  const buffer = getConsumerMessageBuffer();
+  if (buffer.length === 0) {
+    return null;
+  }
+  return buffer.shift() || null;
+}
+
+function hasBufferedConsumerMessages() {
+  if (!isKafkaConsumer) {
+    return false;
+  }
+  return getConsumerMessageBuffer().length > 0;
+}
+
 function normalizeConsumerSequence(raw) {
   if (!isKafkaConsumer) {
     return null;
@@ -2202,6 +2252,7 @@ const CONSUMER_EVENT_NAMES = {
   message: "stream-weaver:consumer-message",
 };
 const CONSUMER_NEXT_AUTO_POLL_DELAY_MS = 10000;
+const CONSUMER_MESSAGE_BUFFER_LIMIT = 100;
 const consumerState = {
   subscribed: false,
   fetchingTopics: false,
@@ -2217,6 +2268,7 @@ const consumerState = {
   awaitingNextTimerId: null,
   awaitingNextPollMs: CONSUMER_NEXT_AUTO_POLL_DELAY_MS,
   topicPlaceholder: kafkaTopicPlaceholderText || "Select topic…",
+  messageBuffer: [],
   nextRequestSequence: 1,
   lastHandledRequestSequence: 0,
 };
