@@ -365,6 +365,16 @@ def _dequeue_subscription_message(
         return subscription.message_queue.popleft()
 
 
+def _requeue_subscription_message(
+    subscription: SubscriptionState, message_entry: Dict[str, Any]
+) -> None:
+    """Push a message back onto the front of the subscription buffer."""
+
+    _ensure_subscription_queue(subscription)
+    with subscription.queue_lock:
+        subscription.message_queue.appendleft(message_entry)
+
+
 def _record_subscription_progress(
     subscription: SubscriptionState, message_entry: Dict[str, Any]
 ) -> None:
@@ -373,7 +383,9 @@ def _record_subscription_progress(
     offset: Optional[int] = message_entry.get("offset")
     if not isinstance(offset, int):
         message_id = message_entry.get("id")
-        offset = message_id if isinstance(message_id, int) else None
+        offset = (
+            message_id if isinstance(message_id, int) and message_id >= 0 else None
+        )
 
     if offset is None:
         metadata = message_entry.get("metadata")
@@ -1118,6 +1130,7 @@ def _find_next_message(subscription: SubscriptionState) -> Optional[Dict[str, An
     return {
         "id": offset,
         "message": message,
+        "has_value": raw_value is not None,
         "payload": payload,
         "headers": payload_headers if headers_map else payload.get("headers"),
         "transport": transport_info,
@@ -1144,6 +1157,38 @@ def _prefetch_subscription_messages(subscription: SubscriptionState) -> None:
 
             subscription.message_queue.append(message_entry)
             prefetched += 1
+
+
+def _buffer_next_message(
+    subscription: SubscriptionState, *, commit_required: bool
+) -> Tuple[Optional[Dict[str, Any]], Optional[Tuple[Any, int]]]:
+    """Retrieve the next deliverable message, skipping empty Kafka records."""
+
+    message_entry = _dequeue_subscription_message(subscription)
+    if message_entry is None:
+        _prefetch_subscription_messages(subscription)
+        message_entry = _dequeue_subscription_message(subscription)
+        if message_entry is None:
+            return None, None
+
+    has_value = message_entry.get("has_value")
+    if has_value is None:
+        has_value = True
+    else:
+        has_value = bool(has_value)
+
+    if not has_value:
+        if commit_required:
+            try:
+                _commit_subscription_message(subscription, message_entry)
+            except RuntimeError as exc:
+                _requeue_subscription_message(subscription, message_entry)
+                return None, _build_commit_error_response(exc)
+
+        _record_subscription_progress(subscription, message_entry)
+        return None, None
+
+    return message_entry, None
 
 
 def _commit_subscription_message(
@@ -1188,6 +1233,13 @@ def _commit_subscription_message(
         commit_fn(offsets)
     except Exception as exc:  # pragma: no cover - backend commit failure guard
         raise RuntimeError(f"Kafka offset commit failed: {exc}") from exc
+
+
+def _build_commit_error_response(exc: RuntimeError) -> Tuple[Any, int]:
+    """Create a standardised error response for Kafka commit failures."""
+
+    message = str(exc) if str(exc) else "Kafka offset commit failed."
+    return jsonify(error=message), 502
 
 
 def _persist_subscription_offsets(subscription: SubscriptionState) -> None:
@@ -1363,6 +1415,7 @@ def _find_next_message(subscription: SubscriptionState) -> Optional[Dict[str, An
     return {
         "id": offset,
         "message": message,
+        "has_value": raw_value is not None,
         "payload": payload,
         "headers": payload_headers if headers_map else payload.get("headers"),
         "transport": transport_info,
@@ -1824,10 +1877,13 @@ def api_next():
     if requested_topic and requested_topic != subscription.topic:
         return jsonify(error="Session is subscribed to a different topic."), 409
 
-    message_entry = _dequeue_subscription_message(subscription)
-    if message_entry is None:
-        _prefetch_subscription_messages(subscription)
-        message_entry = _dequeue_subscription_message(subscription)
+    commit_required = (not subscription.auto_commit) or subscription.offset_mode == "resume"
+
+    message_entry, error_response = _buffer_next_message(
+        subscription, commit_required=commit_required
+    )
+    if error_response is not None:
+        return error_response
     if message_entry is None:
         return jsonify(
             status="empty",
@@ -1836,12 +1892,11 @@ def api_next():
             subject=subscription.subject,
         )
 
-    commit_required = (not subscription.auto_commit) or subscription.offset_mode == "resume"
     if commit_required:
         try:
             _commit_subscription_message(subscription, message_entry)
         except RuntimeError as exc:
-            return jsonify(error=str(exc)), 502
+            return _build_commit_error_response(exc)
 
     _record_subscription_progress(subscription, message_entry)
 
