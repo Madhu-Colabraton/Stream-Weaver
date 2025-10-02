@@ -365,6 +365,22 @@ def _dequeue_subscription_message(
         return subscription.message_queue.popleft()
 
 
+def _record_subscription_progress(
+    subscription: SubscriptionState, message_entry: Dict[str, Any]
+) -> None:
+    """Update resume tracking after a message has been delivered."""
+
+    offset = message_entry.get("offset")
+    if not isinstance(offset, int):
+        return
+
+    subscription.last_message_id = offset
+
+    partition = message_entry.get("partition")
+    if isinstance(partition, int):
+        subscription.resume_offsets[partition] = offset + 1
+
+
 def _clear_subscription_queue(subscription: SubscriptionState | None) -> None:
     """Remove all buffered Kafka messages for the subscription."""
 
@@ -1059,9 +1075,6 @@ def _find_next_message(subscription: SubscriptionState) -> Optional[Dict[str, An
         metadata["partition"] = partition
     if isinstance(offset, int):
         metadata["offset"] = offset
-        subscription.last_message_id = offset
-        if isinstance(partition, int):
-            subscription.resume_offsets[partition] = offset + 1
 
     timestamp_fn = getattr(message, "timestamp", None)
     if callable(timestamp_fn):
@@ -1307,9 +1320,6 @@ def _find_next_message(subscription: SubscriptionState) -> Optional[Dict[str, An
         metadata["partition"] = partition
     if isinstance(offset, int):
         metadata["offset"] = offset
-        subscription.last_message_id = offset
-        if isinstance(partition, int):
-            subscription.resume_offsets[partition] = offset + 1
 
     timestamp_fn = getattr(message, "timestamp", None)
     if callable(timestamp_fn):
@@ -1811,6 +1821,8 @@ def api_next():
             _commit_subscription_message(subscription, message_entry)
         except RuntimeError as exc:
             return jsonify(error=str(exc)), 502
+
+    _record_subscription_progress(subscription, message_entry)
 
     payload_body = message_entry.get("payload")
     if not isinstance(payload_body, dict):
