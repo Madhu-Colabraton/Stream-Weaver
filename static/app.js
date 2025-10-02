@@ -605,9 +605,7 @@ function handleConsumerMessageEvent(event) {
   }
 
   consumerState.awaitingNextRecord = false;
-  if (statusRaw) {
-    consumerState.canRequestNext = true;
-  }
+  consumerState.canRequestNext = true;
 
   const schemaPayload = payload.schema && typeof payload.schema === "object" ? payload.schema : null;
   const schemaMetadata = schemaPayload && typeof schemaPayload.metadata === "object"
@@ -8881,10 +8879,9 @@ if (appPropsKafkaCheckbox) {
 
 if (btnSend) {
   btnSend.disabled = true;
-  if (isKafkaProducer) {
+  btnSend.setAttribute("aria-disabled", "true");
+  if (usesKafkaWorkflow) {
     btnSend.addEventListener("click", handleSendClick);
-  } else {
-    btnSend.setAttribute("aria-disabled", "true");
   }
 }
 
