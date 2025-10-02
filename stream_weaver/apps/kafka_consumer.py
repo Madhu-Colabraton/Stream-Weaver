@@ -1139,7 +1139,7 @@ def _prefetch_subscription_messages(
 ) -> Optional[Dict[str, Any]]:
     """Poll Kafka once and enqueue the record when it contains data."""
 
-    message_entry = _find_next_message(subscription, poll_timeout=poll_timeout)
+    message_entry = _find_next_message(subscription)
     if not message_entry:
         return None
 
@@ -1155,10 +1155,41 @@ def _prefetch_subscription_messages(
         return None
 
     _ensure_subscription_queue(subscription)
-    with subscription.queue_lock:
-        subscription.message_queue.append(message_entry)
-        subscription.message_notified = True
-        return message_entry
+
+    first_poll = True
+    buffered = 0
+
+    while buffered < max_batch:
+        timeout = poll_timeout if first_poll else 0.0
+        first_poll = False
+
+        message_entry = _find_next_message(subscription, poll_timeout=timeout)
+        if not message_entry:
+            break
+
+        has_value = message_entry.get("has_value")
+        if has_value is None:
+            has_value = _message_entry_is_meaningful(message_entry)
+        else:
+            has_value = bool(has_value)
+
+        if not has_value or not _message_entry_is_meaningful(message_entry):
+            if commit_required:
+                try:
+                    _commit_subscription_message(subscription, message_entry)
+                except RuntimeError as exc:
+                    _requeue_subscription_message(subscription, message_entry)
+                    return _build_commit_error_response(exc)
+
+            _record_subscription_progress(subscription, message_entry)
+            continue
+
+        with subscription.queue_lock:
+            subscription.message_queue.append(message_entry)
+            subscription.message_notified = True
+        buffered += 1
+
+    return None
 
 
 def _buffer_next_message(
@@ -1168,49 +1199,22 @@ def _buffer_next_message(
 
     message_entry = _dequeue_subscription_message(subscription)
     if message_entry is None:
-        _prefetch_subscription_messages(subscription)
+        error_response = _prefetch_subscription_messages(
+            subscription, commit_required=commit_required
+        )
+        if error_response is not None:
+            return None, error_response
         message_entry = _dequeue_subscription_message(subscription)
         if message_entry is None:
             return None, None
 
     has_value = message_entry.get("has_value")
     if has_value is None:
-        has_value = True
+        has_value = _message_entry_is_meaningful(message_entry)
     else:
         has_value = bool(has_value)
 
-    if not has_value:
-        if commit_required:
-            try:
-                _commit_subscription_message(subscription, message_entry)
-            except RuntimeError as exc:
-                return None, (jsonify(error=str(exc)), 502)
-
-        _record_subscription_progress(subscription, message_entry)
-        return None, None
-
-    return message_entry, None
-
-
-def _buffer_next_message(
-    subscription: SubscriptionState, *, commit_required: bool
-) -> Tuple[Optional[Dict[str, Any]], Optional[Tuple[Any, int]]]:
-    """Retrieve the next deliverable message, skipping empty Kafka records."""
-
-    message_entry = _dequeue_subscription_message(subscription)
-    if message_entry is None:
-        _prefetch_subscription_messages(subscription)
-        message_entry = _dequeue_subscription_message(subscription)
-        if message_entry is None:
-            return None, None
-
-    has_value = message_entry.get("has_value")
-    if has_value is None:
-        has_value = True
-    else:
-        has_value = bool(has_value)
-
-    if not has_value:
+    if not has_value or not _message_entry_is_meaningful(message_entry):
         if commit_required:
             try:
                 _commit_subscription_message(subscription, message_entry)
@@ -1222,6 +1226,8 @@ def _buffer_next_message(
         return None, None
 
     return message_entry, None
+
+
 
 
 def _commit_subscription_message(
