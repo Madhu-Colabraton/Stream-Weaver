@@ -8,6 +8,7 @@
 </head>
 <body class="info"
       data-app="registry-viewer"
+      data-http-debug="{{ 'true' if http_debug_enabled else 'false' }}"
       data-endpoint-load="{{ url_for('kafka_registry_schema_viewer.api_load') }}"
       data-endpoint-export="{{ url_for('kafka_registry_schema_viewer.api_export') }}"
       data-endpoint-session="{{ url_for('kafka_registry_schema_viewer.create_session') }}"
@@ -59,6 +60,8 @@
     <div id="treePane" class="pane"></div>
   </section>
 
-  <script src="{{ url_for('static', filename='app.js', v=17) }}"></script>
+  {% include "partials/http_debug.html" %}
+
+  <script src="{{ url_for('static', filename='app.js', v=18) }}"></script>
 </body>
 </html>

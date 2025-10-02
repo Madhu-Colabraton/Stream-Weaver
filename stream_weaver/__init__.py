@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Iterable, Optional
 
-from flask import Flask
+from flask import Flask, current_app
 
 from .apps import (
     kafka_consumer,
@@ -25,8 +25,14 @@ def create_app(config: Optional[dict] = None, *, enable: Optional[Iterable[str]]
         static_url_path="/static",
     )
 
+    app.config.setdefault("HTTP_DEBUG_ENABLED", False)
     if config:
         app.config.update(config)
+    app.config["HTTP_DEBUG_ENABLED"] = bool(app.config.get("HTTP_DEBUG_ENABLED"))
+
+    @app.context_processor
+    def inject_http_debug_flag():
+        return {"http_debug_enabled": bool(current_app.config.get("HTTP_DEBUG_ENABLED"))}
 
     # Always expose the landing page so users can discover enabled apps.
     app.register_blueprint(landing)
