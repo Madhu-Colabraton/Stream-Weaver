@@ -138,7 +138,8 @@ class _InMemoryKafkaConsumer:
             self._positions[key] = 0
             return
         if offset == OFFSET_END:
-            self._positions[key] = self._latest_transport_message_id(key) + 1
+            latest = self._latest_transport_message_id(key)
+            self._positions[key] = max(latest + 1, 0)
             return
         try:
             self._positions[key] = max(int(offset), 0)
@@ -276,7 +277,7 @@ class _InMemoryKafkaConsumer:
 
     def _latest_transport_message_id(self, key: tuple[str, int]) -> int:
         topic, partition = key
-        highest = 0
+        highest = -1
         for entry in TRANSPORT.messages:
             payload = entry.get("payload") if isinstance(entry, dict) else None
             if not isinstance(payload, dict):
@@ -883,6 +884,51 @@ def _initialise_consumer_assignment(
         for partition in pending_committed:
             initial_offsets.setdefault(partition, None)
 
+    seek_fn = getattr(consumer, "seek", None)
+    if callable(seek_fn):
+        poll_fn = getattr(consumer, "poll", None)
+        sentinel_offsets: Set[int] = set()
+        for sentinel in (OFFSET_BEGINNING, OFFSET_END):
+            if isinstance(sentinel, int):
+                sentinel_offsets.add(sentinel)
+
+        for entry in assignment:
+            offset_value = getattr(entry, "offset", None)
+            if offset_value is None:
+                continue
+            try:
+                offset_int = int(offset_value)
+            except (TypeError, ValueError):
+                continue
+
+            if offset_int < 0 and offset_int not in sentinel_offsets:
+                continue
+
+            attempts = 0
+            while True:
+                try:
+                    seek_fn(entry)
+                    break
+                except Exception as exc:  # pragma: no cover - backend error guard
+                    attempts += 1
+                    should_retry = _should_retry_seek(exc)
+                    if (
+                        not should_retry
+                        or not callable(poll_fn)
+                        or attempts >= 5
+                    ):
+                        raise RuntimeError(
+                            f"Kafka consumer seek failed: {exc}"
+                        ) from exc
+                    try:
+                        poll_fn(0.1)
+                    except TypeError:
+                        poll_fn()
+                    except Exception as poll_exc:  # pragma: no cover - defensive
+                        raise RuntimeError(
+                            f"Kafka consumer seek failed while polling: {poll_exc}"
+                        ) from poll_exc
+
     return initial_offsets
 
 
@@ -1187,12 +1233,12 @@ def _find_next_message(
     }
 
 
-def _buffer_next_message(
+def _prefetch_subscription_messages(
     subscription: SubscriptionState, *, poll_timeout: float = 60.0
 ) -> Optional[Dict[str, Any]]:
     """Poll Kafka once and enqueue the record when it contains data."""
 
-    message_entry = _find_next_message(subscription, poll_timeout=poll_timeout)
+    message_entry = _find_next_message(subscription)
     if not message_entry:
         return None
 
