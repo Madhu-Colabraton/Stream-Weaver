@@ -379,6 +379,36 @@ function scheduleConsumerNextAutoPollTimer() {
   }, delay || CONSUMER_NEXT_AUTO_POLL_DELAY_MS);
 }
 
+function handleConsumerNextErrorResponse(result) {
+  if (!isKafkaConsumer) {
+    return;
+  }
+
+  const statusCode = typeof result?.status === "number" ? result.status : null;
+  if (statusCode !== 404) {
+    return;
+  }
+
+  const message = extractConsumerErrorMessage(result?.body) || "";
+  if (!message || !message.toLowerCase().includes("no active subscription")) {
+    return;
+  }
+
+  clearConsumerNextAutoPollTimer();
+  if (message) {
+    setStatus(`${message} Please subscribe again.`, "err");
+  }
+  consumerState.subscribed = false;
+  consumerState.subscribedTopic = "";
+  consumerState.partitionManuallySelected = false;
+  consumerState.canRequestNext = false;
+  consumerState.awaitingNextRecord = false;
+  consumerState.msgNotifiedToJS = false;
+  consumerState.isAdvancing = false;
+  clearConsumerRenderedMessage({ preserveMetadata: false, clearBuffer: true });
+  syncConsumerControls();
+}
+
 function getConsumerMessageBuffer() {
   if (!isKafkaConsumer) {
     return [];
@@ -1970,7 +2000,7 @@ async function postConsumerEndpoint(endpoint, payload, actionLabel) {
       error: message,
       timestamp: startedAt,
     });
-    return { ok: false, body: null };
+    return { ok: false, body: null, status: null, statusText: "" };
   }
 
   try {
@@ -1997,18 +2027,21 @@ async function postConsumerEndpoint(endpoint, payload, actionLabel) {
       responseBody = text && text.trim() ? text : null;
     }
 
+    const statusCode = typeof response.status === "number" ? response.status : null;
+    const statusText = typeof response.statusText === "string" ? response.statusText : "";
+
     if (!response.ok) {
       const message = extractConsumerErrorMessage(responseBody) || `Failed to ${label}.`;
       setStatus(message, "err");
-      return { ok: false, body: responseBody };
+      return { ok: false, body: responseBody, status: statusCode, statusText };
     }
 
-    return { ok: true, body: responseBody };
+    return { ok: true, body: responseBody, status: statusCode, statusText };
   } catch (err) {
     console.error(`Failed to ${label}:`, err);
     const message = `Network error while trying to ${label}.`;
     setStatus(message, "err");
-    return { ok: false, body: null };
+    return { ok: false, body: null, status: null, statusText: "" };
   }
 }
 
@@ -2195,6 +2228,7 @@ async function handleConsumerNextEvent(event) {
     const payload = buildConsumerRequestPayload(detail);
     const result = await postConsumerEndpoint(API_ENDPOINTS.next, payload, "fetch the next message");
     if (!result.ok) {
+      handleConsumerNextErrorResponse(result);
       return;
     }
 
