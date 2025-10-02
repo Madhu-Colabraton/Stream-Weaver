@@ -1,0 +1,29 @@
+{% macro status_bar(primary_id, primary_label, primary_class='primary', primary_disabled=True, include_regenerate=True, regenerate_id='btnRegenerate', regenerate_label='Regenerate', regenerate_disabled=True, regenerate_title='Generate a fresh deterministic set of values') -%}
+<section class="statusbar">
+  <div id="statusMsg" class="status msg">Ready.</div>
+  <div class="status-actions">
+    {% if include_regenerate %}
+    <button id="{{ regenerate_id }}" title="{{ regenerate_title }}"{% if regenerate_disabled %} disabled{% endif %}>{{ regenerate_label }}</button>
+    {% endif %}
+    <button id="{{ primary_id }}" class="{{ primary_class }}"{% if primary_disabled %} disabled{% endif %}>{{ primary_label }}</button>
+  </div>
+</section>
+{%- endmacro %}
+
+{% macro tree_pane(hidden=False) -%}
+<div id="treePane" class="pane"{% if hidden %} hidden{% endif %}></div>
+{%- endmacro %}
+
+{% macro kafka_preview(section_id_prefix='kafka', tooltip_disabled=True, preview_placeholder='// Kafka payload preview will appear here.') -%}
+<section class="preview-section" aria-labelledby="{{ section_id_prefix }}PreviewHeading">
+  <div class="preview-label">
+    <h2 id="{{ section_id_prefix }}PreviewHeading" class="preview-title">Message Preview</h2>
+    <button id="{{ section_id_prefix }}PreviewToggle" class="preview-tip-toggle" type="button" aria-controls="{{ section_id_prefix }}PreviewTooltip" aria-expanded="false"{% if tooltip_disabled %} disabled{% endif %}>
+      <span class="visually-hidden">Toggle full message preview tooltip</span>
+      ⓘ
+    </button>
+    <div id="{{ section_id_prefix }}PreviewTooltip" class="preview-tooltip" role="tooltip" aria-hidden="true" tabindex="0"></div>
+  </div>
+  <pre id="{{ section_id_prefix }}MessagePreview" class="preview-output" aria-live="polite" tabindex="0">{{ preview_placeholder }}</pre>
+</section>
+{%- endmacro %}

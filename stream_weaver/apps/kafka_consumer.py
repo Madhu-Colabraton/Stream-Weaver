@@ -5,9 +5,10 @@ import atexit
 import json
 import threading
 import time
+from collections import deque
 from contextlib import suppress
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Deque, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from flask import Blueprint, jsonify, render_template, request, url_for, current_app
 from werkzeug.routing import BuildError
@@ -337,6 +338,42 @@ class SubscriptionState:
     auto_commit: bool = False
     consumer: Any | None = None
     resume_offsets: Dict[int, Any] = field(default_factory=dict)
+    message_queue: Deque[Dict[str, Any]] = field(default_factory=deque)
+    queue_lock: threading.Lock = field(default_factory=threading.Lock)
+
+
+def _ensure_subscription_queue(subscription: SubscriptionState) -> None:
+    """Ensure the subscription has a queue and lock for buffered messages."""
+
+    if getattr(subscription, "message_queue", None) is None:
+        subscription.message_queue = deque()
+    if getattr(subscription, "queue_lock", None) is None:
+        subscription.queue_lock = threading.Lock()
+
+
+def _dequeue_subscription_message(
+    subscription: SubscriptionState,
+) -> Optional[Dict[str, Any]]:
+    """Remove and return the next buffered Kafka message for the subscription."""
+
+    _ensure_subscription_queue(subscription)
+    with subscription.queue_lock:
+        if not subscription.message_queue:
+            return None
+        return subscription.message_queue.popleft()
+
+
+def _clear_subscription_queue(subscription: SubscriptionState | None) -> None:
+    """Remove all buffered Kafka messages for the subscription."""
+
+    if subscription is None:
+        return
+    queue = getattr(subscription, "message_queue", None)
+    lock = getattr(subscription, "queue_lock", None)
+    if queue is None or lock is None:
+        return
+    with lock:
+        queue.clear()
 
 
 class SubscriptionStore:
@@ -353,6 +390,7 @@ class SubscriptionStore:
             self._items[session_id] = subscription
         if previous is not None:
             _close_subscription_consumer(previous, replacement=subscription)
+            _clear_subscription_queue(previous)
 
     def get(self, session_id: str) -> Optional[SubscriptionState]:
         with self._lock:
@@ -363,6 +401,7 @@ class SubscriptionStore:
             removed = self._items.pop(session_id, None)
         if removed is not None:
             _close_subscription_consumer(removed)
+            _clear_subscription_queue(removed)
         return removed
 
     def clear(self) -> None:
@@ -371,6 +410,7 @@ class SubscriptionStore:
             self._items.clear()
         for subscription in subscriptions:
             _close_subscription_consumer(subscription)
+            _clear_subscription_queue(subscription)
 
         for subscription in subscriptions:
             _close_subscription(subscription)
@@ -1052,6 +1092,18 @@ def _find_next_message(subscription: SubscriptionState) -> Optional[Dict[str, An
     }
 
 
+def _prefetch_subscription_messages(subscription: SubscriptionState) -> None:
+    """Poll Kafka and enqueue any immediately available records."""
+
+    _ensure_subscription_queue(subscription)
+    while True:
+        with subscription.queue_lock:
+            message_entry = _find_next_message(subscription)
+            if message_entry is None:
+                return
+            subscription.message_queue.append(message_entry)
+
+
 def _commit_subscription_message(
     subscription: SubscriptionState, message_entry: Dict[str, Any]
 ) -> None:
@@ -1371,6 +1423,7 @@ def _close_subscription(subscription: Optional[SubscriptionState]) -> None:
         return
 
     _persist_subscription_offsets(subscription)
+    _clear_subscription_queue(subscription)
 
     consumer = getattr(subscription, "consumer", None)
     subscription.consumer = None
@@ -1732,7 +1785,10 @@ def api_next():
     if requested_topic and requested_topic != subscription.topic:
         return jsonify(error="Session is subscribed to a different topic."), 409
 
-    message_entry = _find_next_message(subscription)
+    message_entry = _dequeue_subscription_message(subscription)
+    if message_entry is None:
+        _prefetch_subscription_messages(subscription)
+        message_entry = _dequeue_subscription_message(subscription)
     if message_entry is None:
         return jsonify(
             status="empty",
