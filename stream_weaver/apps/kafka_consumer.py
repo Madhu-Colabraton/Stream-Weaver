@@ -389,7 +389,9 @@ def _record_subscription_progress(
     offset: Optional[int] = message_entry.get("offset")
     if not isinstance(offset, int):
         message_id = message_entry.get("id")
-        offset = message_id if isinstance(message_id, int) else None
+        offset = (
+            message_id if isinstance(message_id, int) and message_id >= 0 else None
+        )
 
     if offset is None:
         metadata = message_entry.get("metadata")
