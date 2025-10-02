@@ -1101,9 +1101,13 @@ def _prefetch_subscription_messages(subscription: SubscriptionState) -> None:
     prefetched = 0
     while prefetched < _PREFETCH_BATCH_LIMIT:
         with subscription.queue_lock:
+            if len(subscription.message_queue) >= _PREFETCH_BATCH_LIMIT:
+                break
+
             message_entry = _find_next_message(subscription)
             if message_entry is None:
                 break
+
             subscription.message_queue.append(message_entry)
             prefetched += 1
 
