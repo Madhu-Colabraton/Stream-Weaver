@@ -416,6 +416,48 @@ function hasBufferedConsumerMessages() {
   return getConsumerMessageBuffer().length > 0;
 }
 
+function normalizeConsumerSequence(raw) {
+  if (!isKafkaConsumer) {
+    return null;
+  }
+  if (raw === undefined || raw === null) {
+    return null;
+  }
+  const numeric = Number(raw);
+  return Number.isFinite(numeric) ? numeric : null;
+}
+
+function isConsumerSequenceStale(sequence) {
+  if (!isKafkaConsumer) {
+    return false;
+  }
+  const numeric = normalizeConsumerSequence(sequence);
+  if (numeric === null) {
+    return false;
+  }
+  const last = Number.isFinite(consumerState.lastHandledRequestSequence)
+    ? consumerState.lastHandledRequestSequence
+    : 0;
+  return numeric < last;
+}
+
+function markConsumerSequenceHandled(sequence) {
+  if (!isKafkaConsumer) {
+    return;
+  }
+  const numeric = normalizeConsumerSequence(sequence);
+  if (numeric === null) {
+    return;
+  }
+  if (!Number.isFinite(consumerState.lastHandledRequestSequence)) {
+    consumerState.lastHandledRequestSequence = numeric;
+    return;
+  }
+  if (numeric > consumerState.lastHandledRequestSequence) {
+    consumerState.lastHandledRequestSequence = numeric;
+  }
+}
+
 function normalizeKafkaOffsetMode(value) {
   const raw = typeof value === "string" ? value.trim().toLowerCase() : "";
   if (!raw) {
@@ -677,6 +719,17 @@ function handleConsumerMessageEvent(event) {
     return;
   }
 
+  const responseSequence = normalizeConsumerSequence(
+    Object.prototype.hasOwnProperty.call(messageDetail, "requestSequence")
+      ? messageDetail.requestSequence
+      : (Object.prototype.hasOwnProperty.call(payload, "requestSequence")
+        ? payload.requestSequence
+        : null),
+  );
+  if (isConsumerSequenceStale(responseSequence)) {
+    return;
+  }
+
   const statusRaw = (() => {
     if (typeof payload.status === "string") {
       return payload.status.trim().toLowerCase();
@@ -716,6 +769,7 @@ function handleConsumerMessageEvent(event) {
       ? `No messages available for “${topicLabel}”.`
       : "No messages available for the current subscription.";
     setStatus(emptyMessage, "info");
+    markConsumerSequenceHandled(responseSequence);
     syncConsumerControls();
     scheduleConsumerNextAutoPollTimer();
     return;
@@ -727,6 +781,7 @@ function handleConsumerMessageEvent(event) {
     consumerState.awaitingNextRecord = false;
     clearConsumerMessageBuffer();
     clearConsumerRenderedMessage({ preserveMetadata: false, clearBuffer: true });
+    markConsumerSequenceHandled(responseSequence);
     syncConsumerControls();
     return;
   }
@@ -737,6 +792,7 @@ function handleConsumerMessageEvent(event) {
 
   bufferConsumerMessage({ detail: messageDetail, payload });
   deliverNextBufferedConsumerMessage();
+  markConsumerSequenceHandled(responseSequence);
   syncConsumerControls();
 }
 
@@ -1945,6 +2001,7 @@ async function handleConsumerSubscribeEvent(event) {
       return;
     }
 
+    const requestSequence = consumerState.nextRequestSequence++;
     setStatus(`Subscribing to “${detail.topic}”…`, "info");
     const payload = buildConsumerRequestPayload(detail);
     const result = await postConsumerEndpoint(API_ENDPOINTS.subscribe, payload, "subscribe");
@@ -1965,6 +2022,7 @@ async function handleConsumerSubscribeEvent(event) {
     const body = result.body;
     if (body && typeof body === "object") {
       const messageDetail = { ...body };
+      messageDetail.requestSequence = requestSequence;
       if (messageDetail.topic === undefined && detail.topic) {
         messageDetail.topic = detail.topic;
       }
@@ -1990,6 +2048,7 @@ async function handleConsumerUnsubscribeEvent(event) {
   consumerState.pendingRequest = true;
   syncConsumerControls();
 
+  const requestSequence = consumerState.nextRequestSequence++;
   try {
     const detail = resolveConsumerRequestDetail(event?.detail);
     const topic = detail.topic || consumerState.subscribedTopic || "";
@@ -2032,6 +2091,7 @@ async function handleConsumerUnsubscribeEvent(event) {
     const body = result.body;
     if (body && typeof body === "object") {
       const messageDetail = { ...body };
+      messageDetail.requestSequence = requestSequence;
       if (messageDetail.topic === undefined && topic) {
         messageDetail.topic = topic;
       }
@@ -2075,6 +2135,7 @@ async function handleConsumerNextEvent(event) {
   consumerState.isAdvancing = true;
   syncConsumerControls();
 
+  let requestSequence = null;
   try {
     const detail = resolveConsumerRequestDetail(event?.detail);
     const topic = detail.topic || consumerState.subscribedTopic || "";
@@ -2096,6 +2157,7 @@ async function handleConsumerNextEvent(event) {
       return;
     }
 
+    requestSequence = consumerState.nextRequestSequence++;
     detail.topic = topic;
     if (!isAutoRequest) {
       setStatus("Requesting next message…", "info");
@@ -2109,6 +2171,7 @@ async function handleConsumerNextEvent(event) {
     const body = result.body;
     if (body && typeof body === "object") {
       const messageDetail = { ...body };
+      messageDetail.requestSequence = requestSequence;
       if (messageDetail.topic === undefined && topic) {
         messageDetail.topic = topic;
       }
@@ -2213,6 +2276,8 @@ const consumerState = {
   awaitingNextPollMs: CONSUMER_NEXT_AUTO_POLL_DELAY_MS,
   topicPlaceholder: kafkaTopicPlaceholderText || "Select topic…",
   messageBuffer: [],
+  nextRequestSequence: 1,
+  lastHandledRequestSequence: 0,
 };
 
 if (kafkaMessagePreview) {
