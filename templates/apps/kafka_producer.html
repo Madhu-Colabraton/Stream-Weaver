@@ -1,3 +1,4 @@
+{%- from "partials/panes.html" import kafka_preview, status_bar, tree_pane %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -80,25 +81,9 @@
   </section>
 
   <section class="main single">
-    <section class="statusbar">
-      <div id="statusMsg" class="status msg">Ready.</div>
-      <div class="status-actions">
-        <button id="btnRegenerate" title="Generate a fresh deterministic set of values" disabled>Regenerate</button>
-        <button id="btnSend" class="primary" disabled>Send</button>
-      </div>
-    </section>
-    <section class="preview-section" aria-labelledby="kafkaPreviewHeading">
-      <div class="preview-label">
-        <h2 id="kafkaPreviewHeading" class="preview-title">Message Preview</h2>
-        <button id="kafkaPreviewToggle" class="preview-tip-toggle" type="button" aria-controls="kafkaPreviewTooltip" aria-expanded="false" disabled>
-          <span class="visually-hidden">Toggle full message preview tooltip</span>
-          ⓘ
-        </button>
-        <div id="kafkaPreviewTooltip" class="preview-tooltip" role="tooltip" aria-hidden="true" tabindex="0"></div>
-      </div>
-      <pre id="kafkaMessagePreview" class="preview-output" aria-live="polite" tabindex="0">// Kafka payload preview will appear here.</pre>
-    </section>
-    <div id="treePane" class="pane" hidden></div>
+    {{ status_bar('btnSend', 'Send') }}
+    {{ kafka_preview() }}
+    {{ tree_pane(hidden=True) }}
   </section>
 
   {% include "partials/http_debug.html" %}

@@ -1,3 +1,4 @@
+{%- from "partials/panes.html" import status_bar, tree_pane %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -50,14 +51,8 @@
   </section>
 
   <section class="main single">
-    <section class="statusbar">
-      <div id="statusMsg" class="status msg">Ready.</div>
-      <div class="status-actions">
-        <button id="btnRegenerate" title="Generate a fresh deterministic set of values" disabled>Regenerate</button>
-        <button id="btnExport" class="primary" disabled>Export</button>
-      </div>
-    </section>
-    <div id="treePane" class="pane"></div>
+    {{ status_bar('btnExport', 'Export') }}
+    {{ tree_pane() }}
   </section>
 
   {% include "partials/http_debug.html" %}
