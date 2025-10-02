@@ -306,6 +306,63 @@ function dispatchConsumerEvent(eventName, detail = {}) {
   }
 }
 
+function clearConsumerNextAutoPollTimer() {
+  if (!isKafkaConsumer) {
+    return;
+  }
+  const timerId = consumerState.awaitingNextTimerId;
+  if (timerId === null) {
+    return;
+  }
+  if (typeof window !== "undefined" && typeof window.clearTimeout === "function") {
+    window.clearTimeout(timerId);
+  }
+  consumerState.awaitingNextTimerId = null;
+}
+
+function scheduleConsumerNextAutoPollTimer() {
+  if (!isKafkaConsumer) {
+    return;
+  }
+  clearConsumerNextAutoPollTimer();
+  if (typeof window === "undefined" || typeof window.setTimeout !== "function") {
+    return;
+  }
+  if (!consumerState.awaitingNextRecord || !consumerState.subscribed) {
+    return;
+  }
+  if (consumerState.pendingRequest) {
+    return;
+  }
+  if (!API_ENDPOINTS.next) {
+    return;
+  }
+  const delay = Number.isFinite(consumerState.awaitingNextPollMs)
+    ? Math.max(0, consumerState.awaitingNextPollMs)
+    : CONSUMER_NEXT_AUTO_POLL_DELAY_MS;
+  consumerState.awaitingNextTimerId = window.setTimeout(() => {
+    consumerState.awaitingNextTimerId = null;
+    if (!consumerState.awaitingNextRecord || !consumerState.subscribed) {
+      return;
+    }
+    if (consumerState.pendingRequest) {
+      scheduleConsumerNextAutoPollTimer();
+      return;
+    }
+    const overrides = {};
+    const topicCandidate = consumerState.subscribedTopic || getSelectedKafkaTopic();
+    if (topicCandidate) {
+      overrides.topic = topicCandidate;
+    }
+    const detail = collectConsumerDispatchDetail(overrides);
+    if (!detail.session || !detail.topic) {
+      scheduleConsumerNextAutoPollTimer();
+      return;
+    }
+    dispatchConsumerEvent(CONSUMER_EVENT_NAMES.next, { ...detail, auto: true });
+  }, delay || CONSUMER_NEXT_AUTO_POLL_DELAY_MS);
+}
+
 function normalizeKafkaOffsetMode(value) {
   const raw = typeof value === "string" ? value.trim().toLowerCase() : "";
   if (!raw) {
@@ -565,6 +622,8 @@ function handleConsumerMessageEvent(event) {
     return "";
   })();
 
+  clearConsumerNextAutoPollTimer();
+
   if (statusRaw === "empty") {
     if (typeof payload.topic === "string" && payload.topic.trim()) {
       consumerState.subscribedTopic = payload.topic.trim();
@@ -573,6 +632,7 @@ function handleConsumerMessageEvent(event) {
       registryState.selectedSubject = payload.subject.trim();
       registryState.subjectManuallySelected = false;
     }
+    consumerState.subscribed = true;
     consumerState.awaitingNextRecord = true;
     consumerState.canRequestNext = false;
     consumerState.pendingRequest = false;
@@ -592,6 +652,7 @@ function handleConsumerMessageEvent(event) {
       : "No messages available for the current subscription.";
     setStatus(emptyMessage, "info");
     syncConsumerControls();
+    scheduleConsumerNextAutoPollTimer();
     return;
   }
 
@@ -604,6 +665,7 @@ function handleConsumerMessageEvent(event) {
     return;
   }
 
+  consumerState.subscribed = true;
   consumerState.awaitingNextRecord = false;
   consumerState.canRequestNext = true;
 
@@ -1756,6 +1818,7 @@ async function handleConsumerUnsubscribeEvent(event) {
     return;
   }
 
+  clearConsumerNextAutoPollTimer();
   consumerState.pendingRequest = true;
   syncConsumerControls();
 
@@ -1827,6 +1890,8 @@ async function handleConsumerNextEvent(event) {
     return;
   }
 
+  const isAutoRequest = Boolean(event && event.detail && event.detail.auto === true);
+  clearConsumerNextAutoPollTimer();
   consumerState.pendingRequest = true;
   consumerState.isAdvancing = true;
   syncConsumerControls();
@@ -1853,7 +1918,9 @@ async function handleConsumerNextEvent(event) {
     }
 
     detail.topic = topic;
-    setStatus("Requesting next message…", "info");
+    if (!isAutoRequest) {
+      setStatus("Requesting next message…", "info");
+    }
     const payload = buildConsumerRequestPayload(detail);
     const result = await postConsumerEndpoint(API_ENDPOINTS.next, payload, "fetch the next message");
     if (!result.ok) {
@@ -1949,6 +2016,7 @@ const CONSUMER_EVENT_NAMES = {
   next: "stream-weaver:consumer-next",
   message: "stream-weaver:consumer-message",
 };
+const CONSUMER_NEXT_AUTO_POLL_DELAY_MS = 2000;
 const consumerState = {
   subscribed: false,
   fetchingTopics: false,
@@ -1961,6 +2029,8 @@ const consumerState = {
   groupId: "",
   canRequestNext: false,
   awaitingNextRecord: false,
+  awaitingNextTimerId: null,
+  awaitingNextPollMs: CONSUMER_NEXT_AUTO_POLL_DELAY_MS,
   topicPlaceholder: kafkaTopicPlaceholderText || "Select topic…",
 };
 
@@ -3916,6 +3986,7 @@ function resetRegistryWorkflow({ keepProperties = false } = {}) {
   clearUI();
   resetKafkaTopicSuggestions({ clearInput: true });
   if (isKafkaConsumer) {
+    clearConsumerNextAutoPollTimer();
     consumerState.subscribed = false;
     consumerState.subscribedTopic = "";
     consumerState.selectedTopic = "";
@@ -3925,6 +3996,8 @@ function resetRegistryWorkflow({ keepProperties = false } = {}) {
     consumerState.isAdvancing = false;
     consumerState.canRequestNext = false;
     consumerState.awaitingNextRecord = false;
+    consumerState.awaitingNextTimerId = null;
+    consumerState.awaitingNextPollMs = CONSUMER_NEXT_AUTO_POLL_DELAY_MS;
     syncConsumerControls();
   }
 }
@@ -4184,6 +4257,7 @@ function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
       consumerState.subscribed = false;
       consumerState.isAdvancing = false;
       consumerState.fetchingTopics = false;
+      clearConsumerNextAutoPollTimer();
     }
     syncConsumerControls();
   }
@@ -5070,6 +5144,7 @@ function clearUI() {
   recordSummaryState.descendantsByPath = new Map();
   CURRENT.collapsedPaths = new Set();
   if (consumerState) {
+    clearConsumerNextAutoPollTimer();
     consumerState.groupId = "";
     consumerState.partitionManuallySelected = false;
     consumerState.canRequestNext = false;
