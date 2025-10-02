@@ -12,6 +12,17 @@ from server.constants import SCHEMA_REFERENCE_RECURSION_LIMIT
 
 _SENTINEL = object()
 _NAMED_TYPES = {"record", "enum", "fixed"}
+_DROP_DEFAULT = object()
+_UNWRAP_UNION_KEYS = {
+    "null",
+    "boolean",
+    "int",
+    "long",
+    "float",
+    "double",
+    "bytes",
+    "string",
+}
 
 
 def dedupe_named_types(schema: Any) -> Any:
@@ -29,6 +40,138 @@ def dedupe_named_types(schema: Any) -> Any:
     clone = deepcopy(schema)
     seen: Dict[str, Any] = {}
     return _walk_node(clone, seen, enclosing_namespace=None, depth=0)
+
+
+def prepare_named_types_for_parsing(schema: Any) -> Any:
+    """Collapse duplicate named types and scrub invalid defaults."""
+
+    deduped = dedupe_named_types(schema)
+    return _scrub_invalid_defaults(deduped)
+
+
+def _scrub_invalid_defaults(node: Any, *, field_name: str | None = None):
+    if isinstance(node, list):
+        return [
+            _scrub_invalid_defaults(branch, field_name=field_name)
+            for branch in node
+        ]
+
+    if isinstance(node, (dict, OrderedDict)):
+        clone = node.__class__(node)
+
+        if "type" in clone:
+            clone["type"] = _scrub_invalid_defaults(
+                clone.get("type"), field_name=field_name
+            )
+
+        node_type = clone.get("type")
+        if isinstance(node_type, list):
+            clone["type"] = [
+                _scrub_invalid_defaults(branch, field_name=field_name)
+                for branch in node_type
+            ]
+            node_type = clone.get("type")
+
+        if isinstance(node_type, Mapping):
+            clone["type"] = _scrub_invalid_defaults(
+                node_type, field_name=field_name
+            )
+            node_type = clone.get("type")
+
+        if clone.get("type") == "array" and "items" in clone:
+            clone["items"] = _scrub_invalid_defaults(
+                clone.get("items"), field_name=field_name
+            )
+
+        if clone.get("type") == "map" and "values" in clone:
+            clone["values"] = _scrub_invalid_defaults(
+                clone.get("values"), field_name=field_name
+            )
+
+        if clone.get("type") == "record" and isinstance(clone.get("fields"), list):
+            new_fields = []
+            for field in clone.get("fields", []):
+                if not isinstance(field, (dict, OrderedDict)):
+                    new_fields.append(field)
+                    continue
+
+                sanitized = field.__class__(field)
+                name = sanitized.get("name")
+                sanitized_type = _scrub_invalid_defaults(
+                    sanitized.get("type"), field_name=name
+                )
+                if sanitized_type is not None:
+                    sanitized["type"] = sanitized_type
+
+                if "default" in sanitized:
+                    normalized = _normalize_union_default(
+                        sanitized.get("type"), sanitized.get("default"), name
+                    )
+                    if normalized is _DROP_DEFAULT:
+                        sanitized.pop("default", None)
+                    else:
+                        sanitized["default"] = normalized
+
+                new_fields.append(sanitized)
+            clone["fields"] = new_fields
+
+        return clone
+
+    return node
+
+
+def _normalize_union_default(field_type: Any, default: Any, field_name: str | None):
+    if isinstance(field_type, (dict, OrderedDict)):
+        type_decl = field_type.get("type")
+        if isinstance(type_decl, list):
+            branches = type_decl
+        else:
+            return default
+    elif isinstance(field_type, list):
+        branches = field_type
+    else:
+        return default
+
+    if not branches:
+        return default
+
+    cleaned = default
+    if isinstance(cleaned, dict) and len(cleaned) == 1:
+        key, value = next(iter(cleaned.items()))
+        if key == field_name or key in _UNWRAP_UNION_KEYS:
+            cleaned = value
+
+    if _is_null_literal(cleaned):
+        cleaned = None
+
+    primary = branches[0] if branches else None
+    if _is_null_type(primary):
+        if cleaned is None:
+            return None
+        return _DROP_DEFAULT
+
+    return cleaned
+
+
+def _is_null_type(branch: Any) -> bool:
+    if branch is None:
+        return True
+    if isinstance(branch, str):
+        return branch.lower() == "null"
+    if isinstance(branch, (dict, OrderedDict)):
+        type_decl = branch.get("type")
+        if isinstance(type_decl, str):
+            return type_decl.lower() == "null"
+    return False
+
+
+def _is_null_literal(value: Any) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, str):
+        stripped = value.strip().lower()
+        return stripped == "" or stripped == "null"
+    return False
 
 
 def _walk_node(
