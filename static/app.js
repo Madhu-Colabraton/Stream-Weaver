@@ -385,28 +385,23 @@ function handleConsumerNextErrorResponse(result) {
   }
 
   const statusCode = typeof result?.status === "number" ? result.status : null;
-  if (statusCode !== 404) {
-    return;
-  }
+  const message = typeof result?.error === "string"
+    ? result.error
+    : extractConsumerErrorMessage(result?.body) || "";
+  const normalized = typeof message === "string" ? message.toLowerCase() : "";
 
-  const message = extractConsumerErrorMessage(result?.body) || "";
-  if (!message || !message.toLowerCase().includes("no active subscription")) {
-    return;
+  if (statusCode === 404 && normalized.includes("no active subscription")) {
+    clearConsumerNextAutoPollTimer();
+    consumerState.subscribed = false;
+    consumerState.subscribedTopic = "";
+    consumerState.partitionManuallySelected = false;
+    consumerState.canRequestNext = false;
+    consumerState.awaitingNextRecord = false;
+    consumerState.msgNotifiedToJS = false;
+    consumerState.isAdvancing = false;
+    clearConsumerRenderedMessage({ preserveMetadata: false, clearBuffer: true });
+    syncConsumerControls();
   }
-
-  clearConsumerNextAutoPollTimer();
-  if (message) {
-    setStatus(`${message} Please subscribe again.`, "err");
-  }
-  consumerState.subscribed = false;
-  consumerState.subscribedTopic = "";
-  consumerState.partitionManuallySelected = false;
-  consumerState.canRequestNext = false;
-  consumerState.awaitingNextRecord = false;
-  consumerState.msgNotifiedToJS = false;
-  consumerState.isAdvancing = false;
-  clearConsumerRenderedMessage({ preserveMetadata: false, clearBuffer: true });
-  syncConsumerControls();
 }
 
 function getConsumerMessageBuffer() {
@@ -2031,9 +2026,36 @@ async function postConsumerEndpoint(endpoint, payload, actionLabel) {
     const statusText = typeof response.statusText === "string" ? response.statusText : "";
 
     if (!response.ok) {
-      const message = extractConsumerErrorMessage(responseBody) || `Failed to ${label}.`;
+      let message = extractConsumerErrorMessage(responseBody) || `Failed to ${label}.`;
+      const normalized = typeof message === "string" ? message.toLowerCase() : "";
+      let sessionExpired = false;
+      let registryConnectionLost = false;
+      if (normalized.includes("unknown schema registry session")) {
+        message = `${message} Please reconnect to the Schema Registry.`;
+        sessionExpired = true;
+      } else if (normalized.includes("schema registry session is no longer active")) {
+        message = `${message} Please reconnect to the Schema Registry and subscribe again.`;
+        sessionExpired = true;
+      } else if (
+        normalized.includes("unable to reach the schema registry") ||
+        normalized.includes("failed to reach the schema registry")
+      ) {
+        message = `${message} Please verify the Schema Registry connection and try again.`;
+        registryConnectionLost = true;
+      } else if (statusCode === 404 && normalized.includes("no active subscription")) {
+        message = `${message} Please subscribe again.`;
+      }
+      if (sessionExpired || registryConnectionLost) {
+        resetRegistryWorkflow({ keepProperties: true });
+      }
       setStatus(message, "err");
-      return { ok: false, body: responseBody, status: statusCode, statusText };
+      return {
+        ok: false,
+        body: responseBody,
+        status: statusCode,
+        statusText,
+        error: message,
+      };
     }
 
     return { ok: true, body: responseBody, status: statusCode, statusText };
@@ -2041,7 +2063,7 @@ async function postConsumerEndpoint(endpoint, payload, actionLabel) {
     console.error(`Failed to ${label}:`, err);
     const message = `Network error while trying to ${label}.`;
     setStatus(message, "err");
-    return { ok: false, body: null, status: null, statusText: "" };
+    return { ok: false, body: null, status: null, statusText: "", error: message };
   }
 }
 

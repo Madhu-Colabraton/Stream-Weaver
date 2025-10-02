@@ -52,6 +52,16 @@ except ImportError:  # pragma: no cover - optional dependency
     OFFSET_END = -1  # type: ignore[assignment]
 
 
+_SCHEMA_SESSION_EXPIRED_ERROR = (
+    "Schema Registry session is no longer active. "
+    "Reconnect to the Schema Registry and subscribe again."
+)
+
+_SCHEMA_REGISTRY_CONNECTION_ERROR = (
+    "Unable to reach the Schema Registry. Check the connection details and try again."
+)
+
+
 def _log_consumer_warning(message: str) -> None:
     """Log Kafka consumer warnings without failing when no app context exists."""
 
@@ -286,7 +296,11 @@ class _InMemoryKafkaConsumer:
                 highest = max(highest, int(entry.get("id", 0)))
         return highest
 
-from .registry import SESSION_STORE, SchemaRegistryError
+from .registry import (
+    SESSION_STORE,
+    SchemaRegistryConnectionError,
+    SchemaRegistryError,
+)
 from .topics import collect_subject_topics
 from .transports import KAFKA_TRANSPORT, TRANSPORT
 from .workflows import ConsumerWorkflow
@@ -1462,6 +1476,8 @@ def list_topics():
         topics, subject_topics, topic_partitions = collect_subject_topics(
             session, subjects=requested_subjects if requested_subjects else None
         )
+    except SchemaRegistryConnectionError:
+        return jsonify(error=_SCHEMA_REGISTRY_CONNECTION_ERROR), 502
     except SchemaRegistryError as exc:
         return jsonify(error=str(exc)), 502
 
@@ -1522,6 +1538,8 @@ def api_subscribe():
         topics, subject_topics, topic_partitions = collect_subject_topics(
             session, subjects=[requested_subject] if requested_subject else None
         )
+    except SchemaRegistryConnectionError:
+        return jsonify(error=_SCHEMA_REGISTRY_CONNECTION_ERROR), 502
     except SchemaRegistryError as exc:
         return jsonify(error=str(exc)), 502
 
@@ -1559,6 +1577,10 @@ def api_subscribe():
     try:
         load_result = workflow.load(SchemaSource(metadata=metadata))
     except (FetchError, SchemaProcessingError) as exc:
+        if isinstance(getattr(exc, "__cause__", None), SchemaRegistryConnectionError) or (
+            "failed to reach schema registry" in str(exc).lower()
+        ):
+            return jsonify(error=_SCHEMA_REGISTRY_CONNECTION_ERROR), 502
         return jsonify(error=str(exc)), 400
 
     enriched_metadata = dict(load_result.metadata or {})
@@ -1736,7 +1758,15 @@ def api_next():
 
     subscription = SUBSCRIPTIONS.get(session_id)
     if subscription is None:
+        if session_id not in SESSION_STORE:
+            return jsonify(error=_SCHEMA_SESSION_EXPIRED_ERROR), 409
         return jsonify(error="No active subscription for this session."), 404
+
+    try:
+        SESSION_STORE.get(subscription.session_id)
+    except KeyError:
+        SUBSCRIPTIONS.remove(session_id)
+        return jsonify(error=_SCHEMA_SESSION_EXPIRED_ERROR), 409
 
     requested_topic = (payload.get("topic") or "").strip()
     if requested_topic and requested_topic != subscription.topic:
