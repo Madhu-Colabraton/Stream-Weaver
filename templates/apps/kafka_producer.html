@@ -8,6 +8,7 @@
 </head>
 <body class="info"
       data-app="kafka-producer"
+      data-http-debug="{{ 'true' if http_debug_enabled else 'false' }}"
       data-endpoint-load="{{ endpoints.load }}"
       data-endpoint-export="{{ endpoints.export }}"
       data-endpoint-session="{{ endpoints.session }}"
@@ -100,6 +101,8 @@
     <div id="treePane" class="pane" hidden></div>
   </section>
 
-  <script src="{{ url_for('static', filename='app.js', v=17) }}"></script>
+  {% include "partials/http_debug.html" %}
+
+  <script src="{{ url_for('static', filename='app.js', v=18) }}"></script>
 </body>
 </html>

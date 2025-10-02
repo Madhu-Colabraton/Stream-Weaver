@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
 </head>
-<body class="landing">
+<body class="landing" data-app="landing" data-http-debug="{{ 'true' if http_debug_enabled else 'false' }}">
   <header class="app-header">
     <h1>Stream-Weaver Applications</h1>
   </header>
@@ -25,5 +25,11 @@
       {% endfor %}
     </section>
   </main>
+
+  {% include "partials/http_debug.html" %}
+
+  {% if http_debug_enabled %}
+  <script src="{{ url_for('static', filename='app.js', v=18) }}"></script>
+  {% endif %}
 </body>
 </html>
