@@ -84,7 +84,7 @@ function removeAttributeIfPossible(element, attribute) {
   }
 }
 
-function clearConsumerRenderedMessage({ preserveMetadata = true } = {}) {
+function clearConsumerRenderedMessage({ preserveMetadata = true, clearBuffer = false } = {}) {
   resetMergedFormState();
   if (treePane) {
     treePane.innerHTML = "";
@@ -97,6 +97,9 @@ function clearConsumerRenderedMessage({ preserveMetadata = true } = {}) {
   CURRENT.seedBase = 0;
   if (!preserveMetadata) {
     CURRENT.metadata = {};
+  }
+  if (clearBuffer) {
+    clearConsumerMessageBuffer();
   }
   refreshRecordSummarySnapshots();
   clearKafkaPreview();
@@ -618,6 +621,16 @@ async function handleConsumerNextClick(event) {
   if (!consumerState.subscribed) {
     return;
   }
+  if (hasBufferedConsumerMessages()) {
+    if (deliverNextBufferedConsumerMessage()) {
+      consumerState.awaitingNextRecord = false;
+      consumerState.isAdvancing = false;
+      consumerState.pendingRequest = false;
+      consumerState.canRequestNext = true;
+      syncConsumerControls();
+      return;
+    }
+  }
   const overrides = { topic: consumerState.subscribedTopic };
   if (consumerState.partitionManuallySelected && consumerState.selectedPartition) {
     overrides.partition = consumerState.selectedPartition;
@@ -1060,6 +1073,22 @@ function renderKafkaConsumerRecord(entry) {
   refreshKafkaPreview();
   return true;
 }
+
+function deliverNextBufferedConsumerMessage() {
+  if (!isKafkaConsumer) {
+    return false;
+  }
+  let delivered = false;
+  while (hasBufferedConsumerMessages() && !delivered) {
+    const entry = dequeueConsumerMessage();
+    if (!entry) {
+      continue;
+    }
+    delivered = Boolean(renderKafkaConsumerRecord(entry));
+  }
+  return delivered;
+}
+
 
 function normalizeConsumerRequestDetail(rawDetail) {
   const detail = rawDetail && typeof rawDetail === "object" ? rawDetail : {};
@@ -2006,6 +2035,7 @@ async function handleConsumerUnsubscribeEvent(event) {
     consumerState.partitionManuallySelected = false;
     consumerState.canRequestNext = false;
     consumerState.awaitingNextRecord = false;
+    clearConsumerMessageBuffer();
 
     if (kafkaPartitionInput && typeof kafkaPartitionInput.value === "string") {
       kafkaPartitionInput.value = "";
@@ -5296,7 +5326,7 @@ initializeRegistryIntegration();
 
 function clearUI() {
   releaseAppPropsMessageHeaderLocks({ silent: true });
-  clearConsumerRenderedMessage({ preserveMetadata: false });
+  clearConsumerRenderedMessage({ preserveMetadata: false, clearBuffer: true });
   recordSummaryState.recordPaths = new Set();
   recordSummaryState.descendantsByPath = new Map();
   CURRENT.collapsedPaths = new Set();
