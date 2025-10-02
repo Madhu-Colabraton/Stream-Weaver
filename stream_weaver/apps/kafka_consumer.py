@@ -20,8 +20,6 @@ from stream_weaver.core import (
     SchemaSource,
 )
 
-_PREFETCH_BATCH_LIMIT = 50
-
 try:  # pragma: no cover - optional dependency
     from confluent_kafka import (
         Consumer as ConfluentConsumer,
@@ -52,6 +50,16 @@ except ImportError:  # pragma: no cover - optional dependency
 
     OFFSET_BEGINNING = -2  # type: ignore[assignment]
     OFFSET_END = -1  # type: ignore[assignment]
+
+
+_SCHEMA_SESSION_EXPIRED_ERROR = (
+    "Schema Registry session is no longer active. "
+    "Reconnect to the Schema Registry and subscribe again."
+)
+
+_SCHEMA_REGISTRY_CONNECTION_ERROR = (
+    "Unable to reach the Schema Registry. Check the connection details and try again."
+)
 
 
 def _log_consumer_warning(message: str) -> None:
@@ -288,7 +296,11 @@ class _InMemoryKafkaConsumer:
                 highest = max(highest, int(entry.get("id", 0)))
         return highest
 
-from .registry import SESSION_STORE, SchemaRegistryError
+from .registry import (
+    SESSION_STORE,
+    SchemaRegistryConnectionError,
+    SchemaRegistryError,
+)
 from .topics import collect_subject_topics
 from .transports import KAFKA_TRANSPORT, TRANSPORT
 from .workflows import ConsumerWorkflow
@@ -342,6 +354,7 @@ class SubscriptionState:
     resume_offsets: Dict[int, Any] = field(default_factory=dict)
     message_queue: Deque[Dict[str, Any]] = field(default_factory=deque)
     queue_lock: threading.Lock = field(default_factory=threading.Lock)
+    message_notified: bool = False
 
 
 def _ensure_subscription_queue(subscription: SubscriptionState) -> None:
@@ -361,8 +374,11 @@ def _dequeue_subscription_message(
     _ensure_subscription_queue(subscription)
     with subscription.queue_lock:
         if not subscription.message_queue:
+            subscription.message_notified = False
             return None
-        return subscription.message_queue.popleft()
+        message = subscription.message_queue.popleft()
+        subscription.message_notified = bool(subscription.message_queue)
+        return message
 
 
 def _record_subscription_progress(
@@ -415,6 +431,7 @@ def _clear_subscription_queue(subscription: SubscriptionState | None) -> None:
         return
     with lock:
         queue.clear()
+        subscription.message_notified = False
 
 
 class SubscriptionStore:
@@ -1014,7 +1031,33 @@ def _merge_transport_metadata(
     return transport
 
 
-def _find_next_message(subscription: SubscriptionState) -> Optional[Dict[str, Any]]:
+def _message_entry_is_meaningful(entry: Dict[str, Any]) -> bool:
+    """Return ``True`` when the decoded Kafka payload contains data."""
+
+    if not isinstance(entry, dict):
+        return False
+
+    payload = entry.get("payload")
+    if not isinstance(payload, dict):
+        return bool(payload)
+
+    meaningful_keys = [
+        key
+        for key in payload.keys()
+        if key not in {"transport", "headers", "metadata"}
+    ]
+
+    for key in meaningful_keys:
+        value = payload.get(key)
+        if value not in (None, "", {}, [], ()): 
+            return True
+
+    return False
+
+
+def _find_next_message(
+    subscription: SubscriptionState, poll_timeout: float | None = 0.1
+) -> Optional[Dict[str, Any]]:
     consumer = subscription.consumer
     if consumer is None:
         return None
@@ -1024,7 +1067,10 @@ def _find_next_message(subscription: SubscriptionState) -> Optional[Dict[str, An
         return None
 
     try:
-        message = poll_fn(0.1)
+        if poll_timeout is None:
+            message = poll_fn()
+        else:
+            message = poll_fn(poll_timeout)
     except TypeError:
         message = poll_fn()
 
@@ -1131,22 +1177,31 @@ def _find_next_message(subscription: SubscriptionState) -> Optional[Dict[str, An
     }
 
 
-def _prefetch_subscription_messages(subscription: SubscriptionState) -> None:
-    """Poll Kafka and enqueue any immediately available records."""
+def _buffer_next_message(
+    subscription: SubscriptionState, *, poll_timeout: float = 60.0
+) -> Optional[Dict[str, Any]]:
+    """Poll Kafka once and enqueue the record when it contains data."""
+
+    message_entry = _find_next_message(subscription, poll_timeout=poll_timeout)
+    if not message_entry:
+        return None
+
+    if not _message_entry_is_meaningful(message_entry):
+        _record_subscription_progress(subscription, message_entry)
+
+        commit_required = (not subscription.auto_commit) or (
+            subscription.offset_mode == "resume"
+        )
+        if commit_required:
+            _commit_subscription_message(subscription, message_entry)
+
+        return None
 
     _ensure_subscription_queue(subscription)
-    prefetched = 0
-    while prefetched < _PREFETCH_BATCH_LIMIT:
-        with subscription.queue_lock:
-            if len(subscription.message_queue) >= _PREFETCH_BATCH_LIMIT:
-                break
-
-            message_entry = _find_next_message(subscription)
-            if message_entry is None:
-                break
-
-            subscription.message_queue.append(message_entry)
-            prefetched += 1
+    with subscription.queue_lock:
+        subscription.message_queue.append(message_entry)
+        subscription.message_notified = True
+        return message_entry
 
 
 def _buffer_next_message(
@@ -1289,7 +1344,6 @@ def _merge_transport_metadata(
     transport.setdefault("session", subscription.session_id)
     transport.setdefault("subject", subscription.subject)
     return transport
-
 
 def _find_next_message(subscription: SubscriptionState) -> Optional[Dict[str, Any]]:
     consumer = subscription.consumer
@@ -1581,6 +1635,8 @@ def list_topics():
         topics, subject_topics, topic_partitions = collect_subject_topics(
             session, subjects=requested_subjects if requested_subjects else None
         )
+    except SchemaRegistryConnectionError:
+        return jsonify(error=_SCHEMA_REGISTRY_CONNECTION_ERROR), 502
     except SchemaRegistryError as exc:
         return jsonify(error=str(exc)), 502
 
@@ -1641,6 +1697,8 @@ def api_subscribe():
         topics, subject_topics, topic_partitions = collect_subject_topics(
             session, subjects=[requested_subject] if requested_subject else None
         )
+    except SchemaRegistryConnectionError:
+        return jsonify(error=_SCHEMA_REGISTRY_CONNECTION_ERROR), 502
     except SchemaRegistryError as exc:
         return jsonify(error=str(exc)), 502
 
@@ -1678,6 +1736,10 @@ def api_subscribe():
     try:
         load_result = workflow.load(SchemaSource(metadata=metadata))
     except (FetchError, SchemaProcessingError) as exc:
+        if isinstance(getattr(exc, "__cause__", None), SchemaRegistryConnectionError) or (
+            "failed to reach schema registry" in str(exc).lower()
+        ):
+            return jsonify(error=_SCHEMA_REGISTRY_CONNECTION_ERROR), 502
         return jsonify(error=str(exc)), 400
 
     enriched_metadata = dict(load_result.metadata or {})
@@ -1818,6 +1880,7 @@ def api_subscribe():
         offset_mode=offset_mode,
         group_id=resolved_group_id.strip() if isinstance(resolved_group_id, str) else None,
         schema=_build_schema_payload(subscription),
+        msgNotifiedToJS=False,
     )
 
 
@@ -1834,6 +1897,7 @@ def api_unsubscribe():
     response: Dict[str, Any] = {
         "status": "unsubscribed",
         "session": session_id,
+        "msgNotifiedToJS": False,
     }
     if removed is not None:
         response.update({
@@ -1853,7 +1917,15 @@ def api_next():
 
     subscription = SUBSCRIPTIONS.get(session_id)
     if subscription is None:
+        if session_id not in SESSION_STORE:
+            return jsonify(error=_SCHEMA_SESSION_EXPIRED_ERROR), 409
         return jsonify(error="No active subscription for this session."), 404
+
+    try:
+        SESSION_STORE.get(subscription.session_id)
+    except KeyError:
+        SUBSCRIPTIONS.remove(session_id)
+        return jsonify(error=_SCHEMA_SESSION_EXPIRED_ERROR), 409
 
     requested_topic = (payload.get("topic") or "").strip()
     if requested_topic and requested_topic != subscription.topic:
@@ -1872,6 +1944,7 @@ def api_next():
             session=session_id,
             topic=subscription.topic,
             subject=subscription.subject,
+            msgNotifiedToJS=subscription.message_notified,
         )
 
     if commit_required:
@@ -1948,6 +2021,7 @@ def api_next():
         headers=headers_info,
         transport=transport_info,
         validated_instance=instance_payload,
+        msgNotifiedToJS=subscription.message_notified,
     )
 
 

@@ -15,6 +15,7 @@ __all__ = [
     "SchemaRegistryError",
     "SchemaRegistryAuthError",
     "SchemaRegistryNotFound",
+    "SchemaRegistryConnectionError",
     "SchemaRegistryConfigError",
     "RegistrySettings",
     "parse_properties",
@@ -38,6 +39,10 @@ class SchemaRegistryAuthError(SchemaRegistryError):
 
 class SchemaRegistryNotFound(SchemaRegistryError):
     """Raised when the requested subject or version is missing."""
+
+
+class SchemaRegistryConnectionError(SchemaRegistryError):
+    """Raised when the Schema Registry cannot be reached."""
 
 
 class SchemaRegistryConfigError(ValueError):
@@ -290,7 +295,9 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
                 headers=headers,
             )
         except requests.RequestException as exc:  # pragma: no cover - network failure guard
-            raise SchemaRegistryError(f"Failed to reach Schema Registry: {exc}") from exc
+            raise SchemaRegistryConnectionError(
+                f"Failed to reach Schema Registry: {exc}"
+            ) from exc
 
         if response.status_code in {401, 403}:
             message = self._extract_error_message(response)
