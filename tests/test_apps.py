@@ -3,6 +3,8 @@ import pathlib
 import sys
 from io import BytesIO
 
+import importlib
+
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -10,9 +12,20 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from stream_weaver import create_app
-from stream_weaver.apps.kafka_consumer import SUBSCRIPTIONS, _build_consumer_config
-from stream_weaver.apps.registry import InMemorySchemaRegistrySession, SESSION_STORE
+from stream_weaver.core import FetchError
+from stream_weaver.apps.kafka_consumer import (
+    SUBSCRIPTIONS,
+    _SCHEMA_REGISTRY_CONNECTION_ERROR,
+    _build_consumer_config,
+)
+from stream_weaver.apps.registry import (
+    InMemorySchemaRegistrySession,
+    SESSION_STORE,
+    SchemaRegistryConnectionError,
+)
 from stream_weaver.apps.transports import TRANSPORT
+
+kafka_consumer_module = importlib.import_module("stream_weaver.apps.kafka_consumer")
 
 CUSTOMER_AVRO_SCHEMA = {
     "type": "record",
@@ -247,6 +260,25 @@ def test_kafka_consumer_topics_endpoint_returns_subject_topics(client):
     assert payload["topic_partitions"] == {}
 
 
+def test_kafka_consumer_topics_handles_schema_registry_connection_error(client, monkeypatch):
+    session = InMemorySchemaRegistrySession(SAMPLE_REGISTRY_SCHEMAS)
+    session_id = SESSION_STORE.create(session, session_id="consumer-topics-error")
+
+    def fake_collect_subject_topics(*args, **kwargs):
+        raise SchemaRegistryConnectionError("Failed to reach Schema Registry: boom")
+
+    monkeypatch.setattr(
+        kafka_consumer_module,
+        "collect_subject_topics",
+        fake_collect_subject_topics,
+    )
+
+    response = client.get(f"/kafka-consumer/api/topics?session={session_id}")
+    assert response.status_code == 502
+    payload = response.get_json()
+    assert payload["error"] == _SCHEMA_REGISTRY_CONNECTION_ERROR
+
+
 def test_kafka_consumer_config_uses_group_id_from_client_properties():
     properties = {"bootstrap.servers": "localhost:9092", "group.id": "explicit-group"}
     session = InMemorySchemaRegistrySession(
@@ -299,6 +331,34 @@ def test_kafka_consumer_subscribe_returns_schema_metadata(client, registry_sessi
     assert schema_payload["metadata"]["subject"] == subject
     assert schema_payload["metadata"]["session"] == registry_session_id
     assert schema_payload["metadata"]["group_id"] == expected_group_id
+
+
+def test_kafka_consumer_subscribe_handles_schema_registry_connection_error(
+    client, registry_session_id, monkeypatch
+):
+    subject = "stream-weaver.customer-value"
+    topics_response = client.get(
+        f"/kafka-consumer/api/topics?session={registry_session_id}&subject={subject}"
+    )
+    assert topics_response.status_code == 200
+    topics_payload = topics_response.get_json()
+    topic = topics_payload["subject_topics"][subject]
+
+    connection_error = SchemaRegistryConnectionError("Failed to reach Schema Registry: boom")
+
+    def fake_load(source):
+        raise FetchError("Failed to reach Schema Registry while loading schema") from connection_error
+
+    monkeypatch.setattr(kafka_consumer_module.workflow, "load", fake_load)
+
+    response = client.post(
+        "/kafka-consumer/api/subscribe",
+        json={"session": registry_session_id, "topic": topic, "subject": subject},
+    )
+
+    assert response.status_code == 502
+    payload = response.get_json()
+    assert payload["error"] == _SCHEMA_REGISTRY_CONNECTION_ERROR
 
 
 def test_kafka_consumer_subscribe_respects_request_group_id(client, registry_session_id):
