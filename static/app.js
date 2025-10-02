@@ -759,7 +759,15 @@ function renderKafkaConsumerRecord(entry) {
     ? entry.detail
     : (typeof entry === "object" ? entry : {});
 
-  const schemaPayload = payload.schema && typeof payload.schema === "object" ? payload.schema : null;
+  const schemaPayload = (() => {
+    if (payload && typeof payload.schema === "object") {
+      return payload.schema;
+    }
+    if (eventDetail && typeof eventDetail.schema === "object") {
+      return eventDetail.schema;
+    }
+    return null;
+  })();
   const schemaMetadata = schemaPayload && typeof schemaPayload.metadata === "object"
     ? schemaPayload.metadata
     : null;
@@ -767,38 +775,96 @@ function renderKafkaConsumerRecord(entry) {
   if (schemaMetadata) {
     Object.assign(metadata, schemaMetadata);
   }
+  if (eventDetail && typeof eventDetail.metadata === "object") {
+    Object.assign(metadata, eventDetail.metadata);
+  }
   if (payload.metadata && typeof payload.metadata === "object") {
     Object.assign(metadata, payload.metadata);
   }
-  const subject = typeof metadata.subject === "string"
-    ? metadata.subject.trim()
-    : (typeof payload.subject === "string" ? payload.subject.trim() : "");
-  const sessionId = typeof metadata.session === "string"
-    ? metadata.session.trim()
-    : (typeof payload.session === "string" ? payload.session.trim() : "");
+  const subject = (() => {
+    if (typeof metadata.subject === "string") {
+      return metadata.subject.trim();
+    }
+    if (typeof payload.subject === "string") {
+      return payload.subject.trim();
+    }
+    if (typeof eventDetail.subject === "string") {
+      return eventDetail.subject.trim();
+    }
+    return "";
+  })();
+  const sessionId = (() => {
+    if (typeof metadata.session === "string") {
+      return metadata.session.trim();
+    }
+    if (typeof payload.session === "string") {
+      return payload.session.trim();
+    }
+    if (typeof eventDetail.session === "string") {
+      return eventDetail.session.trim();
+    }
+    return "";
+  })();
   const versionValue = metadata.version
     ?? payload.version
+    ?? eventDetail.version
     ?? metadata.schema_version
     ?? metadata.schemaVersion
     ?? (schemaMetadata && schemaMetadata.version);
-  const kindValue = typeof payload.kind === "string"
-    ? payload.kind
-    : (schemaPayload && typeof schemaPayload.kind === "string" ? schemaPayload.kind : CURRENT.kind);
+  const kindValue = (() => {
+    if (typeof payload.kind === "string") {
+      return payload.kind;
+    }
+    if (schemaPayload && typeof schemaPayload.kind === "string") {
+      return schemaPayload.kind;
+    }
+    if (typeof eventDetail.kind === "string") {
+      return eventDetail.kind;
+    }
+    return CURRENT.kind;
+  })();
   const flattened = payload.flattened_schema
     || payload.flattenedSchema
+    || eventDetail.flattened_schema
+    || eventDetail.flattenedSchema
     || (schemaPayload ? (schemaPayload.flattened_schema || schemaPayload.flattenedSchema) : null)
     || CURRENT.flattened_schema;
-  const fields = Array.isArray(payload.fields)
-    ? payload.fields
-    : (Array.isArray(schemaPayload?.fields) ? schemaPayload.fields : (CURRENT.fields || []));
-  const ast = payload.ast !== undefined
-    ? payload.ast
-    : (schemaPayload && Object.prototype.hasOwnProperty.call(schemaPayload, "ast") ? schemaPayload.ast : CURRENT.ast);
+  const fields = (() => {
+    if (Array.isArray(payload.fields)) {
+      return payload.fields;
+    }
+    if (Array.isArray(eventDetail.fields)) {
+      return eventDetail.fields;
+    }
+    if (Array.isArray(schemaPayload?.fields)) {
+      return schemaPayload.fields;
+    }
+    return CURRENT.fields || [];
+  })();
+  const ast = (() => {
+    if (payload.ast !== undefined) {
+      return payload.ast;
+    }
+    if (eventDetail.ast !== undefined) {
+      return eventDetail.ast;
+    }
+    if (schemaPayload && Object.prototype.hasOwnProperty.call(schemaPayload, "ast")) {
+      return schemaPayload.ast;
+    }
+    return CURRENT.ast;
+  })();
   const instance = payload.validated_instance
     ?? payload.instance
     ?? payload.message
+    ?? eventDetail.validated_instance
+    ?? eventDetail.instance
+    ?? eventDetail.message
     ?? null;
-  const transportAck = payload.transport_ack || payload.transportAck || null;
+  const transportAck = payload.transport_ack
+    || payload.transportAck
+    || eventDetail.transport_ack
+    || eventDetail.transportAck
+    || null;
   const topicCandidate = (() => {
     if (typeof payload.topic === "string") return payload.topic.trim();
     if (typeof eventDetail.topic === "string") return eventDetail.topic.trim();
