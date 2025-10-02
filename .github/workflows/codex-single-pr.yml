@@ -6,7 +6,7 @@ on:
     - cron: '0 * * * *'   # hourly
   push:
     branches:
-      - 'codex/**'        # react to consolidation branch updates
+      - 'codex/**'        # retrigger on consolidation branch updates
 
 permissions:
   contents: write
@@ -16,7 +16,7 @@ jobs:
   maintain:
     runs-on: ubuntu-latest
 
-    # Per-user concurrency so multiple users can run independently
+    # Per-user concurrency so runs for the same actor don't race
     concurrency:
       group: codex-single-pr-${{ github.actor }}
       cancel-in-progress: false
@@ -37,14 +37,17 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 0
 
-      - name: Compute branch variables
+      - name: Compute branch variables (IST)
         id: vars
         run: |
           set -eo pipefail
-          DATE=$(date -u +%Y%m%d)
+          # Use Asia/Kolkata (IST) for the date stamp
+          DATE=$(TZ=Asia/Kolkata date +%Y%m%d)
           ACTOR="${{ github.actor }}"
-          # sanitize to [a-z0-9-_/]
-          SANITIZED_ACTOR=$(printf "%s" "$ACTOR" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-_/ ' '-' | tr -s '-' | tr ' ' '-')
+          SANITIZED_ACTOR=$(printf "%s" "$ACTOR" \
+            | tr '[:upper:]' '[:lower:]' \
+            | tr -c 'a-z0-9-_' '-' \
+            | tr -s '-')
           echo "DATE=$DATE" >> $GITHUB_OUTPUT
           echo "ACTOR=$SANITIZED_ACTOR" >> $GITHUB_OUTPUT
           echo "TODAYS_BRANCH=codex/${SANITIZED_ACTOR}/batch-${DATE}-single-pr" >> $GITHUB_OUTPUT
@@ -55,15 +58,14 @@ jobs:
         env:
           TODAYS_BRANCH: ${{ steps.vars.outputs.TODAYS_BRANCH }}
         with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
             const owner = context.repo.owner;
             const repo = context.repo.repo;
             const actor = context.actor.toLowerCase();
             const prefix = `codex/${actor}/batch-`;
-            // Find an existing open consolidation PR for this user
-            const { data: pulls } = await github.rest.pulls.list({
-              owner, repo, state: 'open', per_page: 100
-            });
+            // Find existing open consolidation PR for this user
+            const { data: pulls } = await github.rest.pulls.list({ owner, repo, state: 'open', per_page: 100 });
             const mine = pulls.filter(pr =>
               pr.user?.login?.toLowerCase() === actor &&
               pr.head?.ref?.startsWith(prefix)
@@ -85,7 +87,7 @@ jobs:
         run: |
           set -eo pipefail
           git fetch origin "$BASE_BRANCH" || true
-          if git ls-remote --exit-code --heads origin "$BATCH_BRANCH" > /dev/null 2>&1; then
+          if git ls-remote --exit-code --heads origin "$BATCH_BRANCH" >/dev/null 2>&1; then
             git fetch origin "$BATCH_BRANCH":"$BATCH_BRANCH" --update-head-ok
           else
             git checkout -B "$BATCH_BRANCH" "origin/$BASE_BRANCH" || git checkout -B "$BATCH_BRANCH" "$BASE_BRANCH"
@@ -96,20 +98,19 @@ jobs:
       - name: Collect this user's open PR heads (excluding consolidation branch)
         id: collect
         uses: actions/github-script@v7
-        env:
-          BATCH_BRANCH: ${{ steps.resolve.outputs.branch }}
         with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
             const owner = context.repo.owner;
             const repo = context.repo.repo;
             const actor = context.actor.toLowerCase();
-            const { data: pulls } = await github.rest.pulls.list({
-              owner, repo, state: 'open', base: process.env.BASE_BRANCH || 'main', per_page: 100
-            });
+            const base = process.env.BASE_BRANCH || 'main';
+            const batch = '${{ steps.resolve.outputs.branch }}';
+            const { data: pulls } = await github.rest.pulls.list({ owner, repo, state: 'open', base, per_page: 100 });
             const mine = pulls.filter(pr =>
               pr.user?.login?.toLowerCase() === actor &&
               pr.head?.repo?.full_name === `${owner}/${repo}` &&
-              pr.head?.ref !== process.env.BATCH_BRANCH
+              pr.head?.ref !== batch
             );
             const heads = mine.map(pr => pr.head.ref);
             const prNums = mine.map(pr => pr.number);
@@ -148,53 +149,40 @@ jobs:
       - name: Ensure PR exists (or update title)
         id: ensure_pr
         uses: actions/github-script@v7
-        env:
-          BATCH_BRANCH: ${{ steps.resolve.outputs.branch }}
-          EXISTING_PR_NUMBER: ${{ steps.resolve.outputs.pr_number }}
         with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
             const owner = context.repo.owner;
             const repo = context.repo.repo;
-            const branch = process.env.BATCH_BRANCH;
+            const branch = '${{ steps.resolve.outputs.branch }}';
             const base = process.env.BASE_BRANCH || 'main';
             const title = `Codex: Consolidated changes for @${context.actor} (${branch.split('/').pop()})`;
             const defaultBody = process.env.CHECKLIST_TEMPLATE.trim();
 
-            let prNumber = process.env.EXISTING_PR_NUMBER ? Number(process.env.EXISTING_PR_NUMBER) : null;
-
-            if (!prNumber) {
-              const { data: pulls } = await github.rest.pulls.list({
-                owner, repo, state: 'open', head: `${owner}:${branch}`, base, per_page: 1
-              });
-              if (pulls.length) prNumber = pulls[0].number;
-            }
-
-            if (!prNumber) {
-              // Create a new PR
+            // Try to find an existing PR
+            const { data: pulls } = await github.rest.pulls.list({
+              owner, repo, state: 'open', head: `${owner}:${branch}`, base, per_page: 1
+            });
+            let prNumber;
+            if (pulls.length) {
+              await github.rest.pulls.update({ owner, repo, pull_number: pulls[0].number, title });
+              prNumber = pulls[0].number;
+            } else {
               const { data: pr } = await github.rest.pulls.create({
                 owner, repo, head: branch, base, title, body: defaultBody, draft: true
               });
               prNumber = pr.number;
-              core.info(`Opened PR #${prNumber} from ${branch} -> ${base}`);
-            } else {
-              // Update title only (body handled next step)
-              await github.rest.pulls.update({
-                owner, repo, pull_number: prNumber, title
-              });
-              core.info(`Reused PR #${prNumber}`);
             }
-
             core.setOutput('pr_number', String(prNumber));
 
       - name: Ensure checklist markers in PR body
         uses: actions/github-script@v7
-        env:
-          CHECKLIST_TEMPLATE: ${{ env.CHECKLIST_TEMPLATE }}
         with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
             const owner = context.repo.owner;
             const repo = context.repo.repo;
-            const prNumber = Number(core.getInput('pr_number')) || Number('${{ steps.ensure_pr.outputs.pr_number }}');
+            const prNumber = Number('${{ steps.ensure_pr.outputs.pr_number }}');
             const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
 
             const startMarker = '<!-- CODEX-CHECKLIST-START -->';
