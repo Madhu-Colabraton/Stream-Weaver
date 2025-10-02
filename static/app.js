@@ -235,14 +235,6 @@ function refreshKafkaPreview() {
     payload.version = versionSource;
   }
 
-  const kafkaHeaderProps = getKafkaHeaderAppProperties();
-  if (kafkaHeaderProps && typeof kafkaHeaderProps === "object") {
-    const cloned = cloneAppProperties(kafkaHeaderProps);
-    if (cloned && Object.keys(cloned).length > 0) {
-      payload.app_properties = cloned;
-    }
-  }
-
   const kafkaOptions = {};
   const topicValue = kafkaTopicInput && typeof kafkaTopicInput.value === "string"
     ? kafkaTopicInput.value.trim()
@@ -292,6 +284,24 @@ function refreshKafkaPreview() {
   }
 
   return { ok: true, payload };
+}
+
+function buildPayloadForTransport(previewPayload) {
+  if (!previewPayload || typeof previewPayload !== "object") {
+    return {};
+  }
+
+  const payload = { ...previewPayload };
+  const kafkaHeaderProps = getKafkaHeaderAppProperties();
+
+  if (kafkaHeaderProps && typeof kafkaHeaderProps === "object") {
+    const cloned = cloneAppProperties(kafkaHeaderProps);
+    if (cloned && Object.keys(cloned).length > 0) {
+      payload.app_properties = cloned;
+    }
+  }
+
+  return payload;
 }
 
 function dispatchConsumerEvent(eventName, detail = {}) {
@@ -9456,10 +9466,12 @@ async function handleSendClick() {
     }
     setStatus("Sending message…", "info");
 
+    const payloadForSend = buildPayloadForTransport(payload);
+
     const res = await fetch(API_ENDPOINTS.send, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(payloadForSend),
     });
 
     let data = null;
