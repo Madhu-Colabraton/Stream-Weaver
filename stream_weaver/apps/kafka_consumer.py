@@ -1166,6 +1166,7 @@ def _find_next_message(
     return {
         "id": offset,
         "message": message,
+        "has_value": raw_value is not None,
         "payload": payload,
         "headers": payload_headers if headers_map else payload.get("headers"),
         "transport": transport_info,
@@ -1201,6 +1202,37 @@ def _buffer_next_message(
         subscription.message_queue.append(message_entry)
         subscription.message_notified = True
         return message_entry
+
+
+def _buffer_next_message(
+    subscription: SubscriptionState, *, commit_required: bool
+) -> Tuple[Optional[Dict[str, Any]], Optional[Tuple[Any, int]]]:
+    """Retrieve the next deliverable message, skipping empty Kafka records."""
+
+    message_entry = _dequeue_subscription_message(subscription)
+    if message_entry is None:
+        _prefetch_subscription_messages(subscription)
+        message_entry = _dequeue_subscription_message(subscription)
+        if message_entry is None:
+            return None, None
+
+    has_value = message_entry.get("has_value")
+    if has_value is None:
+        has_value = True
+    else:
+        has_value = bool(has_value)
+
+    if not has_value:
+        if commit_required:
+            try:
+                _commit_subscription_message(subscription, message_entry)
+            except RuntimeError as exc:
+                return None, (jsonify(error=str(exc)), 502)
+
+        _record_subscription_progress(subscription, message_entry)
+        return None, None
+
+    return message_entry, None
 
 
 def _commit_subscription_message(
@@ -1312,6 +1344,122 @@ def _merge_transport_metadata(
     transport.setdefault("session", subscription.session_id)
     transport.setdefault("subject", subscription.subject)
     return transport
+
+def _find_next_message(subscription: SubscriptionState) -> Optional[Dict[str, Any]]:
+    consumer = subscription.consumer
+    if consumer is None:
+        return None
+
+    poll_fn = getattr(consumer, "poll", None)
+    if not callable(poll_fn):
+        return None
+
+    try:
+        message = poll_fn(0.1)
+    except TypeError:
+        message = poll_fn()
+
+    if message is None:
+        return None
+
+    error_fn = getattr(message, "error", None)
+    if callable(error_fn):
+        error = error_fn()
+        if error:  # pragma: no cover - backend error signalling
+            return None
+
+    topic = None
+    topic_fn = getattr(message, "topic", None)
+    if callable(topic_fn):
+        topic = topic_fn()
+
+    partition: Optional[int] = None
+    partition_fn = getattr(message, "partition", None)
+    if callable(partition_fn):
+        try:
+            partition_candidate = partition_fn()
+            if isinstance(partition_candidate, int):
+                partition = partition_candidate
+        except Exception:  # pragma: no cover - backend quirks
+            partition = None
+
+    offset: Optional[int] = None
+    offset_fn = getattr(message, "offset", None)
+    if callable(offset_fn):
+        try:
+            offset_candidate = offset_fn()
+            if isinstance(offset_candidate, int):
+                offset = offset_candidate
+        except Exception:  # pragma: no cover - backend quirks
+            offset = None
+
+    raw_value_fn = getattr(message, "value", None)
+    raw_value = raw_value_fn() if callable(raw_value_fn) else None
+    payload = _decode_message_value(raw_value)
+
+    headers_raw_fn = getattr(message, "headers", None)
+    headers_raw = headers_raw_fn() if callable(headers_raw_fn) else headers_raw_fn
+    headers_map = _decode_kafka_headers(headers_raw)
+
+    payload_headers = payload.get("headers") if isinstance(payload.get("headers"), dict) else {}
+    if headers_map:
+        kafka_headers = payload_headers.get("kafka") if isinstance(payload_headers.get("kafka"), dict) else {}
+        kafka_headers.update(headers_map)
+        payload_headers["kafka"] = kafka_headers
+        payload["headers"] = payload_headers
+
+    key_fn = getattr(message, "key", None)
+    key_value = key_fn() if callable(key_fn) else None
+    key_text = _coerce_text(key_value)
+
+    payload_transport = payload.get("transport") if isinstance(payload.get("transport"), dict) else None
+    transport_info = _merge_transport_metadata(
+        subscription,
+        payload_transport,
+        topic=topic if isinstance(topic, str) else None,
+        partition=partition,
+        key_text=key_text,
+    )
+    payload["transport"] = transport_info
+
+    metadata: Dict[str, Any] = {}
+    if isinstance(topic, str):
+        metadata["topic"] = topic
+    if isinstance(partition, int):
+        metadata["partition"] = partition
+    if isinstance(offset, int):
+        metadata["offset"] = offset
+
+    timestamp_fn = getattr(message, "timestamp", None)
+    if callable(timestamp_fn):
+        try:
+            timestamp_data = timestamp_fn()
+        except TypeError:
+            timestamp_data = timestamp_fn
+        if isinstance(timestamp_data, tuple) and len(timestamp_data) == 2:
+            ts_type, ts_value = timestamp_data
+            if ts_value is not None:
+                metadata["timestamp"] = ts_value
+            if ts_type is not None:
+                metadata["timestamp_type"] = ts_type
+
+    if key_text is not None:
+        metadata["key"] = key_text
+
+    metadata["transport"] = dict(transport_info)
+
+    return {
+        "id": offset,
+        "message": message,
+        "has_value": raw_value is not None,
+        "payload": payload,
+        "headers": payload_headers if headers_map else payload.get("headers"),
+        "transport": transport_info,
+        "metadata": metadata,
+        "topic": topic,
+        "partition": partition,
+        "offset": offset,
+    }
 
 
 def _commit_subscription_message(
@@ -1783,11 +1931,13 @@ def api_next():
     if requested_topic and requested_topic != subscription.topic:
         return jsonify(error="Session is subscribed to a different topic."), 409
 
-    message_entry = _dequeue_subscription_message(subscription)
-    if message_entry is None:
-        buffered = _buffer_next_message(subscription)
-        if buffered is not None:
-            message_entry = _dequeue_subscription_message(subscription)
+    commit_required = (not subscription.auto_commit) or subscription.offset_mode == "resume"
+
+    message_entry, error_response = _buffer_next_message(
+        subscription, commit_required=commit_required
+    )
+    if error_response is not None:
+        return error_response
     if message_entry is None:
         return jsonify(
             status="empty",
@@ -1797,7 +1947,6 @@ def api_next():
             msgNotifiedToJS=subscription.message_notified,
         )
 
-    commit_required = (not subscription.auto_commit) or subscription.offset_mode == "resume"
     if commit_required:
         try:
             _commit_subscription_message(subscription, message_entry)
