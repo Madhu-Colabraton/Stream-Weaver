@@ -344,6 +344,9 @@ function scheduleConsumerNextAutoPollTimer() {
   if (!consumerState.awaitingNextRecord || !consumerState.subscribed) {
     return;
   }
+  if (!consumerState.msgNotifiedToJS) {
+    return;
+  }
   if (consumerState.pendingRequest) {
     return;
   }
@@ -374,6 +377,31 @@ function scheduleConsumerNextAutoPollTimer() {
     }
     dispatchConsumerEvent(CONSUMER_EVENT_NAMES.next, { ...detail, auto: true });
   }, delay || CONSUMER_NEXT_AUTO_POLL_DELAY_MS);
+}
+
+function handleConsumerNextErrorResponse(result) {
+  if (!isKafkaConsumer) {
+    return;
+  }
+
+  const statusCode = typeof result?.status === "number" ? result.status : null;
+  const message = typeof result?.error === "string"
+    ? result.error
+    : extractConsumerErrorMessage(result?.body) || "";
+  const normalized = typeof message === "string" ? message.toLowerCase() : "";
+
+  if (statusCode === 404 && normalized.includes("no active subscription")) {
+    clearConsumerNextAutoPollTimer();
+    consumerState.subscribed = false;
+    consumerState.subscribedTopic = "";
+    consumerState.partitionManuallySelected = false;
+    consumerState.canRequestNext = false;
+    consumerState.awaitingNextRecord = false;
+    consumerState.msgNotifiedToJS = false;
+    consumerState.isAdvancing = false;
+    clearConsumerRenderedMessage({ preserveMetadata: false, clearBuffer: true });
+    syncConsumerControls();
+  }
 }
 
 function getConsumerMessageBuffer() {
@@ -752,6 +780,19 @@ function handleConsumerMessageEvent(event) {
 
   clearConsumerNextAutoPollTimer();
 
+  const notifiedFlag = (() => {
+    if (typeof messageDetail.msgNotifiedToJS === "boolean") {
+      return messageDetail.msgNotifiedToJS;
+    }
+    if (typeof payload.msgNotifiedToJS === "boolean") {
+      return payload.msgNotifiedToJS;
+    }
+    return null;
+  })();
+  if (notifiedFlag !== null) {
+    consumerState.msgNotifiedToJS = Boolean(notifiedFlag);
+  }
+
   if (statusRaw === "empty") {
     if (typeof payload.topic === "string" && payload.topic.trim()) {
       consumerState.subscribedTopic = payload.topic.trim();
@@ -761,8 +802,8 @@ function handleConsumerMessageEvent(event) {
       registryState.subjectManuallySelected = false;
     }
     consumerState.subscribed = true;
-    consumerState.awaitingNextRecord = true;
-    consumerState.canRequestNext = false;
+    consumerState.awaitingNextRecord = Boolean(consumerState.msgNotifiedToJS);
+    consumerState.canRequestNext = true;
     consumerState.pendingRequest = false;
     consumerState.isAdvancing = false;
     clearConsumerRenderedMessage();
@@ -781,7 +822,6 @@ function handleConsumerMessageEvent(event) {
     setStatus(emptyMessage, "info");
     markConsumerSequenceHandled(responseSequence);
     syncConsumerControls();
-    scheduleConsumerNextAutoPollTimer();
     return;
   }
 
@@ -789,6 +829,7 @@ function handleConsumerMessageEvent(event) {
     consumerState.canRequestNext = false;
     consumerState.partitionManuallySelected = false;
     consumerState.awaitingNextRecord = false;
+    consumerState.msgNotifiedToJS = Boolean(notifiedFlag);
     clearConsumerRenderedMessage({ preserveMetadata: false });
     markConsumerSequenceHandled(responseSequence);
     syncConsumerControls();
@@ -796,10 +837,13 @@ function handleConsumerMessageEvent(event) {
   }
 
   consumerState.subscribed = true;
-  consumerState.awaitingNextRecord = false;
   consumerState.canRequestNext = true;
   consumerState.pendingRequest = false;
   consumerState.isAdvancing = false;
+  if (notifiedFlag !== null) {
+    consumerState.msgNotifiedToJS = Boolean(notifiedFlag);
+  }
+  consumerState.awaitingNextRecord = Boolean(consumerState.msgNotifiedToJS);
 
   const rendered = renderKafkaConsumerRecord({ detail: messageDetail, payload });
   if (!rendered) {
@@ -807,6 +851,9 @@ function handleConsumerMessageEvent(event) {
   }
   markConsumerSequenceHandled(responseSequence);
   syncConsumerControls();
+  if (consumerState.awaitingNextRecord && consumerState.msgNotifiedToJS) {
+    scheduleConsumerNextAutoPollTimer();
+  }
 }
 
 function renderKafkaConsumerRecord(entry) {
@@ -1948,7 +1995,7 @@ async function postConsumerEndpoint(endpoint, payload, actionLabel) {
       error: message,
       timestamp: startedAt,
     });
-    return { ok: false, body: null };
+    return { ok: false, body: null, status: null, statusText: "" };
   }
 
   try {
@@ -1975,18 +2022,41 @@ async function postConsumerEndpoint(endpoint, payload, actionLabel) {
       responseBody = text && text.trim() ? text : null;
     }
 
+    const statusCode = typeof response.status === "number" ? response.status : null;
+    const statusText = typeof response.statusText === "string" ? response.statusText : "";
+
     if (!response.ok) {
-      const message = extractConsumerErrorMessage(responseBody) || `Failed to ${label}.`;
+      let message = extractConsumerErrorMessage(responseBody) || `Failed to ${label}.`;
+      const normalized = typeof message === "string" ? message.toLowerCase() : "";
+      let sessionExpired = false;
+      if (normalized.includes("unknown schema registry session")) {
+        message = `${message} Please reconnect to the Schema Registry.`;
+        sessionExpired = true;
+      } else if (normalized.includes("schema registry session is no longer active")) {
+        message = `${message} Please reconnect to the Schema Registry and subscribe again.`;
+        sessionExpired = true;
+      } else if (statusCode === 404 && normalized.includes("no active subscription")) {
+        message = `${message} Please subscribe again.`;
+      }
+      if (sessionExpired) {
+        resetRegistryWorkflow({ keepProperties: true });
+      }
       setStatus(message, "err");
-      return { ok: false, body: responseBody };
+      return {
+        ok: false,
+        body: responseBody,
+        status: statusCode,
+        statusText,
+        error: message,
+      };
     }
 
-    return { ok: true, body: responseBody };
+    return { ok: true, body: responseBody, status: statusCode, statusText };
   } catch (err) {
     console.error(`Failed to ${label}:`, err);
     const message = `Network error while trying to ${label}.`;
     setStatus(message, "err");
-    return { ok: false, body: null };
+    return { ok: false, body: null, status: null, statusText: "", error: message };
   }
 }
 
@@ -2027,6 +2097,7 @@ async function handleConsumerSubscribeEvent(event) {
     consumerState.selectedTopic = detail.topic;
     consumerState.selectedPartition = detail.partition || "";
     consumerState.isAdvancing = false;
+    consumerState.msgNotifiedToJS = false;
 
     if (detail.partition && kafkaPartitionInput && typeof kafkaPartitionInput.value === "string") {
       kafkaPartitionInput.value = detail.partition;
@@ -2041,6 +2112,9 @@ async function handleConsumerSubscribeEvent(event) {
       }
       if (messageDetail.partition === undefined && detail.partition) {
         messageDetail.partition = detail.partition;
+      }
+      if (typeof messageDetail.msgNotifiedToJS === "boolean") {
+        consumerState.msgNotifiedToJS = Boolean(messageDetail.msgNotifiedToJS);
       }
       dispatchConsumerEvent(CONSUMER_EVENT_NAMES.message, messageDetail);
     }
@@ -2095,6 +2169,7 @@ async function handleConsumerUnsubscribeEvent(event) {
     consumerState.partitionManuallySelected = false;
     consumerState.canRequestNext = false;
     consumerState.awaitingNextRecord = false;
+    consumerState.msgNotifiedToJS = false;
     clearConsumerMessageBuffer();
 
     if (kafkaPartitionInput && typeof kafkaPartitionInput.value === "string") {
@@ -2168,6 +2243,7 @@ async function handleConsumerNextEvent(event) {
     const payload = buildConsumerRequestPayload(detail);
     const result = await postConsumerEndpoint(API_ENDPOINTS.next, payload, "fetch the next message");
     if (!result.ok) {
+      handleConsumerNextErrorResponse(result);
       return;
     }
 
@@ -2180,6 +2256,13 @@ async function handleConsumerNextEvent(event) {
       }
       if (detail.partition && messageDetail.partition === undefined) {
         messageDetail.partition = detail.partition;
+      }
+      const statusText = typeof messageDetail.status === "string"
+        ? messageDetail.status.trim().toLowerCase()
+        : "";
+      if (statusText === "empty") {
+        handleConsumerMessageEvent({ detail: messageDetail });
+        return;
       }
       dispatchConsumerEvent(CONSUMER_EVENT_NAMES.message, messageDetail);
     } else {
@@ -2261,7 +2344,7 @@ const CONSUMER_EVENT_NAMES = {
   next: "stream-weaver:consumer-next",
   message: "stream-weaver:consumer-message",
 };
-const CONSUMER_NEXT_AUTO_POLL_DELAY_MS = 10000;
+const CONSUMER_NEXT_AUTO_POLL_DELAY_MS = 60000;
 const CONSUMER_MESSAGE_BUFFER_LIMIT = 100;
 const consumerState = {
   subscribed: false,
@@ -2281,6 +2364,7 @@ const consumerState = {
   messageBuffer: [],
   nextRequestSequence: 1,
   lastHandledRequestSequence: 0,
+  msgNotifiedToJS: false,
 };
 
 if (kafkaMessagePreview) {
