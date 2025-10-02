@@ -366,56 +366,6 @@ function scheduleConsumerNextAutoPollTimer() {
   }, delay || CONSUMER_NEXT_AUTO_POLL_DELAY_MS);
 }
 
-function getConsumerMessageBuffer() {
-  if (!isKafkaConsumer) {
-    return [];
-  }
-  if (!Array.isArray(consumerState.messageBuffer)) {
-    consumerState.messageBuffer = [];
-  }
-  return consumerState.messageBuffer;
-}
-
-function clearConsumerMessageBuffer() {
-  if (!isKafkaConsumer) {
-    return;
-  }
-  const buffer = getConsumerMessageBuffer();
-  buffer.length = 0;
-}
-
-function bufferConsumerMessage(entry) {
-  if (!isKafkaConsumer) {
-    return;
-  }
-  if (!entry || typeof entry !== "object") {
-    return;
-  }
-  const buffer = getConsumerMessageBuffer();
-  buffer.push(entry);
-  if (buffer.length > CONSUMER_MESSAGE_BUFFER_LIMIT) {
-    buffer.splice(0, buffer.length - CONSUMER_MESSAGE_BUFFER_LIMIT);
-  }
-}
-
-function dequeueConsumerMessage() {
-  if (!isKafkaConsumer) {
-    return null;
-  }
-  const buffer = getConsumerMessageBuffer();
-  if (buffer.length === 0) {
-    return null;
-  }
-  return buffer.shift() || null;
-}
-
-function hasBufferedConsumerMessages() {
-  if (!isKafkaConsumer) {
-    return false;
-  }
-  return getConsumerMessageBuffer().length > 0;
-}
-
 function normalizeConsumerSequence(raw) {
   if (!isKafkaConsumer) {
     return null;
@@ -779,8 +729,7 @@ function handleConsumerMessageEvent(event) {
     consumerState.canRequestNext = false;
     consumerState.partitionManuallySelected = false;
     consumerState.awaitingNextRecord = false;
-    clearConsumerMessageBuffer();
-    clearConsumerRenderedMessage({ preserveMetadata: false, clearBuffer: true });
+    clearConsumerRenderedMessage({ preserveMetadata: false });
     markConsumerSequenceHandled(responseSequence);
     syncConsumerControls();
     return;
@@ -789,9 +738,14 @@ function handleConsumerMessageEvent(event) {
   consumerState.subscribed = true;
   consumerState.awaitingNextRecord = false;
   consumerState.canRequestNext = true;
+  consumerState.pendingRequest = false;
+  consumerState.isAdvancing = false;
 
-  bufferConsumerMessage({ detail: messageDetail, payload });
-  deliverNextBufferedConsumerMessage();
+
+  const rendered = renderKafkaConsumerRecord({ detail: messageDetail, payload });
+  if (!rendered) {
+    clearConsumerRenderedMessage({ preserveMetadata: false });
+  }
   markConsumerSequenceHandled(responseSequence);
   syncConsumerControls();
 }
@@ -2120,16 +2074,6 @@ async function handleConsumerNextEvent(event) {
   }
 
   const isAutoRequest = Boolean(event && event.detail && event.detail.auto === true);
-  if (!isAutoRequest && hasBufferedConsumerMessages()) {
-    if (deliverNextBufferedConsumerMessage()) {
-      consumerState.awaitingNextRecord = false;
-      consumerState.isAdvancing = false;
-      consumerState.pendingRequest = false;
-      consumerState.canRequestNext = true;
-      syncConsumerControls();
-      return;
-    }
-  }
   clearConsumerNextAutoPollTimer();
   consumerState.pendingRequest = true;
   consumerState.isAdvancing = true;
@@ -2259,7 +2203,6 @@ const CONSUMER_EVENT_NAMES = {
   message: "stream-weaver:consumer-message",
 };
 const CONSUMER_NEXT_AUTO_POLL_DELAY_MS = 10000;
-const CONSUMER_MESSAGE_BUFFER_LIMIT = 100;
 const consumerState = {
   subscribed: false,
   fetchingTopics: false,
@@ -2275,7 +2218,6 @@ const consumerState = {
   awaitingNextTimerId: null,
   awaitingNextPollMs: CONSUMER_NEXT_AUTO_POLL_DELAY_MS,
   topicPlaceholder: kafkaTopicPlaceholderText || "Select topic…",
-  messageBuffer: [],
   nextRequestSequence: 1,
   lastHandledRequestSequence: 0,
 };
@@ -4244,7 +4186,6 @@ function resetRegistryWorkflow({ keepProperties = false } = {}) {
     consumerState.awaitingNextRecord = false;
     consumerState.awaitingNextTimerId = null;
     consumerState.awaitingNextPollMs = CONSUMER_NEXT_AUTO_POLL_DELAY_MS;
-    clearConsumerMessageBuffer();
     syncConsumerControls();
   }
 }

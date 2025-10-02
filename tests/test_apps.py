@@ -380,6 +380,72 @@ def test_kafka_consumer_next_consumes_transport_message(client, registry_session
     assert empty_response.get_json()["status"] == "empty"
 
 
+def test_kafka_consumer_next_uses_server_buffer(client, registry_session_id):
+    subject = "stream-weaver.customer-value"
+    topics_response = client.get(
+        f"/kafka-consumer/api/topics?session={registry_session_id}&subject={subject}"
+    )
+    topic = topics_response.get_json()["subject_topics"][subject]
+
+    subscribe_response = client.post(
+        "/kafka-consumer/api/subscribe",
+        json={"session": registry_session_id, "subject": subject, "topic": topic},
+    )
+    assert subscribe_response.status_code == 200
+
+    first_instance = {
+        "customer_id": "c-201",
+        "email": "first@example.com",
+        "is_premium": True,
+    }
+    second_instance = {
+        "customer_id": "c-202",
+        "email": "second@example.com",
+        "is_premium": False,
+    }
+
+    TRANSPORT.send(
+        {
+            "transport": {
+                "session": registry_session_id,
+                "subject": subject,
+                "topic": topic,
+                "partition": 0,
+            },
+            "instance": first_instance,
+        }
+    )
+    TRANSPORT.send(
+        {
+            "transport": {
+                "session": registry_session_id,
+                "subject": subject,
+                "topic": topic,
+                "partition": 0,
+            },
+            "instance": second_instance,
+        }
+    )
+
+    first_response = client.post(
+        "/kafka-consumer/api/next",
+        json={"session": registry_session_id},
+    )
+    assert first_response.status_code == 200
+    first_payload = first_response.get_json()
+    assert first_payload["status"] == "ok"
+    assert first_payload["validated_instance"] == first_instance
+
+    second_response = client.post(
+        "/kafka-consumer/api/next",
+        json={"session": registry_session_id},
+    )
+    assert second_response.status_code == 200
+    second_payload = second_response.get_json()
+    assert second_payload["status"] == "ok"
+    assert second_payload["validated_instance"] == second_instance
+
+
 def test_kafka_consumer_unsubscribe_clears_subscription(client, registry_session_id):
     subject = "stream-weaver.customer-value"
     topics_response = client.get(
