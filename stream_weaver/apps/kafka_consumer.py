@@ -585,6 +585,19 @@ def _build_consumer_config(
 
     config: Dict[str, Any] = dict(base_config or {})
 
+    passthrough_keys = (
+        "session.timeout.ms",
+        "heartbeat.interval.ms",
+        "max.poll.interval.ms",
+        "max.poll.records",
+    )
+    if isinstance(client_properties, dict):
+        for key in passthrough_keys:
+            if key in client_properties and client_properties[key] is not None:
+                value_str = str(client_properties[key]).strip()
+                if value_str:
+                    config[key] = value_str
+
     client_id = config.get("client.id")
     if not client_id:
         session_client_id = getattr(session, "client_id", None)
