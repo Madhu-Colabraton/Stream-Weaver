@@ -750,6 +750,101 @@ function ensureSelectHasOption(selectEl, value) {
   selectEl.appendChild(option);
 }
 
+function resolveConsumerMessageContext(detail, payload) {
+  const context = { session: "", topic: "", subject: "" };
+  const sources = [];
+  const pushSource = (source) => {
+    if (source && typeof source === "object" && !sources.includes(source)) {
+      sources.push(source);
+    }
+  };
+
+  pushSource(detail);
+  pushSource(payload);
+  pushSource(detail && detail.payload);
+  pushSource(payload && payload.payload);
+  pushSource(detail && detail.metadata);
+  pushSource(payload && payload.metadata);
+  pushSource(detail && detail.transport);
+  pushSource(payload && payload.transport);
+
+  sources.forEach((source) => {
+    if (!source || typeof source !== "object") {
+      return;
+    }
+    if (!context.session && typeof source.session === "string") {
+      context.session = source.session.trim();
+    }
+    if (!context.topic && typeof source.topic === "string") {
+      context.topic = source.topic.trim();
+    }
+    if (!context.subject && typeof source.subject === "string") {
+      context.subject = source.subject.trim();
+    }
+  });
+
+  return context;
+}
+
+function consumerMessageMatchesActiveSubscription(detail, payload) {
+  const context = resolveConsumerMessageContext(detail, payload);
+
+  const activeSession = (() => {
+    if (typeof registryState.sessionId === "string" && registryState.sessionId.trim()) {
+      return registryState.sessionId.trim();
+    }
+    if (CURRENT.metadata && typeof CURRENT.metadata.session === "string") {
+      return CURRENT.metadata.session.trim();
+    }
+    return "";
+  })();
+  if (activeSession && context.session && context.session !== activeSession) {
+    return false;
+  }
+
+  const activeTopic = (() => {
+    if (typeof consumerState.subscribedTopic === "string" && consumerState.subscribedTopic.trim()) {
+      return consumerState.subscribedTopic.trim();
+    }
+    if (typeof consumerState.selectedTopic === "string" && consumerState.selectedTopic.trim()) {
+      return consumerState.selectedTopic.trim();
+    }
+    const selected = getSelectedKafkaTopic();
+    if (selected) {
+      return selected;
+    }
+    if (CURRENT.metadata && typeof CURRENT.metadata.topic === "string") {
+      return CURRENT.metadata.topic.trim();
+    }
+    return "";
+  })();
+  if (activeTopic && context.topic && context.topic !== activeTopic) {
+    return false;
+  }
+
+  const activeSubject = (() => {
+    if (typeof registryState.selectedSubject === "string" && registryState.selectedSubject.trim()) {
+      return registryState.selectedSubject.trim();
+    }
+    if (CURRENT.metadata && typeof CURRENT.metadata.subject === "string") {
+      return CURRENT.metadata.subject.trim();
+    }
+    return "";
+  })();
+  if (activeSubject && context.subject && context.subject !== activeSubject) {
+    return false;
+  }
+
+  return true;
+}
+
+function shouldProcessStaleConsumerMessage(detail, payload, statusRaw) {
+  if (statusRaw !== "ok") {
+    return false;
+  }
+  return consumerMessageMatchesActiveSubscription(detail, payload);
+}
+
 function handleConsumerMessageEvent(event) {
   if (!isKafkaConsumer) {
     return;
@@ -773,9 +868,6 @@ function handleConsumerMessageEvent(event) {
         ? payload.requestSequence
         : null),
   );
-  if (isConsumerSequenceStale(responseSequence)) {
-    return;
-  }
 
   const statusRaw = (() => {
     if (typeof payload.status === "string") {
@@ -786,6 +878,19 @@ function handleConsumerMessageEvent(event) {
     }
     return "";
   })();
+
+  const sequenceIsStale = isConsumerSequenceStale(responseSequence);
+  const isEmptyStatus = statusRaw === "empty";
+  const isUnsubscribedStatus = statusRaw === "unsubscribed";
+  if (sequenceIsStale) {
+    if (isEmptyStatus || isUnsubscribedStatus) {
+      markConsumerSequenceHandled(responseSequence);
+      return;
+    }
+    if (!shouldProcessStaleConsumerMessage(messageDetail, payload, statusRaw)) {
+      return;
+    }
+  }
 
   clearConsumerNextAutoPollTimer();
 
@@ -802,7 +907,7 @@ function handleConsumerMessageEvent(event) {
     consumerState.msgNotifiedToJS = Boolean(notifiedFlag);
   }
 
-  if (statusRaw === "empty") {
+  if (isEmptyStatus) {
     if (typeof payload.topic === "string" && payload.topic.trim()) {
       consumerState.subscribedTopic = payload.topic.trim();
     }
@@ -838,7 +943,7 @@ function handleConsumerMessageEvent(event) {
     return;
   }
 
-  if (statusRaw === "unsubscribed") {
+  if (isUnsubscribedStatus) {
     consumerState.canRequestNext = false;
     consumerState.partitionManuallySelected = false;
     consumerState.awaitingNextRecord = false;
