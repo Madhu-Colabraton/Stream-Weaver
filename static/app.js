@@ -1048,16 +1048,30 @@ function renderKafkaConsumerRecord(entry) {
     return "";
   })();
   const sessionId = (() => {
-    if (typeof metadata.session === "string") {
-      return metadata.session.trim();
+    const detailSession = typeof eventDetail.session === "string"
+      ? eventDetail.session.trim()
+      : "";
+    if (detailSession) {
+      return detailSession;
     }
-    if (typeof payload.session === "string") {
-      return payload.session.trim();
+
+    const payloadSession = typeof payload.session === "string"
+      ? payload.session.trim()
+      : "";
+    const metadataSession = typeof metadata.session === "string"
+      ? metadata.session.trim()
+      : "";
+    const activeSession = typeof registryState.sessionId === "string"
+      ? registryState.sessionId.trim()
+      : "";
+
+    if (payloadSession && (!activeSession || payloadSession === activeSession)) {
+      return payloadSession;
     }
-    if (typeof eventDetail.session === "string") {
-      return eventDetail.session.trim();
+    if (metadataSession && (!activeSession || metadataSession === activeSession)) {
+      return metadataSession;
     }
-    return "";
+    return activeSession;
   })();
   const versionValue = metadata.version
     ?? payload.version
