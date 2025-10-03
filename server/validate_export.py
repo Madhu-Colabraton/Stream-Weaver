@@ -7,6 +7,7 @@ from copy import deepcopy
 from jsonschema import Draft202012Validator, Draft7Validator, exceptions as js_exc
 from fastavro.schema import parse_schema
 from fastavro.validation import validate as avro_validate
+from fastavro._validate_common import ValidationError
 
 from server.avro_schema import prepare_named_types_for_parsing
 from server.constants import SCHEMA_REFERENCE_RECURSION_LIMIT
@@ -52,10 +53,52 @@ def _validate_avro_instance(schema, instance):
         # 👇 Correct argument order: datum first, then schema
         avro_validate(normalized, parsed)
         return normalized
+    except ValidationError as exc:
+        raise ValueError(_format_avro_validation_error(exc)) from None
     except Exception:
         raise ValueError(
             "Avro validation error: validate() failed\n" + traceback.format_exc()
         )
+
+
+def _format_avro_validation_error(exc: ValidationError) -> str:
+    messages = []
+
+    for err in getattr(exc, "errors", ()):
+        message = _describe_validation_error_data(err)
+        if message is not None:
+            messages.append(message)
+        else:
+            messages.append(str(err))
+
+    if messages:
+        return "\n".join(messages)
+
+    return "Avro validation error: validate() failed\n" + traceback.format_exc()
+
+
+def _describe_validation_error_data(err) -> str | None:
+    datum = getattr(err, "datum", None)
+    schema = getattr(err, "schema", None)
+    field = getattr(err, "field", "$") or "$"
+
+    if schema == "int" and isinstance(datum, int):
+        low, high = -2**31, 2**31 - 1
+        if datum < low or datum > high:
+            return (
+                f"Avro validation error at '{field}': {datum} is outside the valid range "
+                f"for Avro 'int' ({low} to {high})."
+            )
+
+    if schema == "long" and isinstance(datum, int):
+        low, high = -2**63, 2**63 - 1
+        if datum < low or datum > high:
+            return (
+                f"Avro validation error at '{field}': {datum} is outside the valid range "
+                f"for Avro 'long' ({low} to {high})."
+            )
+
+    return None
 
 
 def _normalize_avro_nulls(
