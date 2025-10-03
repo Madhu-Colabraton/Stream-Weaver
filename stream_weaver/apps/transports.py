@@ -314,7 +314,21 @@ class KafkaTransport:
         if not final_candidate:
             return None, role
 
+        if self._looks_like_topic_record_suffix(final_candidate):
+            return None, role
+
         return final_candidate, role
+
+    def _looks_like_topic_record_suffix(self, candidate: str) -> bool:
+        pivot = candidate.rfind("-")
+        while pivot > 0:
+            record_name = candidate[pivot + 1 :]
+            if not record_name:
+                break
+            if _RECORD_NAME_PATTERN.match(record_name):
+                return any(ch.isalpha() and ch.isupper() for ch in record_name)
+            pivot = candidate.rfind("-", 0, pivot)
+        return False
 
     @staticmethod
     def _strip_role_prefix(
