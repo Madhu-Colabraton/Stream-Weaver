@@ -42,6 +42,7 @@ KafkaTransport = transports.KafkaTransport
         ("KEY.orders-key", "orders", "key"),
         ("orders-value", "orders", "value"),
         ("value.orders-value", "orders", "value"),
+        ("pho-com.sub.tropic-value", "pho-com.sub.tropic", "value"),
         ("payments-com.example.Payment", "payments", None),
         ("  payments-com.example.Payment-key  ", "payments", "key"),
     ],
