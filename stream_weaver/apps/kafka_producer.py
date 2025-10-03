@@ -6,12 +6,7 @@ from typing import Any, Dict, List, Optional, Set
 
 from flask import Blueprint, jsonify, render_template, request, url_for
 
-from stream_weaver.core import (
-    FetchError,
-    FieldValidationError,
-    SchemaProcessingError,
-    SchemaSource,
-)
+from stream_weaver.core import SchemaProcessingError
 
 from .registry import SESSION_STORE, SchemaRegistryError
 from .topics import collect_subject_topics
@@ -166,16 +161,23 @@ def api_send():
                 kafka_key = kafka_key_candidate
 
     version = payload.get("version")
-    metadata: Dict[str, Any] = {"subject": subject, "session": session_id}
-    if version is not None:
-        metadata["version"] = version
+    kind = (payload.get("kind") or "").strip()
+    if not kind:
+        return jsonify(error="Provide the schema kind from the tree pane."), 400
+
+    flattened_schema = payload.get("flattened_schema")
+    if not isinstance(flattened_schema, dict):
+        return jsonify(error="Provide the flattened schema from the tree pane."), 400
+
+    if not isinstance(instance, dict):
+        return jsonify(error="Instance must be a JSON object."), 400
+
+    validated = instance
 
     try:
-        load_result = workflow.load(SchemaSource(metadata=metadata))
-        validated = workflow.prepare_instance(load_result.kind, load_result.flattened_schema, instance)
         delivery = workflow.deliver(
-            load_result.kind,
-            load_result.flattened_schema,
+            kind,
+            flattened_schema,
             validated,
             app_properties=app_properties,
             transport_options={
@@ -186,9 +188,7 @@ def api_send():
                 "key": kafka_key,
             },
         )
-    except (FetchError, SchemaProcessingError) as exc:
-        return jsonify(error=str(exc)), 400
-    except FieldValidationError as exc:
+    except SchemaProcessingError as exc:
         return jsonify(error=str(exc)), 400
 
     ack = (delivery.metadata or {}).get("ack") if isinstance(delivery.metadata, dict) else None
@@ -201,6 +201,6 @@ def api_send():
         status=payload_json.get("status", "queued"),
         ack=ack or payload_json.get("ack"),
         validated_instance=validated,
-        kind=load_result.kind,
+        kind=kind,
         transport=transport_meta,
     )
