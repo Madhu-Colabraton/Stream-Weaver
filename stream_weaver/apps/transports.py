@@ -26,11 +26,17 @@ def _infer_topic_from_record_name(subject: str) -> Optional[str]:
     pivot = subject.rfind("-")
     while pivot > 0:
         record_name = subject[pivot + 1 :]
-        if record_name and _RECORD_NAME_PATTERN.match(record_name):
-            candidate = subject[:pivot].strip()
-            if candidate:
-                return candidate
-            break
+        if record_name:
+            normalised = record_name.strip().lower()
+            if normalised in {"key", "value"}:
+                pivot = subject.rfind("-", 0, pivot)
+                continue
+
+            if _RECORD_NAME_PATTERN.match(record_name):
+                candidate = subject[:pivot].strip()
+                if candidate:
+                    return candidate
+                break
         pivot = subject.rfind("-", 0, pivot)
     return None
 
