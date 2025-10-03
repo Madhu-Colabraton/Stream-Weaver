@@ -258,6 +258,11 @@ class KafkaTransport:
                     suffix_candidate = candidate
                 break
 
+        if suffix_candidate:
+            final_topic, role = self._finalise_topic_candidate(suffix_candidate, role)
+            if final_topic:
+                return final_topic, role
+
         for strategy in self._SUBJECT_STRATEGIES:
             try:
                 candidate = strategy(working)
@@ -267,11 +272,6 @@ class KafkaTransport:
                 final_topic, role = self._finalise_topic_candidate(candidate, role)
                 if final_topic:
                     return final_topic, role
-
-        if suffix_candidate:
-            final_topic, role = self._finalise_topic_candidate(suffix_candidate, role)
-            if final_topic:
-                return final_topic, role
 
         LOGGER.debug(
             "Topic inference failed for subject %r; detected role=%s",
@@ -303,7 +303,21 @@ class KafkaTransport:
         if not final_candidate:
             return None, role
 
+        if self._looks_like_topic_record_suffix(final_candidate):
+            return None, role
+
         return final_candidate, role
+
+    def _looks_like_topic_record_suffix(self, candidate: str) -> bool:
+        pivot = candidate.rfind("-")
+        while pivot > 0:
+            record_name = candidate[pivot + 1 :]
+            if not record_name:
+                break
+            if _RECORD_NAME_PATTERN.match(record_name):
+                return any(ch.isalpha() and ch.isupper() for ch in record_name)
+            pivot = candidate.rfind("-", 0, pivot)
+        return False
 
     @staticmethod
     def _strip_role_prefix(
