@@ -880,8 +880,16 @@ function handleConsumerMessageEvent(event) {
   })();
 
   const sequenceIsStale = isConsumerSequenceStale(responseSequence);
-  if (sequenceIsStale && !shouldProcessStaleConsumerMessage(messageDetail, payload, statusRaw)) {
-    return;
+  const isEmptyStatus = statusRaw === "empty";
+  const isUnsubscribedStatus = statusRaw === "unsubscribed";
+  if (sequenceIsStale) {
+    if (isEmptyStatus || isUnsubscribedStatus) {
+      markConsumerSequenceHandled(responseSequence);
+      return;
+    }
+    if (!shouldProcessStaleConsumerMessage(messageDetail, payload, statusRaw)) {
+      return;
+    }
   }
 
   clearConsumerNextAutoPollTimer();
@@ -899,7 +907,7 @@ function handleConsumerMessageEvent(event) {
     consumerState.msgNotifiedToJS = Boolean(notifiedFlag);
   }
 
-  if (statusRaw === "empty") {
+  if (isEmptyStatus) {
     if (typeof payload.topic === "string" && payload.topic.trim()) {
       consumerState.subscribedTopic = payload.topic.trim();
     }
@@ -935,7 +943,7 @@ function handleConsumerMessageEvent(event) {
     return;
   }
 
-  if (statusRaw === "unsubscribed") {
+  if (isUnsubscribedStatus) {
     consumerState.canRequestNext = false;
     consumerState.partitionManuallySelected = false;
     consumerState.awaitingNextRecord = false;
