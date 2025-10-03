@@ -597,6 +597,16 @@ function syncConsumerControls() {
     }
   }
 
+  if (kafkaOffsetModeInput) {
+    const disableOffsetMode = consumerState.subscribed;
+    kafkaOffsetModeInput.disabled = disableOffsetMode;
+    if (disableOffsetMode) {
+      kafkaOffsetModeInput.setAttribute("aria-disabled", "true");
+    } else {
+      removeAttributeIfPossible(kafkaOffsetModeInput, "aria-disabled");
+    }
+  }
+
   if (btnSubscribe) {
     const disableSubscribe = (
       !sessionReady
@@ -628,6 +638,15 @@ function syncConsumerControls() {
       btnNext.setAttribute("aria-disabled", "true");
     } else {
       removeAttributeIfPossible(btnNext, "aria-disabled");
+    }
+    const hasQueuedMessages = hasBufferedConsumerMessages()
+      || Boolean(consumerState.msgNotifiedToJS);
+    if (btnNext.classList) {
+      if (hasQueuedMessages) {
+        btnNext.classList.add("has-queued-messages");
+      } else {
+        btnNext.classList.remove("has-queued-messages");
+      }
     }
   }
 }
@@ -6562,8 +6581,10 @@ function renderMergedFormTree() {
       ? CURRENT.metadata.name.trim()
       : "";
   const headingSuffix = schemaName ? ` [${escapeHtml(schemaName)}]` : "";
+  const schemaKindLabel = typeof CURRENT.kind === "string" ? CURRENT.kind.trim() : "";
+  const formatSuffix = schemaKindLabel ? ` [${escapeHtml(schemaKindLabel.toUpperCase())}]` : "";
   const byteFieldHint = "Input area tinted blue - Represent byte fields&rsquo; data entry";
-  treePane.innerHTML = `<div class="tree-header"><h3>Schema & Values${headingSuffix}</h3><h5 class="schema-hint-inline">${byteFieldHint}</h5></div>`;
+  treePane.innerHTML = `<div class="tree-header"><h3>Schema & Values${headingSuffix}${formatSuffix}</h3><h5 class="schema-hint-inline">${byteFieldHint}</h5></div>`;
 
   if (!hasSchemaLoaded) {
     syncTreeDependentActionAvailability(false);

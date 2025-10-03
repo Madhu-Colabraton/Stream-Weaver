@@ -190,6 +190,15 @@ button.primary {
 }
 button.primary:hover { background: #000; }
 button.secondary { background: #f9fafb; }
+button.secondary.has-queued-messages {
+  background: #000;
+  color: #fff;
+}
+button.secondary.has-queued-messages:hover,
+button.secondary.has-queued-messages:focus {
+  background: #000;
+  color: #fff;
+}
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* Status/messages bar (next line) */

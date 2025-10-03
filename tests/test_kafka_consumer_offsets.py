@@ -210,3 +210,53 @@ def test_subscribe_latest_skips_to_end(client, registry_session_id, monkeypatch)
     assert payload["status"] == "ok"
     assert payload["metadata"]["offset"] == 1
     assert payload["validated_instance"] == latest_instance
+
+
+def test_next_skips_empty_messages_before_delivering_payload(client, registry_session_id):
+    subject = "stream-weaver.customer-value"
+    session_id = registry_session_id
+    topic = _resolve_topic(client, session_id, subject)
+
+    _seed_transport_message(
+        session_id,
+        subject,
+        topic,
+        offset=0,
+        instance=None,
+    )
+
+    expected_instance = {
+        "customer_id": "c-777",
+        "email": "queued@example.com",
+        "is_premium": False,
+    }
+    _seed_transport_message(
+        session_id,
+        subject,
+        topic,
+        offset=1,
+        instance=expected_instance,
+    )
+
+    subscribe_response = client.post(
+        "/kafka-consumer/api/subscribe",
+        json={
+            "session": session_id,
+            "subject": subject,
+            "topic": topic,
+            "partition": 0,
+            "offset_mode": "beginning",
+        },
+    )
+    assert subscribe_response.status_code == 200
+
+    next_response = client.post(
+        "/kafka-consumer/api/next",
+        json={"session": session_id},
+    )
+
+    assert next_response.status_code == 200
+    payload = next_response.get_json()
+    assert payload["status"] == "ok"
+    assert payload["metadata"]["offset"] == 1
+    assert payload["validated_instance"] == expected_instance

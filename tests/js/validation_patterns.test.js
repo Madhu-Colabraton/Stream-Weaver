@@ -521,21 +521,30 @@ test('renderMergedFormTree reflects schema metadata name', () => {
   );
 
   vm.runInContext(
-    'CURRENT.metadata = { name: "Customer Schema" }; CURRENT.fields = []; renderMergedFormTree();',
+    'CURRENT.kind = "json"; CURRENT.metadata = {}; CURRENT.fields = []; renderMergedFormTree();',
     sandbox,
   );
   assert.equal(
     treePane.innerHTML,
-    '<div class="tree-header"><h3>Schema & Values [Customer Schema]</h3><h5 class="schema-hint-inline">Input area tinted blue - Represent byte fields&rsquo; data entry</h5></div>'
+    '<div class="tree-header"><h3>Schema & Values [JSON]</h3><h5 class="schema-hint-inline">Input area tinted blue - Represent byte fields&rsquo; data entry</h5></div>'
   );
 
   vm.runInContext(
-    'CURRENT.metadata = { name: "A & B" }; CURRENT.fields = []; renderMergedFormTree();',
+    'CURRENT.metadata = { name: "Customer Schema" }; CURRENT.kind = "json"; CURRENT.fields = []; renderMergedFormTree();',
     sandbox,
   );
   assert.equal(
     treePane.innerHTML,
-    '<div class="tree-header"><h3>Schema & Values [A &amp; B]</h3><h5 class="schema-hint-inline">Input area tinted blue - Represent byte fields&rsquo; data entry</h5></div>'
+    '<div class="tree-header"><h3>Schema & Values [Customer Schema] [JSON]</h3><h5 class="schema-hint-inline">Input area tinted blue - Represent byte fields&rsquo; data entry</h5></div>'
+  );
+
+  vm.runInContext(
+    'CURRENT.metadata = { name: "A & B" }; CURRENT.kind = "avro"; CURRENT.fields = []; renderMergedFormTree();',
+    sandbox,
+  );
+  assert.equal(
+    treePane.innerHTML,
+    '<div class="tree-header"><h3>Schema & Values [A &amp; B] [AVRO]</h3><h5 class="schema-hint-inline">Input area tinted blue - Represent byte fields&rsquo; data entry</h5></div>'
   );
 });
 
@@ -672,6 +681,6 @@ test('handleLoadResponse persists metadata onto CURRENT', async () => {
   assert.equal(storedName, 'Inline Schema');
   assert.equal(
     treePane.innerHTML,
-    '<div class="tree-header"><h3>Schema & Values [Inline Schema]</h3><h5 class="schema-hint-inline">Input area tinted blue - Represent byte fields&rsquo; data entry</h5></div>'
+    '<div class="tree-header"><h3>Schema & Values [Inline Schema] [JSON]</h3><h5 class="schema-hint-inline">Input area tinted blue - Represent byte fields&rsquo; data entry</h5></div>'
   );
 });
