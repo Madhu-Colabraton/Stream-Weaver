@@ -12,7 +12,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from stream_weaver import create_app
-from stream_weaver.core import FetchError
+from stream_weaver.core import FetchError, SchemaSource
 from stream_weaver.apps.kafka_consumer import (
     SUBSCRIPTIONS,
     _SCHEMA_REGISTRY_CONNECTION_ERROR,
@@ -24,6 +24,7 @@ from stream_weaver.apps.registry import (
     SchemaRegistryConnectionError,
 )
 from stream_weaver.apps.transports import TRANSPORT
+from stream_weaver.apps.workflows import ProducerWorkflow
 
 kafka_consumer_module = importlib.import_module("stream_weaver.apps.kafka_consumer")
 
@@ -627,18 +628,26 @@ def test_kafka_consumer_unsubscribe_clears_subscription(client, registry_session
     assert "error" in missing_payload
 
 
-def test_producer_send_validates_and_enqueues(client, registry_session_id):
+def test_producer_send_uses_prevalidated_instance(client, registry_session_id):
     subject = "stream-weaver.customer-value"
+    workflow = ProducerWorkflow(session_store=SESSION_STORE)
+    load_result = workflow.load(
+        SchemaSource(metadata={"subject": subject, "session": registry_session_id})
+    )
+    instance = {
+        "customer_id": "c-1",
+        "email": "ada@example.com",
+        "is_premium": True,
+    }
     response = client.post(
         "/kafka-producer/api/send",
         json={
             "subject": subject,
             "session": registry_session_id,
-            "instance": {
-                "customer_id": "c-1",
-                "email": "ada@example.com",
-                "is_premium": "true",
-            },
+            "kind": load_result.kind,
+            "flattened_schema": load_result.flattened_schema,
+            "schema_metadata": load_result.metadata,
+            "instance": instance,
         },
     )
     assert response.status_code == 200
@@ -653,6 +662,7 @@ def test_producer_send_validates_and_enqueues(client, registry_session_id):
     transport_meta = payload.get("transport")
     assert transport_meta["session"] == registry_session_id
     assert transport_meta["subject"] == subject
+    assert payload["validated_instance"] == instance
 
 
 def test_consumer_validates_and_reuses_delivery(client, registry_session_id):

@@ -292,6 +292,18 @@ function buildPayloadForTransport(previewPayload) {
   }
 
   const payload = { ...previewPayload };
+  if (CURRENT && typeof CURRENT.kind === "string" && CURRENT.kind) {
+    payload.kind = CURRENT.kind;
+  }
+  if (CURRENT && CURRENT.flattened_schema && typeof CURRENT.flattened_schema === "object") {
+    payload.flattened_schema = CURRENT.flattened_schema;
+  }
+  if (CURRENT && CURRENT.metadata && typeof CURRENT.metadata === "object") {
+    const clonedMetadata = { ...CURRENT.metadata };
+    if (Object.keys(clonedMetadata).length > 0) {
+      payload.schema_metadata = clonedMetadata;
+    }
+  }
   const kafkaHeaderProps = getKafkaHeaderAppProperties();
 
   if (kafkaHeaderProps && typeof kafkaHeaderProps === "object") {
