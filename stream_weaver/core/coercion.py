@@ -197,6 +197,29 @@ def _ensure_bytes_value(value: Any) -> bytes:
             return b""
     return b""
 
+
+def _ensure_avro_integer_range(value: int, spec: Dict[str, Any] | None) -> None:
+    if not spec:
+        return
+
+    type_label = str(spec.get("type") or "").lower()
+    if type_label == "int":
+        low, high = -2**31, 2**31 - 1
+    elif type_label == "long":
+        low, high = -2**63, 2**63 - 1
+    else:
+        return
+
+    if value < low or value > high:
+        field_label = spec.get("name") or spec.get("path") or "value"
+        raise ValueError(
+            (
+                f"Avro validation error at '{field_label}': {value} is outside the valid range "
+                f"for Avro '{type_label}' ({low} to {high})."
+            )
+        )
+
+
 from server.field_spec import build_json_field_specs, build_avro_field_specs
 
 
@@ -271,9 +294,12 @@ def _coerce_value(value: Any, spec: Dict[str, Any] | None) -> Any:
 
     if t in ("integer", "int", "long"):
         try:
-            return int(value)
+            coerced = int(value)
         except Exception:  # pragma: no cover - defensive fallback
             return 0
+
+        _ensure_avro_integer_range(coerced, spec)
+        return coerced
 
     if t in ("number", "float", "double", "decimal"):
         try:

@@ -409,6 +409,48 @@ test('validateValueAgainstSpec enforces default regexes', () => {
   });
 });
 
+test('validateValueAgainstSpec enforces Avro int bounds', () => {
+  const spec = {
+    name: 'avroInt',
+    type: 'int',
+    avroType: 'int',
+    avroMin: String(-(2 ** 31)),
+    avroMax: String((2 ** 31) - 1),
+    min: -(2 ** 31),
+    max: (2 ** 31) - 1,
+  };
+
+  assert.equal(validateValueAgainstSpec(String((2 ** 31) - 1), spec).ok, true);
+  const overflow = validateValueAgainstSpec(String(2 ** 31), spec);
+  assert.equal(overflow.ok, false);
+  assert.match(overflow.msg, /Avro 'int'/);
+
+  const underflow = validateValueAgainstSpec(String(-(2 ** 31) - 1), spec);
+  assert.equal(underflow.ok, false);
+  assert.match(underflow.msg, /Avro 'int'/);
+});
+
+test('validateValueAgainstSpec enforces Avro long bounds with BigInt', () => {
+  const min = BigInt('-9223372036854775808');
+  const max = BigInt('9223372036854775807');
+  const spec = {
+    name: 'avroLong',
+    type: 'long',
+    avroType: 'long',
+    avroMin: String(min),
+    avroMax: String(max),
+  };
+
+  assert.equal(validateValueAgainstSpec(String(max), spec).ok, true);
+  const above = validateValueAgainstSpec(String(max + 1n), spec);
+  assert.equal(above.ok, false);
+  assert.match(above.msg, /Avro 'long'/);
+
+  const below = validateValueAgainstSpec(String(min - 1n), spec);
+  assert.equal(below.ok, false);
+  assert.match(below.msg, /Avro 'long'/);
+});
+
 test('validateValueAgainstSpec enforces const equality', () => {
   const spec = { name: 'group', type: 'string', const: 'phb.group' };
   assertValid(spec, 'phb.group', 'const string');
@@ -419,6 +461,37 @@ test('coerceBySpec returns constant literal values', () => {
   const spec = { name: 'region', type: 'string', const: 'us-west-2' };
   const coerced = coerceBySpec('ignored', spec);
   assert.equal(coerced, 'us-west-2');
+});
+
+test('coerceBySpec enforces Avro int bounds', () => {
+  const spec = {
+    name: 'limitInt',
+    type: 'int',
+    avroType: 'int',
+    avroMin: String(-(2 ** 31)),
+    avroMax: String((2 ** 31) - 1),
+    min: -(2 ** 31),
+    max: (2 ** 31) - 1,
+  };
+
+  assert.equal(coerceBySpec(String((2 ** 31) - 1), spec), (2 ** 31) - 1);
+  assert.throws(() => coerceBySpec(String(2 ** 31), spec), /Avro 'int'/);
+});
+
+test('coerceBySpec enforces Avro long bounds', () => {
+  const min = BigInt('-9223372036854775808');
+  const max = BigInt('9223372036854775807');
+  const spec = {
+    name: 'limitLong',
+    type: 'long',
+    avroType: 'long',
+    avroMin: String(min),
+    avroMax: String(max),
+  };
+
+  assert.equal(coerceBySpec(String(max), spec), Number(max));
+  assert.throws(() => coerceBySpec(String(max + 1n), spec), /Avro 'long'/);
+  assert.throws(() => coerceBySpec(String(min - 1n), spec), /Avro 'long'/);
 });
 
 test('coerceBySpec decodes bytes values into numeric arrays', () => {

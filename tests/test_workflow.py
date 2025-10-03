@@ -315,6 +315,24 @@ def test_prepare_instance_wraps_value_error(monkeypatch):
     assert str(excinfo.value) == "bad payload"
 
 
+def test_prepare_instance_wraps_coercion_value_error():
+    workflow = SchemaWorkflow()
+
+    schema = {
+        "type": "record",
+        "name": "SampleRecord",
+        "namespace": "com.mycorp.mynamespace",
+        "fields": [
+            {"name": "my_field1", "type": "int"},
+        ],
+    }
+
+    with pytest.raises(FieldValidationError) as excinfo:
+        workflow.prepare_instance("avro", schema, {"my_field1": 3_123_123_123})
+
+    assert "outside the valid range for Avro 'int'" in str(excinfo.value)
+
+
 def test_export_returns_debug_zip_when_validation_bugs(monkeypatch):
     workflow = SchemaWorkflow()
 

@@ -1,6 +1,8 @@
 import pathlib
 import sys
 
+import pytest
+
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -159,3 +161,22 @@ def test_avro_union_default_wrapped_by_field_name_is_scrubbed():
     cleaned = validate_and_render_export("avro", schema, dict(instance))
 
     assert cleaned["union_example"] is None
+
+
+def test_avro_int_range_error_is_human_readable():
+    schema = {
+        "type": "record",
+        "name": "SampleRecord",
+        "namespace": "com.mycorp.mynamespace",
+        "fields": [
+            {"name": "my_field1", "type": "int"},
+        ],
+    }
+
+    with pytest.raises(ValueError) as excinfo:
+        validate_and_render_export("avro", schema, {"my_field1": 3_123_123_123})
+
+    assert (
+        "outside the valid range for Avro 'int' (-2147483648 to 2147483647)"
+        in str(excinfo.value)
+    )

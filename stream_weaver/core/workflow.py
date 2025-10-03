@@ -149,12 +149,14 @@ class SchemaWorkflow:
 
     # --------- A5 ---------
     def prepare_instance(self, kind: str, schema: Dict[str, Any], instance: Dict[str, Any]) -> Dict[str, Any]:
-        coerced = coerce_instance_by_fields(kind, schema, instance)
         try:
-            return validate_and_render_export(kind, schema, coerced)
+            coerced = coerce_instance_by_fields(kind, schema, instance)
+            validated = validate_and_render_export(kind, schema, coerced)
         except ValueError as exc:
             message = str(exc) or "Validation failed"
             raise FieldValidationError(message) from exc
+
+        return validated
 
     # --------- A6 ---------
     def deliver(self, kind: str, schema: Dict[str, Any], instance: Dict[str, Any]) -> DeliveryResult:

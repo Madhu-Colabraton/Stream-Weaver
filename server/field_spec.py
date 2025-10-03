@@ -2,6 +2,12 @@ import base64
 from collections import OrderedDict
 
 
+AVRO_INT_MIN = -(2 ** 31)
+AVRO_INT_MAX = (2 ** 31) - 1
+AVRO_LONG_MIN = -(2 ** 63)
+AVRO_LONG_MAX = (2 ** 63) - 1
+
+
 def _decode_hex_string(value):
     if not isinstance(value, str):
         return None
@@ -355,6 +361,25 @@ def _build_avro_leaf_spec(
         "required": required,
         "nullable": nullable
     }
+
+    avro_type = None
+    if isinstance(ftype, str):
+        avro_type = ftype.lower()
+    elif isinstance(ftype, dict):
+        inner_type = ftype.get("type")
+        if isinstance(inner_type, str):
+            avro_type = inner_type.lower()
+
+    if avro_type in {"int", "long"}:
+        entry["avroType"] = avro_type
+        if avro_type == "int":
+            entry.setdefault("min", AVRO_INT_MIN)
+            entry.setdefault("max", AVRO_INT_MAX)
+            entry.setdefault("avroMin", str(AVRO_INT_MIN))
+            entry.setdefault("avroMax", str(AVRO_INT_MAX))
+        else:
+            entry.setdefault("avroMin", str(AVRO_LONG_MIN))
+            entry.setdefault("avroMax", str(AVRO_LONG_MAX))
 
     if container_type == "record":
         entry["avroRecordPlaceholder"] = True

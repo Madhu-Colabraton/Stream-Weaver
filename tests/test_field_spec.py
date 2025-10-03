@@ -98,6 +98,49 @@ def test_avro_field_specs_include_logical_type_and_size_facets():
     assert optional_fixed_spec["max"] == 9999
 
 
+def test_avro_field_specs_include_numeric_bounds_for_integers():
+    schema = OrderedDict(
+        {
+            "type": "record",
+            "name": "BoundsRecord",
+            "fields": [
+                OrderedDict({"name": "int_id", "type": "int"}),
+                OrderedDict({"name": "long_id", "type": "long"}),
+                OrderedDict(
+                    {
+                        "name": "narrow_int",
+                        "type": OrderedDict({"type": "int", "min": -5, "max": 5}),
+                    }
+                ),
+            ],
+        }
+    )
+
+    specs = build_avro_field_specs(schema)
+    by_name = _spec_by_name(specs)
+
+    int_spec = by_name["int_id"]
+    assert int_spec["avroType"] == "int"
+    assert int_spec["min"] == -(2 ** 31)
+    assert int_spec["max"] == (2 ** 31) - 1
+    assert int_spec["avroMin"] == str(-(2 ** 31))
+    assert int_spec["avroMax"] == str((2 ** 31) - 1)
+
+    long_spec = by_name["long_id"]
+    assert long_spec["avroType"] == "long"
+    assert long_spec["avroMin"] == str(-(2 ** 63))
+    assert long_spec["avroMax"] == str((2 ** 63) - 1)
+    assert "min" not in long_spec
+    assert "max" not in long_spec
+
+    narrow_spec = by_name["narrow_int"]
+    assert narrow_spec["min"] == -5
+    assert narrow_spec["max"] == 5
+    assert narrow_spec["avroType"] == "int"
+    assert narrow_spec["avroMin"] == str(-(2 ** 31))
+    assert narrow_spec["avroMax"] == str((2 ** 31) - 1)
+
+
 def test_avro_field_specs_mark_nested_records_as_placeholders():
     schema = OrderedDict(
         {
