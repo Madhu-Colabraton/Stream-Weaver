@@ -1176,7 +1176,7 @@ def _message_entry_is_meaningful(entry: Dict[str, Any]) -> bool:
 
 def _prefetch_subscription_messages(
     subscription: SubscriptionState, *, poll_timeout: float = 60.0
-) -> Optional[Dict[str, Any]]:
+) -> Optional[Tuple[Any, int]]:
     """Poll Kafka once and enqueue the record when it contains data."""
 
     commit_required = (not subscription.auto_commit) or (
@@ -1187,30 +1187,48 @@ def _prefetch_subscription_messages(
     if not isinstance(max_batch, int) or max_batch <= 0:
         max_batch = 1
 
-    message_entry = _find_next_message(subscription)
-    if not message_entry:
-        return None
+    first_attempt = True
+    initial_poll_timeout = max(0.0, min(poll_timeout, 0.1))
+    message_entry: Optional[Dict[str, Any]] = None
 
-    if not _message_entry_is_meaningful(message_entry):
+    while True:
+        timeout = initial_poll_timeout if first_attempt else 0.0
+        first_attempt = False
+        message_entry = _find_next_message(subscription, poll_timeout=timeout)
+        if not message_entry:
+            return None
+
+        has_value = message_entry.get("has_value")
+        if has_value is None:
+            has_value = _message_entry_is_meaningful(message_entry)
+        else:
+            has_value = bool(has_value)
+
+        if has_value and _message_entry_is_meaningful(message_entry):
+            break
+
         _record_subscription_progress(subscription, message_entry)
 
         if commit_required:
-            _commit_subscription_message(subscription, message_entry)
-
-        return None
+            try:
+                _commit_subscription_message(subscription, message_entry)
+            except RuntimeError as exc:
+                _requeue_subscription_message(subscription, message_entry)
+                return _build_commit_error_response(exc)
 
     _ensure_subscription_queue(subscription)
 
-    first_poll = True
     buffered = 1
 
     with subscription.queue_lock:
         subscription.message_queue.append(message_entry)
         subscription.message_notified = True
 
+    batch_first_poll = True
+
     while buffered < max_batch:
-        timeout = poll_timeout if first_poll else 0.0
-        first_poll = False
+        timeout = poll_timeout if batch_first_poll else 0.0
+        batch_first_poll = False
 
         message_entry = _find_next_message(subscription, poll_timeout=timeout)
         if not message_entry:
