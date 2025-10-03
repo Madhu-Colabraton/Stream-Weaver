@@ -736,21 +736,85 @@ def _prime_consumer_assignment(
 
     while time.monotonic() < deadline:
         for timeout in timeouts:
+            message = None
             try:
-                poll_fn(timeout)
+                message = poll_fn(timeout)
             except TypeError:
                 try:
-                    poll_fn()
+                    message = poll_fn()
                 except Exception:
                     return
             except Exception:
                 return
+
+            if message is not None:
+                _rewind_polled_message(consumer, message)
 
             if _assignment_ready():
                 return
 
         time.sleep(0.05)
 
+
+def _rewind_polled_message(consumer: Any, message: Any) -> None:
+    """Seek back to the offset of a message consumed during assignment priming."""
+
+    if message is None:
+        return
+
+    error_fn = getattr(message, "error", None)
+    if callable(error_fn):
+        try:
+            error = error_fn()
+        except Exception:
+            error = None
+        if error:
+            return
+
+    seek_fn = getattr(consumer, "seek", None)
+    if not callable(seek_fn):
+        return
+
+    topic_fn = getattr(message, "topic", None)
+    partition_fn = getattr(message, "partition", None)
+    offset_fn = getattr(message, "offset", None)
+
+    try:
+        topic = topic_fn() if callable(topic_fn) else None
+    except Exception:
+        topic = None
+
+    try:
+        partition = partition_fn() if callable(partition_fn) else None
+    except Exception:
+        partition = None
+
+    if not isinstance(topic, str) or not isinstance(partition, int):
+        return
+
+    offset_value: Optional[int] = None
+    if callable(offset_fn):
+        try:
+            offset_candidate = offset_fn()
+        except Exception:
+            offset_candidate = None
+        if isinstance(offset_candidate, int) and offset_candidate >= 0:
+            offset_value = offset_candidate
+
+    if offset_value is None:
+        return
+
+    target = TopicPartition(topic, partition, offset_value)
+
+    try:
+        seek_fn(target)
+    except TypeError:
+        try:  # pragma: no cover - defensive fallback for unexpected signatures
+            seek_fn(topic, partition, offset_value)
+        except Exception:
+            return
+    except Exception:
+        return
 
 def _should_retry_seek(exc: Exception) -> bool:
     """Determine whether a seek failure warrants retrying after polling."""
