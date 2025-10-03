@@ -47,6 +47,7 @@ KafkaTransport = transports.KafkaTransport
             "partyref.partymaster.v1-value",
             "value",
         ),
+        ("pho-com.sub.tropic-value", "pho-com.sub.tropic", "value"),
         ("payments-com.example.Payment", "payments", None),
         ("  payments-com.example.Payment-key  ", "payments", "key"),
     ],
