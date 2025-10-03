@@ -50,6 +50,12 @@ KafkaTransport = transports.KafkaTransport
         ("pho-com.sub.tropic-value", "pho-com.sub.tropic", "value"),
         ("payments-com.example.Payment", "payments", None),
         ("  payments-com.example.Payment-key  ", "payments", "key"),
+        (
+            "partyref.partymaster.v1-value-value",
+            "partyref.partymaster.v1-value",
+            "value",
+        ),
+        ("pho-com.sub.tropic-value", "pho-com.sub.tropic", "value"),
     ],
 )
 def test_derive_topic_from_subject_variants(
@@ -93,6 +99,11 @@ def test_derive_topic_from_subject_edge_cases(caplog: pytest.LogCaptureFixture) 
         ("Key.orders-key", "orders"),
         ("orders-value", "orders"),
         ("payments-com.example.Payment", "payments"),
+        (
+            "partyref.partymaster.v1-value-value",
+            "partyref.partymaster.v1-value",
+        ),
+        ("pho-com.sub.tropic-value", "pho-com.sub.tropic"),
     ],
 )
 def test_resolve_topic_prefers_inference_over_configuration(

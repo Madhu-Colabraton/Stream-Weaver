@@ -26,17 +26,18 @@ def _infer_topic_from_record_name(subject: str) -> Optional[str]:
     pivot = subject.rfind("-")
     while pivot > 0:
         record_name = subject[pivot + 1 :]
-        if record_name:
-            normalised = record_name.strip().lower()
-            if normalised in {"key", "value"}:
+        if record_name and _RECORD_NAME_PATTERN.match(record_name):
+            if record_name.strip().casefold() in {"key", "value"}:
                 pivot = subject.rfind("-", 0, pivot)
                 continue
-
-            if _RECORD_NAME_PATTERN.match(record_name):
-                candidate = subject[:pivot].strip()
-                if candidate:
-                    return candidate
-                break
+            tail = record_name.rsplit(".", 1)[-1]
+            if not any(char.isupper() for char in tail):
+                pivot = subject.rfind("-", 0, pivot)
+                continue
+            candidate = subject[:pivot].strip()
+            if candidate:
+                return candidate
+            break
         pivot = subject.rfind("-", 0, pivot)
     return None
 
@@ -251,6 +252,7 @@ class KafkaTransport:
             return None, role
 
         suffix_candidate: Optional[str] = None
+        suffix_topic: Optional[str] = None
         lowered = working.lower()
         for suffix, suffix_role in self._ROLE_SUFFIXES:
             suffix_lower = suffix.lower()
@@ -267,7 +269,7 @@ class KafkaTransport:
         if suffix_candidate:
             final_topic, role = self._finalise_topic_candidate(suffix_candidate, role)
             if final_topic:
-                return final_topic, role
+                suffix_topic = final_topic
 
         for strategy in self._SUBJECT_STRATEGIES:
             try:
@@ -278,6 +280,9 @@ class KafkaTransport:
                 final_topic, role = self._finalise_topic_candidate(candidate, role)
                 if final_topic:
                     return final_topic, role
+
+        if suffix_topic:
+            return suffix_topic, role
 
         LOGGER.debug(
             "Topic inference failed for subject %r; detected role=%s",

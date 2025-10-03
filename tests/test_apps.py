@@ -12,7 +12,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from stream_weaver import create_app
-from stream_weaver.core import FetchError, SchemaSource
+from stream_weaver.core import DeliveryResult, FetchError, SchemaSource
 from stream_weaver.apps.kafka_consumer import (
     SUBSCRIPTIONS,
     _SCHEMA_REGISTRY_CONNECTION_ERROR,
@@ -27,6 +27,7 @@ from stream_weaver.apps.transports import TRANSPORT
 from stream_weaver.apps.workflows import ProducerWorkflow
 
 kafka_consumer_module = importlib.import_module("stream_weaver.apps.kafka_consumer")
+kafka_producer_module = importlib.import_module("stream_weaver.apps.kafka_producer")
 
 CUSTOMER_AVRO_SCHEMA = {
     "type": "record",
@@ -239,6 +240,50 @@ def test_kafka_producer_topics_endpoint_returns_subject_topics(client):
     )
     assert payload["subject_topics"]["stream-weaver.order-json"] == "stream-weaver.order"
     assert payload["topic_partitions"] == {}
+
+
+def test_kafka_producer_send_serialises_ack_bytes(
+    client, monkeypatch, registry_session_id
+):
+    def fake_deliver(*_args, **_kwargs):
+        metadata = {
+            "ack": {
+                "kafka": {
+                    "opaque": b"\xe2\x9c\x93",
+                    "sequence": [b"\x00", memoryview(b"mv")],
+                }
+            },
+            "transport": {"topic": "demo.topic", "key": b"binary-key"},
+        }
+        payload = json.dumps(
+            {"status": "queued", "ack": {"kafka": {"note": "from payload"}}}
+        ).encode("utf-8")
+        return DeliveryResult(
+            payload=payload,
+            mimetype="application/json",
+            filename=None,
+            inline=True,
+            metadata=metadata,
+        )
+
+    monkeypatch.setattr(kafka_producer_module.workflow, "deliver", fake_deliver)
+
+    response = client.post(
+        "/kafka-producer/api/send",
+        json={
+            "subject": "demo.subject-value",
+            "session": registry_session_id,
+            "kind": "json",
+            "flattened_schema": {"type": "object", "properties": {}},
+            "instance": {},
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["status"] == "queued"
+    assert payload["ack"] == {"kafka": {"opaque": "✓", "sequence": ["\u0000", "mv"]}}
+    assert payload["transport"] == {"topic": "demo.topic", "key": "binary-key"}
 
 
 def test_kafka_consumer_topics_endpoint_returns_subject_topics(client):
