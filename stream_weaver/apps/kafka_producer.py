@@ -16,6 +16,20 @@ kafka_producer = Blueprint("kafka_producer", __name__, url_prefix="/kafka-produc
 workflow = ProducerWorkflow(session_store=SESSION_STORE)
 
 
+def _normalise_json_field(value: Any) -> Any:
+    """Coerce values so they are safe to emit via :func:`jsonify`."""
+
+    if isinstance(value, dict):
+        return {key: _normalise_json_field(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_normalise_json_field(item) for item in value]
+    if isinstance(value, memoryview):
+        value = value.tobytes()
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).decode("utf-8", errors="replace")
+    return value
+
+
 def _extract_session(payload: Dict[str, Any]) -> str:
     session_id = (payload.get("session") or request.args.get("session") or "").strip()
     if not session_id:
@@ -197,10 +211,17 @@ def api_send():
     )
     payload_json = json.loads(delivery.payload.decode("utf-8")) if delivery.payload else {}
 
+    ack_payload = ack if ack else payload_json.get("ack")
+    if ack_payload is not None:
+        ack_payload = _normalise_json_field(ack_payload)
+    transport_payload = (
+        _normalise_json_field(transport_meta) if transport_meta is not None else None
+    )
+
     return jsonify(
         status=payload_json.get("status", "queued"),
-        ack=ack or payload_json.get("ack"),
+        ack=ack_payload,
         validated_instance=validated,
         kind=kind,
-        transport=transport_meta,
+        transport=transport_payload,
     )

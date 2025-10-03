@@ -27,6 +27,13 @@ def _infer_topic_from_record_name(subject: str) -> Optional[str]:
     while pivot > 0:
         record_name = subject[pivot + 1 :]
         if record_name and _RECORD_NAME_PATTERN.match(record_name):
+            if record_name.strip().casefold() in {"key", "value"}:
+                pivot = subject.rfind("-", 0, pivot)
+                continue
+            tail = record_name.rsplit(".", 1)[-1]
+            if not any(char.isupper() for char in tail):
+                pivot = subject.rfind("-", 0, pivot)
+                continue
             candidate = subject[:pivot].strip()
             if candidate:
                 return candidate
@@ -245,6 +252,7 @@ class KafkaTransport:
             return None, role
 
         suffix_candidate: Optional[str] = None
+        suffix_topic: Optional[str] = None
         lowered = working.lower()
         for suffix, suffix_role in self._ROLE_SUFFIXES:
             suffix_lower = suffix.lower()
@@ -258,6 +266,11 @@ class KafkaTransport:
                     suffix_candidate = candidate
                 break
 
+        if suffix_candidate:
+            final_topic, role = self._finalise_topic_candidate(suffix_candidate, role)
+            if final_topic:
+                suffix_topic = final_topic
+
         for strategy in self._SUBJECT_STRATEGIES:
             try:
                 candidate = strategy(working)
@@ -268,10 +281,8 @@ class KafkaTransport:
                 if final_topic:
                     return final_topic, role
 
-        if suffix_candidate:
-            final_topic, role = self._finalise_topic_candidate(suffix_candidate, role)
-            if final_topic:
-                return final_topic, role
+        if suffix_topic:
+            return suffix_topic, role
 
         LOGGER.debug(
             "Topic inference failed for subject %r; detected role=%s",
