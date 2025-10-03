@@ -2978,6 +2978,9 @@ function iconNameForType(primaryType, { isEnum = false, normalizedTypes = [] } =
 
 // ---------- Validation regex defaults ----------
 const RX_INTEGER = /^-?(?:0|[1-9]\d*)$/;
+const RX_SIGNED_INTEGER = /^[+-]?(?:0|[1-9]\d*)$/;
+const BIGINT_MIN_SAFE = BigInt(Number.MIN_SAFE_INTEGER);
+const BIGINT_MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 const RX_NON_NEGATIVE_INTEGER = /^(?:0|[1-9]\d*)$/;
 const RX_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 const RX_DECIMAL = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
@@ -8938,6 +8941,78 @@ function attachPerFieldValidation() {
   }
 }
 
+function parseIntegerLiteral(value) {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const literal = value.trim();
+  if (!literal) {
+    return null;
+  }
+  if (!RX_SIGNED_INTEGER.test(literal)) {
+    return null;
+  }
+  try {
+    const bigIntValue = BigInt(literal);
+    const fitsInNumber = bigIntValue >= BIGINT_MIN_SAFE && bigIntValue <= BIGINT_MAX_SAFE;
+    return {
+      bigIntValue,
+      fitsInNumber,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function parseIntegerLikeToBigInt(value) {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value === "bigint") {
+    return value;
+  }
+  if (typeof value === "number") {
+    if (!Number.isFinite(value) || !Number.isInteger(value)) {
+      return null;
+    }
+    return BigInt(value);
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return null;
+    }
+    if (!RX_SIGNED_INTEGER.test(trimmed)) {
+      return null;
+    }
+    try {
+      return BigInt(trimmed);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function buildAvroRangeMessage(name, avroType, min, max) {
+  const typeLabel = avroType ? `Avro '${avroType}'` : "Avro";
+  const hasMin = min !== undefined && min !== null && String(min) !== "";
+  const hasMax = max !== undefined && max !== null && String(max) !== "";
+  const minLabel = hasMin ? String(min) : null;
+  const maxLabel = hasMax ? String(max) : null;
+
+  if (hasMin && hasMax) {
+    return `“${name}” must be between ${minLabel} and ${maxLabel} (${typeLabel}).`;
+  }
+  if (hasMin) {
+    return `“${name}” must be ≥ ${minLabel} (${typeLabel}).`;
+  }
+  if (hasMax) {
+    return `“${name}” must be ≤ ${maxLabel} (${typeLabel}).`;
+  }
+  return `“${name}” must be ${typeLabel}.`;
+}
+
 // Core single-field validation
 function validateValueAgainstSpec(raw, spec) {
   // Normalize aliases early
@@ -9077,33 +9152,133 @@ function validateValueAgainstSpec(raw, spec) {
     case "integer":
     case "int":
     case "long": {
-      const expected = defaultPatternInfo?.description || "an integer";
+      const avroType = (spec?.avroType ? String(spec.avroType).toLowerCase() : "");
+      const fallbackExpected = avroType === "int"
+        ? "an Avro int"
+        : avroType === "long"
+          ? "an Avro long"
+          : "an integer";
+      const expected = defaultPatternInfo?.description || fallbackExpected;
+      const avroRangeMessageText = () => {
+        if (avroType === "int" || avroType === "long") {
+          const rangeMin = spec?.avroMin ?? minNum;
+          const rangeMax = spec?.avroMax ?? maxNum;
+          return buildAvroRangeMessage(name, avroType, rangeMin, rangeMax);
+        }
+        return null;
+      };
+
       if (trimmed === "") {
         return { ok: false, msg: `“${name}” must be ${expected}.` };
       }
+
       if (defaultPatternInfo) {
         if (!matchesDefaultPattern(defaultPatternInfo, s, trimmed)) {
           return { ok: false, msg: `“${name}” must be ${expected}.` };
         }
-      } else {
-        const numeric = Number(trimmed);
-        if (!Number.isFinite(numeric) || !Number.isInteger(numeric)) {
+      }
+
+      const parsedInteger = parseIntegerLiteral(trimmed);
+      if (!parsedInteger) {
+        return { ok: false, msg: `“${name}” must be ${expected}.` };
+      }
+
+      const { bigIntValue, fitsInNumber } = parsedInteger;
+      const useBigInt = avroType === "long" || !fitsInNumber;
+      const numberValue = fitsInNumber ? Number(bigIntValue) : Number.parseFloat(trimmed);
+
+      if (!useBigInt) {
+        if (!Number.isFinite(numberValue) || !Number.isInteger(numberValue)) {
           return { ok: false, msg: `“${name}” must be ${expected}.` };
         }
       }
-      const n = Number(trimmed);
-      if (!Number.isFinite(n) || !Number.isInteger(n)) {
-        return { ok: false, msg: `“${name}” must be ${expected}.` };
-      }
+
       if (multipleOf !== undefined && multipleOf !== null) {
-        if (!isMultipleWithinTolerance(n, multipleOf)) {
+        if (useBigInt) {
+          const multipleBig = parseIntegerLikeToBigInt(multipleOf);
+          if (multipleBig && multipleBig !== 0n) {
+            if (bigIntValue % multipleBig !== 0n) {
+              return { ok: false, msg: `“${name}” must be a multiple of ${multipleOf}.` };
+            }
+          } else {
+            if (!Number.isFinite(numberValue) || !isMultipleWithinTolerance(numberValue, multipleOf)) {
+              return { ok: false, msg: `“${name}” must be a multiple of ${multipleOf}.` };
+            }
+          }
+        } else if (!isMultipleWithinTolerance(numberValue, multipleOf)) {
           return { ok: false, msg: `“${name}” must be a multiple of ${multipleOf}.` };
         }
       }
-      if (minNum !== undefined && n < Number(minNum)) return { ok: false, msg: `“${name}” must be ≥ ${minNum}.` };
-      if (maxNum !== undefined && n > Number(maxNum)) return { ok: false, msg: `“${name}” must be ≤ ${maxNum}.` };
-      if (exclusiveMin !== undefined && n <= Number(exclusiveMin)) return { ok: false, msg: `“${name}” must be > ${exclusiveMin}.` };
-      if (exclusiveMax !== undefined && n >= Number(exclusiveMax)) return { ok: false, msg: `“${name}” must be < ${exclusiveMax}.` };
+
+      if (!useBigInt) {
+        if (minNum !== undefined) {
+          const minValue = Number(minNum);
+          if (Number.isFinite(minValue) && numberValue < minValue) {
+            const rangeMsg = avroRangeMessageText();
+            return { ok: false, msg: rangeMsg || `“${name}” must be ≥ ${minNum}.` };
+          }
+        }
+        if (maxNum !== undefined) {
+          const maxValue = Number(maxNum);
+          if (Number.isFinite(maxValue) && numberValue > maxValue) {
+            const rangeMsg = avroRangeMessageText();
+            return { ok: false, msg: rangeMsg || `“${name}” must be ≤ ${maxNum}.` };
+          }
+        }
+        if (exclusiveMin !== undefined) {
+          const exclusiveMinValue = Number(exclusiveMin);
+          if (Number.isFinite(exclusiveMinValue) && numberValue <= exclusiveMinValue) {
+            return { ok: false, msg: `“${name}” must be > ${exclusiveMin}.` };
+          }
+        }
+        if (exclusiveMax !== undefined) {
+          const exclusiveMaxValue = Number(exclusiveMax);
+          if (Number.isFinite(exclusiveMaxValue) && numberValue >= exclusiveMaxValue) {
+            return { ok: false, msg: `“${name}” must be < ${exclusiveMax}.` };
+          }
+        }
+      } else {
+        if (minNum !== undefined) {
+          const minBig = parseIntegerLikeToBigInt(minNum);
+          if (minBig !== null && bigIntValue < minBig) {
+            const rangeMsg = avroRangeMessageText();
+            return { ok: false, msg: rangeMsg || `“${name}” must be ≥ ${minNum}.` };
+          }
+        }
+        if (maxNum !== undefined) {
+          const maxBig = parseIntegerLikeToBigInt(maxNum);
+          if (maxBig !== null && bigIntValue > maxBig) {
+            const rangeMsg = avroRangeMessageText();
+            return { ok: false, msg: rangeMsg || `“${name}” must be ≤ ${maxNum}.` };
+          }
+        }
+        if (exclusiveMin !== undefined) {
+          const exclusiveMinBig = parseIntegerLikeToBigInt(exclusiveMin);
+          if (exclusiveMinBig !== null && bigIntValue <= exclusiveMinBig) {
+            return { ok: false, msg: `“${name}” must be > ${exclusiveMin}.` };
+          }
+        }
+        if (exclusiveMax !== undefined) {
+          const exclusiveMaxBig = parseIntegerLikeToBigInt(exclusiveMax);
+          if (exclusiveMaxBig !== null && bigIntValue >= exclusiveMaxBig) {
+            return { ok: false, msg: `“${name}” must be < ${exclusiveMax}.` };
+          }
+        }
+      }
+
+      if (avroType === "int" || avroType === "long") {
+        const avroMin = spec?.avroMin ?? null;
+        const avroMax = spec?.avroMax ?? null;
+        const avroMinBig = parseIntegerLikeToBigInt(avroMin);
+        if (avroMinBig !== null && bigIntValue < avroMinBig) {
+          return { ok: false, msg: buildAvroRangeMessage(name, avroType, avroMin, avroMax) };
+        }
+        const avroMaxBig = parseIntegerLikeToBigInt(avroMax);
+        if (avroMaxBig !== null && bigIntValue > avroMaxBig) {
+          return { ok: false, msg: buildAvroRangeMessage(name, avroType, avroMin, avroMax) };
+        }
+      }
+
       return { ok: true };
     }
     case "number":
