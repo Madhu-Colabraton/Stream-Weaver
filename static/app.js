@@ -9585,8 +9585,103 @@ function coerceBySpec(raw, spec) {
     case "integer":
     case "int":
     case "long": {
-      const n = Number(s);
-      return Number.isFinite(n) ? Math.trunc(n) : 0;
+      if (s === "") {
+        return 0;
+      }
+
+      const parsed = parseIntegerLiteral(s);
+      const avroType = (spec?.avroType ? String(spec.avroType).toLowerCase() : "");
+      const fallbackExpected = avroType === "int"
+        ? "an Avro int"
+        : avroType === "long"
+          ? "an Avro long"
+          : "an integer";
+      const expectedMessage = `“${fieldLabel}” must be ${fallbackExpected}.`;
+
+      if (!parsed) {
+        raiseCoercionError(expectedMessage);
+      }
+
+      const { bigIntValue, fitsInNumber } = parsed;
+      const useBigInt = avroType === "long" || !fitsInNumber;
+      const minNum = spec?.minimum ?? spec?.min;
+      const maxNum = spec?.maximum ?? spec?.max;
+      const avroMin = spec?.avroMin ?? null;
+      const avroMax = spec?.avroMax ?? null;
+      const multipleOf = spec?.multipleOf;
+
+      const rangeMessage = (() => {
+        if (avroType === "int" || avroType === "long") {
+          return buildAvroRangeMessage(fieldLabel, avroType, avroMin ?? minNum, avroMax ?? maxNum);
+        }
+        if (minNum !== undefined && maxNum !== undefined) {
+          return `“${fieldLabel}” must be between ${minNum} and ${maxNum}.`;
+        }
+        if (minNum !== undefined) {
+          return `“${fieldLabel}” must be ≥ ${minNum}.`;
+        }
+        if (maxNum !== undefined) {
+          return `“${fieldLabel}” must be ≤ ${maxNum}.`;
+        }
+        return expectedMessage;
+      })();
+
+      const enforceMultipleOf = (numericValue, bigValue) => {
+        if (multipleOf === undefined || multipleOf === null) {
+          return;
+        }
+        if (useBigInt) {
+          const multipleBig = parseIntegerLikeToBigInt(multipleOf);
+          if (multipleBig && multipleBig !== 0n) {
+            if (bigValue % multipleBig !== 0n) {
+              raiseCoercionError(`“${fieldLabel}” must be a multiple of ${multipleOf}.`);
+            }
+            return;
+          }
+        }
+        if (numericValue === null || !Number.isFinite(numericValue)) {
+          raiseCoercionError(`“${fieldLabel}” must be a multiple of ${multipleOf}.`);
+        }
+        if (!isMultipleWithinTolerance(numericValue, multipleOf)) {
+          raiseCoercionError(`“${fieldLabel}” must be a multiple of ${multipleOf}.`);
+        }
+      };
+
+      if (!useBigInt) {
+        const numeric = Number(bigIntValue);
+        if (!Number.isFinite(numeric) || !Number.isInteger(numeric)) {
+          raiseCoercionError(expectedMessage);
+        }
+
+        if (minNum !== undefined) {
+          const minValue = Number(minNum);
+          if (Number.isFinite(minValue) && numeric < minValue) {
+            raiseCoercionError(rangeMessage);
+          }
+        }
+        if (maxNum !== undefined) {
+          const maxValue = Number(maxNum);
+          if (Number.isFinite(maxValue) && numeric > maxValue) {
+            raiseCoercionError(rangeMessage);
+          }
+        }
+
+        enforceMultipleOf(numeric, bigIntValue);
+        return numeric;
+      }
+
+      const bigMin = parseIntegerLikeToBigInt(avroMin ?? minNum);
+      if (bigMin !== null && bigIntValue < bigMin) {
+        raiseCoercionError(rangeMessage);
+      }
+      const bigMax = parseIntegerLikeToBigInt(avroMax ?? maxNum);
+      if (bigMax !== null && bigIntValue > bigMax) {
+        raiseCoercionError(rangeMessage);
+      }
+
+      const numeric = Number(bigIntValue);
+      enforceMultipleOf(Number.isFinite(numeric) ? numeric : null, bigIntValue);
+      return numeric;
     }
     case "number":
     case "float":

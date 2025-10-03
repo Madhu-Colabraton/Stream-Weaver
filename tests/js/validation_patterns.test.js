@@ -463,6 +463,37 @@ test('coerceBySpec returns constant literal values', () => {
   assert.equal(coerced, 'us-west-2');
 });
 
+test('coerceBySpec enforces Avro int bounds', () => {
+  const spec = {
+    name: 'limitInt',
+    type: 'int',
+    avroType: 'int',
+    avroMin: String(-(2 ** 31)),
+    avroMax: String((2 ** 31) - 1),
+    min: -(2 ** 31),
+    max: (2 ** 31) - 1,
+  };
+
+  assert.equal(coerceBySpec(String((2 ** 31) - 1), spec), (2 ** 31) - 1);
+  assert.throws(() => coerceBySpec(String(2 ** 31), spec), /Avro 'int'/);
+});
+
+test('coerceBySpec enforces Avro long bounds', () => {
+  const min = BigInt('-9223372036854775808');
+  const max = BigInt('9223372036854775807');
+  const spec = {
+    name: 'limitLong',
+    type: 'long',
+    avroType: 'long',
+    avroMin: String(min),
+    avroMax: String(max),
+  };
+
+  assert.equal(coerceBySpec(String(max), spec), Number(max));
+  assert.throws(() => coerceBySpec(String(max + 1n), spec), /Avro 'long'/);
+  assert.throws(() => coerceBySpec(String(min - 1n), spec), /Avro 'long'/);
+});
+
 test('coerceBySpec decodes bytes values into numeric arrays', () => {
   const spec = { name: 'payload', type: 'bytes' };
   assert.deepEqual(Array.from(coerceBySpec('41 42 43', spec)), [65, 66, 67]);
