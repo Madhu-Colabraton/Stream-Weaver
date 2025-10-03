@@ -1073,43 +1073,6 @@ def _decode_kafka_headers(raw_headers: Any) -> Dict[str, Any]:
     return result
 
 
-def _coerce_text(value: Any) -> Optional[str]:
-    if value is None:
-        return None
-    if isinstance(value, str):
-        text = value.strip()
-        return text or None
-    if isinstance(value, bytes):
-        try:
-            text = value.decode("utf-8")
-        except UnicodeDecodeError:
-            text = value.decode("utf-8", errors="replace")
-        return text or None
-    text = str(value)
-    text = text.strip()
-    return text or None
-
-
-def _merge_transport_metadata(
-    subscription: SubscriptionState,
-    payload_transport: Dict[str, Any] | None,
-    *,
-    topic: Optional[str],
-    partition: Optional[int],
-    key_text: Optional[str],
-) -> Dict[str, Any]:
-    transport: Dict[str, Any] = dict(payload_transport or {})
-    if topic:
-        transport.setdefault("topic", topic)
-    if isinstance(partition, int) and partition >= 0:
-        transport.setdefault("partition", partition)
-    if key_text is not None:
-        transport.setdefault("key", key_text)
-    transport.setdefault("session", subscription.session_id)
-    transport.setdefault("subject", subscription.subject)
-    return transport
-
-
 def _message_entry_is_meaningful(entry: Dict[str, Any]) -> bool:
     """Return ``True`` when the decoded Kafka payload contains data."""
 
@@ -1139,6 +1102,14 @@ def _prefetch_subscription_messages(
 ) -> Optional[Dict[str, Any]]:
     """Poll Kafka once and enqueue the record when it contains data."""
 
+    commit_required = (not subscription.auto_commit) or (
+        subscription.offset_mode == "resume"
+    )
+
+    max_batch = getattr(subscription, "prefetch_batch", None)
+    if not isinstance(max_batch, int) or max_batch <= 0:
+        max_batch = 1
+
     message_entry = _find_next_message(subscription)
     if not message_entry:
         return None
@@ -1146,9 +1117,6 @@ def _prefetch_subscription_messages(
     if not _message_entry_is_meaningful(message_entry):
         _record_subscription_progress(subscription, message_entry)
 
-        commit_required = (not subscription.auto_commit) or (
-            subscription.offset_mode == "resume"
-        )
         if commit_required:
             _commit_subscription_message(subscription, message_entry)
 
@@ -1157,7 +1125,11 @@ def _prefetch_subscription_messages(
     _ensure_subscription_queue(subscription)
 
     first_poll = True
-    buffered = 0
+    buffered = 1
+
+    with subscription.queue_lock:
+        subscription.message_queue.append(message_entry)
+        subscription.message_notified = True
 
     while buffered < max_batch:
         timeout = poll_timeout if first_poll else 0.0
@@ -1199,9 +1171,7 @@ def _buffer_next_message(
 
     message_entry = _dequeue_subscription_message(subscription)
     if message_entry is None:
-        error_response = _prefetch_subscription_messages(
-            subscription, commit_required=commit_required
-        )
+        error_response = _prefetch_subscription_messages(subscription)
         if error_response is not None:
             return None, error_response
         message_entry = _dequeue_subscription_message(subscription)
@@ -1228,87 +1198,11 @@ def _buffer_next_message(
     return message_entry, None
 
 
-
-
-def _commit_subscription_message(
-    subscription: SubscriptionState, message_entry: Dict[str, Any]
-) -> None:
-    consumer = subscription.consumer
-    if consumer is None:
-        return
-
-    commit_fn = getattr(consumer, "commit", None)
-    if not callable(commit_fn):
-        return
-
-    message = message_entry.get("message")
-
-    try:
-        if message is not None:
-            try:
-                commit_fn(message=message)
-            except TypeError:
-                commit_fn(message)
-            return
-    except Exception as exc:  # pragma: no cover - backend commit failure guard
-        raise RuntimeError(f"Kafka offset commit failed: {exc}") from exc
-
-    partition = message_entry.get("partition")
-    offset = message_entry.get("offset")
-    topic = message_entry.get("topic")
-    if not isinstance(topic, str) or not topic:
-        topic = subscription.topic
-
-    offsets: List[TopicPartition] = []
-    if isinstance(partition, int) and isinstance(offset, int):
-        offsets.append(TopicPartition(topic, partition, offset + 1))
-
-    if not offsets:
-        return
-
-    try:
-        commit_fn(offsets=offsets)
-    except TypeError:
-        commit_fn(offsets)
-    except Exception as exc:  # pragma: no cover - backend commit failure guard
-        raise RuntimeError(f"Kafka offset commit failed: {exc}") from exc
-
-
 def _build_commit_error_response(exc: RuntimeError) -> Tuple[Any, int]:
     """Create a standardised error response for Kafka commit failures."""
 
     message = str(exc) if str(exc) else "Kafka offset commit failed."
     return jsonify(error=message), 502
-
-
-def _persist_subscription_offsets(subscription: SubscriptionState) -> None:
-    if not subscription.resume_offsets:
-        return
-
-    valid_offsets: Dict[int, int] = {}
-    for partition, offset in subscription.resume_offsets.items():
-        if not isinstance(partition, int):
-            continue
-        if isinstance(offset, int) and offset >= 0:
-            valid_offsets[partition] = offset
-            continue
-        key, value = entry
-        if not isinstance(key, str):
-            continue
-        if value is None:
-            result[key] = None
-            continue
-        if isinstance(value, bytes):
-            try:
-                result[key] = value.decode("utf-8")
-            except UnicodeDecodeError:
-                result[key] = value.decode("utf-8", errors="replace")
-            continue
-        if isinstance(value, str):
-            result[key] = value
-            continue
-        result[key] = str(value)
-    return result
 
 
 def _coerce_text(value: Any) -> Optional[str]:
