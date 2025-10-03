@@ -43,7 +43,7 @@ class _ConsumerStub:
             (topic_partition.topic, topic_partition.partition, topic_partition.offset)
         )
 
-    def assignment(self):  # pragma: no cover - signature compatibility
+    def assignment(self) -> list[TopicPartition]:  # pragma: no cover - signature compatibility
         if self._polled:
             return [TopicPartition("demo", 3)]
         return []
