@@ -1176,7 +1176,7 @@ def _message_entry_is_meaningful(entry: Dict[str, Any]) -> bool:
 
 def _prefetch_subscription_messages(
     subscription: SubscriptionState, *, poll_timeout: float = 60.0
-) -> Optional[Dict[str, Any]]:
+) -> Optional[Tuple[Any, int]]:
     """Poll Kafka once and enqueue the record when it contains data."""
 
     commit_required = (not subscription.auto_commit) or (
@@ -1188,10 +1188,11 @@ def _prefetch_subscription_messages(
         max_batch = 1
 
     first_attempt = True
+    initial_poll_timeout = max(0.0, min(poll_timeout, 0.1))
     message_entry: Optional[Dict[str, Any]] = None
 
     while True:
-        timeout = poll_timeout if first_attempt else 0.0
+        timeout = initial_poll_timeout if first_attempt else 0.0
         first_attempt = False
         message_entry = _find_next_message(subscription, poll_timeout=timeout)
         if not message_entry:

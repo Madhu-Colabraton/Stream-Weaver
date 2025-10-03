@@ -8,6 +8,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import pytest
+from flask.testing import FlaskClient
 
 from stream_weaver import create_app
 from stream_weaver.apps.kafka_consumer import SUBSCRIPTIONS
@@ -16,6 +17,9 @@ from stream_weaver.apps.registry import (
     SESSION_STORE,
 )
 from stream_weaver.apps.transports import TRANSPORT
+
+
+HTTP_OK = 200
 
 kafka_consumer_module = importlib.import_module("stream_weaver.apps.kafka_consumer")
 
@@ -72,7 +76,7 @@ def registry_session_id():
     return SESSION_STORE.create(session, session_id="offset-test-session")
 
 
-def _resolve_topic(client, session_id: str, subject: str) -> str:
+def _resolve_topic(client: FlaskClient, session_id: str, subject: str) -> str:
     response = client.get(
         f"/kafka-consumer/api/topics?session={session_id}&subject={subject}"
     )
@@ -80,7 +84,14 @@ def _resolve_topic(client, session_id: str, subject: str) -> str:
     return payload["subject_topics"][subject]
 
 
-def _seed_transport_message(session_id: str, subject: str, topic: str, *, offset: int, instance):
+def _seed_transport_message(
+    session_id: str,
+    subject: str,
+    topic: str,
+    *,
+    offset: int,
+    instance,
+):
     result = TRANSPORT.send(
         {
             "transport": {
@@ -96,7 +107,7 @@ def _seed_transport_message(session_id: str, subject: str, topic: str, *, offset
     return result
 
 
-def _seed_committed_offset(monkeypatch, topic: str):
+def _seed_committed_offset(monkeypatch: pytest.MonkeyPatch, topic: str) -> None:
     original_create = kafka_consumer_module._create_consumer_instance
 
     def _wrapped(config):
@@ -109,8 +120,8 @@ def _seed_committed_offset(monkeypatch, topic: str):
 
 
 def test_subscribe_beginning_replays_from_start(
-    client, registry_session_id, monkeypatch
-):
+    client: FlaskClient, registry_session_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     subject = "stream-weaver.customer-value"
     topic = _resolve_topic(client, registry_session_id, subject)
     _seed_committed_offset(monkeypatch, topic)
@@ -138,20 +149,22 @@ def test_subscribe_beginning_replays_from_start(
             "offset_mode": "beginning",
         },
     )
-    assert subscribe_response.status_code == 200
+    assert subscribe_response.status_code == HTTP_OK
 
     next_response = client.post(
         "/kafka-consumer/api/next",
         json={"session": registry_session_id},
     )
-    assert next_response.status_code == 200
+    assert next_response.status_code == HTTP_OK
     payload = next_response.get_json()
     assert payload["status"] == "ok"
     assert payload["metadata"]["offset"] == 0
     assert payload["validated_instance"] == initial_instance
 
 
-def test_subscribe_latest_skips_to_end(client, registry_session_id, monkeypatch):
+def test_subscribe_latest_skips_to_end(
+    client: FlaskClient, registry_session_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     subject = "stream-weaver.customer-value"
     topic = _resolve_topic(client, registry_session_id, subject)
     _seed_committed_offset(monkeypatch, topic)
@@ -179,13 +192,13 @@ def test_subscribe_latest_skips_to_end(client, registry_session_id, monkeypatch)
             "offset_mode": "latest",
         },
     )
-    assert subscribe_response.status_code == 200
+    assert subscribe_response.status_code == HTTP_OK
 
     empty_response = client.post(
         "/kafka-consumer/api/next",
         json={"session": registry_session_id},
     )
-    assert empty_response.status_code == 200
+    assert empty_response.status_code == HTTP_OK
     assert empty_response.get_json()["status"] == "empty"
 
     latest_instance = {
@@ -205,14 +218,16 @@ def test_subscribe_latest_skips_to_end(client, registry_session_id, monkeypatch)
         "/kafka-consumer/api/next",
         json={"session": registry_session_id},
     )
-    assert next_response.status_code == 200
+    assert next_response.status_code == HTTP_OK
     payload = next_response.get_json()
     assert payload["status"] == "ok"
     assert payload["metadata"]["offset"] == 1
     assert payload["validated_instance"] == latest_instance
 
 
-def test_next_skips_empty_messages_before_delivering_payload(client, registry_session_id):
+def test_next_skips_empty_messages_before_delivering_payload(
+    client: FlaskClient, registry_session_id: str
+) -> None:
     subject = "stream-weaver.customer-value"
     session_id = registry_session_id
     topic = _resolve_topic(client, session_id, subject)
@@ -248,14 +263,14 @@ def test_next_skips_empty_messages_before_delivering_payload(client, registry_se
             "offset_mode": "beginning",
         },
     )
-    assert subscribe_response.status_code == 200
+    assert subscribe_response.status_code == HTTP_OK
 
     next_response = client.post(
         "/kafka-consumer/api/next",
         json={"session": session_id},
     )
 
-    assert next_response.status_code == 200
+    assert next_response.status_code == HTTP_OK
     payload = next_response.get_json()
     assert payload["status"] == "ok"
     assert payload["metadata"]["offset"] == 1
