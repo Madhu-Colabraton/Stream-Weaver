@@ -301,6 +301,28 @@ def test_kafka_consumer_config_accepts_group_id_alias_from_client_properties():
     assert config["group.id"] == "alias-group"
 
 
+def test_kafka_consumer_config_preserves_session_tuning_properties():
+    properties = {
+        "bootstrap.servers": "localhost:9092",
+        "session.timeout.ms": 45000,
+        "heartbeat.interval.ms": "15000",
+        "max.poll.interval.ms": 600000,
+        "max.poll.records": 250,
+    }
+    session = InMemorySchemaRegistrySession(
+        SAMPLE_REGISTRY_SCHEMAS, client_properties=properties
+    )
+
+    config = _build_consumer_config(session, "session-789", offset_mode="resume")
+
+    assert config["session.timeout.ms"] == "45000"
+    assert config["heartbeat.interval.ms"] == "15000"
+    assert config["max.poll.interval.ms"] == "600000"
+    assert config["max.poll.records"] == "250"
+    assert config["enable.auto.commit"] is False
+    assert config["enable.auto.offset.store"] is False
+
+
 def test_kafka_consumer_subscribe_returns_schema_metadata(client, registry_session_id):
     subject = "stream-weaver.customer-value"
 

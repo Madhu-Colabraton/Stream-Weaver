@@ -147,6 +147,19 @@ class KafkaTransport:
             elif alias_value is not None and primary_value is None:
                 config[primary] = alias_value
 
+        passthrough_keys = (
+            "session.timeout.ms",
+            "heartbeat.interval.ms",
+            "max.poll.interval.ms",
+            "max.poll.records",
+        )
+        for key in passthrough_keys:
+            if key in properties and properties[key] is not None:
+                value_str = str(properties[key]).strip()
+                if value_str:
+                    config[key] = value_str
+                    property_overrides.add(key)
+
         protocol_raw = config.get("security.protocol")
         protocol = str(protocol_raw).strip().upper() if protocol_raw is not None else ""
         mechanism_raw = config.get("sasl.mechanisms") or config.get("sasl.mechanism")
