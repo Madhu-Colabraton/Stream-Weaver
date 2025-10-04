@@ -886,6 +886,7 @@ function pickNumberWithinConstraints(spec, rnd, { integer, multipleOf }) {
       const candidateMax = maxExc - 1e-6;
       high = (high !== undefined) ? Math.min(high, candidateMax) : candidateMax;
     }
+  }
 
     if (low !== undefined && high !== undefined) {
       if (low > high) candidate = low;
@@ -3445,6 +3446,7 @@ function refreshKafkaPreview() {
   if (Object.keys(kafkaOptions).length > 0) {
     payload.kafka = kafkaOptions;
   }
+})(this);
 
   try {
     const compactPayload = stringifyJsonValue(payload);
@@ -3768,6 +3770,15 @@ function syncConsumerControls() {
   if (!isKafkaConsumer) {
     return;
   }
+  const timerId = consumerState.awaitingNextTimerId;
+  if (timerId === null) {
+    return;
+  }
+  if (typeof window !== "undefined" && typeof window.clearTimeout === "function") {
+    window.clearTimeout(timerId);
+  }
+  consumerState.awaitingNextTimerId = null;
+}
 
   const sessionReady = hasRegistrySession();
   const topicValue = getSelectedKafkaTopic();
@@ -3835,6 +3846,11 @@ function syncConsumerControls() {
       consumerState.subscribed ? "Unsubscribe from selected topic" : "Subscribe to selected topic",
     );
   }
+  if (!Array.isArray(consumerState.messageBuffer)) {
+    consumerState.messageBuffer = [];
+  }
+  return consumerState.messageBuffer;
+}
 
   if (btnNext) {
     const disableNext = (
@@ -4196,6 +4212,9 @@ function handleConsumerMessageEvent(event) {
     markConsumerSequenceHandled(responseSequence);
     syncConsumerControls();
     return;
+  }
+  if (event) {
+    event.preventDefault();
   }
 
   consumerState.subscribed = true;
@@ -4831,6 +4850,7 @@ function normalizeConsumerRequestDetail(rawDetail) {
       normalized.partitionProvided = normalized.partition !== "";
     }
   }
+}
 
   if (detail.key !== undefined && detail.key !== null) {
     normalized.key = typeof detail.key === "string" ? detail.key : String(detail.key);
@@ -4918,6 +4938,10 @@ function resolveConsumerRequestDetail(rawDetail) {
         break;
       }
     }
+  } finally {
+    consumerState.pendingRequest = false;
+    consumerState.isAdvancing = false;
+    syncConsumerControls();
   }
 
   if (!normalized.partitionProvided && consumerState.partitionManuallySelected) {
@@ -5323,6 +5347,7 @@ async function readHttpDebugResponseBody(response) {
       /* ignore */
     }
   }
+}
 
   return details;
 }
@@ -5380,6 +5405,7 @@ function renderHttpDebugLog() {
   if (!httpDebugState.enabled || !httpDebugTableBody) {
     return;
   }
+}
 
   httpDebugTableBody.innerHTML = "";
   const entries = Array.isArray(httpDebugState.entries)
@@ -5845,7 +5871,7 @@ async function handleConsumerUnsubscribeEvent(event) {
     }
     syncConsumerControls();
   }
-}
+})();
 
 async function handleConsumerNextEvent(event) {
   if (!isKafkaConsumer) {
@@ -8073,6 +8099,31 @@ function applyRecordNullState(path, mode, options = {}) {
   } else {
     mergedFormState.nullSelectionByPath.delete(path);
   }
+  const controls = controlsByPath || groupControlsByPath();
+  descendants.forEach((descPath) => {
+    const group = controls.get(descPath);
+    if (!group) {
+      return;
+    }
+    group.forEach((ctrl) => {
+      if (!ctrl) {
+        return;
+      }
+      if (!ctrl.dataset) {
+        ctrl.dataset = {};
+      }
+      if (guardActive) {
+        ctrl.disabled = true;
+        ctrl.dataset.nullGuard = "true";
+      } else if (ctrl.dataset.nullGuard === "true") {
+        delete ctrl.dataset.nullGuard;
+        if (!(ctrl.dataset && ctrl.dataset.appPropsLocked === "true")) {
+          ctrl.disabled = false;
+        }
+      }
+    });
+  });
+}
 
   const input = mergedFormState.recordInputs.get(path);
   if (input) {
@@ -8084,6 +8135,10 @@ function applyRecordNullState(path, mode, options = {}) {
     input.value = normalizedMode === "null" ? "null" : snapshot;
     input.readOnly = true;
   }
+  ensureMergedFormStateCollections();
+  const normalizedMode = mode === "null" ? "null" : "object";
+  const controlsByPath = options.controlsByPath || groupControlsByPath();
+  const specByPath = options.specByPath || buildSpecByPath();
 
   const toggle = mergedFormState.recordNullToggles.get(path);
   if (toggle) {
@@ -9448,6 +9503,10 @@ function createSpecRow(node, astNode, renderContext) {
     star.title = "Required field";
     trailing.appendChild(star);
   }
+  if (nullToggle) {
+    controlCell.appendChild(nullToggle);
+  }
+  row.appendChild(controlCell);
 
   const meta = document.createElement("span");
   meta.className = "meta-inline";

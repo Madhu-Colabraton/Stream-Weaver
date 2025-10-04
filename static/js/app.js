@@ -86,6 +86,94 @@ const prefillModule = (typeof globalThis === "object" && globalThis !== null)
   ? globalThis.StreamWeaverPrefill || null
   : null;
 
+function fallbackHashString(s, initialSeed) {
+  const base = Number.isFinite(initialSeed) ? initialSeed : 2166136261;
+  let h = base >>> 0;
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function fallbackComputeDynamicSeedBase(schema) {
+  const timestampSeed = Date.now();
+  let schemaSignature = "";
+  if (schema !== undefined) {
+    try {
+      schemaSignature = JSON.stringify(schema) || "";
+    } catch {
+      schemaSignature = "";
+    }
+  }
+  const combined = `${schemaSignature}::${timestampSeed}`;
+  return fallbackHashString(combined, timestampSeed);
+}
+
+function fallbackZeroFilledHexString(byteCount) {
+  const count = Number(byteCount);
+  if (Number.isFinite(count)) {
+    if (count <= 0) return "";
+    const rounded = Math.trunc(count);
+    return Array.from({ length: rounded }, () => "00").join(" ");
+  }
+  return "00 00 00 00";
+}
+
+function fallbackBytesToHexString(bytes) {
+  if (!bytes) return "";
+  const iterable = Array.isArray(bytes)
+    ? bytes
+    : (typeof Buffer !== "undefined" && Buffer.isBuffer && Buffer.isBuffer(bytes))
+      ? Array.from(bytes.values())
+      : (bytes instanceof ArrayBuffer)
+        ? Array.from(new Uint8Array(bytes).values())
+        : (ArrayBuffer.isView && ArrayBuffer.isView(bytes))
+          ? Array.from(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength).values())
+          : Array.from(bytes);
+  if (!iterable || iterable.length === 0) return "";
+  return iterable.map((b) => {
+    const n = Number(b) & 0xFF;
+    return n.toString(16).padStart(2, "0").toUpperCase();
+  }).join(" ");
+}
+
+const prefillFallback = {
+  initializePrefillModule: () => {},
+  prefillValue: () => undefined,
+  computeDynamicSeedBase: fallbackComputeDynamicSeedBase,
+  zeroFilledHexString: fallbackZeroFilledHexString,
+  bytesToHexString: fallbackBytesToHexString,
+};
+
+const prefillExports = (prefillModule && typeof prefillModule === "object")
+  ? { ...prefillFallback, ...prefillModule }
+  : prefillFallback;
+
+const {
+  initializePrefillModule: initializePrefill,
+  prefillValue: prefillValueFromModule,
+  computeDynamicSeedBase: computeDynamicSeedBaseFromModule,
+  zeroFilledHexString: zeroFilledHexStringFromModule,
+  bytesToHexString: bytesToHexStringFromModule,
+} = prefillExports;
+
+const prefillComputeDynamicSeedBase = typeof computeDynamicSeedBaseFromModule === "function"
+  ? computeDynamicSeedBaseFromModule
+  : fallbackComputeDynamicSeedBase;
+
+const prefillZeroFilledHexString = typeof zeroFilledHexStringFromModule === "function"
+  ? zeroFilledHexStringFromModule
+  : fallbackZeroFilledHexString;
+
+const prefillBytesToHexString = typeof bytesToHexStringFromModule === "function"
+  ? bytesToHexStringFromModule
+  : fallbackBytesToHexString;
+
+const prefillValueFn = typeof prefillValueFromModule === "function"
+  ? prefillValueFromModule
+  : prefillFallback.prefillValue;
+
 // ---------- DOM ----------
 const fileInput        = document.getElementById("fileInput");
 const schemaUrl        = document.getElementById("schemaUrl");
@@ -1525,7 +1613,7 @@ function renderKafkaConsumerRecord(entry) {
 
   if (flattened && typeof flattened === "object") {
     try {
-      CURRENT.seedBase = computeDynamicSeedBase(CURRENT.flattened_schema);
+      CURRENT.seedBase = prefillComputeDynamicSeedBase(CURRENT.flattened_schema);
       CURRENT.seedBase = CURRENT.seedBase >>> 0;
     } catch {
       CURRENT.seedBase = CURRENT.seedBase >>> 0;
@@ -4046,7 +4134,7 @@ function hexStringFromValue(value) {
     try {
       const decoded = decodeBase64ToBytes(trimmed);
       if (decoded && decoded.length > 0) {
-        return bytesToHexString(decoded);
+        return prefillBytesToHexString(decoded);
       }
     } catch {
       // ignore and fall through
@@ -4054,16 +4142,16 @@ function hexStringFromValue(value) {
     return normalized;
   }
   if (Array.isArray(value)) {
-    return bytesToHexString(value);
+    return prefillBytesToHexString(value);
   }
   if (typeof Buffer !== "undefined" && Buffer.isBuffer && Buffer.isBuffer(value)) {
-    return bytesToHexString(value);
+    return prefillBytesToHexString(value);
   }
   if (value instanceof ArrayBuffer) {
-    return bytesToHexString(new Uint8Array(value));
+    return prefillBytesToHexString(new Uint8Array(value));
   }
   if (ArrayBuffer.isView && ArrayBuffer.isView(value)) {
-    return bytesToHexString(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+    return prefillBytesToHexString(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
   }
   return normalizeHexInput(String(value));
 }
@@ -4444,7 +4532,7 @@ async function handleLoadResponse(res) {
       applyKafkaTopicSuggestionForSubject(metadataSubject);
     }
   }
-  CURRENT.seedBase = computeDynamicSeedBase(CURRENT.flattened_schema);
+CURRENT.seedBase = prefillComputeDynamicSeedBase(CURRENT.flattened_schema);
   CURRENT.seedBase = CURRENT.seedBase >>> 0;
 
   syncTreeDependentActionAvailability(false);
@@ -5280,7 +5368,7 @@ function populateFieldsFromProvided(raw, options = {}) {
     }
 
     if (typeof field.pattern === "string" && field.pattern !== "") {
-      const sample = prefillValue(field, prefillContext);
+      const sample = prefillValueFn(field, prefillContext);
       if (sample !== undefined && sample !== null) {
         applyCandidate(path, sample, spec, display, { force: true, count: true });
       }
@@ -6027,7 +6115,7 @@ function createSpecRow(node, astNode, renderContext) {
   const contextPrefill = (renderContext && typeof renderContext === "object")
     ? renderContext.prefillContext
     : undefined;
-  const prefilled = prefillValue(spec, contextPrefill);
+  const prefilled = prefillValueFn(spec, contextPrefill);
   const isEnum = Array.isArray(spec.enum) && spec.enum.length > 0;
   const typeValues = Array.isArray(spec.type) ? spec.type : [spec.type];
   const normalizedTypes = typeValues
@@ -6208,9 +6296,9 @@ function createSpecRow(node, astNode, renderContext) {
     let initialValue = normalizedPrefill;
     if (!initialValue) {
       if (Number.isFinite(expectedLength)) {
-        initialValue = zeroFilledHexString(expectedLength);
+        initialValue = prefillZeroFilledHexString(expectedLength);
       } else {
-        initialValue = zeroFilledHexString(undefined);
+        initialValue = prefillZeroFilledHexString(undefined);
       }
     }
     input.value = normalizeHexInput(initialValue);
