@@ -254,3 +254,23 @@ def test_flatten_json_refs_allow_boolean_targets() -> None:
     assert isinstance(rejected, OrderedDict)
     assert rejected["description"] == "Rejected value"
     assert rejected.get("allOf") == [False]
+
+
+def test_flatten_json_refs_cycle_reports_unresolved_reference() -> None:
+    schema = OrderedDict(
+        [
+            (
+                "$defs",
+                OrderedDict(
+                    [
+                        ("A", OrderedDict([("$ref", "#/$defs/B")])),
+                        ("B", OrderedDict([("$ref", "#/$defs/A")])),
+                    ]
+                ),
+            ),
+            ("$ref", "#/$defs/A"),
+        ]
+    )
+
+    with pytest.raises(ValueError, match=r"Unresolved \$ref remain"):
+        flatten_refs_or_fail(schema, "json")
