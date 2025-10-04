@@ -24,15 +24,19 @@ class WorkflowLoadResult:
     ast: Any
     fields: Any
     metadata: Dict[str, Any] = field(default_factory=dict)
+    populated: Optional[Dict[str, Any]] = None
 
     def as_dict(self) -> Dict[str, Any]:
-        return {
+        data = {
             "kind": self.kind,
             "flattened_schema": self.flattened_schema,
             "ast": self.ast,
             "fields": self.fields,
             "metadata": self.metadata,
         }
+        if self.populated is not None:
+            data["populated"] = self.populated
+        return data
 
 
 @dataclass

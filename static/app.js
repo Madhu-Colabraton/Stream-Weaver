@@ -9212,6 +9212,62 @@ function buildSpecByPath() {
   return specByPath;
 }
 
+function flattenRecordForPrefill(value, prefix = [], out = {}) {
+  if (!Array.isArray(prefix)) prefix = [];
+
+  const isObject = value && typeof value === "object";
+  if (Array.isArray(value)) {
+    if (prefix.length > 0 && value.length === 0) {
+      out[prefix.join(".")] = [];
+    }
+    value.forEach((item, index) => {
+      flattenRecordForPrefill(item, prefix.concat(String(index)), out);
+    });
+    return out;
+  }
+
+  if (isObject && !Array.isArray(value)) {
+    const entries = Object.entries(value);
+    if (prefix.length > 0 && entries.length === 0) {
+      out[prefix.join(".")] = {};
+    }
+    entries.forEach(([key, child]) => {
+      flattenRecordForPrefill(child, prefix.concat(String(key)), out);
+    });
+    return out;
+  }
+
+  if (prefix.length > 0) {
+    out[prefix.join(".")] = value;
+  }
+
+  return out;
+}
+
+function normalizePopulatedPayload(raw) {
+  if (raw === null || raw === undefined) return null;
+
+  if (isPlainObject(raw)) {
+    const hasStructuredKeys = [
+      "flat",
+      "fields",
+      "values",
+      "typed",
+      "escaped",
+      "nested",
+    ].some((key) => isPlainObject(raw[key]));
+    if (hasStructuredKeys) {
+      return raw;
+    }
+
+    const nested = raw;
+    const flat = flattenRecordForPrefill(nested);
+    return { nested, flat };
+  }
+
+  return null;
+}
+
 function extractPopulatedValues(data) {
   if (!data || typeof data !== "object") return null;
   const candidates = [
@@ -9227,10 +9283,12 @@ function extractPopulatedValues(data) {
   ];
   for (const key of candidates) {
     const value = data[key];
-    if (isPlainObject(value)) return value;
+    const normalized = normalizePopulatedPayload(value);
+    if (normalized) return normalized;
   }
-  if (isPlainObject(data.metadata) && isPlainObject(data.metadata.populated)) {
-    return data.metadata.populated;
+  if (isPlainObject(data.metadata)) {
+    const normalized = normalizePopulatedPayload(data.metadata.populated);
+    if (normalized) return normalized;
   }
   return null;
 }

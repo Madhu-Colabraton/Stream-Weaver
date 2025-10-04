@@ -105,6 +105,8 @@ def detect_schema_kind_or_fail(data: OrderedDict) -> str:
         return "json"
 
     if isinstance(data, dict):
+        if set(data) - JSON_METADATA_ONLY_KEYS:
+            raise ValueError("Unrecognized schema: does not conform to JSON Schema or Avro.")
         return "json"
 
     raise ValueError("Unrecognized schema: does not conform to JSON Schema or Avro.")
