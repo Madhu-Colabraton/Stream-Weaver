@@ -4701,7 +4701,12 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = "", autoSelect
     }
   }
 
-  if (!targetValue && autoSelect && partitionCount > 0) {
+  const shouldAutoSelect = Boolean(autoSelect) && (
+    (isKafkaConsumer && partitionCount > 0)
+    || partitionCount === 1
+  );
+
+  if (!targetValue && shouldAutoSelect) {
     targetValue = "0";
   }
 
