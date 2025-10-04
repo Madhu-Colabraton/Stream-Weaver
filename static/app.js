@@ -34,7 +34,6 @@ const kafkaOffsetModeInput = document.getElementById("kafkaOffsetMode");
 let kafkaPreviewToggleHoverActive = false;
 let kafkaPreviewTooltipHoverActive = false;
 let kafkaPreviewPinnedActive = false;
-let consumerState;
 const KAFKA_PREVIEW_PLACEHOLDER = "// Kafka payload preview will appear here.";
 const KAFKA_PREVIEW_ERROR_TEXT = "Unable to render payload preview.";
 
@@ -239,22 +238,87 @@ function setKafkaPreviewTip(tipText) {
   syncKafkaPreviewTooltipText(tipText);
 }
 
-function cloneConsumerPreviewValue(value) {
+function cloneConsumerPreviewValue(value, seen = new WeakMap()) {
   if (value === null || typeof value !== "object") {
     return value;
   }
-  try {
-    return JSON.parse(JSON.stringify(value));
-  } catch {
-    if (Array.isArray(value)) {
-      return value.slice();
-    }
+
+  if (typeof structuredClone === "function") {
     try {
-      return { ...value };
+      return structuredClone(value);
     } catch {
-      return value;
+      // Fall back to manual cloning if structuredClone is unavailable for this value.
     }
   }
+
+  if (seen.has(value)) {
+    return seen.get(value);
+  }
+
+  if (Array.isArray(value)) {
+    const copy = [];
+    seen.set(value, copy);
+    for (let index = 0; index < value.length; index += 1) {
+      copy[index] = cloneConsumerPreviewValue(value[index], seen);
+    }
+    return copy;
+  }
+
+  if (value instanceof Date) {
+    return new Date(value.getTime());
+  }
+  if (value instanceof RegExp) {
+    return new RegExp(value);
+  }
+  if (value instanceof Map) {
+    const copy = new Map();
+    seen.set(value, copy);
+    value.forEach((mapValue, key) => {
+      copy.set(cloneConsumerPreviewValue(key, seen), cloneConsumerPreviewValue(mapValue, seen));
+    });
+    return copy;
+  }
+  if (value instanceof Set) {
+    const copy = new Set();
+    seen.set(value, copy);
+    value.forEach((setValue) => {
+      copy.add(cloneConsumerPreviewValue(setValue, seen));
+    });
+    return copy;
+  }
+  if (ArrayBuffer.isView(value)) {
+    if (value instanceof DataView) {
+      const bufferCopy = value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
+      return new DataView(bufferCopy, 0);
+    }
+    if (typeof value.slice === "function") {
+      return value.slice();
+    }
+    const bufferCopy = value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
+    return new value.constructor(bufferCopy);
+  }
+  if (value instanceof ArrayBuffer) {
+    return value.slice(0);
+  }
+
+  const prototype = Object.getPrototypeOf(value);
+  const copy = prototype ? Object.create(prototype) : {};
+  seen.set(value, copy);
+
+  const keys = Reflect.ownKeys(value);
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor) {
+      continue;
+    }
+    if ("value" in descriptor) {
+      descriptor.value = cloneConsumerPreviewValue(descriptor.value, seen);
+    }
+    Object.defineProperty(copy, key, descriptor);
+  }
+
+  return copy;
 }
 
 function refreshKafkaConsumerPreview() {
@@ -2878,7 +2942,7 @@ const CONSUMER_EVENT_NAMES = {
 };
 const CONSUMER_NEXT_AUTO_POLL_DELAY_MS = 60000;
 const CONSUMER_MESSAGE_BUFFER_LIMIT = 100;
-consumerState = {
+const consumerState = {
   subscribed: false,
   fetchingTopics: false,
   isAdvancing: false,
@@ -5166,10 +5230,7 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = "", autoSelect
     }
   }
 
-  const shouldAutoSelect = Boolean(autoSelect) && (
-    (isKafkaConsumer && partitionCount > 0)
-    || partitionCount === 1
-  );
+  const shouldAutoSelect = Boolean(autoSelect) && partitionCount > 0;
 
   let selectedAutomatically = false;
   if (!targetValue && shouldAutoSelect) {

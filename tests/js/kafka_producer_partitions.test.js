@@ -1,355 +1,377 @@
-const { test } = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+let test;
+let assert;
+let fs;
+let path;
+let vm;
+let loadAppSandbox;
 
-const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
-const APP_SOURCE = fs.readFileSync(path.join(PROJECT_ROOT, 'static', 'app.js'), 'utf8');
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
 
-const BlobCtor = typeof Blob === 'undefined'
-  ? class MockBlob {
-    constructor(parts, options) {
-      this.parts = parts;
-      this.type = options?.type || '';
+async function main() {
+  const [testMod, assertMod, fsMod, pathMod, vmMod, sandboxMod] = await Promise.all([
+    import('node:test'),
+    import('node:assert/strict'),
+    import('node:fs'),
+    import('node:path'),
+    import('node:vm'),
+    import('./helpers/app_sandbox.js'),
+  ]);
+
+  test = testMod.test;
+  assert = assertMod.default ?? assertMod;
+  fs = fsMod.default ?? fsMod;
+  path = pathMod.default ?? pathMod;
+  vm = vmMod.default ?? vmMod;
+  ({ loadAppSandbox } = sandboxMod.default ?? sandboxMod);
+
+  runTests();
+}
+
+function runTests() {
+
+  const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
+  const APP_SOURCE = fs.readFileSync(path.join(PROJECT_ROOT, 'static', 'app.js'), 'utf8');
+
+  const BlobCtor = typeof Blob === 'undefined'
+    ? class MockBlob {
+      constructor(parts, options) {
+        this.parts = parts;
+        this.type = options?.type || '';
+      }
     }
-  }
-  : Blob;
+    : Blob;
 
-function createClassList(initial = []) {
-  const values = new Set(initial);
-  return {
-    add: (...names) => { names.filter(Boolean).forEach((name) => values.add(name)); },
-    remove: (...names) => { names.filter(Boolean).forEach((name) => values.delete(name)); },
-    toggle: (name, force) => {
-      if (force === undefined) {
-        if (values.has(name)) {
-          values.delete(name);
-          return false;
+  function createClassList(initial = []) {
+    const values = new Set(initial);
+    return {
+      add: (...names) => { names.filter(Boolean).forEach((name) => values.add(name)); },
+      remove: (...names) => { names.filter(Boolean).forEach((name) => values.delete(name)); },
+      toggle: (name, force) => {
+        if (force === undefined) {
+          if (values.has(name)) {
+            values.delete(name);
+            return false;
+          }
+          values.add(name);
+          return true;
         }
-        values.add(name);
-        return true;
-      }
-      if (force) {
-        values.add(name);
-        return true;
-      }
-      values.delete(name);
-      return false;
-    },
-    contains: (name) => values.has(name),
-    has: (name) => values.has(name),
-    toArray: () => Array.from(values),
-  };
-}
-
-function createStubElement(initial = {}) {
-  const listeners = {};
-  const attributes = {};
-  const el = {
-    value: initial.value ?? '',
-    textContent: initial.textContent ?? '',
-    innerHTML: initial.innerHTML ?? '',
-    disabled: initial.disabled ?? false,
-    dataset: { ...(initial.dataset || {}) },
-    style: { ...(initial.style || {}) },
-    classList: initial.classList || createClassList(),
-    children: [],
-    scrollTop: 0,
-    scrollLeft: 0,
-    addEventListener(type, handler) {
-      if (!listeners[type]) listeners[type] = [];
-      listeners[type].push(handler);
-    },
-    removeEventListener(type, handler) {
-      if (!listeners[type]) return;
-      listeners[type] = listeners[type].filter((fn) => fn !== handler);
-    },
-    dispatchEvent(eventOrType, maybeEvent) {
-      const type = typeof eventOrType === 'string' ? eventOrType : eventOrType?.type;
-      if (!type) return;
-      const event = typeof eventOrType === 'string' ? { ...(maybeEvent || {}), type } : (eventOrType || {});
-      const handlers = listeners[type] || [];
-      handlers.forEach((fn) => fn.call(el, event));
-    },
-    appendChild(child) {
-      this.children.push(child);
-      return child;
-    },
-    prepend(child) {
-      this.children.unshift(child);
-      return child;
-    },
-    querySelectorAll: initial.querySelectorAll || (() => []),
-    querySelector: initial.querySelector || (() => null),
-    focus: initial.focus || (() => {}),
-    select: initial.select || (() => {}),
-    click: initial.click || (() => {}),
-    setAttribute(name, value) {
-      attributes[name] = value;
-    },
-    removeAttribute(name) {
-      delete attributes[name];
-    },
-    getAttribute(name) {
-      return attributes[name];
-    },
-  };
-
-  if (initial.tagName) {
-    el.tagName = initial.tagName;
+        if (force) {
+          values.add(name);
+          return true;
+        }
+        values.delete(name);
+        return false;
+      },
+      contains: (name) => values.has(name),
+      has: (name) => values.has(name),
+      toArray: () => Array.from(values),
+    };
   }
 
-  return el;
-}
+  function createStubElement(initial = {}) {
+    const listeners = {};
+    const attributes = {};
+    const el = {
+      value: initial.value ?? '',
+      textContent: initial.textContent ?? '',
+      innerHTML: initial.innerHTML ?? '',
+      disabled: initial.disabled ?? false,
+      dataset: { ...(initial.dataset || {}) },
+      style: { ...(initial.style || {}) },
+      classList: initial.classList || createClassList(),
+      children: [],
+      scrollTop: 0,
+      scrollLeft: 0,
+      addEventListener(type, handler) {
+        if (!listeners[type]) listeners[type] = [];
+        listeners[type].push(handler);
+      },
+      removeEventListener(type, handler) {
+        if (!listeners[type]) return;
+        listeners[type] = listeners[type].filter((fn) => fn !== handler);
+      },
+      dispatchEvent(eventOrType, maybeEvent) {
+        const type = typeof eventOrType === 'string' ? eventOrType : eventOrType?.type;
+        if (!type) return;
+        const event = typeof eventOrType === 'string' ? { ...(maybeEvent || {}), type } : (eventOrType || {});
+        const handlers = listeners[type] || [];
+        handlers.forEach((fn) => fn.call(el, event));
+      },
+      appendChild(child) {
+        this.children.push(child);
+        return child;
+      },
+      prepend(child) {
+        this.children.unshift(child);
+        return child;
+      },
+      querySelectorAll: initial.querySelectorAll || (() => []),
+      querySelector: initial.querySelector || (() => null),
+      focus: initial.focus || (() => {}),
+      select: initial.select || (() => {}),
+      click: initial.click || (() => {}),
+      setAttribute(name, value) {
+        attributes[name] = value;
+      },
+      removeAttribute(name) {
+        delete attributes[name];
+      },
+      getAttribute(name) {
+        return attributes[name];
+      },
+    };
 
-function loadAppSandbox() {
-  const elementCache = {};
-  const documentListeners = new Map();
-  const previewSection = createStubElement();
+    if (initial.tagName) {
+      el.tagName = initial.tagName;
+    }
 
-  const documentStub = {
-    getElementById(id) {
-      if (!elementCache[id]) {
-        const init = {};
-        if (id === 'kafkaTopic') {
-          init.tagName = 'INPUT';
-          init.dataset = { autoTopic: '' };
+    return el;
+  }
+
+  function loadAppSandbox() {
+    const elementCache = {};
+    const documentListeners = new Map();
+    const previewSection = createStubElement();
+
+    const documentStub = {
+      getElementById(id) {
+        if (!elementCache[id]) {
+          const init = {};
+          if (id === 'kafkaTopic') {
+            init.tagName = 'INPUT';
+            init.dataset = { autoTopic: '' };
+          }
+          if (id === 'kafkaPartition') {
+            init.tagName = 'SELECT';
+          }
+          if (id === 'kafkaKey') {
+            init.value = '';
+          }
+          if (id === 'registrySubject') {
+            init.tagName = 'SELECT';
+          }
+          if (id === 'kafkaMessagePreview') {
+            init.textContent = '';
+          }
+          if (id === 'statusMsg') {
+            init.textContent = 'Ready.';
+            init.classList = createClassList(['status', 'msg']);
+          }
+          elementCache[id] = createStubElement(init);
         }
-        if (id === 'kafkaPartition') {
-          init.tagName = 'SELECT';
+        return elementCache[id];
+      },
+      createElement(tag) {
+        return createStubElement({ tagName: tag.toUpperCase() });
+      },
+      querySelector(selector) {
+        if (selector === '.preview-section') {
+          return previewSection;
         }
-        if (id === 'kafkaKey') {
-          init.value = '';
+        return null;
+      },
+      querySelectorAll() {
+        return [];
+      },
+      addEventListener(type, handler) {
+        if (!documentListeners.has(type)) {
+          documentListeners.set(type, new Set());
         }
-        if (id === 'registrySubject') {
-          init.tagName = 'SELECT';
+        documentListeners.get(type).add(handler);
+      },
+      removeEventListener(type, handler) {
+        const handlers = documentListeners.get(type);
+        if (!handlers) {
+          return;
         }
-        if (id === 'kafkaMessagePreview') {
-          init.textContent = '';
+        handlers.delete(handler);
+        if (handlers.size === 0) {
+          documentListeners.delete(type);
         }
-        if (id === 'statusMsg') {
-          init.textContent = 'Ready.';
-          init.classList = createClassList(['status', 'msg']);
-        }
-        elementCache[id] = createStubElement(init);
+      },
+    };
+
+    documentStub.body = createStubElement({
+      dataset: { app: 'kafka-producer' },
+    });
+    documentStub.documentElement = documentStub.body;
+
+    const sandbox = {
+      console,
+      setTimeout,
+      clearTimeout,
+      document: documentStub,
+      window: {},
+      URL,
+      Blob: BlobCtor,
+    };
+    sandbox.window = sandbox;
+
+    const windowListeners = new Map();
+    const addWindowListener = (type, handler) => {
+      if (!windowListeners.has(type)) {
+        windowListeners.set(type, new Set());
       }
-      return elementCache[id];
-    },
-    createElement(tag) {
-      return createStubElement({ tagName: tag.toUpperCase() });
-    },
-    querySelector(selector) {
-      if (selector === '.preview-section') {
-        return previewSection;
-      }
-      return null;
-    },
-    querySelectorAll() {
-      return [];
-    },
-    addEventListener(type, handler) {
-      if (!documentListeners.has(type)) {
-        documentListeners.set(type, new Set());
-      }
-      documentListeners.get(type).add(handler);
-    },
-    removeEventListener(type, handler) {
-      const handlers = documentListeners.get(type);
+      windowListeners.get(type).add(handler);
+    };
+    const removeWindowListener = (type, handler) => {
+      const handlers = windowListeners.get(type);
       if (!handlers) {
         return;
       }
       handlers.delete(handler);
       if (handlers.size === 0) {
-        documentListeners.delete(type);
+        windowListeners.delete(type);
       }
-    },
-  };
+    };
+    sandbox.addEventListener = addWindowListener;
+    sandbox.removeEventListener = removeWindowListener;
+    sandbox.window.addEventListener = addWindowListener;
+    sandbox.window.removeEventListener = removeWindowListener;
 
-  documentStub.body = createStubElement({
-    dataset: { app: 'kafka-producer' },
-  });
-  documentStub.documentElement = documentStub.body;
-
-  const sandbox = {
-    console,
-    setTimeout,
-    clearTimeout,
-    document: documentStub,
-    window: {},
-    URL,
-    Blob: BlobCtor,
-  };
-  sandbox.window = sandbox;
-
-  const windowListeners = new Map();
-  const addWindowListener = (type, handler) => {
-    if (!windowListeners.has(type)) {
-      windowListeners.set(type, new Set());
+    if (typeof sandbox.URL.createObjectURL !== 'function') {
+      sandbox.URL.createObjectURL = () => 'blob:mock';
+      sandbox.URL.revokeObjectURL = () => {};
     }
-    windowListeners.get(type).add(handler);
-  };
-  const removeWindowListener = (type, handler) => {
-    const handlers = windowListeners.get(type);
-    if (!handlers) {
-      return;
-    }
-    handlers.delete(handler);
-    if (handlers.size === 0) {
-      windowListeners.delete(type);
-    }
-  };
-  sandbox.addEventListener = addWindowListener;
-  sandbox.removeEventListener = removeWindowListener;
-  sandbox.window.addEventListener = addWindowListener;
-  sandbox.window.removeEventListener = removeWindowListener;
 
-  if (typeof sandbox.URL.createObjectURL !== 'function') {
-    sandbox.URL.createObjectURL = () => 'blob:mock';
-    sandbox.URL.revokeObjectURL = () => {};
+    vm.createContext(sandbox);
+    vm.runInContext(APP_SOURCE, sandbox, { filename: 'static/app.js' });
+
+    return sandbox;
   }
 
-  vm.createContext(sandbox);
-  vm.runInContext(APP_SOURCE, sandbox, { filename: 'static/app.js' });
+  test('producer auto-selects partition zero for multi-partition topics and respects manual changes', () => {
+    const sandbox = loadAppSandbox();
+    const {
+      document,
+      storeRegistryTopicsFromResponse,
+      populateKafkaPartitionOptionsForTopic,
+      refreshKafkaPreview,
+    } = sandbox;
+    const registryState = vm.runInContext('registryState', sandbox);
+    const CURRENT = vm.runInContext('CURRENT', sandbox);
 
-  return sandbox;
+    const kafkaTopicInput = document.getElementById('kafkaTopic');
+    const kafkaPartitionInput = document.getElementById('kafkaPartition');
+
+    registryState.selectedSubject = 'orders-value';
+    registryState.sessionId = 'session-1';
+    kafkaTopicInput.value = 'orders';
+
+    storeRegistryTopicsFromResponse({
+      subject_topics: { 'orders-value': 'orders' },
+      topic_partitions: { orders: 3 },
+    });
+
+    populateKafkaPartitionOptionsForTopic('orders', { subject: 'orders-value' });
+
+    assert.equal(kafkaPartitionInput.value, '0');
+    const partitionMapIsMap = vm.runInContext('registryState.partitionBySubject instanceof Map', sandbox);
+    assert.equal(partitionMapIsMap, true);
+    const storedInitialPartition = vm.runInContext(
+      "registryState.partitionBySubject.get('orders-value')",
+      sandbox,
+    );
+    assert.equal(storedInitialPartition, '0');
+
+    sandbox.buildInstanceFromForm = () => ({ message: 'hello' });
+    CURRENT.kind = 'record';
+    CURRENT.metadata = {
+      subject: 'orders-value',
+      session: 'session-1',
+    };
+
+    const previewWithoutPartition = refreshKafkaPreview();
+    assert.equal(previewWithoutPartition.ok, true);
+    assert.ok(previewWithoutPartition.payload.kafka);
+    assert.equal(previewWithoutPartition.payload.kafka.partition, 0);
+
+    kafkaPartitionInput.value = '1';
+    kafkaPartitionInput.dispatchEvent('change');
+
+    const previewWithPartition = refreshKafkaPreview();
+    assert.equal(previewWithPartition.ok, true);
+    assert.ok(previewWithPartition.payload.kafka);
+    assert.equal(previewWithPartition.payload.kafka.partition, 1);
+    const storedPartition = vm.runInContext(
+      "registryState.partitionBySubject.get('orders-value')",
+      sandbox,
+    );
+    assert.equal(storedPartition, '1');
+
+    kafkaPartitionInput.value = '';
+    populateKafkaPartitionOptionsForTopic('orders', { subject: 'orders-value' });
+    assert.equal(kafkaPartitionInput.value, '1');
+  });
+
+  test('producer auto-selects partition zero for single-partition topics', () => {
+    const sandbox = loadAppSandbox();
+    const {
+      document,
+      storeRegistryTopicsFromResponse,
+      populateKafkaPartitionOptionsForTopic,
+      refreshKafkaPreview,
+    } = sandbox;
+    const registryState = vm.runInContext('registryState', sandbox);
+    const CURRENT = vm.runInContext('CURRENT', sandbox);
+
+    const kafkaTopicInput = document.getElementById('kafkaTopic');
+    const kafkaPartitionInput = document.getElementById('kafkaPartition');
+
+    registryState.selectedSubject = 'users-value';
+    registryState.sessionId = 'session-2';
+    kafkaTopicInput.value = 'users';
+
+    storeRegistryTopicsFromResponse({
+      subject_topics: { 'users-value': 'users' },
+      topic_partitions: { users: 1 },
+    });
+
+    populateKafkaPartitionOptionsForTopic('users', { subject: 'users-value' });
+
+    assert.equal(kafkaPartitionInput.value, '0');
+
+    sandbox.buildInstanceFromForm = () => ({ message: 'hello' });
+    CURRENT.kind = 'record';
+    CURRENT.metadata = {
+      subject: 'users-value',
+      session: 'session-2',
+    };
+
+    const preview = refreshKafkaPreview();
+    assert.equal(preview.ok, true);
+    assert.ok(preview.payload.kafka);
+    assert.equal(preview.payload.kafka.partition, 0);
+  });
+
+  test('producer clears topic, partition, and key when subject changes', () => {
+    const sandbox = loadAppSandbox();
+    const { document } = sandbox;
+    const registryState = vm.runInContext('registryState', sandbox);
+
+    const registrySubject = document.getElementById('registrySubject');
+    const kafkaTopicInput = document.getElementById('kafkaTopic');
+    const kafkaPartitionInput = document.getElementById('kafkaPartition');
+    const kafkaKeyInput = document.getElementById('kafkaKey');
+
+    registryState.selectedSubject = 'orders-value';
+    kafkaTopicInput.value = 'orders';
+    kafkaTopicInput.dataset.autoTopic = 'orders';
+    kafkaPartitionInput.disabled = false;
+    kafkaPartitionInput.appendChild(document.createElement('option'));
+    kafkaPartitionInput.value = '2';
+    kafkaKeyInput.value = 'key-123';
+
+    registrySubject.value = 'payments-value';
+    registrySubject.dispatchEvent('change', { target: registrySubject });
+
+    assert.equal(kafkaTopicInput.value, '');
+    assert.equal(kafkaTopicInput.dataset.autoTopic, '');
+    assert.equal(kafkaPartitionInput.value, '');
+    assert.equal(kafkaPartitionInput.disabled, true);
+    assert.equal(kafkaKeyInput.value, '');
+  });
 }
-
-test('producer leaves partition blank until manually selected for multi-partition topics', () => {
-  const sandbox = loadAppSandbox();
-  const {
-    document,
-    storeRegistryTopicsFromResponse,
-    populateKafkaPartitionOptionsForTopic,
-    refreshKafkaPreview,
-  } = sandbox;
-  const registryState = vm.runInContext('registryState', sandbox);
-  const CURRENT = vm.runInContext('CURRENT', sandbox);
-
-  const kafkaTopicInput = document.getElementById('kafkaTopic');
-  const kafkaPartitionInput = document.getElementById('kafkaPartition');
-
-  registryState.selectedSubject = 'orders-value';
-  registryState.sessionId = 'session-1';
-  kafkaTopicInput.value = 'orders';
-
-  storeRegistryTopicsFromResponse({
-    subject_topics: { 'orders-value': 'orders' },
-    topic_partitions: { orders: 3 },
-  });
-
-  kafkaPartitionInput.value = '';
-  populateKafkaPartitionOptionsForTopic('orders', { subject: 'orders-value' });
-
-  assert.equal(kafkaPartitionInput.value, '');
-  const partitionMapIsMap = vm.runInContext('registryState.partitionBySubject instanceof Map', sandbox);
-  assert.equal(partitionMapIsMap, true);
-  const partitionHasSubject = vm.runInContext(
-    "registryState.partitionBySubject.has('orders-value')",
-    sandbox,
-  );
-  assert.equal(partitionHasSubject, false);
-
-  sandbox.buildInstanceFromForm = () => ({ message: 'hello' });
-  CURRENT.kind = 'record';
-  CURRENT.metadata = {
-    subject: 'orders-value',
-    session: 'session-1',
-  };
-
-  const previewWithoutPartition = refreshKafkaPreview();
-  assert.equal(previewWithoutPartition.ok, true);
-  assert.ok(previewWithoutPartition.payload.kafka);
-  assert.equal(
-    Object.prototype.hasOwnProperty.call(previewWithoutPartition.payload.kafka, 'partition'),
-    false,
-    'kafka.partition should be omitted when no selection is made',
-  );
-
-  kafkaPartitionInput.value = '1';
-  kafkaPartitionInput.dispatchEvent('change');
-
-  const previewWithPartition = refreshKafkaPreview();
-  assert.equal(previewWithPartition.ok, true);
-  assert.ok(previewWithPartition.payload.kafka);
-  assert.equal(previewWithPartition.payload.kafka.partition, 1);
-  const storedPartition = vm.runInContext(
-    "registryState.partitionBySubject.get('orders-value')",
-    sandbox,
-  );
-  assert.equal(storedPartition, '1');
-
-  kafkaPartitionInput.value = '';
-  populateKafkaPartitionOptionsForTopic('orders', { subject: 'orders-value' });
-  assert.equal(kafkaPartitionInput.value, '1');
-});
-
-test('producer auto-selects partition zero for single-partition topics', () => {
-  const sandbox = loadAppSandbox();
-  const {
-    document,
-    storeRegistryTopicsFromResponse,
-    populateKafkaPartitionOptionsForTopic,
-    refreshKafkaPreview,
-  } = sandbox;
-  const registryState = vm.runInContext('registryState', sandbox);
-  const CURRENT = vm.runInContext('CURRENT', sandbox);
-
-  const kafkaTopicInput = document.getElementById('kafkaTopic');
-  const kafkaPartitionInput = document.getElementById('kafkaPartition');
-
-  registryState.selectedSubject = 'users-value';
-  registryState.sessionId = 'session-2';
-  kafkaTopicInput.value = 'users';
-
-  storeRegistryTopicsFromResponse({
-    subject_topics: { 'users-value': 'users' },
-    topic_partitions: { users: 1 },
-  });
-
-  populateKafkaPartitionOptionsForTopic('users', { subject: 'users-value' });
-
-  assert.equal(kafkaPartitionInput.value, '0');
-
-  sandbox.buildInstanceFromForm = () => ({ message: 'hello' });
-  CURRENT.kind = 'record';
-  CURRENT.metadata = {
-    subject: 'users-value',
-    session: 'session-2',
-  };
-
-  const preview = refreshKafkaPreview();
-  assert.equal(preview.ok, true);
-  assert.ok(preview.payload.kafka);
-  assert.equal(preview.payload.kafka.partition, 0);
-});
-
-test('producer clears topic, partition, and key when subject changes', () => {
-  const sandbox = loadAppSandbox();
-  const { document } = sandbox;
-  const registryState = vm.runInContext('registryState', sandbox);
-
-  const registrySubject = document.getElementById('registrySubject');
-  const kafkaTopicInput = document.getElementById('kafkaTopic');
-  const kafkaPartitionInput = document.getElementById('kafkaPartition');
-  const kafkaKeyInput = document.getElementById('kafkaKey');
-
-  sandbox.applyKafkaTopicSuggestionForSubject = () => {};
-
-  registryState.selectedSubject = 'orders-value';
-  kafkaTopicInput.value = 'orders';
-  kafkaTopicInput.dataset.autoTopic = 'orders';
-  kafkaPartitionInput.disabled = false;
-  kafkaPartitionInput.appendChild(document.createElement('option'));
-  kafkaPartitionInput.value = '2';
-  kafkaKeyInput.value = 'key-123';
-
-  registrySubject.value = 'payments-value';
-  registrySubject.dispatchEvent('change', { target: registrySubject });
-
-  assert.equal(kafkaTopicInput.value, '');
-  assert.equal(kafkaTopicInput.dataset.autoTopic, '');
-  assert.equal(kafkaPartitionInput.value, '');
-  assert.equal(kafkaPartitionInput.disabled, true);
-  assert.equal(kafkaKeyInput.value, '');
-});
