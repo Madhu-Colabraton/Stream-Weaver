@@ -1700,6 +1700,7 @@ function deliverNextBufferedConsumerMessage() {
 
 function normalizeConsumerRequestDetail(rawDetail) {
   const detail = rawDetail && typeof rawDetail === "object" ? rawDetail : {};
+  const partitionExplicit = Boolean(detail && detail.partitionProvided === true);
   const normalized = {
     topic: typeof detail.topic === "string" ? detail.topic.trim() : "",
     session: typeof detail.session === "string" ? detail.session.trim() : "",
@@ -1709,12 +1710,14 @@ function normalizeConsumerRequestDetail(rawDetail) {
     offsetMode: normalizeKafkaOffsetMode(detail.offsetMode),
     groupId: typeof detail.groupId === "string" ? detail.groupId.trim() : "",
     subjectProvided: Boolean(detail && detail.subjectProvided === true),
-    partitionProvided: Boolean(detail && detail.partitionProvided === true),
+    partitionProvided: partitionExplicit,
   };
 
   if (detail.partition !== undefined && detail.partition !== null) {
     normalized.partition = String(detail.partition).trim();
-    normalized.partitionProvided = normalized.partitionProvided || normalized.partition !== "";
+    if (partitionExplicit) {
+      normalized.partitionProvided = normalized.partition !== "";
+    }
   }
 
   if (detail.key !== undefined && detail.key !== null) {
@@ -5106,7 +5109,10 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = "", autoSelect
     }
   }
 
-  const shouldAutoSelect = Boolean(autoSelect) && partitionCount === 1;
+  const shouldAutoSelect = Boolean(autoSelect) && (
+    (isKafkaConsumer && partitionCount > 0)
+    || partitionCount === 1
+  );
 
   if (!targetValue && shouldAutoSelect) {
     targetValue = "0";
