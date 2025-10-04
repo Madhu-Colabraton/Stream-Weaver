@@ -804,10 +804,9 @@ function collectConsumerDispatchDetail(overrides = {}) {
     detail.partition = partitionText;
     if (Object.prototype.hasOwnProperty.call(overrides, "partition")) {
       detail.partitionProvided = true;
+    } else if (consumerState && consumerState.partitionManuallySelected) {
+      detail.partitionProvided = true;
     }
-  }
-  if (!detail.partitionProvided && Object.prototype.hasOwnProperty.call(overrides, "partition")) {
-    detail.partitionProvided = false;
   }
   if (keyValue) {
     detail.key = keyValue;
@@ -3062,6 +3061,7 @@ const mergedFormState = {
   descendantIndex: new Map(),
   recordInputs: new Map(),
   recordNullToggles: new Map(),
+  recordSnapshots: new Map(),
   nullSelectionByPath: new Map(),
 
 };
@@ -3083,10 +3083,66 @@ function ensureRecordSummaryCollections() {
 
 function refreshRecordSummarySnapshots() {
   ensureRecordSummaryCollections();
+  recordSummaryState.recordPaths.clear();
+  recordSummaryState.descendantsByPath.clear();
+  if (mergedFormState.recordInputs instanceof Map) {
+    mergedFormState.recordInputs.forEach((_input, path) => {
+      recordSummaryState.recordPaths.add(path);
+    });
+  }
+  if (
+    mergedFormState.descendantIndex instanceof Map
+    && recordSummaryState.descendantsByPath instanceof Map
+  ) {
+    mergedFormState.descendantIndex.forEach((descendants, path) => {
+      if (recordSummaryState.recordPaths.has(path)) {
+        recordSummaryState.descendantsByPath.set(path, new Set(descendants));
+      }
+    });
+  }
 }
 
-function refreshRecordSnapshotsForPath(_path, _options = {}) {
-  ensureRecordSummaryCollections();
+function refreshRecordSnapshotsForPath(path, options = {}) {
+  ensureMergedFormStateCollections();
+  if (!(mergedFormState.recordInputs instanceof Map) || mergedFormState.recordInputs.size === 0) {
+    return;
+  }
+
+  const controlsByPath = options.controlsByPath || groupControlsByPath();
+  const specByPath = options.specByPath || buildSpecByPath();
+  const targets = new Set();
+
+  const canonical = path ? canonicalizePathKey(path) : null;
+  const resolvedPath = canonical ? canonical.escaped : path;
+
+  if (!resolvedPath) {
+    mergedFormState.recordInputs.forEach((_input, key) => targets.add(key));
+  } else {
+    const segments = splitPathSegments(resolvedPath);
+    for (let i = segments.length; i >= 1; i -= 1) {
+      const ancestorKey = segments.slice(0, i).map(escapePathSegment).join(".");
+      if (mergedFormState.recordInputs.has(ancestorKey)) {
+        targets.add(ancestorKey);
+      }
+    }
+  }
+
+  targets.forEach((recordPath) => {
+    const snapshotJson = buildRecordSnapshotJson(recordPath, { controlsByPath, specByPath });
+    mergedFormState.recordSnapshots.set(recordPath, snapshotJson);
+    const input = mergedFormState.recordInputs.get(recordPath);
+    if (input) {
+      if (!input.dataset) {
+        input.dataset = {};
+      }
+      input.dataset.snapshot = snapshotJson;
+      if (mergedFormState.nullSelectionByPath.get(recordPath) !== "null") {
+        input.value = snapshotJson;
+      }
+    }
+  });
+
+  refreshRecordSummarySnapshots();
 }
 
 const STATUS_READY_TEXT = "Ready.";
@@ -4527,10 +4583,11 @@ async function handleLoadResponse(res) {
   const providedValues = extractPopulatedValues(data);
   let statusKind = "ok";
   const kindLabel = schemaKind.toUpperCase();
+  const baseMessage = `Loaded ${kindLabel} schema.`;
   let statusMessage = isKafkaProducer
-    ? `Loaded ${kindLabel} schema. Prefilled values are ready.`
-    : `Loaded ${kindLabel} schema.`;
-  if (isKafkaProducer && providedValues) {
+    ? `${baseMessage} Prefilled values are ready.`
+    : baseMessage;
+  if (providedValues) {
     const result = populateFieldsFromProvided(providedValues);
     if (result && result.total > 0) {
       const base = `Loaded ${CURRENT.kind.toUpperCase()} schema.`;
@@ -5114,8 +5171,10 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = "", autoSelect
     || partitionCount === 1
   );
 
+  let selectedAutomatically = false;
   if (!targetValue && shouldAutoSelect) {
     targetValue = "0";
+    selectedAutomatically = true;
   }
 
   if (targetValue) {
@@ -5127,7 +5186,7 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = "", autoSelect
   if (isKafkaConsumer) {
     if (targetValue) {
       consumerState.selectedPartition = targetValue;
-      consumerState.partitionManuallySelected = true;
+      consumerState.partitionManuallySelected = !selectedAutomatically;
     } else {
       consumerState.selectedPartition = "";
       consumerState.partitionManuallySelected = false;
@@ -6194,6 +6253,7 @@ function resetMergedFormState() {
   mergedFormState.descendantIndex = new Map();
   mergedFormState.recordInputs = new Map();
   mergedFormState.recordNullToggles = new Map();
+  mergedFormState.recordSnapshots = new Map();
   mergedFormState.nullSelectionByPath = new Map();
 }
 
@@ -6223,6 +6283,234 @@ function buildFieldDescendantIndex(fields) {
     }
   });
   return index;
+}
+
+function ensureMergedFormStateCollections({ resetRecordCaches = false } = {}) {
+  if (!(mergedFormState.descendantIndex instanceof Map)) {
+    mergedFormState.descendantIndex = new Map();
+  }
+  if (!(mergedFormState.recordInputs instanceof Map)) {
+    mergedFormState.recordInputs = new Map();
+  } else if (resetRecordCaches) {
+    mergedFormState.recordInputs.clear();
+  }
+  if (!(mergedFormState.recordNullToggles instanceof Map)) {
+    mergedFormState.recordNullToggles = new Map();
+  } else if (resetRecordCaches) {
+    mergedFormState.recordNullToggles.clear();
+  }
+  if (!(mergedFormState.recordSnapshots instanceof Map)) {
+    mergedFormState.recordSnapshots = new Map();
+  }
+  if (!(mergedFormState.nullSelectionByPath instanceof Map)) {
+    mergedFormState.nullSelectionByPath = new Map();
+  }
+}
+
+function registerRecordInput(path, input, { initialSnapshot } = {}) {
+  if (!path || !input) {
+    return;
+  }
+  ensureMergedFormStateCollections();
+  mergedFormState.recordInputs.set(path, input);
+  if (!input.dataset) {
+    input.dataset = {};
+  }
+  input.dataset.snapshotPath = path;
+  input.readOnly = true;
+
+  const existingSnapshot = mergedFormState.recordSnapshots.get(path);
+  const snapshot = existingSnapshot !== undefined
+    ? existingSnapshot
+    : (initialSnapshot !== undefined ? initialSnapshot : (input.value || "{}"));
+  mergedFormState.recordSnapshots.set(path, snapshot);
+  input.dataset.snapshot = snapshot;
+
+  const isNullSelected = mergedFormState.nullSelectionByPath.get(path) === "null";
+  input.value = isNullSelected ? "null" : snapshot;
+}
+
+function registerRecordNullToggle(path, toggle) {
+  if (!path || !toggle) {
+    return;
+  }
+  ensureMergedFormStateCollections();
+  if (!toggle.dataset) {
+    toggle.dataset = {};
+  }
+  toggle.dataset.recordPath = path;
+  mergedFormState.recordNullToggles.set(path, toggle);
+}
+
+function snapshotValueFromControls(rawValue, spec) {
+  const value = rawValue;
+  if (spec) {
+    try {
+      return coerceBySpec(value, spec);
+    } catch (err) {
+      /* fall back to heuristics below */
+    }
+  }
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return "";
+    }
+    if (trimmed === "null") {
+      return null;
+    }
+    if (trimmed === "true") {
+      return true;
+    }
+    if (trimmed === "false") {
+      return false;
+    }
+    const numeric = Number(trimmed);
+    if (!Number.isNaN(numeric)) {
+      return numeric;
+    }
+  }
+  return value;
+}
+
+function assignSnapshotValue(target, segments, value) {
+  if (!segments || segments.length === 0) {
+    return;
+  }
+  const [head, ...tail] = segments;
+  if (tail.length === 0) {
+    target[head] = value;
+    return;
+  }
+  if (!isPlainObject(target[head])) {
+    target[head] = {};
+  }
+  assignSnapshotValue(target[head], tail, value);
+}
+
+function buildRecordSnapshotJson(recordPath, { controlsByPath, specByPath } = {}) {
+  if (!recordPath) {
+    return "{}";
+  }
+  const descendants = mergedFormState.descendantIndex instanceof Map
+    ? mergedFormState.descendantIndex.get(recordPath)
+    : null;
+  if (!descendants || descendants.size === 0) {
+    return "{}";
+  }
+  const controls = controlsByPath || groupControlsByPath();
+  const specMap = specByPath || buildSpecByPath();
+  const baseSegments = splitPathSegments(recordPath);
+  const snapshot = {};
+  Array.from(descendants).sort().forEach((descPath) => {
+    const controlGroup = controls.get(descPath);
+    if (!controlGroup || controlGroup.length === 0) {
+      return;
+    }
+    const relativeSegments = splitPathSegments(descPath).slice(baseSegments.length);
+    if (relativeSegments.length === 0) {
+      return;
+    }
+    const rawValue = valueFromControlGroup(controlGroup);
+    const spec = specMap[descPath];
+    const typedValue = snapshotValueFromControls(rawValue, spec);
+    assignSnapshotValue(snapshot, relativeSegments, typedValue);
+  });
+  try {
+    return JSON.stringify(snapshot, null, 2);
+  } catch (err) {
+    console.warn("Failed to serialize record snapshot for", recordPath, err);
+    return "{}";
+  }
+}
+
+function updateNullGuardForDescendants(path, guardActive, { controlsByPath } = {}) {
+  const descendants = mergedFormState.descendantIndex instanceof Map
+    ? mergedFormState.descendantIndex.get(path)
+    : null;
+  if (!descendants || descendants.size === 0) {
+    return;
+  }
+  const controls = controlsByPath || groupControlsByPath();
+  descendants.forEach((descPath) => {
+    const group = controls.get(descPath);
+    if (!group) {
+      return;
+    }
+    group.forEach((ctrl) => {
+      if (!ctrl) {
+        return;
+      }
+      if (!ctrl.dataset) {
+        ctrl.dataset = {};
+      }
+      if (guardActive) {
+        ctrl.disabled = true;
+        ctrl.dataset.nullGuard = "true";
+      } else if (ctrl.dataset.nullGuard === "true") {
+        delete ctrl.dataset.nullGuard;
+        if (!(ctrl.dataset && ctrl.dataset.appPropsLocked === "true")) {
+          ctrl.disabled = false;
+        }
+      }
+    });
+  });
+}
+
+function applyRecordNullState(path, mode, options = {}) {
+  if (!path) {
+    return;
+  }
+  ensureMergedFormStateCollections();
+  const normalizedMode = mode === "null" ? "null" : "object";
+  const controlsByPath = options.controlsByPath || groupControlsByPath();
+  const specByPath = options.specByPath || buildSpecByPath();
+
+  if (normalizedMode === "null") {
+    mergedFormState.nullSelectionByPath.set(path, "null");
+    if (!options.skipSnapshotRefresh) {
+      refreshRecordSnapshotsForPath(path, { controlsByPath, specByPath });
+    }
+  } else {
+    mergedFormState.nullSelectionByPath.delete(path);
+  }
+
+  const input = mergedFormState.recordInputs.get(path);
+  if (input) {
+    const snapshot = mergedFormState.recordSnapshots.get(path) || input.dataset?.snapshot || "{}";
+    if (!input.dataset) {
+      input.dataset = {};
+    }
+    input.dataset.snapshot = snapshot;
+    input.value = normalizedMode === "null" ? "null" : snapshot;
+    input.readOnly = true;
+  }
+
+  const toggle = mergedFormState.recordNullToggles.get(path);
+  if (toggle) {
+    toggle.value = normalizedMode;
+  }
+
+  updateNullGuardForDescendants(path, normalizedMode === "null", { controlsByPath });
+  refreshRecordSummarySnapshots();
+  refreshKafkaPreview();
+}
+
+function registerControlEvents(control, path) {
+  if (!control || typeof control.addEventListener !== "function" || !path) {
+    return;
+  }
+  const handler = () => {
+    refreshRecordSnapshotsForPath(path);
+    refreshKafkaPreview();
+  };
+  control.addEventListener("change", handler);
+  if (control.tagName === "INPUT" && control.type === "text") {
+    control.addEventListener("input", handler);
+  }
 }
 
 function hasNullAncestor(path) {
@@ -6505,7 +6793,7 @@ function setControlGroupValue(controls, value, spec) {
 }
 
 function populateFieldsFromProvided(raw, options = {}) {
-  const { allowPrefillFallbacks = isKafkaProducer } = options;
+  const { allowPrefillFallbacks = true } = options;
   const builtMap = buildPopulatedValueMap(raw);
   const valueMap = builtMap instanceof Map ? builtMap : new Map();
 
@@ -7058,6 +7346,8 @@ function renderMergedFormTree(options = {}) {
     return;
   }
 
+  ensureMergedFormStateCollections({ resetRecordCaches: true });
+
   const specMap = new Map();
   (CURRENT.fields || []).forEach((field) => {
     if (!field) return;
@@ -7065,6 +7355,8 @@ function renderMergedFormTree(options = {}) {
     if (!key) return;
     specMap.set(key, field);
   });
+
+  mergedFormState.descendantIndex = buildFieldDescendantIndex(CURRENT.fields || []);
 
   const collapseState = ensureCollapsedState();
   const autoCollapse = collapseState.size === 0;
@@ -7101,6 +7393,40 @@ function renderMergedFormTree(options = {}) {
 
   attachPerFieldValidation();
   refreshAppPropertiesBindings({ silent: true });
+
+  const controlsByPath = groupControlsByPath();
+  const specByPath = buildSpecByPath();
+  const activeRecordPaths = new Set();
+  if (mergedFormState.recordInputs instanceof Map) {
+    mergedFormState.recordInputs.forEach((_input, path) => {
+      activeRecordPaths.add(path);
+      refreshRecordSnapshotsForPath(path, { controlsByPath, specByPath });
+    });
+  }
+
+  if (mergedFormState.recordSnapshots instanceof Map) {
+    Array.from(mergedFormState.recordSnapshots.keys()).forEach((path) => {
+      if (!activeRecordPaths.has(path)) {
+        mergedFormState.recordSnapshots.delete(path);
+      }
+    });
+  }
+
+  if (mergedFormState.nullSelectionByPath instanceof Map) {
+    Array.from(mergedFormState.nullSelectionByPath.keys()).forEach((path) => {
+      if (!activeRecordPaths.has(path)) {
+        mergedFormState.nullSelectionByPath.delete(path);
+        return;
+      }
+      applyRecordNullState(path, mergedFormState.nullSelectionByPath.get(path), {
+        controlsByPath,
+        specByPath,
+        skipSnapshotRefresh: true,
+      });
+    });
+  }
+
+  refreshRecordSummarySnapshots();
 }
 
 function ensureCollapsedState() {
@@ -7276,6 +7602,7 @@ function createSpecRow(node, astNode, renderContext) {
     .filter((t) => t !== undefined && t !== null)
     .map((t) => String(t).toLowerCase());
   const isBooleanType = normalizedTypes.includes("boolean");
+  const isObjectType = normalizedTypes.includes("object");
   const primaryType = normalizedTypes.find((t) => t && t !== "null")
     || (typeof spec.type === "string" ? String(spec.type).toLowerCase() : normalizedTypes[0])
     || "string";
@@ -7334,6 +7661,7 @@ function createSpecRow(node, astNode, renderContext) {
   const controlCell = document.createElement("div");
   controlCell.className = "merged-control";
   let control;
+  let nullToggle;
 
   if (isEnum) {
     const select = document.createElement("select");
@@ -7383,6 +7711,49 @@ function createSpecRow(node, astNode, renderContext) {
 
     select.value = defaultValue;
     control = select;
+  } else if (isObjectType && primaryType === "object") {
+    const input = document.createElement("input");
+    input.type = "text";
+    input.dataset.path = path;
+    input.setAttribute("aria-label", displayPath);
+    input.readOnly = true;
+    input.className = "record-json-input";
+    let initialSnapshot = "{}";
+    if (prefilled && typeof prefilled === "object") {
+      try {
+        initialSnapshot = JSON.stringify(prefilled, null, 2);
+      } catch {
+        initialSnapshot = "{}";
+      }
+    } else if (typeof prefilled === "string" && prefilled.trim()) {
+      initialSnapshot = prefilled;
+    }
+    input.value = initialSnapshot;
+    registerRecordInput(path, input, { initialSnapshot });
+    if (spec.nullable === true) {
+      const toggle = document.createElement("select");
+      toggle.className = "null-toggle";
+      toggle.dataset.recordPath = path;
+      const objectOption = document.createElement("option");
+      objectOption.value = "object";
+      objectOption.textContent = "Object";
+      toggle.appendChild(objectOption);
+      const nullOption = document.createElement("option");
+      nullOption.value = "null";
+      nullOption.textContent = "Null";
+      toggle.appendChild(nullOption);
+      const currentMode = mergedFormState.nullSelectionByPath.get(path) === "null"
+        ? "null"
+        : "object";
+      toggle.value = currentMode;
+      toggle.addEventListener("change", () => {
+        const nextMode = toggle.value === "null" ? "null" : "object";
+        applyRecordNullState(path, nextMode);
+      });
+      registerRecordNullToggle(path, toggle);
+      nullToggle = toggle;
+    }
+    control = input;
   } else if (isByteField || isFixedBinary) {
     const input = document.createElement("input");
     input.type = "text";
@@ -7436,7 +7807,13 @@ function createSpecRow(node, astNode, renderContext) {
     control = input;
   }
 
-  controlCell.appendChild(control);
+  if (control) {
+    registerControlEvents(control, path);
+    controlCell.appendChild(control);
+  }
+  if (nullToggle) {
+    controlCell.appendChild(nullToggle);
+  }
   row.appendChild(controlCell);
 
   const trailing = document.createElement("div");
