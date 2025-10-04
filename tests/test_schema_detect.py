@@ -17,6 +17,8 @@ from server.schema_detect import detect_schema_kind_or_fail
         {"type": "array", "items": {"type": "number"}},
         {"enum": ["red", "green", "blue"]},
         {"$ref": "#/definitions/item"},
+        {},
+        {"title": "Anything"},
     ],
 )
 def test_detect_json_schema(schema):
@@ -45,4 +47,4 @@ def test_detect_avro_schema(schema):
 
 def test_detect_raises_for_unknown_schema():
     with pytest.raises(ValueError):
-        detect_schema_kind_or_fail({})
+        detect_schema_kind_or_fail(123)

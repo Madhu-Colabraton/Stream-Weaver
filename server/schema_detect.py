@@ -90,6 +90,8 @@ def detect_schema_kind_or_fail(data: OrderedDict) -> str:
         return "json"
     if avro_score > 0:
         return "avro"
+    if isinstance(data, dict) and json_score == 0 and avro_score == 0:
+        return "json"
 
     raise ValueError("Unrecognized schema: does not conform to JSON Schema or Avro.")
 
