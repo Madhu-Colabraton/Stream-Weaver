@@ -239,7 +239,7 @@ def test_avro_union_with_primary_default_preserves_value():
     assert status_spec["default"] == "pending"
 
 
-def test_avro_top_level_union_of_named_records_builds_field_specs():
+def test_avro_top_level_union_of_named_records_builds_field_specs() -> None:
     schema = json.loads(
         """
         [
@@ -302,7 +302,7 @@ def test_avro_top_level_union_of_named_records_builds_field_specs():
     assert specs, "Top-level Avro unions should produce field specifications"
     names = {spec["name"] for spec in specs}
     assert "name" in names
-    assert any(name.startswith("next_b") or name.startswith("record_a") for name in names)
+    assert any(name.startswith(("next_b", "record_a")) for name in names)
 from pathlib import Path
 import sys
 

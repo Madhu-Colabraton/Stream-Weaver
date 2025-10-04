@@ -277,7 +277,9 @@ def test_flatten_json_refs_cycle_reports_unresolved_reference() -> None:
         flatten_refs_or_fail(schema, "json")
 
 
-def test_flatten_json_refs_cycle_respects_pass_limit(monkeypatch) -> None:
+def test_flatten_json_refs_cycle_respects_pass_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     schema = OrderedDict(
         [
             (
@@ -296,7 +298,7 @@ def test_flatten_json_refs_cycle_respects_pass_limit(monkeypatch) -> None:
     monkeypatch.setattr(schema_ref_module, "MAX_DEPTH", 1)
     monkeypatch.setattr(schema_ref_module, "MAX_PASSES", 1)
 
-    with pytest.raises(ValueError) as excinfo:
+    with pytest.raises(ValueError, match=r"Unresolved \$ref remain after \d+ passes") as excinfo:
         flatten_refs_or_fail(schema, "json")
 
     message = str(excinfo.value)
@@ -327,7 +329,9 @@ def test_flatten_json_refs_reports_missing_local_fragment() -> None:
     assert "missing key 'missing'" in message
 
 
-def test_flatten_json_refs_resolves_remote_http_references(monkeypatch) -> None:
+def test_flatten_json_refs_resolves_remote_http_references(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     remote_url = "https://schemas.example.test/core.json"
     remote_schema = OrderedDict(
         [
