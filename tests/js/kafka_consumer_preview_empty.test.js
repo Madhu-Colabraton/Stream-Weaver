@@ -245,6 +245,232 @@ test('consumer retains last preview when next response is empty', () => {
   const previewResultAfterEmpty = sandbox.refreshKafkaPreview();
   assert.equal(previewResultAfterEmpty.ok, true);
   assert.equal(previewResultAfterEmpty.messageId, 37);
+  const payloadAfterEmptyClone = JSON.parse(JSON.stringify(previewResultAfterEmpty.payload));
+  assert.deepEqual(payloadAfterEmptyClone, { greeting: 'hello', id: 42 });
+});
+
+test('consumer preview falls back to instance when payload value is null', () => {
+  const sandbox = loadConsumerSandbox();
+  const {
+    document,
+    clearKafkaPreview,
+    handleConsumerMessageEvent,
+  } = sandbox;
+  const kafkaMessagePreview = document.getElementById('kafkaMessagePreview');
+  const kafkaMessageIdLabel = document.getElementById('kafkaMessageIdLabel');
+
+  sandbox.releaseAppPropsMessageHeaderLocks = () => {};
+  sandbox.renderMergedFormTree = () => {};
+  sandbox.refreshRecordSummarySnapshots = () => {};
+  sandbox.refreshAppPropertiesBindings = () => {};
+  sandbox.updateSchemaMetadataDisplay = () => {};
+  sandbox.setStatus = () => {};
+  sandbox.buildAckMessages = () => [];
+  sandbox.assessKafkaAckStatus = () => 'info';
+
+  let latestInstance = null;
+  sandbox.populateFieldsFromProvided = (instance) => {
+    latestInstance = instance ? JSON.parse(JSON.stringify(instance)) : null;
+  };
+  sandbox.buildInstanceFromForm = () => (latestInstance ? { ...latestInstance } : {});
+
+  clearKafkaPreview();
+
+  handleConsumerMessageEvent({
+    detail: {
+      status: 'ok',
+      topic: 'topic_0',
+      partition: 0,
+      subject: 'topic_0-value',
+      session: 'session-123',
+      payload: {
+        status: 'ok',
+        topic: 'topic_0',
+        partition: 0,
+        subject: 'topic_0-value',
+        session: 'session-123',
+        value: null,
+        payload: {
+          value: null,
+          instance: { greeting: 'hi', id: 7 },
+        },
+        message_id: 'abc-1',
+      },
+      instance: { greeting: 'hi', id: 7 },
+    },
+  });
+
+  assert.equal(kafkaMessagePreview.textContent, '{"greeting":"hi","id":7}');
+  assert.equal(kafkaMessageIdLabel.textContent, 'Message ID: abc-1');
+});
+
+test('consumer preview caches instance before populating tree', () => {
+  const sandbox = loadConsumerSandbox();
+  const {
+    document,
+    clearKafkaPreview,
+    handleConsumerMessageEvent,
+  } = sandbox;
+  const kafkaMessagePreview = document.getElementById('kafkaMessagePreview');
+  const kafkaMessageIdLabel = document.getElementById('kafkaMessageIdLabel');
+
+  sandbox.releaseAppPropsMessageHeaderLocks = () => {};
+  sandbox.renderMergedFormTree = () => {};
+  sandbox.refreshRecordSummarySnapshots = () => {};
+  sandbox.refreshAppPropertiesBindings = () => {};
+  sandbox.updateSchemaMetadataDisplay = () => {};
+  sandbox.setStatus = () => {};
+  sandbox.buildAckMessages = () => [];
+  sandbox.assessKafkaAckStatus = () => 'info';
+
+  let latestInstance = null;
+  sandbox.populateFieldsFromProvided = (instance) => {
+    latestInstance = instance ? JSON.parse(JSON.stringify(instance)) : null;
+    if (instance && typeof instance === 'object') {
+      instance.toJSON = () => null; // mutate to simulate downstream alteration
+      Object.keys(instance).forEach((key) => {
+        instance[key] = `mutated:${key}`;
+      });
+    }
+  };
+  sandbox.buildInstanceFromForm = () => (latestInstance ? { ...latestInstance } : {});
+
+  clearKafkaPreview();
+
+  handleConsumerMessageEvent({
+    detail: {
+      status: 'ok',
+      topic: 'topic_0',
+      partition: 0,
+      subject: 'topic_0-value',
+      session: 'session-123',
+      payload: {
+        status: 'ok',
+        topic: 'topic_0',
+        partition: 0,
+        subject: 'topic_0-value',
+        session: 'session-123',
+        value: null,
+        payload: {
+          value: null,
+          instance: { greeting: 'hi', id: 7 },
+        },
+        instance: { greeting: 'hi', id: 7 },
+        message_id: 'xyz-2',
+      },
+      instance: { greeting: 'hi', id: 7 },
+    },
+  });
+
+  assert.equal(kafkaMessagePreview.textContent, '{"greeting":"hi","id":7}');
+  assert.equal(kafkaMessageIdLabel.textContent, 'Message ID: xyz-2');
+});
+
+test('consumer preview preserves bigint payloads without mutation bleed-through', () => {
+  const sandbox = loadConsumerSandbox();
+  const {
+    document,
+    clearKafkaPreview,
+    handleConsumerMessageEvent,
+    refreshKafkaPreview,
+  } = sandbox;
+  const kafkaMessagePreview = document.getElementById('kafkaMessagePreview');
+  const kafkaMessageIdLabel = document.getElementById('kafkaMessageIdLabel');
+  const consumerState = vm.runInContext('consumerState', sandbox);
+
+  sandbox.releaseAppPropsMessageHeaderLocks = () => {};
+  sandbox.renderMergedFormTree = () => {};
+  sandbox.refreshRecordSummarySnapshots = () => {};
+  sandbox.refreshAppPropertiesBindings = () => {};
+  sandbox.updateSchemaMetadataDisplay = () => {};
+  sandbox.setStatus = () => {};
+  sandbox.buildAckMessages = () => [];
+  sandbox.assessKafkaAckStatus = () => 'info';
+  sandbox.populateFieldsFromProvided = () => {};
+
+  clearKafkaPreview();
+
+  const bigintValue = 9007199254740993n;
+  const baseInstance = {
+    metrics: {
+      count: bigintValue,
+      nested: { flag: true },
+    },
+    tags: ['alpha'],
+  };
+
+  handleConsumerMessageEvent({
+    detail: {
+      status: 'ok',
+      topic: 'topic_0',
+      partition: 0,
+      subject: 'topic_0-value',
+      session: 'session-123',
+      payload: {
+        status: 'ok',
+        topic: 'topic_0',
+        partition: 0,
+        subject: 'topic_0-value',
+        session: 'session-123',
+        payload: {
+          instance: baseInstance,
+        },
+        instance: baseInstance,
+        message_id: 'big-int-1',
+      },
+      instance: baseInstance,
+    },
+  });
+
+  assert.equal(consumerState.renderedMessageValue.metrics.count, bigintValue);
+  assert.equal(consumerState.renderedMessageValue.metrics.nested.flag, true);
+  assert.equal(Array.isArray(consumerState.renderedMessageValue.tags), true);
+  assert.equal(consumerState.renderedMessageValue.tags.length, 1);
+  assert.equal(consumerState.renderedMessageValue.tags[0], 'alpha');
+  assert.equal(consumerState.renderedMessageValue.tags.includes('mutated'), false);
+  assert.equal(Object.is(consumerState.renderedMessageValue, baseInstance), false);
+  assert.equal(Object.is(consumerState.renderedMessageValue.metrics, baseInstance.metrics), false);
+
+  baseInstance.metrics.count = 1n;
+  baseInstance.metrics.nested.flag = false;
+  baseInstance.tags.push('mutated');
+
+  assert.equal(consumerState.renderedMessageValue.metrics.count, bigintValue);
+  assert.equal(consumerState.renderedMessageValue.metrics.nested.flag, true);
+  assert.equal(consumerState.renderedMessageValue.tags.length, 1);
+  assert.equal(consumerState.renderedMessageValue.tags[0], 'alpha');
+  assert.equal(consumerState.renderedMessageValue.tags.includes('mutated'), false);
+
+  assert.equal(
+    kafkaMessagePreview.textContent,
+    '{"metrics":{"count":"9007199254740993","nested":{"flag":true}},"tags":["alpha"]}',
+  );
+  assert.equal(kafkaMessageIdLabel.textContent, 'Message ID: big-int-1');
+
+  const previewResult = refreshKafkaPreview();
+  assert.equal(previewResult.ok, true);
+  assert.equal(typeof previewResult.payload.metrics.count, 'bigint');
+  assert.equal(previewResult.payload.metrics.count, bigintValue);
+  assert.equal(Array.isArray(previewResult.payload.tags), true);
+  assert.equal(previewResult.payload.tags.length, 1);
+  assert.equal(previewResult.payload.tags[0], 'alpha');
+});
+
+test('consumer next button highlights on message status and resets afterwards', () => {
+  const sandbox = loadConsumerSandbox();
+  const { document, setStatus } = sandbox;
+  const btnNext = document.getElementById('btnNext');
+
+  assert.equal(btnNext.classList.contains('consumer-next-has-message'), false);
+
+  setStatus('Message received for topic_0.', 'ok');
+  assert.equal(btnNext.classList.contains('consumer-next-has-message'), true);
+
+  setStatus('No messages available for topic_0.', 'info');
+  assert.equal(btnNext.classList.contains('consumer-next-has-message'), false);
+
+  setStatus('Subscribed to partition 0 of “topic_0”.', 'ok');
+  assert.equal(btnNext.classList.contains('consumer-next-has-message'), false);
   const previewPayloadCloneAfterEmpty = JSON.parse(JSON.stringify(previewResultAfterEmpty.payload));
   assert.deepEqual(previewPayloadCloneAfterEmpty, { greeting: 'hello', id: 42 });
 

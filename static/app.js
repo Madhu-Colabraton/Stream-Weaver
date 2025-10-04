@@ -34,6 +34,7 @@ const kafkaOffsetModeInput = document.getElementById("kafkaOffsetMode");
 let kafkaPreviewToggleHoverActive = false;
 let kafkaPreviewTooltipHoverActive = false;
 let kafkaPreviewPinnedActive = false;
+let consumerState;
 const KAFKA_PREVIEW_PLACEHOLDER = "// Kafka payload preview will appear here.";
 const KAFKA_PREVIEW_ERROR_TEXT = "Unable to render payload preview.";
 
@@ -243,100 +244,158 @@ function cloneConsumerPreviewValue(value, seen) {
     return value;
   }
 
-  const visited = seen ?? new WeakMap();
-  if (visited.has(value)) {
-    return visited.get(value);
-  }
-
-  if (value instanceof Date) {
-    const clonedDate = new Date(value.getTime());
-    visited.set(value, clonedDate);
-    return clonedDate;
-  }
-
-  if (value instanceof RegExp) {
-    const clonedRegExp = new RegExp(value.source, value.flags);
-    visited.set(value, clonedRegExp);
-    return clonedRegExp;
-  }
-
-  if (value instanceof Map) {
-    const clonedMap = new Map();
-    visited.set(value, clonedMap);
-    value.forEach((mapValue, mapKey) => {
-      const clonedKey = cloneConsumerPreviewValue(mapKey, visited);
-      const clonedVal = cloneConsumerPreviewValue(mapValue, visited);
-      clonedMap.set(clonedKey, clonedVal);
-    });
-    return clonedMap;
-  }
-
-  if (value instanceof Set) {
-    const clonedSet = new Set();
-    visited.set(value, clonedSet);
-    value.forEach((setValue) => {
-      clonedSet.add(cloneConsumerPreviewValue(setValue, visited));
-    });
-    return clonedSet;
-  }
-
-  if (Array.isArray(value)) {
-    const clonedArray = new Array(value.length);
-    visited.set(value, clonedArray);
-    for (let i = 0; i < value.length; i += 1) {
-      clonedArray[i] = cloneConsumerPreviewValue(value[i], visited);
-    }
-    return clonedArray;
-  }
-
-  if (value instanceof ArrayBuffer) {
-    const clonedBuffer = value.slice(0);
-    visited.set(value, clonedBuffer);
-    return clonedBuffer;
-  }
-
-  if (value instanceof DataView) {
-    const clonedBuffer = cloneConsumerPreviewValue(value.buffer, visited);
-    const clonedView = new DataView(clonedBuffer, value.byteOffset, value.byteLength);
-    visited.set(value, clonedView);
-    return clonedView;
-  }
-
-  if (ArrayBuffer.isView(value)) {
-    const Ctor = value.constructor;
-    if (typeof Ctor === "function") {
-      const clonedBuffer = cloneConsumerPreviewValue(value.buffer, visited);
-      const clonedView = new Ctor(clonedBuffer, value.byteOffset, value.length);
-      visited.set(value, clonedView);
-      return clonedView;
-    }
-  }
-
-  const prototype = Object.getPrototypeOf(value);
-  const clonedObject = Object.create(prototype);
-  visited.set(value, clonedObject);
-
-  const propertyKeys = Reflect.ownKeys(value);
-  for (let index = 0; index < propertyKeys.length; index += 1) {
-    const key = propertyKeys[index];
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    if (!descriptor) {
-      continue;
   if (typeof structuredClone === "function") {
     try {
       return structuredClone(value);
     } catch {
-      // Fall through to manual clone logic if structuredClone cannot handle the input.
+      // Ignore structuredClone failures and fall back to manual cloning.
     }
   }
 
-  const seen = new WeakMap();
+  const memo = typeof WeakMap === "function" ? new WeakMap() : new Map();
+  const hasArrayBuffer = typeof ArrayBuffer !== "undefined";
 
-  function cloneRecursive(input) {
+  const cloneDeep = (input) => {
     if (input === null || typeof input !== "object") {
       return input;
     }
 
+    if (memo.has(input)) {
+      return memo.get(input);
+    }
+
+    if (Array.isArray(input)) {
+      const arr = new Array(input.length);
+      memo.set(input, arr);
+      for (let i = 0; i < input.length; i += 1) {
+        arr[i] = cloneDeep(input[i]);
+      }
+      return arr;
+    }
+
+    if (input instanceof Date) {
+      const copy = new Date(input.getTime());
+      memo.set(input, copy);
+      return copy;
+    }
+
+    if (input instanceof RegExp) {
+      const copy = new RegExp(input.source, input.flags);
+      memo.set(input, copy);
+      return copy;
+    }
+
+    if (hasArrayBuffer && typeof ArrayBuffer.isView === "function" && ArrayBuffer.isView(input)) {
+      const Ctor = input.constructor;
+      try {
+        const copy = new Ctor(input);
+        memo.set(input, copy);
+        return copy;
+      } catch {
+        if (typeof input.slice === "function") {
+          try {
+            const copy = input.slice();
+            memo.set(input, copy);
+            return copy;
+          } catch {
+            // ignore typed array slice failures
+          }
+        }
+      }
+    }
+
+    if (hasArrayBuffer && input instanceof ArrayBuffer && typeof input.slice === "function") {
+      const copy = input.slice(0);
+      memo.set(input, copy);
+      return copy;
+    }
+
+    if (input instanceof Map) {
+      const mapClone = new Map();
+      memo.set(input, mapClone);
+      input.forEach((mapValue, mapKey) => {
+        const clonedKey = (mapKey && typeof mapKey === "object") ? cloneDeep(mapKey) : mapKey;
+        mapClone.set(clonedKey, cloneDeep(mapValue));
+      });
+      return mapClone;
+    }
+
+    if (input instanceof Set) {
+      const setClone = new Set();
+      memo.set(input, setClone);
+      input.forEach((item) => {
+        setClone.add(cloneDeep(item));
+      });
+      return setClone;
+    }
+
+    const proto = Object.getPrototypeOf(input);
+    const objectTag = Object.prototype.toString.call(input);
+    const isPlainObject = proto === Object.prototype
+      || proto === null
+      || objectTag === "[object Object]";
+    if (isPlainObject) {
+      const obj = {};
+      memo.set(input, obj);
+      const keys = Object.keys(input);
+      for (let i = 0; i < keys.length; i += 1) {
+        const key = keys[i];
+        obj[key] = cloneDeep(input[key]);
+      }
+      return obj;
+    }
+
+    try {
+      const jsonClone = JSON.parse(JSON.stringify(input));
+      memo.set(input, jsonClone);
+      return jsonClone;
+    } catch {
+      // ignore JSON clone failures and fall through to returning the original reference
+    }
+
+    return input;
+  };
+
+  return cloneDeep(value);
+}
+
+function stringifyJsonValue(value, space = undefined) {
+  if (typeof JSON !== "object" || typeof JSON.stringify !== "function") {
+    return null;
+  }
+
+  const seen = typeof WeakSet === "function" ? new WeakSet() : new Set();
+
+  const register = (candidate) => {
+    if (!candidate || typeof candidate !== "object") {
+      return false;
+    }
+    if (seen.has(candidate)) {
+      return true;
+    }
+    seen.add(candidate);
+    return false;
+  };
+
+  try {
+    return JSON.stringify(value, function stringifyPreviewReplacer(key, nestedValue) {
+      if (typeof nestedValue === "bigint") {
+        return nestedValue.toString();
+      }
+      if (nestedValue && typeof nestedValue === "object") {
+        if (register(nestedValue)) {
+          return "[Circular]";
+        }
+      }
+      return nestedValue;
+    }, space);
+  } catch {
+    return null;
+  }
+}
+
+function stringifyConsumerPreviewValue(value, space = undefined) {
+  return stringifyJsonValue(value, space);
     if (seen.has(input)) {
       return seen.get(input);
     }
@@ -607,8 +666,8 @@ function refreshKafkaPreview() {
   }
 
   try {
-    const compactPayload = JSON.stringify(payload);
-    const prettyPayload = JSON.stringify(payload, null, 2);
+    const compactPayload = stringifyJsonValue(payload);
+    const prettyPayload = stringifyJsonValue(payload, 2);
     if (typeof compactPayload !== "string" || typeof prettyPayload !== "string") {
       throw new Error("Unable to serialize payload for preview");
     }
@@ -1456,6 +1515,15 @@ function formatConsumerPreviewValue(rawValue) {
     return { text, tip: text, value: rawValue };
   }
   if (typeof rawValue === "object") {
+    const compact = stringifyConsumerPreviewValue(rawValue);
+    const pretty = stringifyConsumerPreviewValue(rawValue, 2);
+    if (typeof compact === "string" && compact.length > 0) {
+      const text = compact;
+      const tip = typeof pretty === "string" && pretty.length > 0 ? pretty : text;
+      return { text, tip, value: cloneConsumerPreviewValue(rawValue) };
+    }
+    const fallback = String(rawValue);
+    return { text: fallback, tip: fallback, value: cloneConsumerPreviewValue(rawValue) };
     try {
       const compact = JSON.stringify(rawValue);
       const pretty = JSON.stringify(rawValue, null, 2);
@@ -1667,6 +1735,10 @@ function renderKafkaConsumerRecord(entry) {
     ?? eventDetail.instance
     ?? eventDetail.message
     ?? null;
+  const previewInstance = cloneConsumerPreviewValue(instance);
+  const previewValueSource = cloneConsumerPreviewValue(
+    deriveConsumerPreviewValue(payload, eventDetail),
+  );
   const transportAck = payload.transport_ack
     || payload.transportAck
     || eventDetail.transport_ack
@@ -3101,7 +3173,7 @@ const CONSUMER_EVENT_NAMES = {
 };
 const CONSUMER_NEXT_AUTO_POLL_DELAY_MS = 60000;
 const CONSUMER_MESSAGE_BUFFER_LIMIT = 100;
-const consumerState = {
+consumerState = {
   subscribed: false,
   fetchingTopics: false,
   isAdvancing: false,
@@ -11097,11 +11169,16 @@ async function handleSendClick() {
     setStatus("Sending message…", "info");
 
     const payloadForSend = buildPayloadForTransport(payload);
+    const serializedPayload = stringifyJsonValue(payloadForSend);
+    if (typeof serializedPayload !== "string" || serializedPayload.length === 0) {
+      setStatus("Failed to prepare message payload.", "err");
+      return;
+    }
 
     const res = await fetch(API_ENDPOINTS.send, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payloadForSend),
+      body: serializedPayload,
     });
 
     let data = null;
