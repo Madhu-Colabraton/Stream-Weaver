@@ -5166,10 +5166,7 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = "", autoSelect
     }
   }
 
-  const shouldAutoSelect = Boolean(autoSelect) && (
-    (isKafkaConsumer && partitionCount > 0)
-    || partitionCount === 1
-  );
+  const shouldAutoSelect = Boolean(autoSelect) && partitionCount > 0;
 
   let selectedAutomatically = false;
   if (!targetValue && shouldAutoSelect) {
