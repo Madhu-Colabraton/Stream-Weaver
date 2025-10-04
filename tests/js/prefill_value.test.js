@@ -212,6 +212,27 @@ test('prefillValue treats decimal logical bytes as hexadecimal payloads', () => 
   assert.ok(Array.isArray(bytes) && bytes.length > 0, 'hex sample should decode to byte array');
 });
 
+test('prefillValue can bypass numeric defaults when requested', () => {
+  resetSeed();
+  const spec = {
+    name: 'amount',
+    path: 'amount',
+    type: 'number',
+    default: 123.4567,
+  };
+
+  const baseline = prefillValue(spec);
+  assert.equal(baseline, 123.4567, 'initial prefill should honour numeric defaults');
+
+  resetSeed();
+  const overrideContext = { preferRandomNumericDefaults: true };
+  const regenerated = prefillValue(spec, overrideContext);
+  assert.notEqual(String(regenerated), String(spec.default), 'regeneration mode should not return the numeric default');
+
+  const validation = validateValueAgainstSpec(regenerated, { ...spec });
+  assert.equal(validation.ok, true, `regenerated value should satisfy numeric validation: ${validation.msg || ''}`);
+});
+
 test('prefillValue provides sample hostnames for hostname format', () => {
   resetSeed();
   const spec = { name: 'host', path: 'host', type: 'string', format: 'hostname' };

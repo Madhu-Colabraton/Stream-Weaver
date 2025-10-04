@@ -430,9 +430,6 @@ class KafkaTransport:
         if prefix and subject_key:
             return f"{prefix}{self._normalise_subject_for_topic(subject_key)}"
 
-        if explicit_candidate:
-            return explicit_candidate
-
         return None
 
     def resolve_topic(

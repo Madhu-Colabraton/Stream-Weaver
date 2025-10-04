@@ -6597,7 +6597,7 @@ function getKafkaHeaderAppProperties() {
 }
 
 // ---------- Single-line merged renderer (with tooltips) ----------
-function renderMergedFormTree() {
+function renderMergedFormTree(options = {}) {
   if (!treePane) return;
   const hasSchemaLoaded = Boolean(CURRENT && CURRENT.kind);
   removeAttributeIfPossible(treePane, "hidden");
@@ -6628,11 +6628,16 @@ function renderMergedFormTree() {
 
   const collapseState = ensureCollapsedState();
   const autoCollapse = collapseState.size === 0;
+  const renderReason = (options && typeof options === "object" && options.reason)
+    ? String(options.reason)
+    : "";
+  const preferRandomNumericDefaults = renderReason === "regenerate";
+  const prefillContext = { preferRandomNumericDefaults };
   const tree = buildFieldTree(specMap);
   const list = document.createElement("ul");
   list.className = "merged-list merged-root";
 
-  const context = { collapseState, autoCollapse };
+  const context = { collapseState, autoCollapse, prefillContext };
   let renderedCount = 0;
   for (const child of tree.children.values()) {
     const item = renderTreeNode(child, context);
@@ -6709,7 +6714,7 @@ function buildFieldTree(specMap) {
 }
 
 function renderTreeNode(node, context) {
-  const { collapseState, autoCollapse } = context;
+  const { collapseState, autoCollapse, prefillContext } = context;
   const li = document.createElement("li");
   li.className = "merged-node";
   if (node.path) {
@@ -6719,7 +6724,7 @@ function renderTreeNode(node, context) {
   const astNode = findAstNodeForPath(node.path);
   let rowInfo = null;
   if (node.spec) {
-    rowInfo = createSpecRow(node, astNode);
+    rowInfo = createSpecRow(node, astNode, { prefillContext });
   } else if (node.children.size > 0) {
     rowInfo = createStructuralRow(node, astNode);
     li.classList.add("structural-node");
@@ -6796,7 +6801,7 @@ function shouldRenderSpecAsStructural(spec, astNode) {
   return false;
 }
 
-function createSpecRow(node, astNode) {
+function createSpecRow(node, astNode, renderContext) {
   const spec = node.spec;
   if (shouldRenderSpecAsStructural(spec, astNode)) {
     return createStructuralRow(node, astNode);
@@ -6821,7 +6826,10 @@ function createSpecRow(node, astNode) {
   row.appendChild(nameCell);
 
   const path = spec.path || spec.name;
-  const prefilled = prefillValue(spec);
+  const contextPrefill = (renderContext && typeof renderContext === "object")
+    ? renderContext.prefillContext
+    : undefined;
+  const prefilled = prefillValue(spec, contextPrefill);
   const isEnum = Array.isArray(spec.enum) && spec.enum.length > 0;
   const typeValues = Array.isArray(spec.type) ? spec.type : [spec.type];
   const normalizedTypes = typeValues
@@ -8181,6 +8189,7 @@ function prefillValue(f, ctx) {
   const logicalType = (f && f.logicalType !== undefined && f.logicalType !== null)
     ? String(f.logicalType).toLowerCase()
     : "";
+  const preferRandomNumericDefaults = context.preferRandomNumericDefaults === true;
   let deferredDefault = null;
   if (f && Object.prototype.hasOwnProperty.call(f, "default")) {
     const def = f.default;
@@ -8201,6 +8210,8 @@ function prefillValue(f, ctx) {
         const validation = validateValueAgainstSpec(primitiveDefault, f);
         if (validation && validation.ok) {
           if (logicalType === "duration") {
+            deferredDefault = primitiveDefault;
+          } else if (preferRandomNumericDefaults && typeof def === "number" && Number.isFinite(def)) {
             deferredDefault = primitiveDefault;
           } else {
             return def;
@@ -9837,7 +9848,7 @@ if (btnRegenerate) {
     }
 
     CURRENT.seedBase = (CURRENT.seedBase + 1) >>> 0;
-    renderMergedFormTree();
+    renderMergedFormTree({ reason: "regenerate" });
 
     if (usesKafkaWorkflow) {
       refreshKafkaPreview();
