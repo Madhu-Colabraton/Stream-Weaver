@@ -121,6 +121,10 @@ function loadConsumerSandbox() {
           init.textContent = '';
           init.classList = createClassList();
         }
+        if (id === 'kafkaMessageIdLabel') {
+          init.textContent = '';
+          init.hidden = true;
+        }
         if (id === 'kafkaPreviewToggle') {
           init.classList = createClassList();
         }
@@ -223,6 +227,7 @@ test('consumer retains last preview when next response is empty', () => {
     handleConsumerMessageEvent,
   } = sandbox;
   const kafkaMessagePreview = document.getElementById('kafkaMessagePreview');
+  const kafkaMessageIdLabel = document.getElementById('kafkaMessageIdLabel');
   const placeholder = vm.runInContext('KAFKA_PREVIEW_PLACEHOLDER', sandbox);
   const consumerState = vm.runInContext('consumerState', sandbox);
 
@@ -244,6 +249,9 @@ test('consumer retains last preview when next response is empty', () => {
   clearKafkaPreview();
   assert.equal(kafkaMessagePreview.textContent, placeholder);
   assert.equal(consumerState.renderedMessageActive, false);
+  assert.equal(kafkaMessageIdLabel.textContent, '');
+  assert.equal(kafkaMessageIdLabel.getAttribute('hidden'), '');
+  assert.equal(kafkaMessageIdLabel.getAttribute('aria-hidden'), 'true');
 
   handleConsumerMessageEvent({
     detail: {
@@ -255,6 +263,7 @@ test('consumer retains last preview when next response is empty', () => {
 
   assert.equal(kafkaMessagePreview.textContent, placeholder);
   assert.equal(consumerState.renderedMessageActive, false);
+  assert.equal(kafkaMessageIdLabel.getAttribute('hidden'), '');
 
   handleConsumerMessageEvent({
     detail: {
@@ -263,6 +272,7 @@ test('consumer retains last preview when next response is empty', () => {
       partition: 0,
       subject: 'topic_0-value',
       session: 'session-123',
+      message_id: 37,
       payload: {
         status: 'ok',
         topic: 'topic_0',
@@ -275,15 +285,23 @@ test('consumer retains last preview when next response is empty', () => {
         },
         instance: { greeting: 'hello', id: 42 },
         metadata: { subject: 'topic_0-value', session: 'session-123', version: 6 },
+        message_id: 37,
       },
     },
   });
 
   assert.notEqual(kafkaMessagePreview.textContent, placeholder);
-  const parsedPreview = JSON.parse(kafkaMessagePreview.textContent);
-  assert.deepEqual(parsedPreview.instance, { greeting: 'hello', id: 42 });
-  assert.equal(parsedPreview.kafka.topic, 'topic_0');
+  assert.equal(kafkaMessagePreview.textContent, '{"greeting":"hello","id":42}');
+  assert.equal(kafkaMessageIdLabel.textContent, 'Message ID: 37');
+  assert.equal(kafkaMessageIdLabel.getAttribute('hidden'), undefined);
+  assert.equal(kafkaMessageIdLabel.getAttribute('aria-hidden'), 'false');
   assert.equal(consumerState.renderedMessageActive, true);
+
+  const previewResult = sandbox.refreshKafkaPreview();
+  assert.equal(previewResult.ok, true);
+  assert.equal(previewResult.messageId, 37);
+  const previewPayloadClone = JSON.parse(JSON.stringify(previewResult.payload));
+  assert.deepEqual(previewPayloadClone, { greeting: 'hello', id: 42 });
 
   const previewAfterMessage = kafkaMessagePreview.textContent;
 
@@ -297,4 +315,11 @@ test('consumer retains last preview when next response is empty', () => {
 
   assert.equal(kafkaMessagePreview.textContent, previewAfterMessage);
   assert.equal(consumerState.renderedMessageActive, true);
+  assert.equal(kafkaMessageIdLabel.textContent, 'Message ID: 37');
+  assert.equal(kafkaMessageIdLabel.getAttribute('aria-hidden'), 'false');
+  const previewResultAfterEmpty = sandbox.refreshKafkaPreview();
+  assert.equal(previewResultAfterEmpty.ok, true);
+  assert.equal(previewResultAfterEmpty.messageId, 37);
+  const payloadAfterEmptyClone = JSON.parse(JSON.stringify(previewResultAfterEmpty.payload));
+  assert.deepEqual(payloadAfterEmptyClone, { greeting: 'hello', id: 42 });
 });
