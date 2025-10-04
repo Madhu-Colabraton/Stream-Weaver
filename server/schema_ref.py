@@ -67,7 +67,8 @@ def flatten_refs_or_fail(schema: OrderedDict, kind: str) -> OrderedDict:
 
 def _contains_json_ref(obj) -> bool:
     if isinstance(obj, dict):
-        if "$ref" in obj: return True
+        if "$ref" in obj:
+            return True
         return any(_contains_json_ref(v) for v in obj.values())
     if isinstance(obj, list):
         return any(_contains_json_ref(x) for x in obj)
