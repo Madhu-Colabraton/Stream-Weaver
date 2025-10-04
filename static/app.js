@@ -5110,10 +5110,15 @@ function populateKafkaTopicDatalist(topics) {
     const placeholder = document.createElement("option");
     placeholder.value = "";
     placeholder.disabled = true;
-    placeholder.textContent = consumerState.topicPlaceholder || "Select topic…";
+    const consumerPlaceholder = isKafkaConsumer && consumerState
+      ? consumerState.topicPlaceholder
+      : "";
+    placeholder.textContent = consumerPlaceholder || "Select topic…";
     placeholder.dataset.placeholder = "true";
     kafkaTopicInput.appendChild(placeholder);
-    consumerState.topicPlaceholder = placeholder.textContent || consumerState.topicPlaceholder;
+    if (isKafkaConsumer && consumerState) {
+      consumerState.topicPlaceholder = placeholder.textContent || consumerPlaceholder;
+    }
 
     normalized.forEach((topic) => {
       const option = document.createElement("option");
