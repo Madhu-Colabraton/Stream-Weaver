@@ -19,6 +19,7 @@ from stream_weaver.core import (
 )
 
 from server.schema_infer import infer_schema_from_payload
+from server.schema_ref import flatten_refs_or_fail
 
 from .utils import send_delivery
 
@@ -132,9 +133,27 @@ def api_load():
     metadata = dict(source.metadata or {})
 
     try:
-        raw_text = workflow.fetch_schema(source)
+        fetch_result = workflow.fetch_schema(source)
     except FetchError as exc:
         return jsonify(error=str(exc)), 400
+
+    container_preview = fetch_result.avro_container
+    if container_preview is not None:
+        try:
+            flattened = flatten_refs_or_fail(container_preview.schema, "avro")
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+
+        view_model = workflow.build_view_model("avro", flattened)
+        if metadata:
+            view_model.metadata.update(metadata)
+        if container_preview.first_record is not None:
+            view_model.populated = container_preview.first_record
+        return jsonify(view_model.as_dict())
+
+    raw_text = fetch_result.text
+    if raw_text is None:
+        return jsonify(error="Schema payload could not be decoded."), 400
 
     inline_source = SchemaSource(inline=raw_text, metadata=metadata)
 

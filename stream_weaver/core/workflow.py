@@ -7,7 +7,7 @@ from collections import OrderedDict
 from io import BytesIO
 from typing import Any, Dict
 
-from fastavro import writer as avro_writer
+from fastavro import reader as avro_reader, writer as avro_writer
 from fastavro.schema import parse_schema
 
 from server.avro_schema import prepare_named_types_for_parsing
@@ -26,7 +26,14 @@ from .errors import (
     FieldValidationError,
     SchemaProcessingError,
 )
-from .types import DeliveryResult, SchemaSource, WorkflowExportResult, WorkflowLoadResult
+from .types import (
+    AvroContainerPreview,
+    DeliveryResult,
+    SchemaFetchResult,
+    SchemaSource,
+    WorkflowExportResult,
+    WorkflowLoadResult,
+)
 
 
 class SchemaWorkflow:
@@ -35,22 +42,27 @@ class SchemaWorkflow:
     max_bytes: int = 5 * 1024 * 1024
 
     # --------- A1: fetch schema ---------
-    def fetch_schema(self, source: SchemaSource) -> str:
+    def fetch_schema(self, source: SchemaSource) -> SchemaFetchResult:
         if source.inline is not None:
-            return source.inline
+            return SchemaFetchResult(text=source.inline)
 
         if source.file_bytes is not None:
             data = source.file_bytes
             if len(data) > self.max_bytes:
                 limit_label = format_size_limit(self.max_bytes)
                 raise FetchError(f"Schema size exceeds {limit_label} limit.")
+            if self._is_avro_object_container(data):
+                container = self._extract_avro_container_preview(data)
+                return SchemaFetchResult(avro_container=container)
             try:
-                return data.decode("utf-8", errors="strict")
+                text = data.decode("utf-8", errors="strict")
             except UnicodeDecodeError as exc:  # pragma: no cover - defensive
                 raise FetchError(f"Schema is not valid UTF-8: {exc}") from exc
+            return SchemaFetchResult(text=text)
 
         if source.url:
-            return fetch_text_limit(source.url, max_bytes=self.max_bytes)
+            text = fetch_text_limit(source.url, max_bytes=self.max_bytes)
+            return SchemaFetchResult(text=text)
 
         raise FetchError("Provide a schema file, inline text, or URL.")
 
@@ -143,7 +155,8 @@ class SchemaWorkflow:
         return WorkflowLoadResult(kind=kind, flattened_schema=flattened_schema, ast=ast, fields=fields)
 
     def load(self, source: SchemaSource) -> WorkflowLoadResult:
-        raw = self.fetch_schema(source)
+        fetch_result = self.fetch_schema(source)
+        raw = self._require_text(fetch_result)
         kind, flattened = self.parse_and_flatten(raw)
         result = self.build_view_model(kind, flattened)
         if source.metadata:
@@ -180,6 +193,42 @@ class SchemaWorkflow:
             )
             headers = {"X-Validation-Error": header}
             raise DeliveryError("Failed to deliver Avro payload", headers=headers) from exc
+
+    @staticmethod
+    def _is_avro_object_container(data: bytes) -> bool:
+        return len(data) >= 4 and data[:4] == b"Obj\x01"
+
+    def _extract_avro_container_preview(self, data: bytes) -> AvroContainerPreview:
+        try:
+            reader = avro_reader(BytesIO(data))
+        except Exception as exc:  # pragma: no cover - defensive
+            raise FetchError(f"Failed to read Avro object container: {exc}") from exc
+
+        try:
+            if hasattr(reader, "writer_schema"):
+                schema = getattr(reader, "writer_schema")
+            else:  # pragma: no cover - compatibility fallback
+                schema = getattr(reader, "schema", None)
+            if not isinstance(schema, dict):
+                raise FetchError("Avro container did not include a valid schema header.")
+            try:
+                first_record = next(reader)
+            except StopIteration:
+                first_record = None
+        finally:
+            close = getattr(reader, "close", None)
+            if callable(close):
+                close()
+
+        return AvroContainerPreview(schema=schema, first_record=first_record)
+
+    @staticmethod
+    def _require_text(fetch_result: SchemaFetchResult) -> str:
+        if fetch_result.text is None:
+            raise FetchError(
+                "Schema source resolved to an Avro object container rather than schema text."
+            )
+        return fetch_result.text
 
     def export(self, kind: str, schema: Dict[str, Any], instance: Dict[str, Any]) -> WorkflowExportResult:
         validated: Dict[str, Any] = instance

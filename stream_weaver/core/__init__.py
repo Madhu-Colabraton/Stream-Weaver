@@ -1,6 +1,13 @@
 """Shared workflow core for Stream-Weaver applications."""
 from .workflow import SchemaWorkflow
-from .types import SchemaSource, WorkflowLoadResult, WorkflowExportResult, DeliveryResult
+from .types import (
+    AvroContainerPreview,
+    DeliveryResult,
+    SchemaFetchResult,
+    SchemaSource,
+    WorkflowExportResult,
+    WorkflowLoadResult,
+)
 from .errors import (
     WorkflowError,
     FetchError,
@@ -11,6 +18,8 @@ from .errors import (
 
 __all__ = [
     "SchemaWorkflow",
+    "AvroContainerPreview",
+    "SchemaFetchResult",
     "SchemaSource",
     "WorkflowLoadResult",
     "WorkflowExportResult",

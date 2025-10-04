@@ -6,7 +6,7 @@ This document summarizes the shared UI panes across the Stream-Weaver apps and r
 
 | Pane | Schema Studio | Registry Viewer | Kafka Producer | Kafka Consumer | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Load Schema | ✅ | — | — | — | File/URL inputs for loading schemas appear only in Schema Studio. |
+| Load Schema | ✅ | — | — | — | File/URL inputs for loading schemas appear only in Schema Studio, which now also accepts Avro object container files and extracts the embedded schema + first record. |
 | Status Message | ✅ | ✅ | ✅ | ✅ | Shared status bar with Regenerate + primary action buttons. |
 | Schema Tree | ✅ (hidden until schema) | ✅ (hidden until schema) | ✅ (hidden until data) | ✅ (hidden until data) | All apps hide the tree until schema or message data is available. |
 | Client Properties | — | ✅ | ✅ | ✅ | Upload + Load/Connect buttons bootstrap registry connectivity. |

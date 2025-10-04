@@ -7,6 +7,8 @@ import zipfile
 import pytest
 import requests
 
+from fastavro import writer as avro_writer
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -218,6 +220,29 @@ def test_fetch_schema_raises_when_file_bytes_exceed_limit():
         workflow.fetch_schema(SchemaSource(file_bytes=b"{" * (workflow.max_bytes + 1)))
 
     assert "16B limit" in str(excinfo.value)
+
+
+def test_fetch_schema_detects_avro_container():
+    workflow = SchemaWorkflow()
+
+    schema = {
+        "type": "record",
+        "name": "OrderEvent",
+        "fields": [
+            {"name": "order_id", "type": "string"},
+            {"name": "amount", "type": "double"},
+        ],
+    }
+    record = {"order_id": "abc-1", "amount": 42.5}
+    buffer = io.BytesIO()
+    avro_writer(buffer, schema, [record])
+
+    result = workflow.fetch_schema(SchemaSource(file_bytes=buffer.getvalue()))
+
+    assert result.text is None
+    assert result.avro_container is not None
+    assert result.avro_container.schema["name"] == "OrderEvent"
+    assert result.avro_container.first_record == record
 
 
 def test_workflow_load_remote_raises_fetch_error_on_http_error(monkeypatch) -> None:
