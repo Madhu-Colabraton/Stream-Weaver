@@ -75,6 +75,15 @@ pytest
 
 All apps rely on the same schema core, so any regression in shared code will surface across these tests before shipping.
 
+## Front-end consumer preview state
+
+The Kafka consumer UI keeps its preview bookkeeping in a singleton object named
+`consumerState`. The object is declared with block scope to avoid creating
+implicit globals, and then deliberately re-exposed as
+`globalThis.consumerState`. This keeps the state reachable from browser dev
+tools and the Node-based front-end tests while ensuring that build tooling can
+detect accidental reassignments of the binding itself.
+
 ## Kafka topic resolution
 
 The Kafka producer transport resolves a target topic using the following precedence:
