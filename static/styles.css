@@ -355,6 +355,17 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   white-space: nowrap;
 }
 
+.preview-message-id {
+  font-size: 13px;
+  font-weight: 500;
+  color: #4b5563;
+  white-space: nowrap;
+}
+
+.preview-message-id[hidden] {
+  display: none;
+}
+
 .preview-tip-toggle {
   display: inline-flex;
   align-items: center;
