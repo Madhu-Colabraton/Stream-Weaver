@@ -11,7 +11,7 @@ from fastavro import reader as avro_reader, writer as avro_writer
 from fastavro.schema import parse_schema
 
 from server.avro_schema import prepare_named_types_for_parsing
-from server.utils import fetch_text_limit, format_size_limit
+from server.utils import fetch_bytes_limit, fetch_text_limit, format_size_limit
 from server.schema_detect import detect_schema_kind_or_fail
 from server.schema_ref import flatten_refs_or_fail
 from server.schema_normalize import normalize_to_ordered_ast
@@ -61,6 +61,21 @@ class SchemaWorkflow:
             return SchemaFetchResult(text=text)
 
         if source.url:
+            trimmed = source.url
+            for separator in ("#", "?"):
+                if separator in trimmed:
+                    trimmed = trimmed.split(separator, 1)[0]
+            if trimmed.lower().endswith(".avro"):
+                data = fetch_bytes_limit(source.url, max_bytes=self.max_bytes)
+                if self._is_avro_object_container(data):
+                    container = self._extract_avro_container_preview(data)
+                    return SchemaFetchResult(avro_container=container)
+                try:
+                    text = data.decode("utf-8", errors="strict")
+                except UnicodeDecodeError:
+                    text = fetch_text_limit(source.url, max_bytes=self.max_bytes)
+                return SchemaFetchResult(text=text)
+
             text = fetch_text_limit(source.url, max_bytes=self.max_bytes)
             return SchemaFetchResult(text=text)
 

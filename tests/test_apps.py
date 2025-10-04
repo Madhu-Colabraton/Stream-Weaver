@@ -218,6 +218,42 @@ def test_schema_studio_surfaces_avro_container_preview(client):
     assert payload["populated"] == record
 
 
+def test_schema_studio_loads_avro_container_from_url(client, monkeypatch):
+    schema = {
+        "type": "record",
+        "name": "OrderEvent",
+        "fields": [
+            {"name": "order_id", "type": "string"},
+            {"name": "amount", "type": "double"},
+        ],
+    }
+    record = {"order_id": "xyz-1", "amount": 101.5}
+    buffer = BytesIO()
+    avro_writer(buffer, schema, [record])
+
+    from stream_weaver.core import workflow as workflow_module
+
+    monkeypatch.setattr(
+        workflow_module,
+        "fetch_bytes_limit",
+        lambda url, max_bytes, timeout=30: buffer.getvalue(),
+    )
+
+    def fail_fetch_text(*_args, **_kwargs):  # pragma: no cover - should not be called
+        raise AssertionError("fetch_text_limit should not be invoked for Avro URLs")
+
+    monkeypatch.setattr(workflow_module, "fetch_text_limit", fail_fetch_text)
+
+    response = client.post("/api/load", json={"url": "https://example.com/orders.avro"})
+
+    assert response.status_code == 200
+    payload = response.get_json()
+
+    assert payload["kind"] == "avro"
+    assert payload["flattened_schema"]["name"] == "OrderEvent"
+    assert payload["populated"] == record
+
+
 def test_registry_session_upload(client, monkeypatch):
     class DummySession:
         def __init__(self, settings, *, client_properties=None):

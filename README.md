@@ -32,7 +32,7 @@ The `stream_weaver.core.SchemaWorkflow` class encapsulates the complete pipeline
 
 Apps B–D subclass or compose the workflow to change only the stages that differ while reusing the rest of the pipeline. This arrangement means any change to the shared core must pass the full test matrix before landing.
 
-Schema-Studio accepts both raw schema definitions and Avro object container files (`.avro`). When a container is uploaded the backend reads the embedded schema and exposes the first record as the initial `populated` payload so that the UI immediately renders real data alongside the inferred schema.
+Schema-Studio accepts both raw schema definitions and Avro object container files (`.avro`). When a container is uploaded—or a URL ending in `.avro` is provided—the backend reads the embedded schema and exposes the first record as the initial `populated` payload so that the UI immediately renders real data alongside the inferred schema.
 
 ## JavaScript bundling
 

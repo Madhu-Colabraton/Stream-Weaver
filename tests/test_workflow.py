@@ -245,6 +245,44 @@ def test_fetch_schema_detects_avro_container():
     assert result.avro_container.first_record == record
 
 
+def test_fetch_schema_detects_avro_container_from_url(monkeypatch):
+    workflow = SchemaWorkflow()
+
+    schema = {
+        "type": "record",
+        "name": "OrderEvent",
+        "fields": [
+            {"name": "order_id", "type": "string"},
+            {"name": "amount", "type": "double"},
+        ],
+    }
+    record = {"order_id": "abc-1", "amount": 42.5}
+    buffer = io.BytesIO()
+    avro_writer(buffer, schema, [record])
+
+    from stream_weaver.core import workflow as workflow_module
+
+    monkeypatch.setattr(
+        workflow_module,
+        "fetch_bytes_limit",
+        lambda url, max_bytes, timeout=30: buffer.getvalue(),
+    )
+
+    def fail_fetch_text(*_args, **_kwargs):  # pragma: no cover - should not be called
+        raise AssertionError("fetch_text_limit should not be invoked for Avro URLs")
+
+    monkeypatch.setattr(workflow_module, "fetch_text_limit", fail_fetch_text)
+
+    result = workflow.fetch_schema(
+        SchemaSource(url="https://example.com/path/orders.avro?download=1#fragment")
+    )
+
+    assert result.text is None
+    assert result.avro_container is not None
+    assert result.avro_container.schema["name"] == "OrderEvent"
+    assert result.avro_container.first_record == record
+
+
 def test_workflow_load_remote_raises_fetch_error_on_http_error(monkeypatch) -> None:
     workflow = SchemaWorkflow()
 
