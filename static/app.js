@@ -33,6 +33,7 @@ const kafkaOffsetModeInput = document.getElementById("kafkaOffsetMode");
 let kafkaPreviewToggleHoverActive = false;
 let kafkaPreviewTooltipHoverActive = false;
 let kafkaPreviewPinnedActive = false;
+let consumerState;
 const KAFKA_PREVIEW_PLACEHOLDER = "// Kafka payload preview will appear here.";
 const KAFKA_PREVIEW_ERROR_TEXT = "Unable to render payload preview.";
 
@@ -100,6 +101,9 @@ function clearConsumerRenderedMessage({ preserveMetadata = true, clearBuffer = f
   }
   if (clearBuffer) {
     clearConsumerMessageBuffer();
+  }
+  if (consumerState) {
+    consumerState.renderedMessageActive = false;
   }
   refreshRecordSummarySnapshots();
   clearKafkaPreview();
@@ -952,7 +956,9 @@ function handleConsumerMessageEvent(event) {
     consumerState.canRequestNext = true;
     consumerState.pendingRequest = false;
     consumerState.isAdvancing = false;
-    clearConsumerRenderedMessage();
+    if (!consumerState.renderedMessageActive) {
+      clearConsumerRenderedMessage();
+    }
     const topicLabel = (() => {
       if (typeof payload.topic === "string" && payload.topic.trim()) {
         return payload.topic.trim();
@@ -1350,6 +1356,9 @@ function renderKafkaConsumerRecord(entry) {
   refreshAppPropertiesBindings({ silent: true });
   updateSchemaMetadataDisplay(CURRENT.metadata);
   refreshKafkaPreview();
+  if (consumerState) {
+    consumerState.renderedMessageActive = true;
+  }
   return true;
 }
 
@@ -2525,7 +2534,7 @@ const CONSUMER_EVENT_NAMES = {
 };
 const CONSUMER_NEXT_AUTO_POLL_DELAY_MS = 60000;
 const CONSUMER_MESSAGE_BUFFER_LIMIT = 100;
-const consumerState = {
+consumerState = {
   subscribed: false,
   fetchingTopics: false,
   isAdvancing: false,
@@ -2544,6 +2553,7 @@ const consumerState = {
   nextRequestSequence: 1,
   lastHandledRequestSequence: 0,
   msgNotifiedToJS: false,
+  renderedMessageActive: false,
 };
 
 if (kafkaMessagePreview) {
@@ -4701,7 +4711,12 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = "", autoSelect
     }
   }
 
-  if (!targetValue && autoSelect && partitionCount > 0) {
+  const shouldAutoSelect = Boolean(autoSelect) && (
+    (isKafkaConsumer && partitionCount > 0)
+    || partitionCount === 1
+  );
+
+  if (!targetValue && shouldAutoSelect) {
     targetValue = "0";
   }
 
