@@ -1,5 +1,79 @@
 // Prefill RNG and sampling helpers extracted from app.js
 
+const PREFILL_GLOBAL_SCOPE = (typeof globalThis === "object" && globalThis !== null)
+  ? globalThis
+  : (typeof window !== "undefined" ? window : {});
+
+const PREFILL_DEPENDENCIES = {
+  getSeedBase: () => 0,
+  setSeedBase: () => {},
+  validators: {},
+};
+
+function resolvePrefillValidator(name) {
+  if (PREFILL_DEPENDENCIES.validators && typeof PREFILL_DEPENDENCIES.validators[name] === "function") {
+    return PREFILL_DEPENDENCIES.validators[name];
+  }
+  if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE[name] === "function") {
+    return PREFILL_GLOBAL_SCOPE[name];
+  }
+  return null;
+}
+
+function invokePrefillValidator(name, ...args) {
+  const validator = resolvePrefillValidator(name);
+  if (typeof validator === "function") {
+    try {
+      return validator(...args);
+    } catch (err) {
+      return { ok: false, error: err };
+    }
+  }
+  return { ok: true };
+}
+
+function validatePrefillCandidate(value, spec) {
+  const result = invokePrefillValidator("validateValueAgainstSpec", value, spec);
+  if (result && typeof result === "object" && Object.prototype.hasOwnProperty.call(result, "ok")) {
+    return result;
+  }
+  if (result === true) {
+    return { ok: true };
+  }
+  if (result === false) {
+    return { ok: false };
+  }
+  return { ok: true };
+}
+
+function initializePrefillModule(options) {
+  const opts = (options && typeof options === "object") ? options : {};
+  if (typeof opts.getSeedBase === "function") {
+    PREFILL_DEPENDENCIES.getSeedBase = opts.getSeedBase;
+  }
+  if (typeof opts.setSeedBase === "function") {
+    PREFILL_DEPENDENCIES.setSeedBase = opts.setSeedBase;
+  }
+  const validatorSources = {};
+  if (opts.validators && typeof opts.validators === "object") {
+    Object.assign(validatorSources, opts.validators);
+  }
+  if (typeof opts.validateValueAgainstSpec === "function") {
+    validatorSources.validateValueAgainstSpec = opts.validateValueAgainstSpec;
+  }
+  for (const [name, fn] of Object.entries(validatorSources)) {
+    if (typeof fn === "function") {
+      if (!PREFILL_DEPENDENCIES.validators) PREFILL_DEPENDENCIES.validators = {};
+      PREFILL_DEPENDENCIES.validators[name] = fn;
+    }
+  }
+  return {
+    getSeedBase: PREFILL_DEPENDENCIES.getSeedBase,
+    setSeedBase: PREFILL_DEPENDENCIES.setSeedBase,
+    validators: Object.assign({}, PREFILL_DEPENDENCIES.validators),
+  };
+}
+
 function encodeDurationToHex(months, days, milliseconds) {
   const buffer = new ArrayBuffer(12);
   const view = new DataView(buffer);
@@ -55,8 +129,17 @@ function computeDynamicSeedBase(schema) {
   const combined = `${schemaSignature}::${timestampSeed}`;
   return hashString(combined, timestampSeed);
 }
+function normalizeSeedBase(value) {
+  const seed = Number(value);
+  if (Number.isFinite(seed)) {
+    return seed >>> 0;
+  }
+  return 0;
+}
+
 function rngFor(path) {
-  let seed = (CURRENT.seedBase ^ hashString(path)) >>> 0;
+  const baseSeed = normalizeSeedBase(PREFILL_DEPENDENCIES.getSeedBase());
+  let seed = (baseSeed ^ hashString(path)) >>> 0;
   return () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return ((seed >>> 0) / 0xFFFFFFFF); };
 }
 
@@ -733,7 +816,7 @@ function prefillValue(f, ctx) {
       if (f.nullable === true) return "";
     } else if (def === "") {
       if (!f.required) {
-        const validation = validateValueAgainstSpec("", f);
+        const validation = validatePrefillCandidate("", f);
         if (validation && validation.ok) {
           return "";
         }
@@ -743,7 +826,7 @@ function prefillValue(f, ctx) {
         ? String(def)
         : null;
       if (primitiveDefault !== null) {
-        const validation = validateValueAgainstSpec(primitiveDefault, f);
+        const validation = validatePrefillCandidate(primitiveDefault, f);
         if (validation && validation.ok) {
           if (logicalType === "duration") {
             deferredDefault = primitiveDefault;
@@ -999,7 +1082,7 @@ function prefillValue(f, ctx) {
   }
 
   for (const candidate of candidates) {
-    const validation = validateValueAgainstSpec(candidate, f);
+    const validation = validatePrefillCandidate(candidate, f);
     if (validation && validation.ok) {
       return candidate;
     }
@@ -1007,7 +1090,7 @@ function prefillValue(f, ctx) {
 
   if (f.nullable === true) {
     const nullable = "null";
-    const validation = validateValueAgainstSpec(nullable, f);
+    const validation = validatePrefillCandidate(nullable, f);
     if (validation && validation.ok) {
       return nullable;
     }
@@ -1038,7 +1121,7 @@ function buildCompoundSampleString(spec, type, context) {
   }
   try {
     const json = JSON.stringify(value);
-    const validation = validateValueAgainstSpec(json, spec);
+    const validation = validatePrefillCandidate(json, spec);
     if (validation && validation.ok) {
       return json;
     }
@@ -1369,4 +1452,15 @@ function extractJsonTypeInfo(schema) {
   }
   if (!type) type = "string";
   return { type };
+}
+
+if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
+  if (!PREFILL_GLOBAL_SCOPE.StreamWeaverPrefill) {
+    PREFILL_GLOBAL_SCOPE.StreamWeaverPrefill = {};
+  }
+  PREFILL_GLOBAL_SCOPE.StreamWeaverPrefill.initializePrefillModule = initializePrefillModule;
+  PREFILL_GLOBAL_SCOPE.StreamWeaverPrefill.prefillDependencies = PREFILL_DEPENDENCIES;
+  if (typeof PREFILL_GLOBAL_SCOPE.initializePrefillModule !== "function") {
+    PREFILL_GLOBAL_SCOPE.initializePrefillModule = initializePrefillModule;
+  }
 }

@@ -82,6 +82,10 @@ let CURRENT = {
   collapsedPaths: new Set(),
 };
 
+const prefillModule = (typeof globalThis === "object" && globalThis !== null)
+  ? globalThis.StreamWeaverPrefill || null
+  : null;
+
 // ---------- DOM ----------
 const fileInput        = document.getElementById("fileInput");
 const schemaUrl        = document.getElementById("schemaUrl");
@@ -8517,6 +8521,25 @@ window.addEventListener("resize", () => {
       }
     });
 });
+
+if (prefillModule && typeof prefillModule.initializePrefillModule === "function") {
+  const normalizeSeed = (value) => {
+    const seed = Number(value);
+    if (Number.isFinite(seed)) {
+      return seed >>> 0;
+    }
+    return 0;
+  };
+  prefillModule.initializePrefillModule({
+    getSeedBase: () => CURRENT.seedBase >>> 0,
+    setSeedBase: (value) => {
+      CURRENT.seedBase = normalizeSeed(value);
+    },
+    validators: {
+      validateValueAgainstSpec,
+    },
+  });
+}
 
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
