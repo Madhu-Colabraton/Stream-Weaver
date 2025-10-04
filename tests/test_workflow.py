@@ -220,7 +220,7 @@ def test_fetch_schema_raises_when_file_bytes_exceed_limit():
     assert "16B limit" in str(excinfo.value)
 
 
-def test_workflow_load_remote_raises_fetch_error_on_http_error(monkeypatch):
+def test_workflow_load_remote_raises_fetch_error_on_http_error(monkeypatch) -> None:
     workflow = SchemaWorkflow()
 
     class FakeResponse:
@@ -228,10 +228,10 @@ def test_workflow_load_remote_raises_fetch_error_on_http_error(monkeypatch):
         reason = "Unauthorized"
         text = ""
 
-        def raise_for_status(self):
+        def raise_for_status(self) -> None:
             raise requests.HTTPError("401 Client Error: Unauthorized", response=self)
 
-    def fake_get(url, timeout, allow_redirects):
+    def fake_get(url: str, timeout: int, allow_redirects: bool) -> FakeResponse:
         assert url == "https://example.com/schema.json"
         return FakeResponse()
 
