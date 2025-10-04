@@ -18,6 +18,7 @@
 <section class="preview-section" aria-labelledby="{{ section_id_prefix }}PreviewHeading">
   <div class="preview-label">
     <h2 id="{{ section_id_prefix }}PreviewHeading" class="preview-title">Message Preview</h2>
+    <span id="{{ section_id_prefix }}MessageIdLabel" class="preview-message-id" hidden aria-hidden="true" aria-live="polite"></span>
     <button id="{{ section_id_prefix }}PreviewToggle" class="preview-tip-toggle" type="button" aria-controls="{{ section_id_prefix }}PreviewTooltip" aria-expanded="false"{% if tooltip_disabled %} disabled{% endif %}>
       <span class="visually-hidden">Toggle full message preview tooltip</span>
       ⓘ
