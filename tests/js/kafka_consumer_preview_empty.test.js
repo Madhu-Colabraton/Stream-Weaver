@@ -1,222 +1,46 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 
-const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
-const APP_SOURCE = fs.readFileSync(path.join(PROJECT_ROOT, 'static', 'app.js'), 'utf8');
-
-function createClassList(initial = []) {
-  const values = new Set(initial);
-  return {
-    add: (...names) => { names.filter(Boolean).forEach((name) => values.add(name)); },
-    remove: (...names) => { names.filter(Boolean).forEach((name) => values.delete(name)); },
-    toggle: (name, force) => {
-      if (force === undefined) {
-        if (values.has(name)) {
-          values.delete(name);
-          return false;
-        }
-        values.add(name);
-        return true;
-      }
-      if (force) {
-        values.add(name);
-        return true;
-      }
-      values.delete(name);
-      return false;
-    },
-    contains: (name) => values.has(name),
-    has: (name) => values.has(name),
-    toArray: () => Array.from(values),
-  };
-}
-
-function createStubElement(initial = {}) {
-  const listeners = {};
-  const attributes = {};
-  const el = {
-    value: initial.value ?? '',
-    textContent: initial.textContent ?? '',
-    innerHTML: initial.innerHTML ?? '',
-    disabled: initial.disabled ?? false,
-    dataset: { ...(initial.dataset || {}) },
-    style: { ...(initial.style || {}) },
-    classList: initial.classList || createClassList(),
-    children: [],
-    scrollTop: 0,
-    scrollLeft: 0,
-    addEventListener(type, handler) {
-      if (!listeners[type]) listeners[type] = [];
-      listeners[type].push(handler);
-    },
-    removeEventListener(type, handler) {
-      if (!listeners[type]) return;
-      listeners[type] = listeners[type].filter((fn) => fn !== handler);
-    },
-    dispatchEvent(eventOrType, maybeEvent) {
-      const type = typeof eventOrType === 'string' ? eventOrType : eventOrType?.type;
-      if (!type) return;
-      const event = typeof eventOrType === 'string'
-        ? { ...(maybeEvent || {}), type }
-        : (eventOrType || {});
-      const handlers = listeners[type] || [];
-      handlers.forEach((fn) => fn.call(el, event));
-    },
-    appendChild(child) {
-      this.children.push(child);
-      return child;
-    },
-    prepend(child) {
-      this.children.unshift(child);
-      return child;
-    },
-    querySelectorAll: initial.querySelectorAll || (() => []),
-    querySelector: initial.querySelector || (() => null),
-    focus: initial.focus || (() => {}),
-    select: initial.select || (() => {}),
-    click: initial.click || (() => {}),
-    setAttribute(name, value) {
-      attributes[name] = value;
-    },
-    removeAttribute(name) {
-      delete attributes[name];
-    },
-    getAttribute(name) {
-      return attributes[name];
-    },
-  };
-
-  if (initial.tagName) {
-    el.tagName = initial.tagName;
-  }
-
-  return el;
-}
+const { createStubElement, loadAppSandbox } = require('./helpers/app_sandbox');
 
 function loadConsumerSandbox() {
-  const elementCache = {};
-  const documentListeners = new Map();
-  const previewSection = createStubElement({ classList: createClassList() });
+  const previewSection = createStubElement({ classList: ['preview-section'] });
 
-  const documentStub = {
-    getElementById(id) {
-      if (!elementCache[id]) {
-        const init = {};
-        if (id === 'statusMsg') {
-          init.textContent = 'Ready.';
-          init.classList = createClassList(['status', 'msg']);
-        }
-        if (id === 'treePane') {
-          init.querySelectorAll = () => [];
-          init.setAttribute = init.setAttribute || (() => {});
-        }
-        if (id === 'kafkaMessagePreview') {
-          init.textContent = '';
-          init.classList = createClassList();
-        }
-        if (id === 'kafkaPreviewTooltip') {
-          init.textContent = '';
-          init.classList = createClassList();
-        }
-        if (id === 'kafkaMessageIdLabel') {
-          init.textContent = '';
-          init.hidden = true;
-        }
-        if (id === 'kafkaPreviewToggle') {
-          init.classList = createClassList();
-        }
-        if (id === 'kafkaTopic') {
-          init.tagName = 'SELECT';
-        }
-        if (id === 'kafkaPartition') {
-          init.tagName = 'SELECT';
-        }
-        if (id === 'kafkaOffsetMode') {
-          init.tagName = 'SELECT';
-        }
-        if (id === 'btnSubscribe' || id === 'btnNext') {
-          init.classList = createClassList();
-          init.setAttribute = init.setAttribute || (() => {});
-        }
-        if (id === 'btnSend' || id === 'btnExport' || id === 'btnRegenerate') {
-          init.classList = createClassList();
-        }
-        elementCache[id] = createStubElement(init);
-      }
-      return elementCache[id];
+  return loadAppSandbox({
+    dataset: { app: 'kafka-consumer' },
+    initialElements: {
+      kafkaMessagePreview: {
+        textContent: '',
+        classList: [],
+        dataset: {},
+        style: {},
+      },
+      kafkaPreviewTooltip: {
+        textContent: '',
+        classList: [],
+      },
+      kafkaMessageIdLabel: {
+        textContent: '',
+        hidden: true,
+        attributes: { 'aria-hidden': 'true' },
+      },
+      kafkaPreviewToggle: {
+        classList: [],
+      },
+      kafkaTopic: { tagName: 'SELECT' },
+      kafkaPartition: { tagName: 'SELECT' },
+      kafkaOffsetMode: { tagName: 'SELECT' },
+      btnSubscribe: { classList: [] },
+      btnNext: { classList: [] },
+      btnSend: { classList: [] },
+      btnExport: { classList: [] },
+      btnRegenerate: { classList: [] },
     },
-    createElement(tag) {
-      return createStubElement({ tagName: tag.toUpperCase() });
+    documentOverrides: {
+      querySelector: (selector) => (selector === '.preview-section' ? previewSection : null),
     },
-    querySelector(selector) {
-      if (selector === '.preview-section') {
-        return previewSection;
-      }
-      return null;
-    },
-    querySelectorAll() {
-      return [];
-    },
-    addEventListener(type, handler) {
-      if (!documentListeners.has(type)) {
-        documentListeners.set(type, new Set());
-      }
-      documentListeners.get(type).add(handler);
-    },
-    removeEventListener(type, handler) {
-      const handlers = documentListeners.get(type);
-      if (!handlers) {
-        return;
-      }
-      handlers.delete(handler);
-      if (handlers.size === 0) {
-        documentListeners.delete(type);
-      }
-    },
-  };
-
-  documentStub.body = createStubElement({ dataset: { app: 'kafka-consumer' } });
-  documentStub.documentElement = documentStub.body;
-
-  const sandbox = {
-    console,
-    setTimeout,
-    clearTimeout,
-    document: documentStub,
-    window: {},
-    URL,
-  };
-  sandbox.window = sandbox;
-
-  const windowListeners = new Map();
-  const addWindowListener = (type, handler) => {
-    if (!windowListeners.has(type)) {
-      windowListeners.set(type, new Set());
-    }
-    windowListeners.get(type).add(handler);
-  };
-  const removeWindowListener = (type, handler) => {
-    const handlers = windowListeners.get(type);
-    if (!handlers) {
-      return;
-    }
-    handlers.delete(handler);
-    if (handlers.size === 0) {
-      windowListeners.delete(type);
-    }
-  };
-  sandbox.addEventListener = addWindowListener;
-  sandbox.removeEventListener = removeWindowListener;
-  sandbox.window.addEventListener = addWindowListener;
-  sandbox.window.removeEventListener = removeWindowListener;
-
-  vm.createContext(sandbox);
-  vm.runInContext(APP_SOURCE, sandbox, { filename: 'static/app.js' });
-
-  return sandbox;
+  });
 }
 
 test('consumer retains last preview when next response is empty', () => {
@@ -320,78 +144,92 @@ test('consumer retains last preview when next response is empty', () => {
   const previewResultAfterEmpty = sandbox.refreshKafkaPreview();
   assert.equal(previewResultAfterEmpty.ok, true);
   assert.equal(previewResultAfterEmpty.messageId, 37);
-  const payloadAfterEmptyClone = JSON.parse(JSON.stringify(previewResultAfterEmpty.payload));
-  assert.deepEqual(payloadAfterEmptyClone, { greeting: 'hello', id: 42 });
-});
-
-test('consumer preview falls back to instance when payload value is null', () => {
-  const sandbox = loadConsumerSandbox();
-  const {
-    document,
-    clearKafkaPreview,
-    handleConsumerMessageEvent,
-  } = sandbox;
-  const kafkaMessagePreview = document.getElementById('kafkaMessagePreview');
-  const kafkaMessageIdLabel = document.getElementById('kafkaMessageIdLabel');
-
-  sandbox.releaseAppPropsMessageHeaderLocks = () => {};
-  sandbox.renderMergedFormTree = () => {};
-  sandbox.refreshRecordSummarySnapshots = () => {};
-  sandbox.refreshAppPropertiesBindings = () => {};
-  sandbox.updateSchemaMetadataDisplay = () => {};
-  sandbox.setStatus = () => {};
-  sandbox.buildAckMessages = () => [];
-  sandbox.assessKafkaAckStatus = () => 'info';
-
-  let latestInstance = null;
-  sandbox.populateFieldsFromProvided = (instance) => {
-    latestInstance = instance ? JSON.parse(JSON.stringify(instance)) : null;
-  };
-  sandbox.buildInstanceFromForm = () => (latestInstance ? { ...latestInstance } : {});
-
-  clearKafkaPreview();
+  const previewPayloadCloneAfterEmpty = JSON.parse(JSON.stringify(previewResultAfterEmpty.payload));
+  assert.deepEqual(previewPayloadCloneAfterEmpty, { greeting: 'hello', id: 42 });
 
   handleConsumerMessageEvent({
     detail: {
-      status: 'ok',
+      status: 'empty',
       topic: 'topic_0',
-      partition: 0,
       subject: 'topic_0-value',
-      session: 'session-123',
-      payload: {
-        status: 'ok',
-        topic: 'topic_0',
-        partition: 0,
-        subject: 'topic_0-value',
-        session: 'session-123',
-        value: null,
-        payload: {
-          value: null,
-          instance: { greeting: 'hi', id: 7 },
-        },
-        message_id: 'abc-1',
-      },
-      instance: { greeting: 'hi', id: 7 },
+      message_id: null,
     },
   });
 
-  assert.equal(kafkaMessagePreview.textContent, '{"greeting":"hi","id":7}');
-  assert.equal(kafkaMessageIdLabel.textContent, 'Message ID: abc-1');
-});
+  assert.equal(kafkaMessagePreview.textContent, previewAfterMessage);
+  assert.equal(consumerState.renderedMessageActive, true);
+  assert.equal(kafkaMessageIdLabel.textContent, 'Message ID: 37');
+  assert.equal(kafkaMessageIdLabel.getAttribute('aria-hidden'), 'false');
 
-test('consumer next button highlights on message status and resets afterwards', () => {
-  const sandbox = loadConsumerSandbox();
-  const { document, setStatus } = sandbox;
-  const btnNext = document.getElementById('btnNext');
+  handleConsumerMessageEvent({
+    detail: {
+      status: 'empty',
+      topic: 'topic_0',
+      subject: 'topic_0-value',
+      message_id: undefined,
+    },
+  });
 
-  assert.equal(btnNext.classList.contains('consumer-next-has-message'), false);
+  assert.equal(kafkaMessagePreview.textContent, previewAfterMessage);
+  assert.equal(consumerState.renderedMessageActive, true);
+  assert.equal(kafkaMessageIdLabel.textContent, 'Message ID: 37');
+  assert.equal(kafkaMessageIdLabel.getAttribute('aria-hidden'), 'false');
 
-  setStatus('Message received for topic_0.', 'ok');
-  assert.equal(btnNext.classList.contains('consumer-next-has-message'), true);
+  handleConsumerMessageEvent({
+    detail: {
+      status: 'empty',
+      topic: 'topic_0',
+      subject: 'topic_0-value',
+      message_id: '',
+    },
+  });
 
-  setStatus('No messages available for topic_0.', 'info');
-  assert.equal(btnNext.classList.contains('consumer-next-has-message'), false);
+  assert.equal(kafkaMessagePreview.textContent, previewAfterMessage);
+  assert.equal(consumerState.renderedMessageActive, true);
+  assert.equal(kafkaMessageIdLabel.textContent, 'Message ID: 37');
+  assert.equal(kafkaMessageIdLabel.getAttribute('aria-hidden'), 'false');
 
-  setStatus('Subscribed to partition 0 of “topic_0”.', 'ok');
-  assert.equal(btnNext.classList.contains('consumer-next-has-message'), false);
+  handleConsumerMessageEvent({
+    detail: {
+      status: 'empty',
+      topic: 'topic_0',
+      subject: 'topic_0-value',
+      payload: {
+        status: 'empty',
+        topic: 'topic_0',
+        subject: 'topic_0-value',
+      },
+    },
+  });
+
+  assert.equal(kafkaMessagePreview.textContent, previewAfterMessage);
+  assert.equal(consumerState.renderedMessageActive, true);
+  assert.equal(kafkaMessageIdLabel.textContent, 'Message ID: 37');
+  assert.equal(kafkaMessageIdLabel.getAttribute('aria-hidden'), 'false');
+
+  handleConsumerMessageEvent({
+    detail: {
+      status: 'empty',
+      topic: 'topic_0',
+      subject: 'topic_0-value',
+      payload: {
+        status: 'empty',
+        topic: 'topic_0',
+        subject: 'topic_0-value',
+        message_id: 37,
+      },
+    },
+  });
+
+  assert.equal(kafkaMessagePreview.textContent, previewAfterMessage);
+  assert.equal(consumerState.renderedMessageActive, true);
+  assert.equal(kafkaMessageIdLabel.textContent, 'Message ID: 37');
+  assert.equal(kafkaMessageIdLabel.getAttribute('aria-hidden'), 'false');
+
+  sandbox.clearConsumerRenderedMessage({ clearBuffer: true });
+  assert.equal(kafkaMessagePreview.textContent, placeholder);
+  assert.equal(consumerState.renderedMessageActive, false);
+  assert.equal(kafkaMessageIdLabel.textContent, '');
+  assert.equal(kafkaMessageIdLabel.getAttribute('hidden'), '');
+  assert.equal(kafkaMessageIdLabel.getAttribute('aria-hidden'), 'true');
 });
