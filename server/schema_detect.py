@@ -64,6 +64,17 @@ JSON_NESTED_SCHEMA_KEYS = {
     "prefixItems",
 }
 
+JSON_METADATA_ONLY_KEYS = {
+    "title",
+    "description",
+    "default",
+    "examples",
+    "deprecated",
+    "readOnly",
+    "writeOnly",
+    "$comment",
+}
+
 AVRO_PRIMITIVES = {"null", "boolean", "int", "long", "float", "double", "bytes", "string"}
 AVRO_COMPLEX_TYPES = {"record", "enum", "fixed", "array", "map"}
 
@@ -90,7 +101,7 @@ def detect_schema_kind_or_fail(data: OrderedDict) -> str:
         return "json"
     if avro_score > 0:
         return "avro"
-    if isinstance(data, dict) and json_score == 0 and avro_score == 0:
+    if isinstance(data, dict) and not set(data) - JSON_METADATA_ONLY_KEYS:
         return "json"
 
     raise ValueError("Unrecognized schema: does not conform to JSON Schema or Avro.")
