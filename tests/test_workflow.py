@@ -5,6 +5,7 @@ import sys
 import zipfile
 
 import pytest
+import requests
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -217,6 +218,31 @@ def test_fetch_schema_raises_when_file_bytes_exceed_limit():
         workflow.fetch_schema(SchemaSource(file_bytes=b"{" * (workflow.max_bytes + 1)))
 
     assert "16B limit" in str(excinfo.value)
+
+
+def test_workflow_load_remote_raises_fetch_error_on_http_error(monkeypatch):
+    workflow = SchemaWorkflow()
+
+    class FakeResponse:
+        status_code = 401
+        reason = "Unauthorized"
+        text = ""
+
+        def raise_for_status(self):
+            raise requests.HTTPError("401 Client Error: Unauthorized", response=self)
+
+    def fake_get(url, timeout, allow_redirects):
+        assert url == "https://example.com/schema.json"
+        return FakeResponse()
+
+    from server import utils as server_utils
+
+    monkeypatch.setattr(server_utils.requests, "get", fake_get)
+
+    with pytest.raises(FetchError) as excinfo:
+        workflow.load(SchemaSource(url="https://example.com/schema.json"))
+
+    assert "HTTP 401" in str(excinfo.value)
 
 
 def test_format_size_limit_representation():
