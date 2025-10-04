@@ -8,7 +8,7 @@ This document summarizes the shared UI panes across the Stream-Weaver apps and r
 | --- | --- | --- | --- | --- | --- |
 | Load Schema | ✅ | — | — | — | File/URL inputs for loading schemas appear only in Schema Studio. |
 | Status Message | ✅ | ✅ | ✅ | ✅ | Shared status bar with Regenerate + primary action buttons. |
-| Schema Tree | ✅ | ✅ | ✅ (hidden until data) | ✅ (hidden until data) | Producer/consumer start hidden until a schema loads or a message is parsed. |
+| Schema Tree | ✅ (hidden until schema) | ✅ (hidden until schema) | ✅ (hidden until data) | ✅ (hidden until data) | All apps hide the tree until schema or message data is available. |
 | Client Properties | — | ✅ | ✅ | ✅ | Upload + Load/Connect buttons bootstrap registry connectivity. |
 | My App Properties | — | — | ✅ | ✅ | JSON upload with optional message/Kafka header toggles. |
 | Schema Registry | — | ✅ | ✅ | ✅ | Subject + schema selectors with metadata badges. |
@@ -27,6 +27,6 @@ This document summarizes the shared UI panes across the Stream-Weaver apps and r
 
 - Status message panes share identical structure across all apps.
 - The Kafka producer and consumer use an identical message preview layout.
-- The schema tree container is common to every page, differing only by its initial visibility.
+- The schema tree container is common to every page and always starts hidden until data is ready.
 
 The accompanying template changes factor these repeated fragments into reusable macros so that future UI tweaks propagate consistently across all apps.
