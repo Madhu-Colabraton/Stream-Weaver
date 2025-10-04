@@ -62,7 +62,10 @@ class SchemaWorkflow:
         except json.JSONDecodeError as exc:
             raise SchemaProcessingError(f"Schema is not valid JSON: {exc}") from exc
 
-        kind = detect_schema_kind_or_fail(document)
+        try:
+            kind = detect_schema_kind_or_fail(document)
+        except ValueError as exc:
+            raise SchemaProcessingError(str(exc)) from exc
         flattened = flatten_refs_or_fail(document, kind)
         return kind, flattened
 
