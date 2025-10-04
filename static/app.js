@@ -359,7 +359,7 @@ function cloneConsumerPreviewValue(value) {
   return cloneDeep(value);
 }
 
-function stringifyConsumerPreviewValue(value, space = undefined) {
+function stringifyJsonValue(value, space = undefined) {
   if (typeof JSON !== "object" || typeof JSON.stringify !== "function") {
     return null;
   }
@@ -392,6 +392,10 @@ function stringifyConsumerPreviewValue(value, space = undefined) {
   } catch {
     return null;
   }
+}
+
+function stringifyConsumerPreviewValue(value, space = undefined) {
+  return stringifyJsonValue(value, space);
 }
 
 function refreshKafkaConsumerPreview() {
@@ -521,8 +525,8 @@ function refreshKafkaPreview() {
   }
 
   try {
-    const compactPayload = JSON.stringify(payload);
-    const prettyPayload = JSON.stringify(payload, null, 2);
+    const compactPayload = stringifyJsonValue(payload);
+    const prettyPayload = stringifyJsonValue(payload, 2);
     if (typeof compactPayload !== "string" || typeof prettyPayload !== "string") {
       throw new Error("Unable to serialize payload for preview");
     }
@@ -10616,11 +10620,16 @@ async function handleSendClick() {
     setStatus("Sending message…", "info");
 
     const payloadForSend = buildPayloadForTransport(payload);
+    const serializedPayload = stringifyJsonValue(payloadForSend);
+    if (typeof serializedPayload !== "string" || serializedPayload.length === 0) {
+      setStatus("Failed to prepare message payload.", "err");
+      return;
+    }
 
     const res = await fetch(API_ENDPOINTS.send, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payloadForSend),
+      body: serializedPayload,
     });
 
     let data = null;
