@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections import OrderedDict
 from collections.abc import Mapping
 from typing import Any, Optional
 from urllib.parse import unquote, urlparse
@@ -140,7 +141,7 @@ def api_load():
     container_preview = fetch_result.avro_container
     if container_preview is not None:
         try:
-            flattened = flatten_refs_or_fail(container_preview.schema, "avro")
+            flattened = flatten_refs_or_fail(OrderedDict(container_preview.schema), "avro")
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
 
