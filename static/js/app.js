@@ -5892,6 +5892,15 @@ function getKafkaHeaderAppProperties() {
 function renderMergedFormTree(options = {}) {
   if (!treePane) return;
   const hasSchemaLoaded = Boolean(CURRENT && CURRENT.kind);
+
+  treePane.innerHTML = "";
+
+  if (!hasSchemaLoaded) {
+    treePane.setAttribute("hidden", "");
+    syncTreeDependentActionAvailability(false);
+    return;
+  }
+
   removeAttributeIfPossible(treePane, "hidden");
 
   const schemaName = CURRENT
@@ -5904,11 +5913,6 @@ function renderMergedFormTree(options = {}) {
   const formatSuffix = schemaKindLabel ? ` [${escapeHtml(schemaKindLabel.toUpperCase())}]` : "";
   const byteFieldHint = "Input area tinted blue - Represent byte fields&rsquo; data entry";
   treePane.innerHTML = `<div class="tree-header"><h3>Schema & Values${headingSuffix}${formatSuffix}</h3><h5 class="schema-hint-inline">${byteFieldHint}</h5></div>`;
-
-  if (!hasSchemaLoaded) {
-    syncTreeDependentActionAvailability(false);
-    return;
-  }
 
   ensureMergedFormStateCollections({ resetRecordCaches: true });
 

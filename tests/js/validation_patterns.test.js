@@ -13,6 +13,7 @@ function createStubElement() {
     remove: () => {},
     toggle: () => {},
   };
+  const attributes = {};
   return {
     value: '',
     files: [],
@@ -27,7 +28,19 @@ function createStubElement() {
     appendChild: () => {},
     prepend: () => {},
     querySelectorAll: () => [],
-    setAttribute: () => {},
+    setAttribute: (name, value) => {
+      attributes[name] = value;
+    },
+    getAttribute: (name) => {
+      if (Object.prototype.hasOwnProperty.call(attributes, name)) {
+        return attributes[name];
+      }
+      return undefined;
+    },
+    hasAttribute: (name) => Object.prototype.hasOwnProperty.call(attributes, name),
+    removeAttribute: (name) => {
+      delete attributes[name];
+    },
     focus: () => {},
     select: () => {},
     click: () => {},
@@ -515,14 +528,19 @@ test('renderMergedFormTree reflects schema metadata name', () => {
   const treePane = sandbox.document.getElementById('treePane');
 
   vm.runInContext('renderMergedFormTree();', sandbox);
-  assert.equal(
-    treePane.innerHTML,
-    '<div class="tree-header"><h3>Schema & Values</h3><h5 class="schema-hint-inline">Input area tinted blue - Represent byte fields&rsquo; data entry</h5></div>'
+  assert.equal(treePane.innerHTML, '');
+  assert.ok(
+    treePane.getAttribute('hidden') !== undefined,
+    'tree pane should remain hidden before a schema loads',
   );
 
   vm.runInContext(
     'CURRENT.kind = "json"; CURRENT.metadata = {}; CURRENT.fields = []; renderMergedFormTree();',
     sandbox,
+  );
+  assert.ok(
+    treePane.getAttribute('hidden') === undefined,
+    'tree pane should be visible once a schema loads',
   );
   assert.equal(
     treePane.innerHTML,
@@ -558,10 +576,11 @@ test('clearUI repopulates tree header and hint after reset', () => {
   );
 
   clearUI();
-
-  assert.ok(treePane.innerHTML.includes('tree-header'), 'tree header should be rendered');
-  assert.ok(treePane.innerHTML.includes('schema-hint-inline'), 'schema hint should be rendered');
-  assert.ok(treePane.innerHTML.includes('Schema & Values'), 'header text should be present');
+  assert.equal(treePane.innerHTML, '', 'tree pane content should reset when clearing UI');
+  assert.ok(
+    treePane.getAttribute('hidden') !== undefined,
+    'tree pane should be hidden until a schema loads',
+  );
 });
 
 test('resetAppForFreshNavigation clears cached registry state and UI', () => {
@@ -611,7 +630,11 @@ test('resetAppForFreshNavigation clears cached registry state and UI', () => {
 
   resetAppForFreshNavigation();
 
-  assert.ok(treePane.innerHTML.includes('Schema & Values'), 'tree header should reset');
+  assert.equal(treePane.innerHTML, '', 'tree pane should clear header content');
+  assert.ok(
+    treePane.getAttribute('hidden') !== undefined,
+    'tree pane should be hidden after reset',
+  );
   assert.ok(!('tip' in kafkaPreview.dataset), 'preview tooltip should be cleared');
   assert.ok(
     kafkaPreview.textContent.includes('Kafka payload preview will appear here'),
