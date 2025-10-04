@@ -258,6 +258,14 @@ def build_avro_field_specs(schema: OrderedDict):
     if 'null' is present, mark nullable (user can override).
     """
     out = []
+    if isinstance(schema, list):
+        _emit_or_recurse_avro_field(schema, "", "", out)
+        return out
+
+    if isinstance(schema, dict) and isinstance(schema.get("type"), list):
+        _emit_or_recurse_avro_field(schema.get("type"), "", "", out, field_meta=schema)
+        return out
+
     _walk_avro(schema, prefix_display="", prefix_escaped="", out=out, required=True, nullable=False)
     return out
 

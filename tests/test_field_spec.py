@@ -1,4 +1,5 @@
 from collections import OrderedDict
+import json
 import pathlib
 import sys
 
@@ -7,6 +8,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from server.field_spec import build_avro_field_specs
+from server.schema_ref import flatten_refs_or_fail
 
 
 def _spec_by_name(specs):
@@ -235,6 +237,72 @@ def test_avro_union_with_primary_default_preserves_value():
     assert status_spec["type"] == "string"
     assert status_spec["nullable"] is True
     assert status_spec["default"] == "pending"
+
+
+def test_avro_top_level_union_of_named_records_builds_field_specs() -> None:
+    schema = json.loads(
+        """
+        [
+          {
+            "doc": "Record A which starts the cyclic dependency.",
+            "fields": [
+              {"name": "name", "type": "string"},
+              {"name": "next_b", "type": ["null", "com.example.MyTest.RecordB"]}
+            ],
+            "name": "RecordA",
+            "type": "record"
+          },
+          {
+            "doc": "Record B which is part of the cyclic dependency.",
+            "fields": [
+              {"name": "description", "type": "string"},
+              {"name": "next_c", "type": ["null", "com.example.MyTest.RecordC"]}
+            ],
+            "name": "RecordB",
+            "type": "record"
+          },
+          {
+            "doc": "Record C which closes the cyclic dependency.",
+            "fields": [
+              {"name": "label", "type": "string"},
+              {"name": "next_a", "type": ["null", "com.example.MyTest.RecordA"]}
+            ],
+            "name": "RecordC",
+            "type": "record"
+          },
+          {
+            "doc": "An independent record.",
+            "fields": [
+              {"name": "value", "type": "double"}
+            ],
+            "name": "RecordD",
+            "type": "record"
+          },
+          {
+            "doc": "Record Z contains other records, including a cyclic dependency.",
+            "fields": [
+              {"name": "id", "type": "long"},
+              {"name": "record_a", "type": "com.example.MyTest.RecordA"},
+              {"name": "record_b", "type": "com.example.MyTest.RecordB"},
+              {"name": "record_c", "type": "com.example.MyTest.RecordC"},
+              {"name": "record_d", "type": "com.example.MyTest.RecordD"}
+            ],
+            "name": "RecordZ",
+            "namespace": "com.example.MyTest",
+            "type": "record"
+          }
+        ]
+        """,
+        object_pairs_hook=OrderedDict,
+    )
+
+    flattened = flatten_refs_or_fail(schema, "avro")
+    specs = build_avro_field_specs(flattened)
+
+    assert specs, "Top-level Avro unions should produce field specifications"
+    names = {spec["name"] for spec in specs}
+    assert "name" in names
+    assert any(name.startswith(("next_b", "record_a")) for name in names)
 from pathlib import Path
 import sys
 
