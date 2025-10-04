@@ -119,6 +119,12 @@ function loadAppSandbox() {
         if (id === 'kafkaPartition') {
           init.tagName = 'SELECT';
         }
+        if (id === 'kafkaKey') {
+          init.value = '';
+        }
+        if (id === 'registrySubject') {
+          init.tagName = 'SELECT';
+        }
         if (id === 'kafkaMessagePreview') {
           init.textContent = '';
         }
@@ -276,4 +282,74 @@ test('producer leaves partition blank until manually selected for multi-partitio
   kafkaPartitionInput.value = '';
   populateKafkaPartitionOptionsForTopic('orders', { subject: 'orders-value' });
   assert.equal(kafkaPartitionInput.value, '1');
+});
+
+test('producer auto-selects partition zero for single-partition topics', () => {
+  const sandbox = loadAppSandbox();
+  const {
+    document,
+    storeRegistryTopicsFromResponse,
+    populateKafkaPartitionOptionsForTopic,
+    refreshKafkaPreview,
+  } = sandbox;
+  const registryState = vm.runInContext('registryState', sandbox);
+  const CURRENT = vm.runInContext('CURRENT', sandbox);
+
+  const kafkaTopicInput = document.getElementById('kafkaTopic');
+  const kafkaPartitionInput = document.getElementById('kafkaPartition');
+
+  registryState.selectedSubject = 'users-value';
+  registryState.sessionId = 'session-2';
+  kafkaTopicInput.value = 'users';
+
+  storeRegistryTopicsFromResponse({
+    subject_topics: { 'users-value': 'users' },
+    topic_partitions: { users: 1 },
+  });
+
+  populateKafkaPartitionOptionsForTopic('users', { subject: 'users-value' });
+
+  assert.equal(kafkaPartitionInput.value, '0');
+
+  sandbox.buildInstanceFromForm = () => ({ message: 'hello' });
+  CURRENT.kind = 'record';
+  CURRENT.metadata = {
+    subject: 'users-value',
+    session: 'session-2',
+  };
+
+  const preview = refreshKafkaPreview();
+  assert.equal(preview.ok, true);
+  assert.ok(preview.payload.kafka);
+  assert.equal(preview.payload.kafka.partition, 0);
+});
+
+test('producer clears topic, partition, and key when subject changes', () => {
+  const sandbox = loadAppSandbox();
+  const { document } = sandbox;
+  const registryState = vm.runInContext('registryState', sandbox);
+
+  const registrySubject = document.getElementById('registrySubject');
+  const kafkaTopicInput = document.getElementById('kafkaTopic');
+  const kafkaPartitionInput = document.getElementById('kafkaPartition');
+  const kafkaKeyInput = document.getElementById('kafkaKey');
+
+  sandbox.applyKafkaTopicSuggestionForSubject = () => {};
+
+  registryState.selectedSubject = 'orders-value';
+  kafkaTopicInput.value = 'orders';
+  kafkaTopicInput.dataset.autoTopic = 'orders';
+  kafkaPartitionInput.disabled = false;
+  kafkaPartitionInput.appendChild(document.createElement('option'));
+  kafkaPartitionInput.value = '2';
+  kafkaKeyInput.value = 'key-123';
+
+  registrySubject.value = 'payments-value';
+  registrySubject.dispatchEvent('change', { target: registrySubject });
+
+  assert.equal(kafkaTopicInput.value, '');
+  assert.equal(kafkaTopicInput.dataset.autoTopic, '');
+  assert.equal(kafkaPartitionInput.value, '');
+  assert.equal(kafkaPartitionInput.disabled, true);
+  assert.equal(kafkaKeyInput.value, '');
 });

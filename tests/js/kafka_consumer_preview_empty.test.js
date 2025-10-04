@@ -323,3 +323,75 @@ test('consumer retains last preview when next response is empty', () => {
   const payloadAfterEmptyClone = JSON.parse(JSON.stringify(previewResultAfterEmpty.payload));
   assert.deepEqual(payloadAfterEmptyClone, { greeting: 'hello', id: 42 });
 });
+
+test('consumer preview falls back to instance when payload value is null', () => {
+  const sandbox = loadConsumerSandbox();
+  const {
+    document,
+    clearKafkaPreview,
+    handleConsumerMessageEvent,
+  } = sandbox;
+  const kafkaMessagePreview = document.getElementById('kafkaMessagePreview');
+  const kafkaMessageIdLabel = document.getElementById('kafkaMessageIdLabel');
+
+  sandbox.releaseAppPropsMessageHeaderLocks = () => {};
+  sandbox.renderMergedFormTree = () => {};
+  sandbox.refreshRecordSummarySnapshots = () => {};
+  sandbox.refreshAppPropertiesBindings = () => {};
+  sandbox.updateSchemaMetadataDisplay = () => {};
+  sandbox.setStatus = () => {};
+  sandbox.buildAckMessages = () => [];
+  sandbox.assessKafkaAckStatus = () => 'info';
+
+  let latestInstance = null;
+  sandbox.populateFieldsFromProvided = (instance) => {
+    latestInstance = instance ? JSON.parse(JSON.stringify(instance)) : null;
+  };
+  sandbox.buildInstanceFromForm = () => (latestInstance ? { ...latestInstance } : {});
+
+  clearKafkaPreview();
+
+  handleConsumerMessageEvent({
+    detail: {
+      status: 'ok',
+      topic: 'topic_0',
+      partition: 0,
+      subject: 'topic_0-value',
+      session: 'session-123',
+      payload: {
+        status: 'ok',
+        topic: 'topic_0',
+        partition: 0,
+        subject: 'topic_0-value',
+        session: 'session-123',
+        value: null,
+        payload: {
+          value: null,
+          instance: { greeting: 'hi', id: 7 },
+        },
+        message_id: 'abc-1',
+      },
+      instance: { greeting: 'hi', id: 7 },
+    },
+  });
+
+  assert.equal(kafkaMessagePreview.textContent, '{"greeting":"hi","id":7}');
+  assert.equal(kafkaMessageIdLabel.textContent, 'Message ID: abc-1');
+});
+
+test('consumer next button highlights on message status and resets afterwards', () => {
+  const sandbox = loadConsumerSandbox();
+  const { document, setStatus } = sandbox;
+  const btnNext = document.getElementById('btnNext');
+
+  assert.equal(btnNext.classList.contains('consumer-next-has-message'), false);
+
+  setStatus('Message received for topic_0.', 'ok');
+  assert.equal(btnNext.classList.contains('consumer-next-has-message'), true);
+
+  setStatus('No messages available for topic_0.', 'info');
+  assert.equal(btnNext.classList.contains('consumer-next-has-message'), false);
+
+  setStatus('Subscribed to partition 0 of “topic_0”.', 'ok');
+  assert.equal(btnNext.classList.contains('consumer-next-has-message'), false);
+});
