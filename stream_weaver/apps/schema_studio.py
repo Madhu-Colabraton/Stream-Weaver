@@ -15,7 +15,10 @@ from stream_weaver.core import (
     SchemaProcessingError,
     SchemaSource,
     SchemaWorkflow,
+    WorkflowLoadResult,
 )
+
+from server.schema_infer import infer_schema_from_payload
 
 from .utils import send_delivery
 
@@ -123,10 +126,92 @@ def schema_studio_home():
 def api_load():
     try:
         source = _schema_source_from_request()
-        result = workflow.load(source)
-        return jsonify(result.as_dict())
-    except (FetchError, SchemaProcessingError) as exc:
+    except FetchError as exc:
         return jsonify(error=str(exc)), 400
+
+    metadata = dict(source.metadata or {})
+
+    try:
+        raw_text = workflow.fetch_schema(source)
+    except FetchError as exc:
+        return jsonify(error=str(exc)), 400
+
+    inline_source = SchemaSource(inline=raw_text, metadata=metadata)
+
+    try:
+        result = workflow.load(inline_source)
+        if _looks_like_raw_payload(result):
+            inferred = _build_inferred_result(raw_text, metadata)
+            if inferred is not None:
+                return jsonify(inferred)
+        return jsonify(result.as_dict())
+    except (SchemaProcessingError, ValueError) as exc:
+        inferred = _build_inferred_result(raw_text, metadata)
+        if inferred is None:
+            return jsonify(error=str(exc)), 400
+        return jsonify(inferred)
+
+
+def _build_inferred_result(raw_text: str, metadata: dict[str, Any]):
+    name = None
+    raw_name = metadata.get("name") if metadata else None
+    if isinstance(raw_name, str):
+        name = raw_name
+
+    inferred = infer_schema_from_payload(raw_text, source_name=name)
+    if not inferred:
+        return None
+
+    kind, flattened, record = inferred
+    view_model = workflow.build_view_model(kind, flattened)
+    if metadata:
+        view_model.metadata.update(metadata)
+    view_model.populated = record
+    return view_model.as_dict()
+
+
+def _looks_like_raw_payload(result: WorkflowLoadResult) -> bool:
+    flattened = result.flattened_schema
+    if result.kind == "json":
+        return not _is_json_schema_like(flattened)
+    if result.kind == "avro":
+        return not _is_avro_schema_like(flattened)
+    return False
+
+
+def _is_json_schema_like(node: Any) -> bool:
+    if not isinstance(node, Mapping):
+        return False
+    json_markers = {
+        "$schema",
+        "$id",
+        "type",
+        "properties",
+        "items",
+        "anyOf",
+        "allOf",
+        "oneOf",
+        "not",
+        "$ref",
+        "definitions",
+        "$defs",
+    }
+    return any(key in node for key in json_markers)
+
+
+def _is_avro_schema_like(node: Any) -> bool:
+    if isinstance(node, str):
+        return True
+    if isinstance(node, Mapping):
+        candidate_keys = {"type", "fields", "symbols", "items", "values"}
+        if any(key in node for key in candidate_keys):
+            return True
+        return False
+    if isinstance(node, list):
+        if not node:
+            return False
+        return all(_is_avro_schema_like(branch) for branch in node)
+    return False
 
 
 @schema_studio.post("/api/export")

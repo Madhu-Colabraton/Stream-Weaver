@@ -167,6 +167,30 @@ def test_schema_studio_load_uses_filename_when_title_missing(client):
     assert payload["metadata"]["name"] == "fallback.avsc"
 
 
+def test_schema_studio_infers_schema_from_instance_payload(client):
+    records = json.dumps(
+        [
+            {"name": "Ada", "age": 33, "details": {"city": "Paris"}},
+            {"name": "Bob", "age": 40},
+        ]
+    )
+
+    data = {
+        "file": (BytesIO(records.encode("utf-8")), "customers.json"),
+    }
+
+    response = client.post("/api/load", data=data, content_type="multipart/form-data")
+    assert response.status_code == 200
+    payload = response.get_json()
+
+    assert payload["kind"] == "json"
+    properties = payload["flattened_schema"]["properties"]
+    assert properties["name"]["type"] == "string"
+    assert properties["age"]["type"] == "integer"
+    assert payload["populated"]["name"] == "Ada"
+    assert payload["populated"]["details"]["city"] == "Paris"
+
+
 def test_registry_session_upload(client, monkeypatch):
     class DummySession:
         def __init__(self, settings, *, client_properties=None):
