@@ -1,6 +1,58 @@
 /* app.js loaded */
 console.log("app.js loaded v18 (http debug)");
 
+const kafkaPreviewModule = (typeof globalThis === "object" && globalThis !== null)
+  ? globalThis.StreamWeaverKafkaPreview || null
+  : null;
+
+const kafkaPreviewFallback = {
+  KAFKA_PREVIEW_PLACEHOLDER: "// Kafka payload preview will appear here.",
+  KAFKA_PREVIEW_ERROR_TEXT: "Unable to render payload preview.",
+  applyKafkaPreviewText: () => {},
+  normaliseMessageIdValue: (messageId) => {
+    if (Number.isInteger(messageId) || typeof messageId === "bigint") {
+      return messageId;
+    }
+    if (typeof messageId === "string") {
+      const trimmed = messageId.trim();
+      if (!trimmed) {
+        return null;
+      }
+      const parsed = Number(trimmed);
+      if (Number.isInteger(parsed)) {
+        return parsed;
+      }
+      return trimmed;
+    }
+    return null;
+  },
+  updateKafkaMessageIdLabel: () => {},
+  clearKafkaPreview: () => {},
+  updateKafkaPreviewTooltipVisibility: () => {},
+  setKafkaPreviewTip: () => {},
+  setKafkaPreviewPinned: () => {},
+  cloneConsumerPreviewValue: (value) => value,
+  stringifyJsonValue: () => null,
+  stringifyConsumerPreviewValue: () => null,
+  refreshKafkaConsumerPreview: () => ({ ok: false, reason: "uninitialized" }),
+};
+
+let {
+  KAFKA_PREVIEW_PLACEHOLDER,
+  KAFKA_PREVIEW_ERROR_TEXT,
+  applyKafkaPreviewText,
+  normaliseMessageIdValue,
+  updateKafkaMessageIdLabel,
+  clearKafkaPreview,
+  updateKafkaPreviewTooltipVisibility,
+  setKafkaPreviewTip,
+  setKafkaPreviewPinned,
+  cloneConsumerPreviewValue,
+  stringifyJsonValue,
+  stringifyConsumerPreviewValue,
+  refreshKafkaConsumerPreview,
+} = kafkaPreviewFallback;
+
 // ---------- State ----------
 let CURRENT = {
   kind: null,
@@ -31,83 +83,7 @@ const kafkaPreviewSection = (typeof document !== "undefined"
   : null;
 const kafkaPreviewToggle = document.getElementById("kafkaPreviewToggle");
 const kafkaOffsetModeInput = document.getElementById("kafkaOffsetMode");
-let kafkaPreviewToggleHoverActive = false;
-let kafkaPreviewTooltipHoverActive = false;
-let kafkaPreviewPinnedActive = false;
 let consumerState;
-const KAFKA_PREVIEW_PLACEHOLDER = "// Kafka payload preview will appear here.";
-const KAFKA_PREVIEW_ERROR_TEXT = "Unable to render payload preview.";
-
-function applyKafkaPreviewText(text) {
-  if (!kafkaMessagePreview) return;
-  kafkaMessagePreview.textContent = text;
-  kafkaMessagePreview.scrollTop = 0;
-  kafkaMessagePreview.scrollLeft = 0;
-}
-
-function normaliseMessageIdValue(messageId) {
-  if (Number.isInteger(messageId)) {
-    return messageId;
-  }
-  if (typeof messageId === "bigint") {
-    return messageId;
-  }
-  if (typeof messageId === "string") {
-    const trimmed = messageId.trim();
-    if (!trimmed) {
-      return null;
-    }
-    const parsed = Number(trimmed);
-    if (Number.isInteger(parsed)) {
-      return parsed;
-    }
-    return trimmed;
-  }
-  return null;
-}
-
-function updateKafkaMessageIdLabel(messageId) {
-  if (!kafkaMessageIdLabel) {
-    return;
-  }
-
-  const normalizedId = normaliseMessageIdValue(messageId);
-
-  if (normalizedId === null || normalizedId === undefined || normalizedId === "") {
-    kafkaMessageIdLabel.textContent = "";
-    if ("hidden" in kafkaMessageIdLabel) {
-      kafkaMessageIdLabel.hidden = true;
-    }
-    kafkaMessageIdLabel.setAttribute("hidden", "");
-    kafkaMessageIdLabel.setAttribute("aria-hidden", "true");
-    return;
-  }
-
-  const labelText = typeof normalizedId === "bigint"
-    ? `Message ID: ${normalizedId.toString()}`
-    : `Message ID: ${String(normalizedId)}`;
-  kafkaMessageIdLabel.textContent = labelText;
-  if ("hidden" in kafkaMessageIdLabel) {
-    kafkaMessageIdLabel.hidden = false;
-  }
-  removeAttributeIfPossible(kafkaMessageIdLabel, "hidden");
-  kafkaMessageIdLabel.setAttribute("aria-hidden", "false");
-}
-
-function clearKafkaPreview() {
-  applyKafkaPreviewText(KAFKA_PREVIEW_PLACEHOLDER);
-  if (kafkaMessagePreview) {
-    if (kafkaMessagePreview.dataset && "tip" in kafkaMessagePreview.dataset) {
-      delete kafkaMessagePreview.dataset.tip;
-    }
-    removeAttributeIfPossible(kafkaMessagePreview, "data-tip");
-    if (kafkaMessagePreview.classList && typeof kafkaMessagePreview.classList.remove === "function") {
-      kafkaMessagePreview.classList.remove("has-tip");
-    }
-  }
-  updateKafkaMessageIdLabel(null);
-  setKafkaPreviewTip("");
-}
 
 function removeAttributeIfPossible(element, attribute) {
   if (!element || !attribute) {
@@ -164,272 +140,6 @@ function clearConsumerRenderedMessage({ preserveMetadata = true, clearBuffer = f
   clearKafkaPreview();
   syncTreeDependentActionAvailability(false);
   refreshAppPropertiesBindings({ silent: true });
-}
-
-function updateKafkaPreviewTooltipVisibility() {
-  if (!kafkaPreviewTooltip || !kafkaPreviewSection) {
-    return;
-  }
-
-  const tipText = kafkaPreviewTooltip.textContent || "";
-  const hasContent = tipText.trim().length > 0;
-  const shouldShow = hasContent && (
-    kafkaPreviewPinnedActive
-    || kafkaPreviewToggleHoverActive
-    || kafkaPreviewTooltipHoverActive
-  );
-
-  if (kafkaPreviewToggle) {
-    if (typeof kafkaPreviewToggle.disabled === "boolean") {
-      kafkaPreviewToggle.disabled = !hasContent;
-    } else if (!hasContent && typeof kafkaPreviewToggle.setAttribute === "function") {
-      kafkaPreviewToggle.setAttribute("disabled", "");
-    } else if (hasContent) {
-      removeAttributeIfPossible(kafkaPreviewToggle, "disabled");
-    }
-    kafkaPreviewToggle.setAttribute("aria-expanded", shouldShow ? "true" : "false");
-    if (typeof kafkaPreviewToggle.classList?.toggle === "function") {
-      kafkaPreviewToggle.classList.toggle("is-active", shouldShow);
-    }
-  }
-
-  kafkaPreviewTooltip.setAttribute("aria-hidden", shouldShow ? "false" : "true");
-  if (shouldShow) {
-    kafkaPreviewSection.classList.add("showing-preview-tip");
-  } else {
-    kafkaPreviewSection.classList.remove("showing-preview-tip");
-  }
-}
-
-function setKafkaPreviewPinned(nextState) {
-  const desired = Boolean(nextState);
-  if (kafkaPreviewPinnedActive === desired) {
-    return;
-  }
-  kafkaPreviewPinnedActive = desired;
-  updateKafkaPreviewTooltipVisibility();
-}
-
-function syncKafkaPreviewTooltipText(tipText) {
-  if (!kafkaPreviewTooltip) {
-    return;
-  }
-
-  const safeText = typeof tipText === "string" ? tipText : "";
-  kafkaPreviewTooltip.textContent = safeText;
-
-  if (!safeText.trim()) {
-    setKafkaPreviewPinned(false);
-    kafkaPreviewToggleHoverActive = false;
-    kafkaPreviewTooltipHoverActive = false;
-    if (
-      typeof document !== "undefined" &&
-      document.activeElement === kafkaPreviewTooltip &&
-      kafkaMessagePreview &&
-      typeof kafkaMessagePreview.focus === "function"
-    ) {
-      kafkaMessagePreview.focus();
-    }
-  }
-
-  updateKafkaPreviewTooltipVisibility();
-}
-
-function setKafkaPreviewTip(tipText) {
-  syncKafkaPreviewTooltipText(tipText);
-}
-
-function cloneConsumerPreviewValue(value) {
-  if (value === null || typeof value !== "object") {
-    return value;
-  }
-
-  if (typeof structuredClone === "function") {
-    try {
-      return structuredClone(value);
-    } catch {
-      // Ignore structuredClone failures and fall back to manual cloning.
-    }
-  }
-
-  const memo = typeof WeakMap === "function" ? new WeakMap() : new Map();
-  const hasArrayBuffer = typeof ArrayBuffer !== "undefined";
-
-  const cloneDeep = (input) => {
-    if (input === null || typeof input !== "object") {
-      return input;
-    }
-
-    if (memo.has(input)) {
-      return memo.get(input);
-    }
-
-    if (Array.isArray(input)) {
-      const arr = new Array(input.length);
-      memo.set(input, arr);
-      for (let i = 0; i < input.length; i += 1) {
-        arr[i] = cloneDeep(input[i]);
-      }
-      return arr;
-    }
-
-    if (input instanceof Date) {
-      const copy = new Date(input.getTime());
-      memo.set(input, copy);
-      return copy;
-    }
-
-    if (input instanceof RegExp) {
-      const copy = new RegExp(input.source, input.flags);
-      memo.set(input, copy);
-      return copy;
-    }
-
-    if (hasArrayBuffer && typeof ArrayBuffer.isView === "function" && ArrayBuffer.isView(input)) {
-      const Ctor = input.constructor;
-      try {
-        const copy = new Ctor(input);
-        memo.set(input, copy);
-        return copy;
-      } catch {
-        if (typeof input.slice === "function") {
-          try {
-            const copy = input.slice();
-            memo.set(input, copy);
-            return copy;
-          } catch {
-            // ignore typed array slice failures
-          }
-        }
-      }
-    }
-
-    if (hasArrayBuffer && input instanceof ArrayBuffer && typeof input.slice === "function") {
-      const copy = input.slice(0);
-      memo.set(input, copy);
-      return copy;
-    }
-
-    if (input instanceof Map) {
-      const mapClone = new Map();
-      memo.set(input, mapClone);
-      input.forEach((mapValue, mapKey) => {
-        const clonedKey = (mapKey && typeof mapKey === "object") ? cloneDeep(mapKey) : mapKey;
-        mapClone.set(clonedKey, cloneDeep(mapValue));
-      });
-      return mapClone;
-    }
-
-    if (input instanceof Set) {
-      const setClone = new Set();
-      memo.set(input, setClone);
-      input.forEach((item) => {
-        setClone.add(cloneDeep(item));
-      });
-      return setClone;
-    }
-
-    const proto = Object.getPrototypeOf(input);
-    const objectTag = Object.prototype.toString.call(input);
-    const isPlainObject = proto === Object.prototype
-      || proto === null
-      || objectTag === "[object Object]";
-    if (isPlainObject) {
-      const obj = {};
-      memo.set(input, obj);
-      const keys = Object.keys(input);
-      for (let i = 0; i < keys.length; i += 1) {
-        const key = keys[i];
-        obj[key] = cloneDeep(input[key]);
-      }
-      return obj;
-    }
-
-    try {
-      const jsonClone = JSON.parse(JSON.stringify(input));
-      memo.set(input, jsonClone);
-      return jsonClone;
-    } catch {
-      // ignore JSON clone failures and fall through to returning the original reference
-    }
-
-    return input;
-  };
-
-  return cloneDeep(value);
-}
-
-function stringifyJsonValue(value, space = undefined) {
-  if (typeof JSON !== "object" || typeof JSON.stringify !== "function") {
-    return null;
-  }
-
-  const seen = typeof WeakSet === "function" ? new WeakSet() : new Set();
-
-  const register = (candidate) => {
-    if (!candidate || typeof candidate !== "object") {
-      return false;
-    }
-    if (seen.has(candidate)) {
-      return true;
-    }
-    seen.add(candidate);
-    return false;
-  };
-
-  try {
-    return JSON.stringify(value, function stringifyPreviewReplacer(key, nestedValue) {
-      if (typeof nestedValue === "bigint") {
-        return nestedValue.toString();
-      }
-      if (nestedValue && typeof nestedValue === "object") {
-        if (register(nestedValue)) {
-          return "[Circular]";
-        }
-      }
-      return nestedValue;
-    }, space);
-  } catch {
-    return null;
-  }
-}
-
-function stringifyConsumerPreviewValue(value, space = undefined) {
-  return stringifyJsonValue(value, space);
-}
-
-function refreshKafkaConsumerPreview() {
-  if (!consumerState || !consumerState.renderedMessageActive) {
-    if (consumerState) {
-      consumerState.renderedPreviewText = "";
-      consumerState.renderedPreviewTip = "";
-      consumerState.renderedMessageValue = null;
-      consumerState.renderedMessageId = null;
-    }
-    clearKafkaPreview();
-    updateKafkaMessageIdLabel(null);
-    return { ok: false, reason: "no-message" };
-  }
-
-  const previewText = typeof consumerState.renderedPreviewText === "string"
-    ? consumerState.renderedPreviewText
-    : "";
-  applyKafkaPreviewText(previewText);
-
-  const tipText = typeof consumerState.renderedPreviewTip === "string"
-    ? consumerState.renderedPreviewTip
-    : "";
-  setKafkaPreviewTip(tipText);
-
-  updateKafkaMessageIdLabel(consumerState.renderedMessageId);
-
-  const payloadClone = cloneConsumerPreviewValue(consumerState.renderedMessageValue);
-
-  return {
-    ok: true,
-    payload: payloadClone,
-    messageId: consumerState.renderedMessageId ?? null,
-  };
 }
 
 function refreshKafkaPreview() {
@@ -3065,91 +2775,33 @@ if (typeof globalThis === "object" && globalThis !== null) {
   globalThis.consumerState = consumerState;
 }
 
-if (kafkaMessagePreview) {
-  const initialPreview = (kafkaMessagePreview.textContent || "").trim();
-  if (
-    !initialPreview ||
-    initialPreview === KAFKA_PREVIEW_PLACEHOLDER ||
-    initialPreview === KAFKA_PREVIEW_ERROR_TEXT
-  ) {
-    setKafkaPreviewTip("");
-  }
+if (kafkaPreviewModule && typeof kafkaPreviewModule.initKafkaPreview === "function") {
+  ({
+    KAFKA_PREVIEW_PLACEHOLDER,
+    KAFKA_PREVIEW_ERROR_TEXT,
+    applyKafkaPreviewText,
+    normaliseMessageIdValue,
+    updateKafkaMessageIdLabel,
+    clearKafkaPreview,
+    updateKafkaPreviewTooltipVisibility,
+    setKafkaPreviewTip,
+    setKafkaPreviewPinned,
+    cloneConsumerPreviewValue,
+    stringifyJsonValue,
+    stringifyConsumerPreviewValue,
+    refreshKafkaConsumerPreview,
+  } = kafkaPreviewModule.initKafkaPreview({
+    kafkaMessagePreview,
+    kafkaPreviewTooltip,
+    kafkaMessageIdLabel,
+    kafkaPreviewSection,
+    kafkaPreviewToggle,
+    consumerState,
+    CURRENT,
+    removeAttributeIfPossible,
+  }));
 }
 
-  if (kafkaPreviewToggle && kafkaPreviewTooltip && kafkaPreviewSection) {
-    const handleToggleEnter = () => {
-      if (kafkaPreviewToggle.disabled) {
-        return;
-      }
-    kafkaPreviewToggleHoverActive = true;
-    updateKafkaPreviewTooltipVisibility();
-  };
-  const handleToggleLeave = () => {
-    if (kafkaPreviewToggle.disabled) {
-      kafkaPreviewToggleHoverActive = false;
-      updateKafkaPreviewTooltipVisibility();
-      return;
-    }
-    kafkaPreviewToggleHoverActive = false;
-    updateKafkaPreviewTooltipVisibility();
-  };
-  const handleTooltipEnter = () => {
-    kafkaPreviewTooltipHoverActive = true;
-    updateKafkaPreviewTooltipVisibility();
-  };
-  const handleTooltipLeave = () => {
-    kafkaPreviewTooltipHoverActive = false;
-    updateKafkaPreviewTooltipVisibility();
-  };
-
-      kafkaPreviewToggle.addEventListener("mouseenter", handleToggleEnter);
-      kafkaPreviewToggle.addEventListener("mouseleave", handleToggleLeave);
-      kafkaPreviewToggle.addEventListener("focus", handleToggleEnter);
-      kafkaPreviewToggle.addEventListener("blur", handleToggleLeave);
-
-      kafkaPreviewTooltip.addEventListener("mouseenter", handleTooltipEnter);
-      kafkaPreviewTooltip.addEventListener("mouseleave", handleTooltipLeave);
-      kafkaPreviewTooltip.addEventListener("focus", handleTooltipEnter);
-      kafkaPreviewTooltip.addEventListener("blur", handleTooltipLeave);
-  kafkaPreviewTooltip.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") {
-      kafkaPreviewTooltipHoverActive = false;
-      kafkaPreviewToggleHoverActive = false;
-      setKafkaPreviewPinned(false);
-      if (typeof kafkaMessagePreview.focus === "function") {
-        if (kafkaPreviewToggle && typeof kafkaPreviewToggle.focus === "function") {
-          kafkaPreviewToggle.focus();
-        } else {
-          kafkaMessagePreview.focus();
-        }
-      }
-    }
-  });
-
-  updateKafkaPreviewTooltipVisibility();
-}
-
-  if (kafkaPreviewToggle && kafkaPreviewTooltip) {
-    kafkaPreviewToggle.addEventListener("click", (event) => {
-      event.preventDefault();
-      if (kafkaPreviewToggle.disabled) {
-        return;
-      }
-    const tipText = kafkaPreviewTooltip.textContent || "";
-    if (!tipText.trim()) {
-      setKafkaPreviewPinned(false);
-      return;
-    }
-    const next = !kafkaPreviewPinnedActive;
-    setKafkaPreviewPinned(next);
-    if (next && typeof kafkaPreviewTooltip.focus === "function") {
-      kafkaPreviewTooltip.focus();
-    }
-    if (!next && kafkaMessagePreview && typeof kafkaMessagePreview.focus === "function") {
-      kafkaMessagePreview.focus();
-    }
-  });
-}
 const primaryActionButton = usesLegacyExport
   ? (btnExport || btnSend || null)
   : (btnSend || null);
