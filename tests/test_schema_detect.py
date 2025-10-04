@@ -47,4 +47,9 @@ def test_detect_avro_schema(schema):
 
 def test_detect_raises_for_unknown_schema():
     with pytest.raises(ValueError):
-        detect_schema_kind_or_fail(42)
+        detect_schema_kind_or_fail(123)
+
+
+def test_detect_raises_for_unrecognized_mapping():
+    with pytest.raises(ValueError):
+        detect_schema_kind_or_fail({"foo": "bar"})
