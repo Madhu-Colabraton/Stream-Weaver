@@ -4083,6 +4083,41 @@ function hexStringToBytes(str) {
   return out;
 }
 
+function bytesToHexString(bytes) {
+  if (!bytes) return "";
+  const iterable = Array.isArray(bytes)
+    ? bytes
+    : (typeof Buffer !== "undefined" && Buffer.isBuffer && Buffer.isBuffer(bytes))
+      ? Array.from(bytes.values())
+      : (bytes instanceof ArrayBuffer)
+        ? Array.from(new Uint8Array(bytes).values())
+        : (ArrayBuffer.isView && ArrayBuffer.isView(bytes))
+          ? Array.from(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength).values())
+          : Array.from(bytes);
+  if (!iterable || iterable.length === 0) return "";
+  return iterable.map((b) => {
+    const n = Number(b) & 0xFF;
+    return n.toString(16).padStart(2, "0").toUpperCase();
+  }).join(" ");
+}
+
+function zeroFilledHexString(byteCount) {
+  const count = Number(byteCount);
+  if (Number.isFinite(count)) {
+    if (count <= 0) return "";
+    const rounded = Math.trunc(count);
+    return Array.from({ length: rounded }, () => "00").join(" ");
+  }
+  return "00 00 00 00";
+}
+
+function randomHexString(byteCount, rnd) {
+  const count = Number(byteCount);
+  if (!Number.isFinite(count) || count <= 0) return "";
+  const bytes = randomByteArray(Math.trunc(count), typeof rnd === "function" ? rnd : Math.random);
+  return bytesToHexString(bytes);
+}
+
 function hexStringFromValue(value) {
   if (value === undefined || value === null) return "";
   if (typeof value === "string") {
@@ -8575,19 +8610,18 @@ window.addEventListener("resize", () => {
     });
 });
 
-const normalizePrefillSeed = (value) => {
-  const seed = Number(value);
-  if (Number.isFinite(seed)) {
-    return seed >>> 0;
-  }
-  return 0;
-};
-
-if (typeof initializePrefill === "function") {
-  initializePrefill({
+if (prefillModule && typeof prefillModule.initializePrefillModule === "function") {
+  const normalizeSeed = (value) => {
+    const seed = Number(value);
+    if (Number.isFinite(seed)) {
+      return seed >>> 0;
+    }
+    return 0;
+  };
+  prefillModule.initializePrefillModule({
     getSeedBase: () => CURRENT.seedBase >>> 0,
     setSeedBase: (value) => {
-      CURRENT.seedBase = normalizePrefillSeed(value);
+      CURRENT.seedBase = normalizeSeed(value);
     },
     validators: {
       validateValueAgainstSpec,

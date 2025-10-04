@@ -532,42 +532,6 @@ const PREFILL_DEPENDENCIES = {
   validators: {},
 };
 
-function bytesToHexString(bytes) {
-  if (!bytes) return "";
-  const iterable = Array.isArray(bytes)
-    ? bytes
-    : (typeof Buffer !== "undefined" && Buffer.isBuffer && Buffer.isBuffer(bytes))
-      ? Array.from(bytes.values())
-      : (bytes instanceof ArrayBuffer)
-        ? Array.from(new Uint8Array(bytes).values())
-        : (ArrayBuffer.isView && ArrayBuffer.isView(bytes))
-          ? Array.from(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength).values())
-          : Array.from(bytes);
-  if (!iterable || iterable.length === 0) return "";
-  return iterable.map((b) => {
-    const n = Number(b) & 0xFF;
-    return n.toString(16).padStart(2, "0").toUpperCase();
-  }).join(" ");
-}
-
-function zeroFilledHexString(byteCount) {
-  const count = Number(byteCount);
-  if (Number.isFinite(count)) {
-    if (count <= 0) return "";
-    const rounded = Math.trunc(count);
-    return Array.from({ length: rounded }, () => "00").join(" ");
-  }
-  return "00 00 00 00";
-}
-
-function randomHexString(byteCount, rnd) {
-  const count = Number(byteCount);
-  if (!Number.isFinite(count) || count <= 0) return "";
-  const generator = typeof rnd === "function" ? rnd : Math.random;
-  const bytes = randomByteArray(Math.trunc(count), generator);
-  return bytesToHexString(bytes);
-}
-
 function resolvePrefillValidator(name) {
   if (PREFILL_DEPENDENCIES.validators && typeof PREFILL_DEPENDENCIES.validators[name] === "function") {
     return PREFILL_DEPENDENCIES.validators[name];
@@ -922,6 +886,7 @@ function pickNumberWithinConstraints(spec, rnd, { integer, multipleOf }) {
       const candidateMax = maxExc - 1e-6;
       high = (high !== undefined) ? Math.min(high, candidateMax) : candidateMax;
     }
+  }
 
     if (low !== undefined && high !== undefined) {
       if (low > high) candidate = low;
@@ -2016,19 +1981,8 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
   if (!PREFILL_GLOBAL_SCOPE.StreamWeaverPrefill) {
     PREFILL_GLOBAL_SCOPE.StreamWeaverPrefill = {};
   }
-  Object.assign(PREFILL_GLOBAL_SCOPE.StreamWeaverPrefill, {
-    initializePrefillModule,
-    prefillDependencies: PREFILL_DEPENDENCIES,
-    hashString,
-    rngFor,
-    computeDynamicSeedBase,
-    randomByteArray,
-    randomHexString,
-    zeroFilledHexString,
-    bytesToHexString,
-    sampleDurationHexString,
-    prefillValue,
-  });
+  PREFILL_GLOBAL_SCOPE.StreamWeaverPrefill.initializePrefillModule = initializePrefillModule;
+  PREFILL_GLOBAL_SCOPE.StreamWeaverPrefill.prefillDependencies = PREFILL_DEPENDENCIES;
   if (typeof PREFILL_GLOBAL_SCOPE.initializePrefillModule !== "function") {
     PREFILL_GLOBAL_SCOPE.initializePrefillModule = initializePrefillModule;
   }
@@ -3324,94 +3278,6 @@ const prefillModule = (typeof globalThis === "object" && globalThis !== null)
   ? globalThis.StreamWeaverPrefill || null
   : null;
 
-function fallbackHashString(s, initialSeed) {
-  const base = Number.isFinite(initialSeed) ? initialSeed : 2166136261;
-  let h = base >>> 0;
-  for (let i = 0; i < s.length; i += 1) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}
-
-function fallbackComputeDynamicSeedBase(schema) {
-  const timestampSeed = Date.now();
-  let schemaSignature = "";
-  if (schema !== undefined) {
-    try {
-      schemaSignature = JSON.stringify(schema) || "";
-    } catch {
-      schemaSignature = "";
-    }
-  }
-  const combined = `${schemaSignature}::${timestampSeed}`;
-  return fallbackHashString(combined, timestampSeed);
-}
-
-function fallbackZeroFilledHexString(byteCount) {
-  const count = Number(byteCount);
-  if (Number.isFinite(count)) {
-    if (count <= 0) return "";
-    const rounded = Math.trunc(count);
-    return Array.from({ length: rounded }, () => "00").join(" ");
-  }
-  return "00 00 00 00";
-}
-
-function fallbackBytesToHexString(bytes) {
-  if (!bytes) return "";
-  const iterable = Array.isArray(bytes)
-    ? bytes
-    : (typeof Buffer !== "undefined" && Buffer.isBuffer && Buffer.isBuffer(bytes))
-      ? Array.from(bytes.values())
-      : (bytes instanceof ArrayBuffer)
-        ? Array.from(new Uint8Array(bytes).values())
-        : (ArrayBuffer.isView && ArrayBuffer.isView(bytes))
-          ? Array.from(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength).values())
-          : Array.from(bytes);
-  if (!iterable || iterable.length === 0) return "";
-  return iterable.map((b) => {
-    const n = Number(b) & 0xFF;
-    return n.toString(16).padStart(2, "0").toUpperCase();
-  }).join(" ");
-}
-
-const prefillFallback = {
-  initializePrefillModule: () => {},
-  prefillValue: () => undefined,
-  computeDynamicSeedBase: fallbackComputeDynamicSeedBase,
-  zeroFilledHexString: fallbackZeroFilledHexString,
-  bytesToHexString: fallbackBytesToHexString,
-};
-
-const prefillExports = (prefillModule && typeof prefillModule === "object")
-  ? { ...prefillFallback, ...prefillModule }
-  : prefillFallback;
-
-const {
-  initializePrefillModule: initializePrefill,
-  prefillValue: prefillValueFromModule,
-  computeDynamicSeedBase: computeDynamicSeedBaseFromModule,
-  zeroFilledHexString: zeroFilledHexStringFromModule,
-  bytesToHexString: bytesToHexStringFromModule,
-} = prefillExports;
-
-const prefillComputeDynamicSeedBase = typeof computeDynamicSeedBaseFromModule === "function"
-  ? computeDynamicSeedBaseFromModule
-  : fallbackComputeDynamicSeedBase;
-
-const prefillZeroFilledHexString = typeof zeroFilledHexStringFromModule === "function"
-  ? zeroFilledHexStringFromModule
-  : fallbackZeroFilledHexString;
-
-const prefillBytesToHexString = typeof bytesToHexStringFromModule === "function"
-  ? bytesToHexStringFromModule
-  : fallbackBytesToHexString;
-
-const prefillValueFn = typeof prefillValueFromModule === "function"
-  ? prefillValueFromModule
-  : prefillFallback.prefillValue;
-
 // ---------- DOM ----------
 const fileInput        = document.getElementById("fileInput");
 const schemaUrl        = document.getElementById("schemaUrl");
@@ -3580,6 +3446,7 @@ function refreshKafkaPreview() {
   if (Object.keys(kafkaOptions).length > 0) {
     payload.kafka = kafkaOptions;
   }
+})(this);
 
   try {
     const compactPayload = stringifyJsonValue(payload);
@@ -3903,6 +3770,15 @@ function syncConsumerControls() {
   if (!isKafkaConsumer) {
     return;
   }
+  const timerId = consumerState.awaitingNextTimerId;
+  if (timerId === null) {
+    return;
+  }
+  if (typeof window !== "undefined" && typeof window.clearTimeout === "function") {
+    window.clearTimeout(timerId);
+  }
+  consumerState.awaitingNextTimerId = null;
+}
 
   const sessionReady = hasRegistrySession();
   const topicValue = getSelectedKafkaTopic();
@@ -3970,6 +3846,11 @@ function syncConsumerControls() {
       consumerState.subscribed ? "Unsubscribe from selected topic" : "Subscribe to selected topic",
     );
   }
+  if (!Array.isArray(consumerState.messageBuffer)) {
+    consumerState.messageBuffer = [];
+  }
+  return consumerState.messageBuffer;
+}
 
   if (btnNext) {
     const disableNext = (
@@ -4331,6 +4212,9 @@ function handleConsumerMessageEvent(event) {
     markConsumerSequenceHandled(responseSequence);
     syncConsumerControls();
     return;
+  }
+  if (event) {
+    event.preventDefault();
   }
 
   consumerState.subscribed = true;
@@ -4851,7 +4735,7 @@ function renderKafkaConsumerRecord(entry) {
 
   if (flattened && typeof flattened === "object") {
     try {
-      CURRENT.seedBase = prefillComputeDynamicSeedBase(CURRENT.flattened_schema);
+      CURRENT.seedBase = computeDynamicSeedBase(CURRENT.flattened_schema);
       CURRENT.seedBase = CURRENT.seedBase >>> 0;
     } catch {
       CURRENT.seedBase = CURRENT.seedBase >>> 0;
@@ -4966,6 +4850,7 @@ function normalizeConsumerRequestDetail(rawDetail) {
       normalized.partitionProvided = normalized.partition !== "";
     }
   }
+}
 
   if (detail.key !== undefined && detail.key !== null) {
     normalized.key = typeof detail.key === "string" ? detail.key : String(detail.key);
@@ -5053,6 +4938,10 @@ function resolveConsumerRequestDetail(rawDetail) {
         break;
       }
     }
+  } finally {
+    consumerState.pendingRequest = false;
+    consumerState.isAdvancing = false;
+    syncConsumerControls();
   }
 
   if (!normalized.partitionProvided && consumerState.partitionManuallySelected) {
@@ -5458,6 +5347,7 @@ async function readHttpDebugResponseBody(response) {
       /* ignore */
     }
   }
+}
 
   return details;
 }
@@ -5515,6 +5405,7 @@ function renderHttpDebugLog() {
   if (!httpDebugState.enabled || !httpDebugTableBody) {
     return;
   }
+}
 
   httpDebugTableBody.innerHTML = "";
   const entries = Array.isArray(httpDebugState.entries)
@@ -5980,7 +5871,7 @@ async function handleConsumerUnsubscribeEvent(event) {
     }
     syncConsumerControls();
   }
-}
+})();
 
 async function handleConsumerNextEvent(event) {
   if (!isKafkaConsumer) {
@@ -7321,6 +7212,41 @@ function hexStringToBytes(str) {
   return out;
 }
 
+function bytesToHexString(bytes) {
+  if (!bytes) return "";
+  const iterable = Array.isArray(bytes)
+    ? bytes
+    : (typeof Buffer !== "undefined" && Buffer.isBuffer && Buffer.isBuffer(bytes))
+      ? Array.from(bytes.values())
+      : (bytes instanceof ArrayBuffer)
+        ? Array.from(new Uint8Array(bytes).values())
+        : (ArrayBuffer.isView && ArrayBuffer.isView(bytes))
+          ? Array.from(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength).values())
+          : Array.from(bytes);
+  if (!iterable || iterable.length === 0) return "";
+  return iterable.map((b) => {
+    const n = Number(b) & 0xFF;
+    return n.toString(16).padStart(2, "0").toUpperCase();
+  }).join(" ");
+}
+
+function zeroFilledHexString(byteCount) {
+  const count = Number(byteCount);
+  if (Number.isFinite(count)) {
+    if (count <= 0) return "";
+    const rounded = Math.trunc(count);
+    return Array.from({ length: rounded }, () => "00").join(" ");
+  }
+  return "00 00 00 00";
+}
+
+function randomHexString(byteCount, rnd) {
+  const count = Number(byteCount);
+  if (!Number.isFinite(count) || count <= 0) return "";
+  const bytes = randomByteArray(Math.trunc(count), typeof rnd === "function" ? rnd : Math.random);
+  return bytesToHexString(bytes);
+}
+
 function hexStringFromValue(value) {
   if (value === undefined || value === null) return "";
   if (typeof value === "string") {
@@ -7337,7 +7263,7 @@ function hexStringFromValue(value) {
     try {
       const decoded = decodeBase64ToBytes(trimmed);
       if (decoded && decoded.length > 0) {
-        return prefillBytesToHexString(decoded);
+        return bytesToHexString(decoded);
       }
     } catch {
       // ignore and fall through
@@ -7345,16 +7271,16 @@ function hexStringFromValue(value) {
     return normalized;
   }
   if (Array.isArray(value)) {
-    return prefillBytesToHexString(value);
+    return bytesToHexString(value);
   }
   if (typeof Buffer !== "undefined" && Buffer.isBuffer && Buffer.isBuffer(value)) {
-    return prefillBytesToHexString(value);
+    return bytesToHexString(value);
   }
   if (value instanceof ArrayBuffer) {
-    return prefillBytesToHexString(new Uint8Array(value));
+    return bytesToHexString(new Uint8Array(value));
   }
   if (ArrayBuffer.isView && ArrayBuffer.isView(value)) {
-    return prefillBytesToHexString(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+    return bytesToHexString(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
   }
   return normalizeHexInput(String(value));
 }
@@ -7735,7 +7661,7 @@ async function handleLoadResponse(res) {
       applyKafkaTopicSuggestionForSubject(metadataSubject);
     }
   }
-CURRENT.seedBase = prefillComputeDynamicSeedBase(CURRENT.flattened_schema);
+  CURRENT.seedBase = computeDynamicSeedBase(CURRENT.flattened_schema);
   CURRENT.seedBase = CURRENT.seedBase >>> 0;
 
   syncTreeDependentActionAvailability(false);
@@ -8173,6 +8099,31 @@ function applyRecordNullState(path, mode, options = {}) {
   } else {
     mergedFormState.nullSelectionByPath.delete(path);
   }
+  const controls = controlsByPath || groupControlsByPath();
+  descendants.forEach((descPath) => {
+    const group = controls.get(descPath);
+    if (!group) {
+      return;
+    }
+    group.forEach((ctrl) => {
+      if (!ctrl) {
+        return;
+      }
+      if (!ctrl.dataset) {
+        ctrl.dataset = {};
+      }
+      if (guardActive) {
+        ctrl.disabled = true;
+        ctrl.dataset.nullGuard = "true";
+      } else if (ctrl.dataset.nullGuard === "true") {
+        delete ctrl.dataset.nullGuard;
+        if (!(ctrl.dataset && ctrl.dataset.appPropsLocked === "true")) {
+          ctrl.disabled = false;
+        }
+      }
+    });
+  });
+}
 
   const input = mergedFormState.recordInputs.get(path);
   if (input) {
@@ -8184,6 +8135,10 @@ function applyRecordNullState(path, mode, options = {}) {
     input.value = normalizedMode === "null" ? "null" : snapshot;
     input.readOnly = true;
   }
+  ensureMergedFormStateCollections();
+  const normalizedMode = mode === "null" ? "null" : "object";
+  const controlsByPath = options.controlsByPath || groupControlsByPath();
+  const specByPath = options.specByPath || buildSpecByPath();
 
   const toggle = mergedFormState.recordNullToggles.get(path);
   if (toggle) {
@@ -8571,7 +8526,7 @@ function populateFieldsFromProvided(raw, options = {}) {
     }
 
     if (typeof field.pattern === "string" && field.pattern !== "") {
-      const sample = prefillValueFn(field, prefillContext);
+      const sample = prefillValue(field, prefillContext);
       if (sample !== undefined && sample !== null) {
         applyCandidate(path, sample, spec, display, { force: true, count: true });
       }
@@ -9318,7 +9273,7 @@ function createSpecRow(node, astNode, renderContext) {
   const contextPrefill = (renderContext && typeof renderContext === "object")
     ? renderContext.prefillContext
     : undefined;
-  const prefilled = prefillValueFn(spec, contextPrefill);
+  const prefilled = prefillValue(spec, contextPrefill);
   const isEnum = Array.isArray(spec.enum) && spec.enum.length > 0;
   const typeValues = Array.isArray(spec.type) ? spec.type : [spec.type];
   const normalizedTypes = typeValues
@@ -9499,9 +9454,9 @@ function createSpecRow(node, astNode, renderContext) {
     let initialValue = normalizedPrefill;
     if (!initialValue) {
       if (Number.isFinite(expectedLength)) {
-        initialValue = prefillZeroFilledHexString(expectedLength);
+        initialValue = zeroFilledHexString(expectedLength);
       } else {
-        initialValue = prefillZeroFilledHexString(undefined);
+        initialValue = zeroFilledHexString(undefined);
       }
     }
     input.value = normalizeHexInput(initialValue);
@@ -9548,6 +9503,10 @@ function createSpecRow(node, astNode, renderContext) {
     star.title = "Required field";
     trailing.appendChild(star);
   }
+  if (nullToggle) {
+    controlCell.appendChild(nullToggle);
+  }
+  row.appendChild(controlCell);
 
   const meta = document.createElement("span");
   meta.className = "meta-inline";
@@ -11813,19 +11772,18 @@ window.addEventListener("resize", () => {
     });
 });
 
-const normalizePrefillSeed = (value) => {
-  const seed = Number(value);
-  if (Number.isFinite(seed)) {
-    return seed >>> 0;
-  }
-  return 0;
-};
-
-if (typeof initializePrefill === "function") {
-  initializePrefill({
+if (prefillModule && typeof prefillModule.initializePrefillModule === "function") {
+  const normalizeSeed = (value) => {
+    const seed = Number(value);
+    if (Number.isFinite(seed)) {
+      return seed >>> 0;
+    }
+    return 0;
+  };
+  prefillModule.initializePrefillModule({
     getSeedBase: () => CURRENT.seedBase >>> 0,
     setSeedBase: (value) => {
-      CURRENT.seedBase = normalizePrefillSeed(value);
+      CURRENT.seedBase = normalizeSeed(value);
     },
     validators: {
       validateValueAgainstSpec,
