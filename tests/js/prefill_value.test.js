@@ -194,6 +194,24 @@ test('prefillValue encodes 12-byte payloads for duration logical bytes', () => {
   assert.equal(bytes.length, 12, 'duration logical bytes should decode to 12 bytes');
 });
 
+test('prefillValue treats decimal logical bytes as hexadecimal payloads', () => {
+  resetSeed();
+  const spec = {
+    name: 'priceDecimalBytes',
+    path: 'priceDecimalBytes',
+    type: 'bytes',
+    logicalType: 'decimal',
+    precision: 10,
+    scale: 2,
+  };
+  const value = prefillValue(spec);
+  assert.match(value, /^[0-9a-fA-F]{2}(?:\s[0-9a-fA-F]{2})*$/, 'decimal logical bytes should render as spaced hex');
+  const result = validateValueAgainstSpec(value, { ...spec });
+  assert.equal(result.ok, true, `hex sample should validate: ${result.msg || ''}`);
+  const bytes = hexStringToBytes(value);
+  assert.ok(Array.isArray(bytes) && bytes.length > 0, 'hex sample should decode to byte array');
+});
+
 test('prefillValue provides sample hostnames for hostname format', () => {
   resetSeed();
   const spec = { name: 'host', path: 'host', type: 'string', format: 'hostname' };

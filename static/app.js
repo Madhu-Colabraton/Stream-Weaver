@@ -1306,7 +1306,8 @@ function renderKafkaConsumerRecord(entry) {
 
   if (flattened && typeof flattened === "object") {
     try {
-      CURRENT.seedBase = hashString(JSON.stringify(CURRENT.flattened_schema));
+      CURRENT.seedBase = computeDynamicSeedBase(CURRENT.flattened_schema);
+      CURRENT.seedBase = CURRENT.seedBase >>> 0;
     } catch {
       CURRENT.seedBase = CURRENT.seedBase >>> 0;
     }
@@ -3457,6 +3458,14 @@ function decimalExpectation(meta) {
 
 function decimalPatternInfoForSpec(spec) {
   const meta = decimalMetadata(spec);
+  let rawType = spec?.type;
+  if (Array.isArray(rawType)) {
+    rawType = rawType.find((t) => t && String(t).toLowerCase() !== "null") ?? rawType[0];
+  }
+  const normalizedType = rawType ? String(rawType).toLowerCase() : "";
+  if (normalizedType === "bytes" || normalizedType === "fixed") {
+    return INFO_HEX_BYTES;
+  }
   return {
     regex: RX_DECIMAL,
     description: decimalExpectation(meta),
@@ -3639,10 +3648,25 @@ if (schemaUrl) {
 }
 
 // ---------- Deterministic RNG ----------
-function hashString(s) {
-  let h = 2166136261 >>> 0;
+function hashString(s, initialSeed) {
+  const base = Number.isFinite(initialSeed) ? initialSeed : 2166136261;
+  let h = base >>> 0;
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
   return h >>> 0;
+}
+
+function computeDynamicSeedBase(schema) {
+  const timestampSeed = Date.now();
+  let schemaSignature = "";
+  if (schema !== undefined) {
+    try {
+      schemaSignature = JSON.stringify(schema) || "";
+    } catch {
+      schemaSignature = "";
+    }
+  }
+  const combined = `${schemaSignature}::${timestampSeed}`;
+  return hashString(combined, timestampSeed);
 }
 function rngFor(path) {
   let seed = (CURRENT.seedBase ^ hashString(path)) >>> 0;
@@ -4092,7 +4116,8 @@ async function handleLoadResponse(res) {
       applyKafkaTopicSuggestionForSubject(metadataSubject);
     }
   }
-  CURRENT.seedBase = hashString(JSON.stringify(CURRENT.flattened_schema));
+  CURRENT.seedBase = computeDynamicSeedBase(CURRENT.flattened_schema);
+  CURRENT.seedBase = CURRENT.seedBase >>> 0;
 
   syncTreeDependentActionAvailability(false);
   if (primaryActionButton && !usesLegacyExport) {
@@ -5909,8 +5934,10 @@ function formatValueForSpec(value, spec) {
   if (t === "list") t = "array";
   if (t === "dictionary" || t === "dict") t = "map";
   const logicalType = (spec.logicalType || "").toLowerCase();
+  const baseType = t;
   const decimalMeta = decimalMetadata(spec);
-  if (decimalMeta) {
+  const treatAsBinaryDecimal = baseType === "bytes" || baseType === "fixed";
+  if (decimalMeta && !treatAsBinaryDecimal) {
     t = "decimal";
   }
   const allowNull = spec.nullable === true || t === "null";
@@ -6812,9 +6839,9 @@ function createSpecRow(node, astNode) {
   const logicalInfo = logicalType ? resolveDefaultRegexInfo(spec, primaryType, null, logicalType) : null;
   const combinedInfo = resolveDefaultRegexInfo(spec, primaryType, fmt, logicalType);
   const prefillExample = (prefilled !== undefined && prefilled !== null) ? String(prefilled) : null;
-  const isDecimalLike = Boolean(decimalMeta);
-  const isByteField = primaryType === "bytes" && !isDecimalLike;
-  const isFixedBinary = primaryType === "fixed" && !isDecimalLike;
+  const isDecimalLike = Boolean(decimalMeta) && primaryType !== "bytes" && primaryType !== "fixed";
+  const isByteField = primaryType === "bytes";
+  const isFixedBinary = primaryType === "fixed";
   const expectedFixedSize = isFixedBinary ? num(spec.size) : undefined;
   const logicalByteLengthHint = logicalDurationByteLength(spec, logicalType);
   const typeSummary = isEnum
@@ -8209,8 +8236,10 @@ function prefillValue(f, ctx) {
 
   const fmt = (f.format || "").toLowerCase();
   const wantsUUID = (fmt === "uuid") || (logicalType === "uuid") || t === "uuid";
+  const originalType = t;
   const decimalMeta = decimalMetadata(f);
-  if (decimalMeta) {
+  const treatAsBinaryDecimal = originalType === "bytes" || originalType === "fixed";
+  if (decimalMeta && !treatAsBinaryDecimal) {
     t = "decimal";
   }
 
@@ -9048,8 +9077,10 @@ function validateValueAgainstSpec(raw, spec) {
   const isNull = isNullLiteral(s);
   const fmt = (spec?.format || "").toLowerCase();
   const logicalType = (spec?.logicalType || "").toLowerCase();
+  const baseType = t;
   const decimalMeta = decimalMetadata(spec);
-  if (decimalMeta) {
+  const treatAsBinaryDecimal = baseType === "bytes" || baseType === "fixed";
+  if (decimalMeta && !treatAsBinaryDecimal) {
     t = "decimal";
   }
   const logicalDurationHint = logicalDurationByteLength(spec, logicalType);
@@ -9578,8 +9609,10 @@ function coerceBySpec(raw, spec) {
 
   const s = String(raw ?? "").trim();
   const logicalType = (spec?.logicalType || "").toLowerCase();
+  const baseType = t;
   const decimalMeta = decimalMetadata(spec);
-  if (decimalMeta) {
+  const treatAsBinaryDecimal = baseType === "bytes" || baseType === "fixed";
+  if (decimalMeta && !treatAsBinaryDecimal) {
     t = "decimal";
   }
   const allowNull = (spec?.nullable === true) || t === "null";

@@ -281,6 +281,14 @@ class KafkaTransport:
                 if final_topic:
                     return final_topic, role
 
+        if "-" in working:
+            base, suffix = working.rsplit("-", 1)
+            suffix_lower = suffix.strip().lower()
+            if suffix_lower in {"json", "avro", "proto", "protobuf", "binary"}:
+                final_topic, role = self._finalise_topic_candidate(base, role)
+                if final_topic:
+                    return final_topic, role
+
         if suffix_topic:
             return suffix_topic, role
 

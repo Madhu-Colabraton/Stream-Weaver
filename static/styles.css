@@ -517,12 +517,12 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   color: var(--muted);
   cursor: pointer;
   padding: 0;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 14px;
+  font-size: 18px;
   line-height: 1;
 }
 .tree-toggle:focus-visible {
