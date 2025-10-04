@@ -10012,9 +10012,8 @@ function renderMergedFormTree(options = {}) {
   if (!treePane) return;
   const hasSchemaLoaded = Boolean(CURRENT && CURRENT.kind);
 
-  treePane.innerHTML = "";
-
   if (!hasSchemaLoaded) {
+    treePane.innerHTML = "";
     treePane.setAttribute("hidden", "");
     syncTreeDependentActionAvailability(false);
     return;
