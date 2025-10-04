@@ -167,13 +167,12 @@
 
     const inputs = queryAll("[data-path]");
     const specByPath = {};
-    const stateFields = Array.isArray(STATE.fields) ? STATE.fields : [];
-    const accessorFields = typeof STATE.getCurrentFields === "function"
+    const accessorFieldsRaw = typeof STATE.getCurrentFields === "function"
       ? STATE.getCurrentFields()
       : null;
-    const fieldSpecs = stateFields.length > 0
-      ? stateFields
-      : (Array.isArray(accessorFields) ? accessorFields : []);
+    const accessorFields = normalizeFields(accessorFieldsRaw);
+    const stateFields = normalizeFields(STATE.fields);
+    const fieldSpecs = accessorFields.length > 0 ? accessorFields : stateFields;
     fieldSpecs.forEach((field) => {
       if (!field) return;
       const key = field.path || field.name;
