@@ -238,19 +238,103 @@ function setKafkaPreviewTip(tipText) {
   syncKafkaPreviewTooltipText(tipText);
 }
 
-function cloneConsumerPreviewValue(value) {
+function cloneConsumerPreviewValue(value, seen) {
   if (value === null || typeof value !== "object") {
     return value;
   }
 
+  const visited = seen ?? new WeakMap();
+  if (visited.has(value)) {
+    return visited.get(value);
+  }
+
+  if (value instanceof Date) {
+    const clonedDate = new Date(value.getTime());
+    visited.set(value, clonedDate);
+    return clonedDate;
+  }
+
+  if (value instanceof RegExp) {
+    const clonedRegExp = new RegExp(value.source, value.flags);
+    visited.set(value, clonedRegExp);
+    return clonedRegExp;
+  }
+
+  if (value instanceof Map) {
+    const clonedMap = new Map();
+    visited.set(value, clonedMap);
+    value.forEach((mapValue, mapKey) => {
+      const clonedKey = cloneConsumerPreviewValue(mapKey, visited);
+      const clonedVal = cloneConsumerPreviewValue(mapValue, visited);
+      clonedMap.set(clonedKey, clonedVal);
+    });
+    return clonedMap;
+  }
+
+  if (value instanceof Set) {
+    const clonedSet = new Set();
+    visited.set(value, clonedSet);
+    value.forEach((setValue) => {
+      clonedSet.add(cloneConsumerPreviewValue(setValue, visited));
+    });
+    return clonedSet;
+  }
+
+  if (Array.isArray(value)) {
+    const clonedArray = new Array(value.length);
+    visited.set(value, clonedArray);
+    for (let i = 0; i < value.length; i += 1) {
+      clonedArray[i] = cloneConsumerPreviewValue(value[i], visited);
+    }
+    return clonedArray;
+  }
+
+  if (value instanceof ArrayBuffer) {
+    const clonedBuffer = value.slice(0);
+    visited.set(value, clonedBuffer);
+    return clonedBuffer;
+  }
+
+  if (value instanceof DataView) {
+    const clonedBuffer = cloneConsumerPreviewValue(value.buffer, visited);
+    const clonedView = new DataView(clonedBuffer, value.byteOffset, value.byteLength);
+    visited.set(value, clonedView);
+    return clonedView;
+  }
+
+  if (ArrayBuffer.isView(value)) {
+    const Ctor = value.constructor;
+    if (typeof Ctor === "function") {
+      const clonedBuffer = cloneConsumerPreviewValue(value.buffer, visited);
+      const clonedView = new Ctor(clonedBuffer, value.byteOffset, value.length);
+      visited.set(value, clonedView);
+      return clonedView;
+    }
+  }
+
+  const prototype = Object.getPrototypeOf(value);
+  const clonedObject = Object.create(prototype);
+  visited.set(value, clonedObject);
+
+  const propertyKeys = Reflect.ownKeys(value);
+  for (let index = 0; index < propertyKeys.length; index += 1) {
+    const key = propertyKeys[index];
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor) {
+      continue;
   if (typeof structuredClone === "function") {
     try {
       return structuredClone(value);
     } catch {
       /* ignore structuredClone failures and fall back to manual cloning */
     }
+    if ("value" in descriptor) {
+      descriptor.value = cloneConsumerPreviewValue(descriptor.value, visited);
+    }
+    Object.defineProperty(clonedObject, key, descriptor);
   }
 
+  return clonedObject;
   const seen = new WeakMap();
 
   function cloneDeep(source) {
