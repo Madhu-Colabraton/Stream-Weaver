@@ -16,6 +16,22 @@ class SchemaSource:
 
 
 @dataclass
+class AvroContainerPreview:
+    """Preview extracted from an Avro object container."""
+
+    schema: Dict[str, Any]
+    first_record: Optional[Any]
+
+
+@dataclass
+class SchemaFetchResult:
+    """Result returned by :meth:`SchemaWorkflow.fetch_schema`."""
+
+    text: Optional[str] = None
+    avro_container: Optional[AvroContainerPreview] = None
+
+
+@dataclass
 class WorkflowLoadResult:
     """Return value for the load pipeline (A1–A4)."""
 

@@ -6,6 +6,7 @@ from io import BytesIO
 import importlib
 
 import pytest
+from fastavro import writer as avro_writer
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -189,6 +190,68 @@ def test_schema_studio_infers_schema_from_instance_payload(client):
     assert properties["age"]["type"] == "integer"
     assert payload["populated"]["name"] == "Ada"
     assert payload["populated"]["details"]["city"] == "Paris"
+
+
+def test_schema_studio_surfaces_avro_container_preview(client):
+    schema = {
+        "type": "record",
+        "name": "OrderEvent",
+        "fields": [
+            {"name": "order_id", "type": "string"},
+            {"name": "amount", "type": "double"},
+        ],
+    }
+    record = {"order_id": "xyz-1", "amount": 101.5}
+    buffer = BytesIO()
+    avro_writer(buffer, schema, [record])
+
+    data = {"file": (BytesIO(buffer.getvalue()), "orders.avro")}
+
+    response = client.post("/api/load", data=data, content_type="multipart/form-data")
+    assert response.status_code == 200
+    payload = response.get_json()
+
+    assert payload["kind"] == "avro"
+    assert payload["metadata"]["name"] == "orders.avro"
+    assert payload["flattened_schema"]["type"] == "record"
+    assert payload["flattened_schema"]["name"] == "OrderEvent"
+    assert payload["populated"] == record
+
+
+def test_schema_studio_loads_avro_container_from_url(client, monkeypatch):
+    schema = {
+        "type": "record",
+        "name": "OrderEvent",
+        "fields": [
+            {"name": "order_id", "type": "string"},
+            {"name": "amount", "type": "double"},
+        ],
+    }
+    record = {"order_id": "xyz-1", "amount": 101.5}
+    buffer = BytesIO()
+    avro_writer(buffer, schema, [record])
+
+    from stream_weaver.core import workflow as workflow_module
+
+    monkeypatch.setattr(
+        workflow_module,
+        "fetch_bytes_limit",
+        lambda url, max_bytes, timeout=30: buffer.getvalue(),
+    )
+
+    def fail_fetch_text(*_args, **_kwargs):  # pragma: no cover - should not be called
+        raise AssertionError("fetch_text_limit should not be invoked for Avro URLs")
+
+    monkeypatch.setattr(workflow_module, "fetch_text_limit", fail_fetch_text)
+
+    response = client.post("/api/load", json={"url": "https://example.com/orders.avro"})
+
+    assert response.status_code == 200
+    payload = response.get_json()
+
+    assert payload["kind"] == "avro"
+    assert payload["flattened_schema"]["name"] == "OrderEvent"
+    assert payload["populated"] == record
 
 
 def test_registry_session_upload(client, monkeypatch):
