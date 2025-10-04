@@ -32,17 +32,34 @@ The `stream_weaver.core.SchemaWorkflow` class encapsulates the complete pipeline
 
 Apps B–D subclass or compose the workflow to change only the stages that differ while reusing the rest of the pipeline. This arrangement means any change to the shared core must pass the full test matrix before landing.
 
+## JavaScript bundling
+
+The front-end assets are authored as individual modules under
+`static/js/`. Use the bundling script to concatenate those modules into the
+single `static/app.js` file served by Flask:
+
+```bash
+python build/js_bundle.py
+```
+
+The pytest suite invokes this script automatically via `tests/conftest.py`, so
+CI and local test runs always exercise the latest bundle. Run the command
+manually whenever you edit a module and want to launch the development server
+or execute the Node-based front-end tests under `tests/js/`.
+
 ## Running the apps
 
 The default `app.py` entry point registers all four blueprints. Start the server with:
 
 ```bash
+python build/js_bundle.py
 flask --app app run
 ```
 
 Or start it directly while choosing a port for multi-instance development:
 
 ```bash
+python build/js_bundle.py
 python app.py --port 7000
 ```
 
@@ -72,6 +89,12 @@ Run the full suite with:
 ```bash
 pytest
 ```
+
+Pytest rebuilds `static/app.js` before the tests start, so you do not need to
+call the bundler separately for the Python test matrix. If you are running the
+Node-based tests directly (for example via `npm test` in `tests/js/`), execute
+`python build/js_bundle.py` first to ensure the bundle reflects the latest
+module edits.
 
 All apps rely on the same schema core, so any regression in shared code will surface across these tests before shipping.
 
