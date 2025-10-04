@@ -1,0 +1,18 @@
+[
+  "00_preamble.js",
+  "01_state.js",
+  "02_dom.js",
+  "03_validation_regex_defaults.js",
+  "04_status_helper.js",
+  "05_enable_load_only_if_file_or_url_present.js",
+  "06_deterministic_rng.js",
+  "07_load_triggers.js",
+  "08_path_helpers.js",
+  "09_single_line_merged_renderer_with_tooltips.js",
+  "10_prefill.js",
+  "11_per_field_validation_on_blur_change.js",
+  "12_build_instance_type_safe.js",
+  "13_regenerate.js",
+  "14_primary_action.js",
+  "15_send.js"
+]

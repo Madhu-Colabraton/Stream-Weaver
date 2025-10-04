@@ -75,6 +75,27 @@ pytest
 
 All apps rely on the same schema core, so any regression in shared code will surface across these tests before shipping.
 
+## Front-end build workflow
+
+The browser bundle distributed as `static/app.js` is now generated from the
+modular sources under `static/js/src/`. Each segment mirrors the historic
+monolith sections (Kafka preview helpers, schema registry wiring, deterministic
+prefill utilities, validation hooks, and the primary action handlers) so the
+code remains readable while still emitting a single asset for the templates and
+Node-based tests.
+
+Run the lightweight bundler whenever you edit any of the files in
+`static/js/src/`:
+
+```bash
+python build/js_bundle.py
+```
+
+The script honours the order declared in `static/js/src/manifest.json` and
+overwrites `static/app.js` with the concatenated output. Committing the bundle
+keeps the existing Flask templates and VM sandbox working without additional
+load-time changes.
+
 ## Front-end consumer preview state
 
 The Kafka consumer UI keeps its preview bookkeeping in a singleton object named
