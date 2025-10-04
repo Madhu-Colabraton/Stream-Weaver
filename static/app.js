@@ -244,14 +244,6 @@ function cloneConsumerPreviewValue(value, seen) {
     return value;
   }
 
-  if (typeof structuredClone === "function") {
-    try {
-      return structuredClone(value);
-    } catch {
-      // Fall back to manual cloning when structuredClone cannot handle the value.
-    }
-  }
-
   const visited = seen ?? new WeakMap();
   if (visited.has(value)) {
     return visited.get(value);
