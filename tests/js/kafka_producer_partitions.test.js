@@ -215,7 +215,7 @@ function loadAppSandbox() {
   return sandbox;
 }
 
-test('producer leaves partition blank until manually selected for multi-partition topics', () => {
+test('producer auto-selects the first partition for multi-partition topics', () => {
   const sandbox = loadAppSandbox();
   const {
     document,
@@ -241,14 +241,19 @@ test('producer leaves partition blank until manually selected for multi-partitio
   kafkaPartitionInput.value = '';
   populateKafkaPartitionOptionsForTopic('orders', { subject: 'orders-value' });
 
-  assert.equal(kafkaPartitionInput.value, '');
+  assert.equal(kafkaPartitionInput.value, '0');
   const partitionMapIsMap = vm.runInContext('registryState.partitionBySubject instanceof Map', sandbox);
   assert.equal(partitionMapIsMap, true);
   const partitionHasSubject = vm.runInContext(
     "registryState.partitionBySubject.has('orders-value')",
     sandbox,
   );
-  assert.equal(partitionHasSubject, false);
+  assert.equal(partitionHasSubject, true);
+  const storedAutoPartition = vm.runInContext(
+    "registryState.partitionBySubject.get('orders-value')",
+    sandbox,
+  );
+  assert.equal(storedAutoPartition, '0');
 
   sandbox.buildInstanceFromForm = () => ({ message: 'hello' });
   CURRENT.kind = 'record';
@@ -260,11 +265,7 @@ test('producer leaves partition blank until manually selected for multi-partitio
   const previewWithoutPartition = refreshKafkaPreview();
   assert.equal(previewWithoutPartition.ok, true);
   assert.ok(previewWithoutPartition.payload.kafka);
-  assert.equal(
-    Object.prototype.hasOwnProperty.call(previewWithoutPartition.payload.kafka, 'partition'),
-    false,
-    'kafka.partition should be omitted when no selection is made',
-  );
+  assert.equal(previewWithoutPartition.payload.kafka.partition, 0);
 
   kafkaPartitionInput.value = '1';
   kafkaPartitionInput.dispatchEvent('change');

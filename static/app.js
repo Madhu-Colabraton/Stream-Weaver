@@ -242,18 +242,100 @@ function cloneConsumerPreviewValue(value) {
   if (value === null || typeof value !== "object") {
     return value;
   }
-  try {
-    return JSON.parse(JSON.stringify(value));
-  } catch {
-    if (Array.isArray(value)) {
-      return value.slice();
-    }
+
+  if (typeof structuredClone === "function") {
     try {
-      return { ...value };
+      return structuredClone(value);
     } catch {
-      return value;
+      /* ignore structuredClone failures and fall back to manual cloning */
     }
   }
+
+  const seen = new WeakMap();
+
+  function cloneDeep(source) {
+    if (source === null || typeof source !== "object") {
+      return source;
+    }
+
+    if (seen.has(source)) {
+      return seen.get(source);
+    }
+
+    if (source instanceof Date) {
+      const copy = new Date(source.getTime());
+      seen.set(source, copy);
+      return copy;
+    }
+
+    if (source instanceof RegExp) {
+      const copy = new RegExp(source);
+      seen.set(source, copy);
+      return copy;
+    }
+
+    if (source instanceof Map) {
+      const copy = new Map();
+      seen.set(source, copy);
+      source.forEach((mapValue, key) => {
+        copy.set(key, cloneDeep(mapValue));
+      });
+      return copy;
+    }
+
+    if (source instanceof Set) {
+      const copy = new Set();
+      seen.set(source, copy);
+      source.forEach((setValue) => {
+        copy.add(cloneDeep(setValue));
+      });
+      return copy;
+    }
+
+    if (ArrayBuffer.isView(source)) {
+      if (typeof source.slice === "function") {
+        const copy = source.slice();
+        seen.set(source, copy);
+        return copy;
+      }
+      const buffer = source.buffer.slice(0);
+      const copy = new source.constructor(buffer, source.byteOffset, source.length ?? source.byteLength);
+      seen.set(source, copy);
+      return copy;
+    }
+
+    if (source instanceof ArrayBuffer) {
+      const copy = source.slice(0);
+      seen.set(source, copy);
+      return copy;
+    }
+
+    if (Array.isArray(source)) {
+      const copy = [];
+      seen.set(source, copy);
+      for (let index = 0; index < source.length; index += 1) {
+        copy[index] = cloneDeep(source[index]);
+      }
+      return copy;
+    }
+
+    const prototype = Object.getPrototypeOf(source);
+    const copy = Object.create(prototype === null ? null : prototype);
+    seen.set(source, copy);
+    for (const key of Reflect.ownKeys(source)) {
+      const descriptor = Object.getOwnPropertyDescriptor(source, key);
+      if (!descriptor) {
+        continue;
+      }
+      if ("value" in descriptor) {
+        descriptor.value = cloneDeep(descriptor.value);
+      }
+      Object.defineProperty(copy, key, descriptor);
+    }
+    return copy;
+  }
+
+  return cloneDeep(value);
 }
 
 function refreshKafkaConsumerPreview() {
@@ -5031,10 +5113,15 @@ function populateKafkaTopicDatalist(topics) {
     const placeholder = document.createElement("option");
     placeholder.value = "";
     placeholder.disabled = true;
-    placeholder.textContent = consumerState.topicPlaceholder || "Select topic…";
+    const consumerPlaceholder = isKafkaConsumer && consumerState
+      ? consumerState.topicPlaceholder
+      : "";
+    placeholder.textContent = consumerPlaceholder || "Select topic…";
     placeholder.dataset.placeholder = "true";
     kafkaTopicInput.appendChild(placeholder);
-    consumerState.topicPlaceholder = placeholder.textContent || consumerState.topicPlaceholder;
+    if (isKafkaConsumer && consumerState) {
+      consumerState.topicPlaceholder = placeholder.textContent || consumerPlaceholder;
+    }
 
     normalized.forEach((topic) => {
       const option = document.createElement("option");
@@ -5169,6 +5256,7 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = "", autoSelect
     }
   }
 
+  const shouldAutoSelect = Boolean(autoSelect) && partitionCount > 0;
   const numericPartitionCount = Number(partitionCount);
   const hasValidPartitionCount = Number.isFinite(numericPartitionCount);
   const shouldAutoSelect = Boolean(autoSelect) && (
