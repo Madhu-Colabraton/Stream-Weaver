@@ -34,7 +34,6 @@ const kafkaOffsetModeInput = document.getElementById("kafkaOffsetMode");
 let kafkaPreviewToggleHoverActive = false;
 let kafkaPreviewTooltipHoverActive = false;
 let kafkaPreviewPinnedActive = false;
-let consumerState;
 const KAFKA_PREVIEW_PLACEHOLDER = "// Kafka payload preview will appear here.";
 const KAFKA_PREVIEW_ERROR_TEXT = "Unable to render payload preview.";
 
@@ -2960,7 +2959,7 @@ const CONSUMER_EVENT_NAMES = {
 };
 const CONSUMER_NEXT_AUTO_POLL_DELAY_MS = 60000;
 const CONSUMER_MESSAGE_BUFFER_LIMIT = 100;
-consumerState = {
+const consumerState = {
   subscribed: false,
   fetchingTopics: false,
   isAdvancing: false,
@@ -2985,6 +2984,10 @@ consumerState = {
   renderedMessageValue: null,
   renderedMessageId: null,
 };
+
+if (typeof globalThis === "object" && globalThis !== null) {
+  globalThis.consumerState = consumerState;
+}
 
 if (kafkaMessagePreview) {
   const initialPreview = (kafkaMessagePreview.textContent || "").trim();
@@ -5254,6 +5257,12 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = "", autoSelect
   }
 
   const shouldAutoSelect = Boolean(autoSelect) && partitionCount > 0;
+  const numericPartitionCount = Number(partitionCount);
+  const hasValidPartitionCount = Number.isFinite(numericPartitionCount);
+  const shouldAutoSelect = Boolean(autoSelect) && (
+    (isKafkaConsumer && hasValidPartitionCount && numericPartitionCount > 0)
+    || numericPartitionCount === 1
+  );
 
   let selectedAutomatically = false;
   if (!targetValue && shouldAutoSelect) {

@@ -26,6 +26,7 @@ class MockFormData {
 function createStubElement(initial = {}) {
   const listeners = {};
   const classSet = new Set(initial.classList || []);
+  const attributes = { ...(initial.attributes || {}) };
 
   const classList = {
     add: (...names) => {
@@ -64,6 +65,9 @@ function createStubElement(initial = {}) {
     dataset: { ...(initial.dataset || {}) },
     style: { ...(initial.style || {}) },
     classList,
+    children: Array.isArray(initial.children) ? [...initial.children] : [],
+    scrollTop: initial.scrollTop ?? 0,
+    scrollLeft: initial.scrollLeft ?? 0,
     addEventListener(type, handler) {
       if (!listeners[type]) listeners[type] = [];
       listeners[type].push(handler);
@@ -84,8 +88,24 @@ function createStubElement(initial = {}) {
       return (listeners[type] || []).slice();
     },
     querySelectorAll: initial.querySelectorAll || (() => []),
-    appendChild: initial.appendChild || (() => {}),
-    setAttribute: initial.setAttribute || (() => {}),
+    querySelector: initial.querySelector || (() => null),
+    appendChild(child) {
+      this.children.push(child);
+      return child;
+    },
+    prepend(child) {
+      this.children.unshift(child);
+      return child;
+    },
+    setAttribute(name, value) {
+      attributes[name] = value;
+    },
+    getAttribute(name) {
+      return attributes[name];
+    },
+    removeAttribute(name) {
+      delete attributes[name];
+    },
     focus: initial.focus || (() => {}),
     select: initial.select || (() => {}),
     click: initial.click || (() => {}),
@@ -102,6 +122,7 @@ function loadAppSandbox(options = {}) {
   const {
     dataset = {},
     initialElements = {},
+    documentOverrides = {},
   } = options;
 
   const elementCache = {};
@@ -124,9 +145,7 @@ function loadAppSandbox(options = {}) {
     createElement(tag) {
       return createStubElement({ tagName: tag.toUpperCase() });
     },
-    querySelectorAll() {
-      return [];
-    },
+    querySelectorAll: documentOverrides.querySelectorAll || (() => []),
     addEventListener(type, handler) {
       if (!documentListeners.has(type)) {
         documentListeners.set(type, new Set());
@@ -143,10 +162,16 @@ function loadAppSandbox(options = {}) {
         documentListeners.delete(type);
       }
     },
+    querySelector: documentOverrides.querySelector || (() => null),
   };
 
   documentStub.body = createStubElement({ dataset: { ...dataset } });
   documentStub.documentElement = createStubElement({ dataset: {} });
+  Object.keys(documentOverrides).forEach((key) => {
+    if (key !== 'querySelector' && key !== 'querySelectorAll') {
+      documentStub[key] = documentOverrides[key];
+    }
+  });
 
   const sandbox = {
     console,
