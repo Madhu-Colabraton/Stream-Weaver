@@ -243,17 +243,69 @@ function cloneConsumerPreviewValue(value) {
   if (value === null || typeof value !== "object") {
     return value;
   }
-  try {
-    return JSON.parse(JSON.stringify(value));
-  } catch {
-    if (Array.isArray(value)) {
-      return value.slice();
-    }
+
+  if (typeof structuredClone === "function") {
     try {
-      return { ...value };
+      return structuredClone(value);
     } catch {
-      return value;
+      // Fall through to manual clone logic if structuredClone cannot handle the input.
     }
+  }
+
+  const seen = new WeakMap();
+
+  function cloneRecursive(input) {
+    if (input === null || typeof input !== "object") {
+      return input;
+    }
+
+    if (seen.has(input)) {
+      return seen.get(input);
+    }
+
+    if (input instanceof Date) {
+      return new Date(input.getTime());
+    }
+    if (input instanceof RegExp) {
+      return new RegExp(input);
+    }
+    if (input instanceof Map) {
+      const mapClone = new Map();
+      seen.set(input, mapClone);
+      for (const [key, mapValue] of input.entries()) {
+        mapClone.set(key, cloneRecursive(mapValue));
+      }
+      return mapClone;
+    }
+    if (input instanceof Set) {
+      const setClone = new Set();
+      seen.set(input, setClone);
+      for (const item of input.values()) {
+        setClone.add(cloneRecursive(item));
+      }
+      return setClone;
+    }
+    if (Array.isArray(input)) {
+      const arrayClone = [];
+      seen.set(input, arrayClone);
+      for (let index = 0; index < input.length; index += 1) {
+        arrayClone[index] = cloneRecursive(input[index]);
+      }
+      return arrayClone;
+    }
+
+    const objectClone = {};
+    seen.set(input, objectClone);
+    for (const key of Object.keys(input)) {
+      objectClone[key] = cloneRecursive(input[key]);
+    }
+    return objectClone;
+  }
+
+  try {
+    return cloneRecursive(value);
+  } catch {
+    return value;
   }
 }
 
