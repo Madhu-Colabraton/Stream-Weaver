@@ -530,7 +530,7 @@ test('renderMergedFormTree reflects schema metadata name', () => {
   vm.runInContext('renderMergedFormTree();', sandbox);
   assert.equal(treePane.innerHTML, '');
   assert.ok(
-    treePane.getAttribute('hidden') !== undefined,
+    treePane.hasAttribute('hidden'),
     'tree pane should remain hidden before a schema loads',
   );
 
@@ -539,7 +539,7 @@ test('renderMergedFormTree reflects schema metadata name', () => {
     sandbox,
   );
   assert.ok(
-    treePane.getAttribute('hidden') === undefined,
+    !treePane.hasAttribute('hidden'),
     'tree pane should be visible once a schema loads',
   );
   assert.equal(
@@ -578,7 +578,7 @@ test('clearUI repopulates tree header and hint after reset', () => {
   clearUI();
   assert.equal(treePane.innerHTML, '', 'tree pane content should reset when clearing UI');
   assert.ok(
-    treePane.getAttribute('hidden') !== undefined,
+    treePane.hasAttribute('hidden'),
     'tree pane should be hidden until a schema loads',
   );
 });
@@ -632,7 +632,7 @@ test('resetAppForFreshNavigation clears cached registry state and UI', () => {
 
   assert.equal(treePane.innerHTML, '', 'tree pane should clear header content');
   assert.ok(
-    treePane.getAttribute('hidden') !== undefined,
+    treePane.hasAttribute('hidden'),
     'tree pane should be hidden after reset',
   );
   assert.ok(!('tip' in kafkaPreview.dataset), 'preview tooltip should be cleared');
