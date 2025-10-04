@@ -199,6 +199,17 @@ button.secondary.has-queued-messages:focus {
   background: #000;
   color: #fff;
 }
+button.secondary.consumer-next-has-message {
+  background: #000;
+  color: #fff;
+  border-color: #000;
+}
+button.secondary.consumer-next-has-message:hover,
+button.secondary.consumer-next-has-message:focus {
+  background: #000;
+  color: #fff;
+  border-color: #000;
+}
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* Status/messages bar (next line) */
@@ -353,6 +364,17 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   font-weight: 600;
   color: #111827;
   white-space: nowrap;
+}
+
+.preview-message-id {
+  font-size: 13px;
+  font-weight: 500;
+  color: #4b5563;
+  white-space: nowrap;
+}
+
+.preview-message-id[hidden] {
+  display: none;
 }
 
 .preview-tip-toggle {
