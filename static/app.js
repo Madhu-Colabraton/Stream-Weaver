@@ -239,7 +239,7 @@ function setKafkaPreviewTip(tipText) {
   syncKafkaPreviewTooltipText(tipText);
 }
 
-function cloneConsumerPreviewValue(value, seen) {
+function cloneConsumerPreviewValue(value) {
   if (value === null || typeof value !== "object") {
     return value;
   }
@@ -396,147 +396,6 @@ function stringifyJsonValue(value, space = undefined) {
 
 function stringifyConsumerPreviewValue(value, space = undefined) {
   return stringifyJsonValue(value, space);
-    if (seen.has(input)) {
-      return seen.get(input);
-    }
-
-    if (input instanceof Date) {
-      return new Date(input.getTime());
-    }
-    if (input instanceof RegExp) {
-      return new RegExp(input);
-    }
-    if (input instanceof Map) {
-      const mapClone = new Map();
-      seen.set(input, mapClone);
-      for (const [key, mapValue] of input.entries()) {
-        mapClone.set(key, cloneRecursive(mapValue));
-      }
-      return mapClone;
-    }
-    if (input instanceof Set) {
-      const setClone = new Set();
-      seen.set(input, setClone);
-      for (const item of input.values()) {
-        setClone.add(cloneRecursive(item));
-      }
-      return setClone;
-    }
-    if (Array.isArray(input)) {
-      const arrayClone = [];
-      seen.set(input, arrayClone);
-      for (let index = 0; index < input.length; index += 1) {
-        arrayClone[index] = cloneRecursive(input[index]);
-      }
-      return arrayClone;
-    }
-
-    const objectClone = {};
-    seen.set(input, objectClone);
-    for (const key of Object.keys(input)) {
-      objectClone[key] = cloneRecursive(input[key]);
-    }
-    return objectClone;
-  }
-
-  try {
-    return cloneRecursive(value);
-  } catch {
-    return value;
-      /* ignore structuredClone failures and fall back to manual cloning */
-    }
-    if ("value" in descriptor) {
-      descriptor.value = cloneConsumerPreviewValue(descriptor.value, visited);
-    }
-    Object.defineProperty(clonedObject, key, descriptor);
-  }
-
-  return clonedObject;
-  const seen = new WeakMap();
-
-  function cloneDeep(source) {
-    if (source === null || typeof source !== "object") {
-      return source;
-    }
-
-    if (seen.has(source)) {
-      return seen.get(source);
-    }
-
-    if (source instanceof Date) {
-      const copy = new Date(source.getTime());
-      seen.set(source, copy);
-      return copy;
-    }
-
-    if (source instanceof RegExp) {
-      const copy = new RegExp(source);
-      seen.set(source, copy);
-      return copy;
-    }
-
-    if (source instanceof Map) {
-      const copy = new Map();
-      seen.set(source, copy);
-      source.forEach((mapValue, key) => {
-        copy.set(key, cloneDeep(mapValue));
-      });
-      return copy;
-    }
-
-    if (source instanceof Set) {
-      const copy = new Set();
-      seen.set(source, copy);
-      source.forEach((setValue) => {
-        copy.add(cloneDeep(setValue));
-      });
-      return copy;
-    }
-
-    if (ArrayBuffer.isView(source)) {
-      if (typeof source.slice === "function") {
-        const copy = source.slice();
-        seen.set(source, copy);
-        return copy;
-      }
-      const buffer = source.buffer.slice(0);
-      const copy = new source.constructor(buffer, source.byteOffset, source.length ?? source.byteLength);
-      seen.set(source, copy);
-      return copy;
-    }
-
-    if (source instanceof ArrayBuffer) {
-      const copy = source.slice(0);
-      seen.set(source, copy);
-      return copy;
-    }
-
-    if (Array.isArray(source)) {
-      const copy = [];
-      seen.set(source, copy);
-      for (let index = 0; index < source.length; index += 1) {
-        copy[index] = cloneDeep(source[index]);
-      }
-      return copy;
-    }
-
-    const prototype = Object.getPrototypeOf(source);
-    const copy = Object.create(prototype === null ? null : prototype);
-    seen.set(source, copy);
-    for (const key of Reflect.ownKeys(source)) {
-      const descriptor = Object.getOwnPropertyDescriptor(source, key);
-      if (!descriptor) {
-        continue;
-      }
-      if ("value" in descriptor) {
-        descriptor.value = cloneDeep(descriptor.value);
-      }
-      Object.defineProperty(copy, key, descriptor);
-    }
-    return copy;
-  }
-
-  return cloneDeep(value);
 }
 
 function refreshKafkaConsumerPreview() {
@@ -1510,10 +1369,12 @@ function formatConsumerPreviewValue(rawValue) {
     const text = String(rawValue);
     return { text, tip: text, value: rawValue };
   }
+
   if (typeof rawValue === "bigint") {
     const text = rawValue.toString();
     return { text, tip: text, value: rawValue };
   }
+
   if (typeof rawValue === "object") {
     const compact = stringifyConsumerPreviewValue(rawValue);
     const pretty = stringifyConsumerPreviewValue(rawValue, 2);
@@ -1522,21 +1383,22 @@ function formatConsumerPreviewValue(rawValue) {
       const tip = typeof pretty === "string" && pretty.length > 0 ? pretty : text;
       return { text, tip, value: cloneConsumerPreviewValue(rawValue) };
     }
-    const fallback = String(rawValue);
-    return { text: fallback, tip: fallback, value: cloneConsumerPreviewValue(rawValue) };
+
     try {
-      const compact = JSON.stringify(rawValue);
-      const pretty = JSON.stringify(rawValue, null, 2);
-      const text = typeof compact === "string" ? compact : String(rawValue);
-      const tip = typeof pretty === "string" ? pretty : text;
-      const cloned = typeof compact === "string"
-        ? JSON.parse(compact)
+      const compactJson = JSON.stringify(rawValue);
+      const prettyJson = JSON.stringify(rawValue, null, 2);
+      const text = typeof compactJson === "string" ? compactJson : String(rawValue);
+      const tip = typeof prettyJson === "string" ? prettyJson : text;
+      const cloned = typeof compactJson === "string"
+        ? JSON.parse(compactJson)
         : cloneConsumerPreviewValue(rawValue);
       return { text, tip, value: cloned };
     } catch {
-      const fallback = String(rawValue);
-      return { text: fallback, tip: fallback, value: cloneConsumerPreviewValue(rawValue) };
+      // fall back to generic string conversion below
     }
+
+    const fallback = String(rawValue);
+    return { text: fallback, tip: fallback, value: cloneConsumerPreviewValue(rawValue) };
   }
 
   const fallback = String(rawValue);
@@ -5470,10 +5332,9 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = "", autoSelect
     }
   }
 
-  const shouldAutoSelect = Boolean(autoSelect) && partitionCount > 0;
-  const numericPartitionCount = Number(partitionCount);
-  const hasValidPartitionCount = Number.isFinite(numericPartitionCount);
-  const shouldAutoSelect = Boolean(autoSelect) && (
+    const numericPartitionCount = Number(partitionCount);
+    const hasValidPartitionCount = Number.isFinite(numericPartitionCount);
+    const shouldAutoSelect = Boolean(autoSelect) && (
     (isKafkaConsumer && hasValidPartitionCount && numericPartitionCount > 0)
     || numericPartitionCount === 1
   );
