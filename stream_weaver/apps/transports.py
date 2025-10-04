@@ -281,6 +281,14 @@ class KafkaTransport:
                 if final_topic:
                     return final_topic, role
 
+        if "-" in working:
+            base, suffix = working.rsplit("-", 1)
+            suffix_lower = suffix.strip().lower()
+            if suffix_lower in {"json", "avro", "proto", "protobuf", "binary"}:
+                final_topic, role = self._finalise_topic_candidate(base, role)
+                if final_topic:
+                    return final_topic, role
+
         if suffix_topic:
             return suffix_topic, role
 
@@ -363,15 +371,20 @@ class KafkaTransport:
 
         Resolution order is now:
 
-        1. Automatic inference from the Schema Registry subject using
+        1. An explicit topic provided by the caller. This allows manual
+           overrides when inference would otherwise select a different topic.
+        2. Automatic inference from the Schema Registry subject using
            :meth:`_derive_topic_from_subject`.
-        2. Subject-specific environment variables and client properties, followed
+        3. Subject-specific environment variables and client properties, followed
            by the generic configuration fallbacks (default topic keys and
            prefix-based composition).
-        3. An explicit topic provided by the caller when nothing else can produce
-           a candidate.
         """
 
+        explicit_candidate: Optional[str] = None
+        if isinstance(explicit_topic, str):
+            explicit_candidate = explicit_topic.strip()
+        if explicit_candidate:
+            return explicit_candidate
 
         inferred_topic, _role = self._derive_topic_from_subject(subject)
         if inferred_topic:
@@ -416,9 +429,6 @@ class KafkaTransport:
             
         if prefix and subject_key:
             return f"{prefix}{self._normalise_subject_for_topic(subject_key)}"
-
-        if isinstance(explicit_topic, str) and explicit_topic.strip():
-            return explicit_topic.strip()
 
         return None
 

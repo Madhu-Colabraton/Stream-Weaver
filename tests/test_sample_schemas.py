@@ -216,24 +216,27 @@ def _validate_avro_mega_root(
 
     expected_duration_hex = "22 00 00 00 04 00 00 00 89 46 0D 0E"
     expected_duration_bytes = [34, 0, 0, 0, 4, 0, 0, 0, 137, 70, 13, 14]
+    expected_decimal_bytes_hex = "00 00 00 00"
+    expected_decimal_fixed_hex = " ".join(["00"] * 16)
 
-    assert flat["price_decimal_bytes"] == "0.00"
-    assert flat["price_decimal_fixed"] == "0.00"
+    assert flat["price_decimal_bytes"] == expected_decimal_bytes_hex
+    assert flat["price_decimal_fixed"] == expected_decimal_fixed_hex
     assert flat["duration"] == expected_duration_hex
     assert isinstance(typed["nullable_string"], str)
     assert typed["nullable_string"]
-    assert isinstance(typed["price_decimal_bytes"], str)
-    assert typed["price_decimal_bytes"] == "0.00"
-    assert typed["price_decimal_fixed"] == "0.00"
+    assert isinstance(typed["price_decimal_bytes"], list)
+    assert typed["price_decimal_bytes"] == [0, 0, 0, 0]
+    assert isinstance(typed["price_decimal_fixed"], list)
+    assert typed["price_decimal_fixed"] == [0] * 16
     assert typed["duration"] == expected_duration_bytes
 
     prepared = _prepare_instance(workflow, load_result, nested)
 
     assert isinstance(prepared["is_active"], bool)
     assert isinstance(prepared["price_decimal_bytes"], (bytes, bytearray))
-    assert prepared["price_decimal_bytes"] == b"\x00"
+    assert prepared["price_decimal_bytes"] == bytes(4)
     assert isinstance(prepared["price_decimal_fixed"], (bytes, bytearray))
-    assert len(prepared["price_decimal_fixed"]) == 16
+    assert prepared["price_decimal_fixed"] == bytes(16)
     assert isinstance(prepared["duration"], (bytes, bytearray))
     assert len(prepared["duration"]) == 12
     assert prepared["duration"] == bytes(expected_duration_bytes)

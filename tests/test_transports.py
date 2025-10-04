@@ -106,7 +106,7 @@ def test_derive_topic_from_subject_edge_cases(caplog: pytest.LogCaptureFixture) 
         ("pho-com.sub.tropic-value", "pho-com.sub.tropic"),
     ],
 )
-def test_resolve_topic_prefers_inference_over_configuration(
+def test_resolve_topic_infers_when_no_explicit_override(
     subject: str, expected_topic: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     env_key = (
@@ -129,10 +129,35 @@ def test_resolve_topic_prefers_inference_over_configuration(
     caplog.clear()
 
     result = transport._resolve_topic(
-        "manual-topic", subject, client_properties
+        None, subject, client_properties
     )
 
     assert result == expected_topic
+    assert not caplog.records
+
+
+def test_resolve_topic_respects_explicit_override(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    subject = "key.orders-key"
+    env = {
+        "STREAM_WEAVER_KAFKA_TOPIC_KEY_ORDERS_KEY": "env-topic",
+        "STREAM_WEAVER_KAFKA_TOPIC": "env-default",
+    }
+    client_properties = {
+        "streamweaver.producer.topic": "props-default",
+        "streamweaver.producer.topic_prefix": "props-prefix-",
+    }
+    transport = KafkaTransport(env=env)
+
+    caplog.set_level(logging.WARNING)
+    caplog.clear()
+
+    result = transport._resolve_topic(
+        "manual-topic", subject, client_properties
+    )
+
+    assert result == "manual-topic"
     assert not caplog.records
 
 
@@ -164,6 +189,15 @@ def test_resolve_topic_configuration_precedence(
         transport_with_subject._resolve_topic(
             explicit, subject, properties_with_defaults
         )
+        == explicit
+    )
+    assert not caplog.records
+
+    caplog.clear()
+    assert (
+        transport_with_subject._resolve_topic(
+            None, subject, properties_with_defaults
+        )
         == "env-subject"
     )
     assert not caplog.records
@@ -184,25 +218,16 @@ def test_resolve_topic_configuration_precedence(
         transport_env_default._resolve_topic(
             explicit, subject, properties_with_subject
         )
+        == explicit
+    )
+    assert not caplog.records
+
+    caplog.clear()
+    assert (
+        transport_env_default._resolve_topic(
+            None, subject, properties_with_subject
+        )
         == "props-subject"
-    )
-    assert not caplog.records
-
-    caplog.clear()
-    assert (
-        transport_env_default._resolve_topic(
-            explicit, subject, properties_with_defaults
-        )
-        == "props-default"
-    )
-    assert not caplog.records
-
-    caplog.clear()
-    assert (
-        transport_env_default._resolve_topic(
-            explicit, subject, properties_prefix_only
-        )
-        == "env-default"
     )
     assert not caplog.records
 
@@ -212,13 +237,24 @@ def test_resolve_topic_configuration_precedence(
         transport_env_default._resolve_topic(
             explicit, subject, properties_topic_only
         )
-        == "legacy-topic"
+        == explicit
     )
     assert not caplog.records
 
     caplog.clear()
     assert (
-        transport_env_default._resolve_topic(explicit, subject, {})
+        transport_env_default._resolve_topic(
+            None, subject, properties_with_defaults
+        )
+        == "props-default"
+    )
+    assert not caplog.records
+
+    caplog.clear()
+    assert (
+        transport_env_default._resolve_topic(
+            None, subject, properties_prefix_only
+        )
         == "env-default"
     )
     assert not caplog.records
@@ -231,13 +267,22 @@ def test_resolve_topic_configuration_precedence(
         transport_env_prefix._resolve_topic(
             explicit, subject, properties_prefix_only
         )
+        == explicit
+    )
+    assert not caplog.records
+
+    caplog.clear()
+    assert (
+        transport_env_prefix._resolve_topic(
+            None, subject, properties_prefix_only
+        )
         == f"props-prefix-{normalised_subject}"
     )
     assert not caplog.records
 
     caplog.clear()
     assert (
-        transport_env_prefix._resolve_topic(explicit, subject, {})
+        transport_env_prefix._resolve_topic(None, subject, {})
         == f"env-prefix-{normalised_subject}"
     )
     assert not caplog.records
@@ -331,7 +376,27 @@ def test_kafka_transport_send_uses_subject_specific_topic(
     }
 
     caplog.clear()
-    ack = transport.send(
+    ack_inferred = transport.send(
+        record,
+        client_properties=client_properties,
+        subject=subject,
+        session_id="sess-1",
+    )
+
+    assert ack_inferred is not None
+    assert ack_inferred["status"] == "delivered", ack_inferred
+    assert ack_inferred["topic"] == "orders-topic"
+    assert ack_inferred["session"] == "sess-1"
+    assert produced_messages
+
+    produced_auto = produced_messages[0]
+    assert produced_auto["topic"] == "orders-topic"
+    assert isinstance(produced_auto["value"], bytes)
+
+    produced_messages.clear()
+
+    caplog.clear()
+    ack_manual = transport.send(
         record,
         client_properties=client_properties,
         topic=explicit,
@@ -339,15 +404,15 @@ def test_kafka_transport_send_uses_subject_specific_topic(
         session_id="sess-1",
     )
 
-    assert ack is not None
-    assert ack["status"] == "delivered", ack
-    assert ack["topic"] == "orders-topic"
-    assert ack["session"] == "sess-1"
+    assert ack_manual is not None
+    assert ack_manual["status"] == "delivered", ack_manual
+    assert ack_manual["topic"] == explicit
+    assert ack_manual["session"] == "sess-1"
     assert produced_messages
 
-    produced = produced_messages[0]
-    assert produced["topic"] == "orders-topic"
-    assert isinstance(produced["value"], bytes)
+    produced_manual = produced_messages[0]
+    assert produced_manual["topic"] == explicit
+    assert isinstance(produced_manual["value"], bytes)
 
     assert captured_configs
     config = captured_configs[0]

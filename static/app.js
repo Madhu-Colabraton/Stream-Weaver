@@ -1306,7 +1306,8 @@ function renderKafkaConsumerRecord(entry) {
 
   if (flattened && typeof flattened === "object") {
     try {
-      CURRENT.seedBase = hashString(JSON.stringify(CURRENT.flattened_schema));
+      CURRENT.seedBase = computeDynamicSeedBase(CURRENT.flattened_schema);
+      CURRENT.seedBase = CURRENT.seedBase >>> 0;
     } catch {
       CURRENT.seedBase = CURRENT.seedBase >>> 0;
     }
@@ -3457,6 +3458,14 @@ function decimalExpectation(meta) {
 
 function decimalPatternInfoForSpec(spec) {
   const meta = decimalMetadata(spec);
+  let rawType = spec?.type;
+  if (Array.isArray(rawType)) {
+    rawType = rawType.find((t) => t && String(t).toLowerCase() !== "null") ?? rawType[0];
+  }
+  const normalizedType = rawType ? String(rawType).toLowerCase() : "";
+  if (normalizedType === "bytes" || normalizedType === "fixed") {
+    return INFO_HEX_BYTES;
+  }
   return {
     regex: RX_DECIMAL,
     description: decimalExpectation(meta),
@@ -3639,10 +3648,25 @@ if (schemaUrl) {
 }
 
 // ---------- Deterministic RNG ----------
-function hashString(s) {
-  let h = 2166136261 >>> 0;
+function hashString(s, initialSeed) {
+  const base = Number.isFinite(initialSeed) ? initialSeed : 2166136261;
+  let h = base >>> 0;
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
   return h >>> 0;
+}
+
+function computeDynamicSeedBase(schema) {
+  const timestampSeed = Date.now();
+  let schemaSignature = "";
+  if (schema !== undefined) {
+    try {
+      schemaSignature = JSON.stringify(schema) || "";
+    } catch {
+      schemaSignature = "";
+    }
+  }
+  const combined = `${schemaSignature}::${timestampSeed}`;
+  return hashString(combined, timestampSeed);
 }
 function rngFor(path) {
   let seed = (CURRENT.seedBase ^ hashString(path)) >>> 0;
@@ -4092,7 +4116,8 @@ async function handleLoadResponse(res) {
       applyKafkaTopicSuggestionForSubject(metadataSubject);
     }
   }
-  CURRENT.seedBase = hashString(JSON.stringify(CURRENT.flattened_schema));
+  CURRENT.seedBase = computeDynamicSeedBase(CURRENT.flattened_schema);
+  CURRENT.seedBase = CURRENT.seedBase >>> 0;
 
   syncTreeDependentActionAvailability(false);
   if (primaryActionButton && !usesLegacyExport) {
@@ -5909,8 +5934,10 @@ function formatValueForSpec(value, spec) {
   if (t === "list") t = "array";
   if (t === "dictionary" || t === "dict") t = "map";
   const logicalType = (spec.logicalType || "").toLowerCase();
+  const baseType = t;
   const decimalMeta = decimalMetadata(spec);
-  if (decimalMeta) {
+  const treatAsBinaryDecimal = baseType === "bytes" || baseType === "fixed";
+  if (decimalMeta && !treatAsBinaryDecimal) {
     t = "decimal";
   }
   const allowNull = spec.nullable === true || t === "null";
@@ -6570,7 +6597,7 @@ function getKafkaHeaderAppProperties() {
 }
 
 // ---------- Single-line merged renderer (with tooltips) ----------
-function renderMergedFormTree() {
+function renderMergedFormTree(options = {}) {
   if (!treePane) return;
   const hasSchemaLoaded = Boolean(CURRENT && CURRENT.kind);
   removeAttributeIfPossible(treePane, "hidden");
@@ -6601,11 +6628,16 @@ function renderMergedFormTree() {
 
   const collapseState = ensureCollapsedState();
   const autoCollapse = collapseState.size === 0;
+  const renderReason = (options && typeof options === "object" && options.reason)
+    ? String(options.reason)
+    : "";
+  const preferRandomNumericDefaults = renderReason === "regenerate";
+  const prefillContext = { preferRandomNumericDefaults };
   const tree = buildFieldTree(specMap);
   const list = document.createElement("ul");
   list.className = "merged-list merged-root";
 
-  const context = { collapseState, autoCollapse };
+  const context = { collapseState, autoCollapse, prefillContext };
   let renderedCount = 0;
   for (const child of tree.children.values()) {
     const item = renderTreeNode(child, context);
@@ -6682,7 +6714,7 @@ function buildFieldTree(specMap) {
 }
 
 function renderTreeNode(node, context) {
-  const { collapseState, autoCollapse } = context;
+  const { collapseState, autoCollapse, prefillContext } = context;
   const li = document.createElement("li");
   li.className = "merged-node";
   if (node.path) {
@@ -6692,7 +6724,7 @@ function renderTreeNode(node, context) {
   const astNode = findAstNodeForPath(node.path);
   let rowInfo = null;
   if (node.spec) {
-    rowInfo = createSpecRow(node, astNode);
+    rowInfo = createSpecRow(node, astNode, { prefillContext });
   } else if (node.children.size > 0) {
     rowInfo = createStructuralRow(node, astNode);
     li.classList.add("structural-node");
@@ -6769,7 +6801,7 @@ function shouldRenderSpecAsStructural(spec, astNode) {
   return false;
 }
 
-function createSpecRow(node, astNode) {
+function createSpecRow(node, astNode, renderContext) {
   const spec = node.spec;
   if (shouldRenderSpecAsStructural(spec, astNode)) {
     return createStructuralRow(node, astNode);
@@ -6794,7 +6826,10 @@ function createSpecRow(node, astNode) {
   row.appendChild(nameCell);
 
   const path = spec.path || spec.name;
-  const prefilled = prefillValue(spec);
+  const contextPrefill = (renderContext && typeof renderContext === "object")
+    ? renderContext.prefillContext
+    : undefined;
+  const prefilled = prefillValue(spec, contextPrefill);
   const isEnum = Array.isArray(spec.enum) && spec.enum.length > 0;
   const typeValues = Array.isArray(spec.type) ? spec.type : [spec.type];
   const normalizedTypes = typeValues
@@ -6812,9 +6847,9 @@ function createSpecRow(node, astNode) {
   const logicalInfo = logicalType ? resolveDefaultRegexInfo(spec, primaryType, null, logicalType) : null;
   const combinedInfo = resolveDefaultRegexInfo(spec, primaryType, fmt, logicalType);
   const prefillExample = (prefilled !== undefined && prefilled !== null) ? String(prefilled) : null;
-  const isDecimalLike = Boolean(decimalMeta);
-  const isByteField = primaryType === "bytes" && !isDecimalLike;
-  const isFixedBinary = primaryType === "fixed" && !isDecimalLike;
+  const isDecimalLike = Boolean(decimalMeta) && primaryType !== "bytes" && primaryType !== "fixed";
+  const isByteField = primaryType === "bytes";
+  const isFixedBinary = primaryType === "fixed";
   const expectedFixedSize = isFixedBinary ? num(spec.size) : undefined;
   const logicalByteLengthHint = logicalDurationByteLength(spec, logicalType);
   const typeSummary = isEnum
@@ -8154,6 +8189,7 @@ function prefillValue(f, ctx) {
   const logicalType = (f && f.logicalType !== undefined && f.logicalType !== null)
     ? String(f.logicalType).toLowerCase()
     : "";
+  const preferRandomNumericDefaults = context.preferRandomNumericDefaults === true;
   let deferredDefault = null;
   if (f && Object.prototype.hasOwnProperty.call(f, "default")) {
     const def = f.default;
@@ -8174,6 +8210,8 @@ function prefillValue(f, ctx) {
         const validation = validateValueAgainstSpec(primitiveDefault, f);
         if (validation && validation.ok) {
           if (logicalType === "duration") {
+            deferredDefault = primitiveDefault;
+          } else if (preferRandomNumericDefaults && typeof def === "number" && Number.isFinite(def)) {
             deferredDefault = primitiveDefault;
           } else {
             return def;
@@ -8209,8 +8247,10 @@ function prefillValue(f, ctx) {
 
   const fmt = (f.format || "").toLowerCase();
   const wantsUUID = (fmt === "uuid") || (logicalType === "uuid") || t === "uuid";
+  const originalType = t;
   const decimalMeta = decimalMetadata(f);
-  if (decimalMeta) {
+  const treatAsBinaryDecimal = originalType === "bytes" || originalType === "fixed";
+  if (decimalMeta && !treatAsBinaryDecimal) {
     t = "decimal";
   }
 
@@ -9048,8 +9088,10 @@ function validateValueAgainstSpec(raw, spec) {
   const isNull = isNullLiteral(s);
   const fmt = (spec?.format || "").toLowerCase();
   const logicalType = (spec?.logicalType || "").toLowerCase();
+  const baseType = t;
   const decimalMeta = decimalMetadata(spec);
-  if (decimalMeta) {
+  const treatAsBinaryDecimal = baseType === "bytes" || baseType === "fixed";
+  if (decimalMeta && !treatAsBinaryDecimal) {
     t = "decimal";
   }
   const logicalDurationHint = logicalDurationByteLength(spec, logicalType);
@@ -9578,8 +9620,10 @@ function coerceBySpec(raw, spec) {
 
   const s = String(raw ?? "").trim();
   const logicalType = (spec?.logicalType || "").toLowerCase();
+  const baseType = t;
   const decimalMeta = decimalMetadata(spec);
-  if (decimalMeta) {
+  const treatAsBinaryDecimal = baseType === "bytes" || baseType === "fixed";
+  if (decimalMeta && !treatAsBinaryDecimal) {
     t = "decimal";
   }
   const allowNull = (spec?.nullable === true) || t === "null";
@@ -9804,7 +9848,7 @@ if (btnRegenerate) {
     }
 
     CURRENT.seedBase = (CURRENT.seedBase + 1) >>> 0;
-    renderMergedFormTree();
+    renderMergedFormTree({ reason: "regenerate" });
 
     if (usesKafkaWorkflow) {
       refreshKafkaPreview();
