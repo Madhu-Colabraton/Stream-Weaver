@@ -46,7 +46,7 @@ def _json_safe(value: Any) -> Any:
     if isinstance(value, (set, frozenset)):
         return [_json_safe(child) for child in value]
 
-    return str(value)
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
 def json_safe_data(value: Any) -> Any:
