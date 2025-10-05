@@ -5,7 +5,7 @@ import pathlib
 import sys
 from datetime import date, datetime, time, timezone
 from io import BytesIO
-from datetime import date, datetime, time
+from typing import Any
 
 import pytest
 from fastavro import reader as avro_reader, writer as avro_writer
@@ -523,6 +523,49 @@ def test_kafka_producer_send_serialises_ack_bytes(
     assert payload["status"] == "queued"
     assert payload["ack"] == {"kafka": {"opaque": "✓", "sequence": ["\u0000", "mv"]}}
     assert payload["transport"] == {"topic": "demo.topic", "key": "binary-key"}
+
+
+def test_kafka_producer_send_normalises_app_properties(
+    client, monkeypatch, registry_session_id
+):
+    captured: dict[str, Any] = {}
+
+    def fake_deliver(*_args, **kwargs):
+        captured["app_properties"] = kwargs.get("app_properties")
+        return DeliveryResult(
+            payload=json.dumps({"status": "queued", "ack": {}}).encode("utf-8"),
+            mimetype="application/json",
+            filename=None,
+            inline=True,
+            metadata={},
+        )
+
+    monkeypatch.setattr(kafka_producer_module.workflow, "deliver", fake_deliver)
+
+    binary = base64.b64encode(b"payload").decode("ascii")
+    response = client.post(
+        "/kafka-producer/api/send",
+        json={
+            "subject": "demo.subject-value",
+            "session": registry_session_id,
+            "kind": "avro",
+            "flattened_schema": {"type": "record", "name": "Demo", "fields": []},
+            "instance": {},
+            "app_properties": {
+                "format": "avro",
+                "entries": {"alpha": "1"},
+                "binary": binary,
+                "json": {"alpha": "1"},
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    normalised = captured.get("app_properties")
+    assert isinstance(normalised, dict)
+    assert normalised.get("format") == "avro"
+    assert normalised.get("avro", {}).get("binary") == binary
+    assert normalised.get("avro", {}).get("entries") == {"alpha": "1"}
 
 
 def test_kafka_consumer_topics_endpoint_returns_subject_topics(client):

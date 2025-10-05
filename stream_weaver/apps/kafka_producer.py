@@ -49,6 +49,107 @@ def _resolve_session_from_query() -> tuple[str, Any]:
     return session_id, session
 
 
+def _normalise_app_properties_payload(
+    raw: Dict[str, Any] | None,
+) -> Dict[str, Any] | None:
+    if raw is None:
+        return None
+
+    if not isinstance(raw, dict):
+        raise ValueError("app_properties must be a JSON object.")
+
+    def _require_mapping(candidate: Any, label: str) -> Dict[str, Any]:
+        if candidate is None:
+            return {}
+        if not isinstance(candidate, dict):
+            raise ValueError(f"{label} must be a JSON object.")
+        return dict(candidate)
+
+    format_hint = str(raw.get("format") or "").strip().lower()
+
+    json_entries: Dict[str, Any] | None = None
+    avro_info: Dict[str, Any] | None = None
+
+    if "json" in raw:
+        json_entries = _require_mapping(raw.get("json"), "app_properties.json")
+
+    if "entries" in raw:
+        entries_map = _require_mapping(raw.get("entries"), "app_properties.entries")
+        if format_hint == "avro":
+            avro_info = avro_info or {}
+            avro_info["entries"] = entries_map
+        elif json_entries is None:
+            json_entries = entries_map
+
+    if "avro" in raw:
+        avro_payload = raw.get("avro")
+        avro_map = _require_mapping(avro_payload, "app_properties.avro")
+        avro_info = avro_info or {}
+        if "entries" in avro_map:
+            avro_info["entries"] = _require_mapping(
+                avro_map.get("entries"), "app_properties.avro.entries"
+            )
+        if "binary" in avro_map:
+            binary_value = avro_map.get("binary")
+            if binary_value is not None and not isinstance(binary_value, str):
+                raise ValueError("app_properties.avro.binary must be a base64 string.")
+            if binary_value is not None:
+                avro_info["binary"] = binary_value
+        if "schema" in avro_map:
+            avro_info["schema"] = _require_mapping(
+                avro_map.get("schema"), "app_properties.avro.schema"
+            )
+    else:
+        binary_value = raw.get("binary")
+        if binary_value is not None:
+            if not isinstance(binary_value, str):
+                raise ValueError("app_properties.binary must be a base64 string.")
+            avro_info = avro_info or {}
+            avro_info["binary"] = binary_value
+        if "schema" in raw:
+            avro_info = avro_info or {}
+            avro_info["schema"] = _require_mapping(
+                raw.get("schema"), "app_properties.schema"
+            )
+
+    recognised_keys = {"format", "entries", "json", "avro", "binary", "schema"}
+    if json_entries is None and avro_info is None:
+        legacy_entries = {
+            key: value
+            for key, value in raw.items()
+            if key not in recognised_keys and isinstance(key, str)
+        }
+        if legacy_entries:
+            json_entries = dict(legacy_entries)
+
+    if format_hint == "avro":
+        if avro_info is None:
+            raise ValueError("Provide an Avro payload when format is 'avro'.")
+        selected_format = "avro"
+    elif format_hint == "json":
+        selected_format = "json"
+    else:
+        selected_format = "avro" if avro_info is not None and json_entries is None else "json"
+
+    if json_entries is not None:
+        json_entries = dict(json_entries)
+
+    if avro_info is not None:
+        avro_copy = {}
+        if "entries" in avro_info:
+            avro_copy["entries"] = dict(avro_info.get("entries") or {})
+        if "binary" in avro_info:
+            avro_copy["binary"] = avro_info.get("binary")
+        if "schema" in avro_info:
+            avro_copy["schema"] = dict(avro_info.get("schema") or {})
+        avro_info = avro_copy
+
+    if selected_format == "json" and json_entries is None:
+        json_entries = {}
+
+    return {"format": selected_format, "json": json_entries, "avro": avro_info}
+
+
 @kafka_producer.get("/")
 def index():
     seen: Set[str] = set()
@@ -215,6 +316,11 @@ def api_send():
     if app_properties is not None and not isinstance(app_properties, dict):
         return jsonify(error="app_properties must be a JSON object."), 400
 
+    try:
+        normalised_app_properties = _normalise_app_properties_payload(app_properties)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
     kafka_topic: Optional[str] = None
     kafka_partition: Optional[int] = None
     kafka_key: Optional[str] = None
@@ -268,7 +374,7 @@ def api_send():
             kind,
             flattened_schema,
             validated,
-            app_properties=app_properties,
+            app_properties=normalised_app_properties,
             transport_options={
                 "session_id": session_id,
                 "subject": subject,

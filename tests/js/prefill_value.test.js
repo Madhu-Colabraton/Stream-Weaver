@@ -122,7 +122,13 @@ function loadAppSandbox() {
 }
 
 const sandbox = loadAppSandbox();
-const { prefillValue, validateValueAgainstSpec, decodeBase64ToBytes, hexStringToBytes } = sandbox;
+const {
+  prefillValue,
+  validateValueAgainstSpec,
+  decodeBase64ToBytes,
+  hexStringToBytes,
+  serializeExportPayload,
+} = sandbox;
 
 function resetSeed() {
   if (sandbox && sandbox.CURRENT) {
@@ -419,6 +425,17 @@ test('prefillValue generates nested JSON for Avro compound fields', () => {
 
   vm.runInContext('CURRENT.kind = null;', sandbox);
   vm.runInContext('CURRENT.flattened_schema = null;', sandbox);
+});
+
+test('serializeExportPayload stringifies bigint payload members', () => {
+  const payload = { root: 123n, branch: { leaf: 456n }, plain: 'value' };
+  const serialized = typeof serializeExportPayload === 'function'
+    ? serializeExportPayload(payload)
+    : null;
+
+  assert.equal(typeof serialized, 'string', 'serialization should return a string payload');
+  const parsed = JSON.parse(serialized);
+  assert.deepEqual(parsed, { root: '123', branch: { leaf: '456' }, plain: 'value' });
 });
 
 test('prefillValue generates nested JSON for JSON Schema compound fields', () => {

@@ -518,6 +518,55 @@ test('coerceBySpec surfaces invalid hex for bytes fields', () => {
   assert.throws(() => coerceBySpec('GG', spec), /hexadecimal/);
 });
 
+test('coerceBySpec coerces ISO timestamp-millis literals to epoch milliseconds', () => {
+  const spec = {
+    name: 'eventTime',
+    type: 'long',
+    avroType: 'long',
+    logicalType: 'timestamp-millis',
+  };
+  const literal = '2024-06-01T07:08:09.987+00:00';
+  const expected = Date.UTC(2024, 5, 1, 7, 8, 9) + 987;
+  assert.equal(coerceBySpec(literal, spec), expected);
+});
+
+test('coerceBySpec coerces ISO timestamp-micros literals to epoch microseconds', () => {
+  const spec = {
+    name: 'eventTime',
+    type: 'long',
+    avroType: 'long',
+    logicalType: 'timestamp-micros',
+  };
+  const literal = '2024-06-01T07:08:09.987654+00:00';
+  const baseMillis = Date.UTC(2024, 5, 1, 7, 8, 9);
+  const expected = (baseMillis * 1000) + 987654;
+  assert.equal(coerceBySpec(literal, spec), expected);
+});
+
+test('coerceBySpec coerces ISO date literals for Avro date logical type', () => {
+  const spec = {
+    name: 'eventDate',
+    type: 'int',
+    avroType: 'int',
+    logicalType: 'date',
+  };
+  const literal = '2024-06-01';
+  const expected = Math.trunc(Date.UTC(2024, 5, 1) / 86_400_000);
+  assert.equal(coerceBySpec(literal, spec), expected);
+});
+
+test('coerceBySpec coerces ISO time literals for Avro time-millis logical type', () => {
+  const spec = {
+    name: 'eventTime',
+    type: 'int',
+    avroType: 'int',
+    logicalType: 'time-millis',
+  };
+  const literal = '07:08:09.654000';
+  const expected = ((7 * 3600 + 8 * 60 + 9) * 1000) + 654;
+  assert.equal(coerceBySpec(literal, spec), expected);
+});
+
 test('renderMergedFormTree reflects schema metadata name', () => {
   const sandbox = loadAppSandbox();
   vm.runInContext(

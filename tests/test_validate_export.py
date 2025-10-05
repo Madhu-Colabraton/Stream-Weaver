@@ -28,6 +28,21 @@ def test_avro_null_field_allows_nullish_string():
     assert cleaned["null_field"] is None
 
 
+def test_avro_null_field_inserts_default_when_missing():
+    schema = {
+        "type": "record",
+        "name": "NullDefaultRecord",
+        "fields": [
+            {"name": "nothing", "type": "null", "default": None},
+        ],
+    }
+
+    cleaned = validate_and_render_export("avro", schema, {})
+
+    assert "nothing" in cleaned
+    assert cleaned["nothing"] is None
+
+
 def test_avro_union_null_branch_accepts_nullish_literal():
     schema = {
         "type": "record",

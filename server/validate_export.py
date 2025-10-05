@@ -182,6 +182,14 @@ def _normalize_avro_nulls(
                             named_schemas,
                             depth=next_depth,
                         )
+                    else:
+                        fallback = _missing_field_fallback(
+                            field,
+                            named_schemas,
+                            depth=next_depth,
+                        )
+                        if fallback is not _MISSING:
+                            datum[name] = fallback
             return datum
 
         if t == "array":
@@ -323,6 +331,25 @@ def _enum_symbols(schema_node, named_schemas, *, depth: int = 0):
                 named_schemas[schema_node], named_schemas, depth=next_depth
             )
     return []
+
+
+def _missing_field_fallback(field, named_schemas, *, depth: int = 0):
+    if not isinstance(field, dict):
+        return _MISSING
+
+    if "default" in field:
+        return deepcopy(field.get("default"))
+
+    field_type = field.get("type")
+
+    if _is_null_branch(field_type, named_schemas, depth=depth):
+        return None
+
+    fallback = _enum_placeholder_fallback(field_type, named_schemas)
+    if fallback is not _MISSING:
+        return fallback
+
+    return _MISSING
 
 
 def _strip_multiple_of_zero(node):

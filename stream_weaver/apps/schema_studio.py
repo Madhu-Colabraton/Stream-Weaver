@@ -175,7 +175,7 @@ def api_load():
         if metadata:
             view_model.metadata.update(metadata)
         if container_preview.first_record is not None:
-            view_model.populated = json_safe_populated(container_preview.first_record)
+            view_model.populated = _json_safe_populated(container_preview.first_record)
         return jsonify(view_model.as_dict())
 
     raw_text = fetch_result.text
