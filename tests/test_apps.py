@@ -1,9 +1,10 @@
-import json
 import base64
 import importlib
+import json
 import pathlib
 import sys
 from io import BytesIO
+from datetime import date, datetime, time
 
 import pytest
 from fastavro import reader as avro_reader, writer as avro_writer
@@ -13,6 +14,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from stream_weaver import create_app
+from stream_weaver.apps.schema_studio import _json_safe_populated
 from stream_weaver.core import DeliveryResult, FetchError, SchemaSource
 from stream_weaver.apps.kafka_consumer import (
     SUBSCRIPTIONS,
@@ -253,6 +255,101 @@ def test_schema_studio_loads_avro_container_from_url(client, monkeypatch):
     assert payload["kind"] == "avro"
     assert payload["flattened_schema"]["name"] == "OrderEvent"
     assert payload["populated"] == record
+
+
+def test_schema_studio_serializes_avro_bytes_record(client):
+    schema = {
+        "type": "record",
+        "name": "BinaryPayload",
+        "fields": [
+            {"name": "identifier", "type": "string"},
+            {"name": "payload", "type": "bytes"},
+            {"name": "values", "type": {"type": "array", "items": "bytes"}},
+        ],
+    }
+    record = {
+        "identifier": "event-1",
+        "payload": b"\x00\x01\xff",
+        "values": [b"\x02", b"\x03"],
+    }
+    buffer = BytesIO()
+    avro_writer(buffer, schema, [record])
+
+    data = {"file": (BytesIO(buffer.getvalue()), "binary.avro")}
+
+    response = client.post("/api/load", data=data, content_type="multipart/form-data")
+    assert response.status_code == 200
+    payload = response.get_json()
+
+    assert payload["kind"] == "avro"
+    assert payload["metadata"]["name"] == "binary.avro"
+    assert payload["flattened_schema"]["name"] == "BinaryPayload"
+    assert payload["populated"]["identifier"] == record["identifier"]
+    expected_payload = f"base64:{base64.b64encode(record['payload']).decode('ascii')}"
+    expected_values = [f"base64:{base64.b64encode(item).decode('ascii')}" for item in record["values"]]
+    assert payload["populated"]["payload"] == expected_payload
+    assert payload["populated"]["values"] == expected_values
+
+
+def test_schema_studio_serializes_avro_time_record(client):
+    schema = {
+        "type": "record",
+        "name": "TemporalEvent",
+        "fields": [
+            {
+                "name": "starts_at",
+                "type": {"type": "int", "logicalType": "time-millis"},
+            }
+        ],
+    }
+    record = {"starts_at": time(14, 3, 45, 120000)}
+    buffer = BytesIO()
+    avro_writer(buffer, schema, [record])
+
+    data = {"file": (BytesIO(buffer.getvalue()), "temporal.avro")}
+
+    response = client.post("/api/load", data=data, content_type="multipart/form-data")
+    assert response.status_code == 200
+
+    payload = response.get_json()
+    assert payload["kind"] == "avro"
+    assert payload["populated"]["starts_at"] == record["starts_at"].isoformat()
+
+
+def test_json_safe_populated_handles_memoryview_and_bytearray():
+    raw = bytearray(b"\x10\x20")
+    view = memoryview(b"\xff")
+    nested = {"chunks": [memoryview(b"\x00\x01")], "raw": raw, "view": view}
+
+    result = _json_safe_populated(nested)
+
+    expected_raw = f"base64:{base64.b64encode(bytes(raw)).decode('ascii')}"
+    expected_view = f"base64:{base64.b64encode(view.tobytes()).decode('ascii')}"
+    expected_nested = f"base64:{base64.b64encode(b'\x00\x01').decode('ascii')}"
+
+    assert result["raw"] == expected_raw
+    assert result["view"] == expected_view
+    assert result["chunks"] == [expected_nested]
+
+
+def test_json_safe_populated_serializes_temporal_values():
+    temporal_record = {
+        "date": date(2021, 7, 26),
+        "time": time(14, 3, 45, 120000),
+        "datetime": datetime(2021, 7, 26, 14, 3, 45, 120000),
+        "nested": [
+            {"when": datetime(2020, 1, 2, 3, 4, 5)},
+            time(9, 30, 15),
+        ],
+    }
+
+    result = _json_safe_populated(temporal_record)
+
+    assert result["date"] == temporal_record["date"].isoformat()
+    assert result["time"] == temporal_record["time"].isoformat()
+    assert result["datetime"] == temporal_record["datetime"].isoformat()
+    assert result["nested"][0]["when"] == temporal_record["nested"][0]["when"].isoformat()
+    assert result["nested"][1] == temporal_record["nested"][1].isoformat()
 
 
 def test_registry_session_upload(client, monkeypatch):
