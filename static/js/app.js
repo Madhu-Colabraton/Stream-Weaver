@@ -7596,6 +7596,193 @@ function looksLikeJsonStructure(value) {
 }
 
 
+const ISO_DATE_PARTS = /^([+-]?\d{4,})-(\d{2})-(\d{2})$/;
+const ISO_TIME_PARTS = /^(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?$/;
+const ISO_TIMESTAMP_PARTS = /^([+-]?\d{4,})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})?$/;
+
+const MILLIS_PER_SECOND = 1000n;
+const MICROS_PER_MILLI = 1000n;
+const MICROS_PER_SECOND = MILLIS_PER_SECOND * MICROS_PER_MILLI;
+const NANOS_PER_MICRO = 1000n;
+const NANOS_PER_SECOND = MICROS_PER_SECOND * NANOS_PER_MICRO;
+
+function bigIntFromDigits(text) {
+  const trimmed = typeof text === "string" ? text.trim() : "";
+  if (!trimmed) {
+    return 0n;
+  }
+  try {
+    return BigInt(trimmed);
+  } catch {
+    return 0n;
+  }
+}
+
+function validateUtcComponents(year, month, day, hour = 0, minute = 0, second = 0) {
+  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) {
+    return null;
+  }
+  if (!Number.isFinite(hour) || !Number.isFinite(minute) || !Number.isFinite(second)) {
+    return null;
+  }
+  const millis = Date.UTC(year, month - 1, day, hour, minute, second);
+  if (!Number.isFinite(millis)) {
+    return null;
+  }
+  const check = new Date(millis);
+  if (
+    check.getUTCFullYear() !== year
+    || check.getUTCMonth() !== month - 1
+    || check.getUTCDate() !== day
+    || check.getUTCHours() !== hour
+    || check.getUTCMinutes() !== minute
+    || check.getUTCSeconds() !== second
+  ) {
+    return null;
+  }
+  return millis;
+}
+
+function parseIsoDateToDays(value) {
+  const match = ISO_DATE_PARTS.exec(value);
+  if (!match) {
+    return null;
+  }
+  const year = Number.parseInt(match[1], 10);
+  const month = Number.parseInt(match[2], 10);
+  const day = Number.parseInt(match[3], 10);
+  const baseMillis = validateUtcComponents(year, month, day);
+  if (baseMillis === null) {
+    return null;
+  }
+  const days = Math.trunc(baseMillis / 86_400_000);
+  if (!Number.isFinite(days)) {
+    return null;
+  }
+  return BigInt(days).toString();
+}
+
+function parseIsoTimeToUnit(value, precision) {
+  const match = ISO_TIME_PARTS.exec(value);
+  if (!match) {
+    return null;
+  }
+  const hour = Number.parseInt(match[1], 10);
+  const minute = Number.parseInt(match[2], 10);
+  const second = Number.parseInt(match[3], 10);
+  if (
+    !Number.isFinite(hour)
+    || !Number.isFinite(minute)
+    || !Number.isFinite(second)
+    || hour < 0
+    || hour > 23
+    || minute < 0
+    || minute > 59
+    || second < 0
+    || second > 59
+  ) {
+    return null;
+  }
+  const fractionDigits = (match[4] || "").slice(0, 9).padEnd(9, "0");
+  const totalSeconds = BigInt(hour * 3600 + minute * 60 + second);
+  if (precision === 3) {
+    const baseMillis = totalSeconds * MILLIS_PER_SECOND;
+    const millisPart = bigIntFromDigits(fractionDigits.slice(0, 3));
+    return (baseMillis + millisPart).toString();
+  }
+  if (precision === 6) {
+    const baseMicros = totalSeconds * MICROS_PER_SECOND;
+    const microsPart = bigIntFromDigits(fractionDigits.slice(0, 6));
+    return (baseMicros + microsPart).toString();
+  }
+  if (precision === 9) {
+    const baseNanos = totalSeconds * NANOS_PER_SECOND;
+    const nanosPart = bigIntFromDigits(fractionDigits);
+    return (baseNanos + nanosPart).toString();
+  }
+  return null;
+}
+
+function parseIsoTimestampToUnit(value, precision, treatAsLocal) {
+  const match = ISO_TIMESTAMP_PARTS.exec(value);
+  if (!match) {
+    return null;
+  }
+  const year = Number.parseInt(match[1], 10);
+  const month = Number.parseInt(match[2], 10);
+  const day = Number.parseInt(match[3], 10);
+  const hour = Number.parseInt(match[4], 10);
+  const minute = Number.parseInt(match[5], 10);
+  const second = Number.parseInt(match[6], 10);
+  const baseMillis = validateUtcComponents(year, month, day, hour, minute, second);
+  if (baseMillis === null) {
+    return null;
+  }
+  let adjustedMillis = baseMillis;
+  const zone = match[8] || "";
+  if (!treatAsLocal && zone && zone !== "Z") {
+    const sign = zone[0] === "-" ? -1 : 1;
+    const offsetHour = Number.parseInt(zone.slice(1, 3), 10);
+    const offsetMinute = Number.parseInt(zone.slice(4, 6), 10);
+    if (!Number.isFinite(offsetHour) || !Number.isFinite(offsetMinute)) {
+      return null;
+    }
+    const offsetMinutes = sign * (offsetHour * 60 + offsetMinute);
+    adjustedMillis -= offsetMinutes * 60_000;
+  }
+  const baseMillisBig = BigInt(Math.trunc(adjustedMillis));
+  const normalizedFraction = (match[7] || "").slice(0, 9).padEnd(9, "0");
+  const millisPart = bigIntFromDigits(normalizedFraction.slice(0, 3));
+  const microsPart = bigIntFromDigits(normalizedFraction.slice(0, 6));
+  const nanosPart = bigIntFromDigits(normalizedFraction);
+
+  if (precision === 3) {
+    return (baseMillisBig + millisPart).toString();
+  }
+  if (precision === 6) {
+    return (baseMillisBig * MICROS_PER_MILLI + microsPart).toString();
+  }
+  if (precision === 9) {
+    return (baseMillisBig * MICROS_PER_MILLI * NANOS_PER_MICRO + nanosPart).toString();
+  }
+  return null;
+}
+
+function normalizeTemporalIntegerLiteral(rawValue, logicalType) {
+  if (typeof rawValue !== "string") {
+    return null;
+  }
+  const trimmed = rawValue.trim();
+  if (!trimmed || RX_SIGNED_INTEGER.test(trimmed)) {
+    return null;
+  }
+
+  switch (logicalType) {
+    case "date":
+      return parseIsoDateToDays(trimmed);
+    case "time-millis":
+      return parseIsoTimeToUnit(trimmed, 3);
+    case "time-micros":
+      return parseIsoTimeToUnit(trimmed, 6);
+    case "time-nanos":
+      return parseIsoTimeToUnit(trimmed, 9);
+    case "timestamp-millis":
+      return parseIsoTimestampToUnit(trimmed, 3, false);
+    case "timestamp-micros":
+      return parseIsoTimestampToUnit(trimmed, 6, false);
+    case "timestamp-nanos":
+      return parseIsoTimestampToUnit(trimmed, 9, false);
+    case "local-timestamp-millis":
+      return parseIsoTimestampToUnit(trimmed, 3, true);
+    case "local-timestamp-micros":
+      return parseIsoTimestampToUnit(trimmed, 6, true);
+    case "local-timestamp-nanos":
+      return parseIsoTimestampToUnit(trimmed, 9, true);
+    default:
+      return null;
+  }
+}
+
 function validateMergedFormInputs() {
   const specByPath = buildSpecByPath();
 
@@ -7743,7 +7930,15 @@ function coerceBySpec(raw, spec) {
         return 0;
       }
 
-      const parsed = parseIntegerLiteral(s);
+      let literal = s;
+      if (logicalType) {
+        const normalizedTemporal = normalizeTemporalIntegerLiteral(raw, logicalType);
+        if (typeof normalizedTemporal === "string" && normalizedTemporal.trim() !== "") {
+          literal = normalizedTemporal;
+        }
+      }
+
+      const parsed = parseIntegerLiteral(literal);
       const avroType = (spec?.avroType ? String(spec.avroType).toLowerCase() : "");
       const fallbackExpected = avroType === "int"
         ? "an Avro int"
