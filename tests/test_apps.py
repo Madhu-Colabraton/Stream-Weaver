@@ -291,6 +291,31 @@ def test_schema_studio_serializes_avro_bytes_record(client):
     assert payload["populated"]["values"] == expected_values
 
 
+def test_schema_studio_serializes_avro_time_record(client):
+    schema = {
+        "type": "record",
+        "name": "TemporalEvent",
+        "fields": [
+            {
+                "name": "starts_at",
+                "type": {"type": "int", "logicalType": "time-millis"},
+            }
+        ],
+    }
+    record = {"starts_at": time(14, 3, 45, 120000)}
+    buffer = BytesIO()
+    avro_writer(buffer, schema, [record])
+
+    data = {"file": (BytesIO(buffer.getvalue()), "temporal.avro")}
+
+    response = client.post("/api/load", data=data, content_type="multipart/form-data")
+    assert response.status_code == 200
+
+    payload = response.get_json()
+    assert payload["kind"] == "avro"
+    assert payload["populated"]["starts_at"] == record["starts_at"].isoformat()
+
+
 def test_json_safe_populated_handles_memoryview_and_bytearray():
     raw = bytearray(b"\x10\x20")
     view = memoryview(b"\xff")
