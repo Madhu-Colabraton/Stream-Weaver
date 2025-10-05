@@ -1,4 +1,5 @@
 import io
+import base64
 import json
 import pathlib
 import sys
@@ -13,6 +14,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from typing import Any
+
+from stream_weaver.apps.workflows import ProducerWorkflow
 from stream_weaver.core import (
     FetchError,
     FieldValidationError,
@@ -446,3 +450,85 @@ def test_export_returns_debug_zip_when_validation_bugs(monkeypatch):
     with zipfile.ZipFile(io.BytesIO(export_result.delivery.payload)) as archive:
         error_text = archive.read("error.txt").decode("utf-8")
         assert "RuntimeError: unexpected failure" in error_text
+
+
+class _StubTransport:
+    def __init__(self):
+        self.last_record = None
+
+    def send(self, record):
+        self.last_record = record
+        return {"stored": 1}
+
+
+class _StubKafka:
+    def __init__(self):
+        self.calls: list[dict[str, Any]] = []
+
+    def send(self, record, **kwargs):
+        self.calls.append({"record": record, "kwargs": kwargs})
+        return {"status": "delivered"}
+
+
+def test_producer_workflow_applies_json_app_headers():
+    transport = _StubTransport()
+    kafka = _StubKafka()
+    workflow = ProducerWorkflow(transport=transport, kafka_transport=kafka)
+
+    app_props = {"format": "json", "json": {"alpha": "one", "beta": 2}}
+    schema = {"type": "object", "properties": {}}
+
+    result = workflow.deliver(
+        "json",
+        schema,
+        {},
+        app_properties=app_props,
+        transport_options={},
+    )
+
+    assert transport.last_record is not None
+    headers = transport.last_record["headers"]["kafka"]
+    assert headers["alpha"] == "one"
+    assert headers["beta"] == 2
+
+    metadata = result.metadata.get("headers", {})
+    assert metadata.get("format") == "json"
+    assert metadata.get("json") == app_props["json"]
+    assert metadata.get("kafka", {}).get("alpha") == "one"
+
+
+def test_producer_workflow_applies_avro_app_headers():
+    transport = _StubTransport()
+    kafka = _StubKafka()
+    workflow = ProducerWorkflow(transport=transport, kafka_transport=kafka)
+
+    binary = base64.b64encode(b"approps").decode("ascii")
+    app_props = {
+        "format": "avro",
+        "json": {"alpha": "one"},
+        "avro": {
+            "entries": {"alpha": "one"},
+            "binary": binary,
+            "schema": {"type": "record", "name": "AppProps", "fields": []},
+        },
+    }
+    schema = {"type": "record", "name": "Test", "fields": []}
+
+    result = workflow.deliver(
+        "avro",
+        schema,
+        {},
+        app_properties=app_props,
+        transport_options={},
+    )
+
+    assert transport.last_record is not None
+    headers = transport.last_record["headers"]["kafka"]
+    assert headers["alpha"] == "one"
+    assert headers["app.properties.avro"] == base64.b64decode(binary)
+
+    metadata = result.metadata.get("headers", {})
+    assert metadata.get("format") == "avro"
+    assert metadata.get("avro", {}).get("binary") == binary
+    assert metadata.get("json", {}).get("alpha") == "one"
+    assert metadata.get("kafka", {}).get("app.properties.avro") == binary

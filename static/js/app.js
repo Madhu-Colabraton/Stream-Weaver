@@ -427,7 +427,7 @@ function buildPayloadForTransport(previewPayload) {
 
   if (kafkaHeaderProps && typeof kafkaHeaderProps === "object") {
     const cloned = cloneAppProperties(kafkaHeaderProps);
-    if (cloned && Object.keys(cloned).length > 0) {
+    if (hasAppPropertiesContent(cloned)) {
       payload.app_properties = cloned;
     }
   }
@@ -6098,7 +6098,73 @@ function handleAppPropsKafkaHeaderChange(event) {
 
 function getKafkaHeaderAppProperties() {
   if (!appPropsKafkaCheckbox || !appPropsKafkaCheckbox.checked) return null;
-  return appPropsState.json;
+
+  const activeKind = typeof CURRENT?.kind === "string"
+    ? CURRENT.kind.toLowerCase()
+    : "";
+
+  const hasJson = isPlainObject(appPropsState.json) && Object.keys(appPropsState.json).length > 0;
+  const hasAvro = appPropsState.avro && typeof appPropsState.avro === "object";
+
+  if (activeKind === "avro" && hasAvro) {
+    const payload = { format: "avro" };
+
+    if (typeof appPropsState.avro.binary === "string" && appPropsState.avro.binary) {
+      payload.binary = appPropsState.avro.binary;
+    }
+
+    if (isPlainObject(appPropsState.avro.schema)) {
+      payload.schema = appPropsState.avro.schema;
+    }
+
+    if (isPlainObject(appPropsState.avro.entries) && Object.keys(appPropsState.avro.entries).length > 0) {
+      payload.entries = appPropsState.avro.entries;
+    }
+
+    if (hasJson) {
+      payload.json = appPropsState.json;
+    }
+
+    return payload;
+  }
+
+  if (hasJson) {
+    return {
+      format: "json",
+      entries: appPropsState.json,
+    };
+  }
+
+  return null;
+}
+
+function hasAppPropertiesContent(candidate) {
+  if (!candidate || typeof candidate !== "object") {
+    return false;
+  }
+
+  const jsonEntries = isPlainObject(candidate.json)
+    ? candidate.json
+    : (isPlainObject(candidate.entries) ? candidate.entries : null);
+  if (jsonEntries && Object.keys(jsonEntries).length > 0) {
+    return true;
+  }
+
+  if (typeof candidate.binary === "string" && candidate.binary) {
+    return true;
+  }
+
+  const avro = isPlainObject(candidate.avro) ? candidate.avro : null;
+  if (avro) {
+    if (typeof avro.binary === "string" && avro.binary) {
+      return true;
+    }
+    if (isPlainObject(avro.entries) && Object.keys(avro.entries).length > 0) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 // ---------- Single-line merged renderer (with tooltips) ----------

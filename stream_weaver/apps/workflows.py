@@ -1,6 +1,8 @@
 """Workflow specialisations for the individual applications."""
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 from typing import Any, Dict, Optional
 
@@ -16,6 +18,121 @@ from .registry import (
     extract_schema_display_name,
 )
 from .transports import KAFKA_TRANSPORT, TRANSPORT, InMemoryTransport, KafkaTransport
+
+
+def _interpret_app_properties_payload(
+    app_properties: Any,
+) -> tuple[str | None, Dict[str, Any] | None, Dict[str, Any] | None]:
+    if not isinstance(app_properties, dict):
+        return (None, None, None)
+
+    format_value = app_properties.get("format")
+    format_hint = format_value.lower().strip() if isinstance(format_value, str) else None
+
+    json_entries = None
+    json_candidate = app_properties.get("json")
+    if isinstance(json_candidate, dict):
+        json_entries = dict(json_candidate)
+
+    avro_payload = None
+    avro_candidate = app_properties.get("avro")
+    if isinstance(avro_candidate, dict):
+        avro_payload = {}
+        entries_candidate = avro_candidate.get("entries")
+        if isinstance(entries_candidate, dict):
+            avro_payload["entries"] = dict(entries_candidate)
+        binary_candidate = avro_candidate.get("binary")
+        if isinstance(binary_candidate, str):
+            avro_payload["binary"] = binary_candidate
+        schema_candidate = avro_candidate.get("schema")
+        if isinstance(schema_candidate, dict):
+            avro_payload["schema"] = dict(schema_candidate)
+
+    entries_candidate = app_properties.get("entries")
+    if isinstance(entries_candidate, dict):
+        if format_hint == "avro":
+            avro_payload = avro_payload or {}
+            avro_payload.setdefault("entries", dict(entries_candidate))
+        elif json_entries is None:
+            json_entries = dict(entries_candidate)
+
+    if json_entries is None and avro_payload is None:
+        recognised = {"format", "json", "avro", "entries", "binary", "schema"}
+        legacy_entries = {
+            key: value
+            for key, value in app_properties.items()
+            if isinstance(key, str) and key not in recognised
+        }
+        if legacy_entries:
+            json_entries = dict(legacy_entries)
+
+    return (format_hint, json_entries, avro_payload)
+
+
+def _determine_app_properties_format(
+    kind: str,
+    format_hint: str | None,
+    json_entries: Dict[str, Any] | None,
+    avro_payload: Dict[str, Any] | None,
+) -> str | None:
+    preferred = "avro" if isinstance(kind, str) and kind.lower() == "avro" else "json"
+    if format_hint in {"json", "avro"}:
+        preferred = format_hint
+
+    if preferred == "avro":
+        if avro_payload is not None:
+            return "avro"
+        if json_entries is not None:
+            return "json"
+        return None
+
+    if preferred == "json":
+        if json_entries is not None:
+            return "json"
+        if avro_payload is not None:
+            return "avro"
+        return None
+
+    return None
+
+
+def _build_json_app_headers(entries: Dict[str, Any]) -> Dict[str, Any]:
+    return {key: value for key, value in entries.items() if isinstance(key, str)}
+
+
+def _build_avro_app_headers(payload: Dict[str, Any]) -> Dict[str, Any]:
+    headers: Dict[str, Any] = {}
+
+    entries = payload.get("entries")
+    if isinstance(entries, dict):
+        headers.update({key: value for key, value in entries.items() if isinstance(key, str)})
+
+    binary_value = payload.get("binary")
+    if isinstance(binary_value, str) and binary_value:
+        try:
+            headers["app.properties.avro"] = base64.b64decode(binary_value)
+        except (binascii.Error, ValueError):
+            headers["app.properties.avro"] = binary_value.encode("utf-8")
+
+    schema_value = payload.get("schema")
+    if isinstance(schema_value, dict) and schema_value:
+        headers["app.properties.schema"] = json.dumps(
+            schema_value, ensure_ascii=False, separators=(",", ":")
+        )
+
+    return headers
+
+
+def _serialise_header_metadata(headers: Dict[str, Any]) -> Dict[str, Any]:
+    metadata: Dict[str, Any] = {}
+    for key, value in headers.items():
+        if not isinstance(key, str):
+            continue
+        if isinstance(value, (bytes, bytearray, memoryview)):
+            metadata[key] = base64.b64encode(bytes(value)).decode("ascii")
+        else:
+            metadata[key] = value
+    return metadata
 
 
 class RegistryWorkflow(SchemaWorkflow):
@@ -103,9 +220,33 @@ class ProducerWorkflow(RegistryWorkflow):
         app_properties: Optional[Dict[str, object]] = None,
         transport_options: Optional[Dict[str, Any]] = None,
     ) -> DeliveryResult:
-        kafka_headers: Dict[str, Any] = {}
-        if app_properties:
-            kafka_headers.update(app_properties)
+        format_hint, json_entries, avro_payload = _interpret_app_properties_payload(
+            app_properties
+        )
+        selected_format = _determine_app_properties_format(
+            kind, format_hint, json_entries, avro_payload
+        )
+
+        if selected_format == "avro" and avro_payload is not None:
+            kafka_headers = _build_avro_app_headers(avro_payload)
+        elif selected_format == "json" and json_entries is not None:
+            kafka_headers = _build_json_app_headers(json_entries)
+        elif isinstance(app_properties, dict):
+            kafka_headers = {
+                key: value
+                for key, value in app_properties.items()
+                if isinstance(key, str)
+            }
+        else:
+            kafka_headers = {}
+
+        headers_metadata: Dict[str, Any] = {}
+        if selected_format is not None:
+            headers_metadata["format"] = selected_format
+        if json_entries is not None:
+            headers_metadata["json"] = dict(json_entries)
+        if avro_payload is not None:
+            headers_metadata["avro"] = dict(avro_payload)
 
         options = dict(transport_options or {})
         session_id = options.get("session_id")
@@ -157,7 +298,7 @@ class ProducerWorkflow(RegistryWorkflow):
         if kafka_ack:
             ack["kafka"] = kafka_ack
 
-        headers_metadata = {"kafka": dict(kafka_headers)}
+        headers_metadata["kafka"] = _serialise_header_metadata(kafka_headers)
         payload = json.dumps({"status": "queued", "ack": ack}).encode("utf-8")
 
         transport_metadata = {
