@@ -1,12 +1,12 @@
 import json
+import base64
+import importlib
 import pathlib
 import sys
 from io import BytesIO
 
-import importlib
-
 import pytest
-from fastavro import writer as avro_writer
+from fastavro import reader as avro_reader, writer as avro_writer
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -25,6 +25,7 @@ from stream_weaver.apps.registry import (
     SchemaRegistryConnectionError,
 )
 from stream_weaver.apps.transports import TRANSPORT
+from stream_weaver.apps.utils import APP_PROPERTIES_SCHEMA
 from stream_weaver.apps.workflows import ProducerWorkflow
 
 kafka_consumer_module = importlib.import_module("stream_weaver.apps.kafka_consumer")
@@ -327,6 +328,58 @@ def test_kafka_producer_topics_endpoint_returns_subject_topics(client):
     )
     assert payload["subject_topics"]["stream-weaver.order-json"] == "stream-weaver.order"
     assert payload["topic_partitions"] == {}
+    candidates = payload["subject_topic_candidates"]
+    assert candidates["stream-weaver.customer-value"][0]["topic"] == "stream-weaver.customer"
+    assert candidates["stream-weaver.customer-value"][0]["strategy"] == "configured"
+    candidates = payload["subject_topic_candidates"]
+    assert candidates["stream-weaver.customer-value"][0]["topic"] == "stream-weaver.customer"
+    assert candidates["stream-weaver.customer-value"][0]["strategy"] == "configured"
+
+
+def test_kafka_producer_app_properties_json_upload(client):
+    body = json.dumps({"alpha": 1, "nested": {"flag": True}})
+    response = client.post(
+        "/kafka-producer/api/app-properties",
+        data={"file": (BytesIO(body.encode("utf-8")), "props.json")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["source"]["format"] == "json"
+    assert payload["json"] == {"alpha": 1, "nested": {"flag": True}}
+    avro_info = payload["avro"]
+    assert "binary" in avro_info
+    decoded = base64.b64decode(avro_info["binary"])
+    record_reader = avro_reader(BytesIO(decoded))
+    record = next(record_reader)
+    assert record["entries"]["alpha"] == "1"
+    assert json.loads(record["entries"]["nested"]) == {"flag": True}
+
+
+def test_kafka_producer_app_properties_avro_upload(client):
+    buffer = BytesIO()
+    avro_writer(
+        buffer,
+        APP_PROPERTIES_SCHEMA,
+        [{"entries": {"alpha": "text", "nested": "{\"flag\": true}"}}],
+    )
+    buffer.seek(0)
+
+    response = client.post(
+        "/kafka-producer/api/app-properties",
+        data={"file": (buffer, "props.avro")},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["source"]["format"] == "avro"
+    assert payload["json"] == {"alpha": "text", "nested": {"flag": True}}
+    avro_binary = base64.b64decode(payload["avro"]["binary"])
+    reader = avro_reader(BytesIO(avro_binary))
+    stored_record = next(reader)
+    assert stored_record["entries"]["alpha"] == "text"
+    assert json.loads(stored_record["entries"]["nested"]) == {"flag": True}
 
 
 def test_kafka_producer_send_serialises_ack_bytes(

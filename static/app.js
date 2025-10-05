@@ -2567,6 +2567,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         : null;
       const topicMap = new Map();
       const topicSubjectsMap = new Map();
+      const topicCandidateMap = new Map();
       if (mappingSource && typeof mappingSource === "object") {
         Object.entries(mappingSource).forEach(([subject, topic]) => {
           if (typeof subject !== "string") return;
@@ -2586,6 +2587,43 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
       safeRegistryState.topicBySubject = topicMap;
       safeRegistryState.subjectByTopic = topicSubjectsMap;
+
+      const candidateSource = payload && typeof payload === "object"
+        ? (payload.subject_topic_candidates
+          || payload.subjectTopicCandidates
+          || payload.topic_candidates
+          || payload.topicCandidates)
+        : null;
+
+      if (candidateSource && typeof candidateSource === "object") {
+        Object.entries(candidateSource).forEach(([subject, entries]) => {
+          if (typeof subject !== "string") return;
+          const subjectKey = subject.trim();
+          if (!subjectKey) return;
+          const normalized = Array.isArray(entries)
+            ? entries
+              .map((entry) => {
+                if (!entry || typeof entry !== "object") return null;
+                const topicValue = typeof entry.topic === "string"
+                  ? entry.topic.trim()
+                  : typeof entry.topic === "number"
+                    ? String(entry.topic)
+                    : "";
+                if (!topicValue) return null;
+                const strategyValue = typeof entry.strategy === "string"
+                  ? entry.strategy.trim()
+                  : "";
+                return { topic: topicValue, strategy: strategyValue };
+              })
+              .filter((entry) => entry && entry.topic)
+            : [];
+          if (normalized.length > 0) {
+            topicCandidateMap.set(subjectKey, normalized);
+          }
+        });
+      }
+
+      safeRegistryState.topicCandidatesBySubject = topicCandidateMap;
 
       const partitionsSource = payload && typeof payload === "object"
         ? (payload.topic_partitions || payload.topicPartitions)
@@ -2623,6 +2661,9 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       }
 
       topicMap.forEach((topic) => addTopicCandidate(topic));
+      topicCandidateMap.forEach((entries) => {
+        entries.forEach((entry) => addTopicCandidate(entry.topic));
+      });
 
       uniqueTopics.sort((a, b) => a.localeCompare(b));
       safeRegistryState.availableTopics = uniqueTopics;
@@ -7059,6 +7100,7 @@ const API_ENDPOINTS = {
   load: dataset.endpointLoad || "/api/load",
   export: dataset.endpointExport || "/api/export",
   send: dataset.endpointSend || "/kafka-producer/api/send",
+  appProperties: dataset.endpointAppProperties || "/kafka-producer/api/app-properties",
   subjects: dataset.endpointSubjects || "",
   session: dataset.endpointSession || "",
   topics: dataset.endpointTopics || "",
@@ -7195,6 +7237,7 @@ const registryState = {
   versionDetails: [],
   topicBySubject: new Map(),
   subjectByTopic: new Map(),
+  topicCandidatesBySubject: new Map(),
   availableTopics: [],
   topicPartitions: new Map(),
   partitionBySubject: new Map(),
@@ -7377,6 +7420,11 @@ function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
     } else {
       registryState.topicBySubject = new Map();
     }
+    if (registryState.topicCandidatesBySubject instanceof Map) {
+      registryState.topicCandidatesBySubject.clear();
+    } else {
+      registryState.topicCandidatesBySubject = new Map();
+    }
     if (registryState.subjectByTopic instanceof Map) {
       registryState.subjectByTopic.clear();
     } else {
@@ -7479,8 +7527,12 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = "", autoSelect
     }
   }
 
-  if (!desiredValue && autoSelect && partitionCount > 0) {
-    desiredValue = "0";
+  if (!desiredValue && autoSelect) {
+    if (partitionCount === 1) {
+      desiredValue = "0";
+    } else {
+      desiredValue = "";
+    }
   }
 
   if (desiredValue) {
@@ -7523,11 +7575,27 @@ function applyKafkaTopicSuggestionForSubject(subject) {
   }
 
   const subjectKey = typeof subject === "string" ? subject.trim() : "";
-  const mapping = registryState && registryState.topicBySubject instanceof Map
-    ? registryState.topicBySubject
+  let suggestion = "";
+  const candidateMap = registryState && registryState.topicCandidatesBySubject instanceof Map
+    ? registryState.topicCandidatesBySubject
     : null;
-  const suggestionRaw = subjectKey && mapping ? mapping.get(subjectKey) : "";
-  const suggestion = typeof suggestionRaw === "string" ? suggestionRaw.trim() : "";
+  if (subjectKey && candidateMap && candidateMap.has(subjectKey)) {
+    const entries = candidateMap.get(subjectKey);
+    if (Array.isArray(entries) && entries.length > 0) {
+      const [first] = entries;
+      if (first && typeof first.topic === "string") {
+        suggestion = first.topic.trim();
+      }
+    }
+  }
+
+  if (!suggestion) {
+    const mapping = registryState && registryState.topicBySubject instanceof Map
+      ? registryState.topicBySubject
+      : null;
+    const suggestionRaw = subjectKey && mapping ? mapping.get(subjectKey) : "";
+    suggestion = typeof suggestionRaw === "string" ? suggestionRaw.trim() : "";
+  }
 
   if (kafkaTopicIsSelect) {
     if (!suggestion) {
@@ -7580,6 +7648,9 @@ function applyKafkaTopicSuggestionForSubject(subject) {
 
 const appPropsState = {
   raw: null,
+  json: null,
+  avro: null,
+  sourceFormat: "",
   index: new Map(),
   fileName: "",
   savedValues: new Map(),
@@ -9710,6 +9781,9 @@ function cloneAppProperties(raw) {
 function clearAppPropertiesState() {
   releaseAppPropsMessageHeaderLocks({ silent: true });
   appPropsState.raw = null;
+  appPropsState.json = null;
+  appPropsState.avro = null;
+  appPropsState.sourceFormat = "";
   appPropsState.index = new Map();
   appPropsState.fileName = "";
   appPropsState.savedValues.clear();
@@ -9776,12 +9850,20 @@ function resetAppForFreshNavigation({ preserveSchemaSources = false } = {}) {
   }
 }
 
-function setAppProperties(raw, { fileName = "" } = {}) {
-  appPropsState.raw = raw;
-  appPropsState.index = buildAppPropertiesIndex(raw);
+function setAppProperties({ json, avro, format = "", fileName = "" } = {}) {
+  const jsonPayload = isPlainObject(json) ? json : {};
+  appPropsState.raw = jsonPayload;
+  appPropsState.json = jsonPayload;
+  appPropsState.avro = avro && typeof avro === "object" ? avro : null;
+  appPropsState.sourceFormat = typeof format === "string" ? format : "";
+  appPropsState.index = buildAppPropertiesIndex(jsonPayload);
   appPropsState.fileName = fileName;
   appPropsState.savedValues.clear();
-  CURRENT.appProperties = raw;
+  CURRENT.appProperties = {
+    json: jsonPayload,
+    avro: appPropsState.avro,
+    format: appPropsState.sourceFormat,
+  };
   updateAppPropsCheckboxState();
   refreshAppPropertiesBindings({ silent: true });
 }
@@ -9944,6 +10026,104 @@ function refreshAppPropertiesBindings({ silent = false } = {}) {
   }
 }
 
+async function readFileAsText(file) {
+  return new Promise((resolve, reject) => {
+    if (!file) {
+      reject(new Error("No file provided."));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const { result } = reader;
+      if (typeof result === "string") {
+        resolve(result);
+        return;
+      }
+      if (result instanceof ArrayBuffer) {
+        try {
+          if (typeof TextDecoder === "function") {
+            const decoder = new TextDecoder("utf-8");
+            resolve(decoder.decode(result));
+          } else {
+            const bytes = new Uint8Array(result);
+            let text = "";
+            for (let i = 0; i < bytes.length; i += 1) {
+              text += String.fromCharCode(bytes[i]);
+            }
+            resolve(text);
+          }
+        } catch (err) {
+          reject(err);
+        }
+        return;
+      }
+      resolve(String(result ?? ""));
+    };
+    reader.onerror = () => {
+      reject(reader.error || new Error("Failed to read file."));
+    };
+    try {
+      reader.readAsText(file);
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+async function requestAppPropertiesConversion({ jsonData, file, fileName, format } = {}) {
+  if (!API_ENDPOINTS.appProperties) {
+    throw new Error("App-properties conversion endpoint is unavailable.");
+  }
+
+  let response;
+  if (file instanceof File || file instanceof Blob) {
+    const form = new FormData();
+    if (fileName) {
+      form.append("file", file, fileName);
+    } else {
+      form.append("file", file);
+    }
+    response = await fetch(API_ENDPOINTS.appProperties, { method: "POST", body: form });
+  } else if (isPlainObject(jsonData)) {
+    response = await fetch(API_ENDPOINTS.appProperties, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ json: jsonData, format }),
+    });
+  } else {
+    throw new Error("Provide JSON data or a file to convert app-properties.");
+  }
+
+  let payload;
+  try {
+    payload = await response.json();
+  } catch (err) {
+    throw new Error("Failed to parse app-properties conversion response.");
+  }
+
+  if (!response.ok) {
+    const message = payload && typeof payload === "object" && payload.error
+      ? payload.error
+      : "Failed to convert app-properties.";
+    throw new Error(message);
+  }
+
+  const jsonPayload = payload && typeof payload === "object" && payload.json && typeof payload.json === "object"
+    ? payload.json
+    : {};
+  const avroPayload = payload && typeof payload === "object" && payload.avro && typeof payload.avro === "object"
+    ? payload.avro
+    : null;
+  const source = payload && typeof payload === "object" && payload.source && typeof payload.source === "object"
+    ? payload.source
+    : null;
+  const resolvedFormat = source && typeof source.format === "string"
+    ? source.format.trim()
+    : (typeof format === "string" ? format : "");
+
+  return { json: jsonPayload, avro: avroPayload, format: resolvedFormat };
+}
+
 function updateAppPropsUseButtonState({ isLoading = false } = {}) {
   if (!btnAppPropsUse) {
     return;
@@ -9977,7 +10157,7 @@ function handleAppPropsFileSelectionChange() {
 
 async function handleAppPropsUseClick() {
   if (!appPropsFileInput || !appPropsFileInput.files || appPropsFileInput.files.length === 0) {
-    setStatus("Select an app-properties JSON file before clicking Use.", "err");
+    setStatus("Select an app-properties file before clicking Use.", "err");
     updateAppPropsUseButtonState();
     return;
   }
@@ -9986,43 +10166,59 @@ async function handleAppPropsUseClick() {
 
   const file = appPropsFileInput.files[0];
   const label = file && file.name ? file.name : "app-properties.json";
-  setStatus(`Reading ${label}…`, "info");
+  const extension = label.includes(".") ? label.split(".").pop().toLowerCase() : "";
+  const mimeType = typeof file.type === "string" ? file.type.toLowerCase() : "";
+  const isAvroFile = extension === "avro" || mimeType.includes("avro");
 
   try {
-    const text = await readClientPropertiesFile(file);
-    if (!text || !text.trim()) {
-      clearAppPropertiesState();
-      setStatus("App-properties file was empty.", "err");
-      return;
+    let conversionResult;
+
+    if (isAvroFile) {
+      setStatus(`Uploading ${label}…`, "info");
+      conversionResult = await requestAppPropertiesConversion({ file, fileName: label });
+    } else {
+      setStatus(`Reading ${label}…`, "info");
+      const text = await readFileAsText(file);
+      if (!text || !text.trim()) {
+        clearAppPropertiesState();
+        setStatus("App-properties file was empty.", "err");
+        return;
+      }
+
+      let parsed;
+      try {
+        parsed = JSON.parse(text);
+      } catch (err) {
+        clearAppPropertiesState();
+        setStatus("Failed to parse app-properties JSON.", "err");
+        return;
+      }
+
+      if (!isPlainObject(parsed)) {
+        clearAppPropertiesState();
+        setStatus("App-properties JSON must contain an object of key/value pairs.", "err");
+        return;
+      }
+
+      setStatus(`Converting ${label}…`, "info");
+      conversionResult = await requestAppPropertiesConversion({ jsonData: parsed, format: "json" });
     }
 
-    let parsed;
-    try {
-      parsed = JSON.parse(text);
-    } catch (err) {
-      clearAppPropertiesState();
-      setStatus("Failed to parse app-properties JSON.", "err");
-      return;
-    }
-
-    if (!isPlainObject(parsed)) {
-      clearAppPropertiesState();
-      setStatus("App-properties JSON must contain an object of key/value pairs.", "err");
-      return;
-    }
-
-    setAppProperties(parsed, { fileName: label });
+    const { json, avro, format } = conversionResult || {};
+    setAppProperties({ json, avro, format, fileName: label });
     const entryCount = appPropsState.index.size;
     if (entryCount === 0) {
       setStatus(`Loaded ${label}, but no usable entries were found.`, "info");
     } else {
       const plural = entryCount === 1 ? "" : "s";
-      setStatus(`Loaded ${label}. ${entryCount} app-propert${plural === "" ? "y" : "ies"} available.`, "ok");
+      const formatLabel = (typeof format === "string" && format.trim()) ? ` (${format.trim().toUpperCase()})` : "";
+      setStatus(`Loaded ${label}${formatLabel}. ${entryCount} app-propert${plural === "" ? "y" : "ies"} available.`, "ok");
     }
   } catch (err) {
-    console.error("Failed to read app-properties file:", err);
+    console.error("Failed to process app-properties file:", err);
     clearAppPropertiesState();
-    setStatus("Failed to read app-properties file.", "err");
+    const message = err && err.message ? err.message : "Failed to read app-properties file.";
+    setStatus(message, "err");
   } finally {
     updateAppPropsUseButtonState();
   }
@@ -10062,7 +10258,7 @@ function handleAppPropsKafkaHeaderChange(event) {
 
 function getKafkaHeaderAppProperties() {
   if (!appPropsKafkaCheckbox || !appPropsKafkaCheckbox.checked) return null;
-  return appPropsState.raw;
+  return appPropsState.json;
 }
 
 // ---------- Single-line merged renderer (with tooltips) ----------

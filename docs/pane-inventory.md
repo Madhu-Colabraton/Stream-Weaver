@@ -10,9 +10,9 @@ This document summarizes the shared UI panes across the Stream-Weaver apps and r
 | Status Message | ✅ | ✅ | ✅ | ✅ | Shared status bar with Regenerate + primary action buttons. |
 | Schema Tree | ✅ (hidden until schema) | ✅ (hidden until schema) | ✅ (hidden until data) | ✅ (hidden until data) | All apps hide the tree until schema or message data is available. |
 | Client Properties | — | ✅ | ✅ | ✅ | Upload + Load/Connect buttons bootstrap registry connectivity. |
-| My App Properties | — | — | ✅ | ✅ | JSON upload with optional message/Kafka header toggles. |
+| My App Properties | — | — | ✅ | ✅ | JSON or Avro upload with optional message/Kafka header toggles. |
 | Schema Registry | — | ✅ | ✅ | ✅ | Subject + schema selectors with metadata badges. |
-| Kafka Topics | — | — | ✅ | ✅ | Producer uses free-form inputs; consumer uses dropdowns plus offset mode. |
+| Kafka Topics | — | — | ✅ | ✅ | Producer and consumer both use dropdowns; consumer retains offset mode controls. |
 | Message Preview | — | — | ✅ | ✅ | Shared preview layout with tooltip toggle. |
 | HTTP Debug | ✅ | ✅ | ✅ | ✅ | Included as a partial in every page when HTTP debug mode is enabled. |
 
@@ -20,7 +20,7 @@ This document summarizes the shared UI panes across the Stream-Weaver apps and r
 
 - **Auto-population helpers** – Schema Studio, the registry viewer, and the producer all enable deterministic field prefill in the tree pane. The consumer skips this step so that consumed records are rendered without synthetic fallback values.
 - **Regenerate button** – Disabled entirely in the consumer because automatic value generation is not supported; other apps share the Regenerate handler to rebuild tree content.
-- **Kafka producer vs. consumer** – Both apps reuse the message preview pane, but diverge in topic controls: the producer emphasizes message composition (free-form topic/partition/key), whereas the consumer provides subscription management (topic dropdown, offset mode, Subscribe/Next buttons).
+- **Kafka producer vs. consumer** – Both apps reuse the message preview pane, but diverge slightly in controls: the producer focuses on message composition (topic, optional key, payload preview), whereas the consumer emphasises subscription management (topic dropdown, offset mode, Subscribe/Next buttons).
 - **Schema registry metadata** – The registry-aware apps share subject/version selectors and metadata badges, enabling a single control flow for registry navigation once the client properties are connected.
 
 ## Template factoring opportunities

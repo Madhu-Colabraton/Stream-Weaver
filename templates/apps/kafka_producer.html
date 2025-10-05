@@ -16,7 +16,8 @@
       data-endpoint-subjects="{{ endpoints.subjects }}"
       data-endpoint-topics="{{ endpoints.topics }}"
       data-endpoint-versions="{{ endpoints.versions }}"
-      data-endpoint-send="{{ endpoints.send }}">
+      data-endpoint-send="{{ endpoints.send }}"
+      data-endpoint-app-properties="{{ url_for('kafka_producer.api_app_properties') }}">
   <header class="app-header">
     <h1>{{ app_title }}</h1>
   </header>
@@ -30,7 +31,7 @@
     </div>
     <div class="leftcluster">
       <span class="bar-label">My App Properties</span>
-      <input id="appPropsFile" type="file" accept=".json,application/json" />
+      <input id="appPropsFile" type="file" accept=".json,.avro,application/json,application/avro" />
       <button id="btnAppPropsUse" class="secondary" disabled>Use</button>
       <label for="chkAppPropsMessageHeader">
         <input type="checkbox" id="chkAppPropsMessageHeader" disabled />
@@ -69,8 +70,9 @@
     <div class="leftcluster">
       <span class="bar-label">Kafka Topic</span>
       <label for="kafkaTopic" class="visually-hidden">Kafka topic</label>
-      <input id="kafkaTopic" type="text" placeholder="Topic (optional)" autocomplete="off" list="kafkaTopicList" />
-      <datalist id="kafkaTopicList"></datalist>
+      <select id="kafkaTopic" disabled>
+        <option value="" selected disabled>Select topic…</option>
+      </select>
       <label for="kafkaPartition" class="visually-hidden">Kafka partition</label>
       <select id="kafkaPartition" disabled>
         <option value="" selected>Partition (any)</option>

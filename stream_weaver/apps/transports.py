@@ -299,6 +299,99 @@ class KafkaTransport:
         )
         return None, role
 
+    def infer_topic_candidates(
+        self, subject: Optional[str]
+    ) -> List[Tuple[str, str]]:
+        """Return candidate topics inferred from a Schema Registry subject."""
+
+        if not isinstance(subject, str):
+            return []
+
+        subject_key = subject.strip()
+        if not subject_key:
+            return []
+
+        working = subject_key
+        role = self._detect_role_from_prefix(working)
+        working, role = self._strip_role_prefix(working, role)
+        working = working.strip()
+        if not working:
+            return []
+
+        lowered = working.lower()
+        suffix_candidate: Optional[str] = None
+        suffix_topic: Optional[str] = None
+
+        for suffix, suffix_role in self._ROLE_SUFFIXES:
+            suffix_lower = suffix.lower()
+            if lowered.endswith(suffix_lower):
+                candidate = working[: -len(suffix)].strip()
+                if candidate:
+                    if role is None:
+                        role = suffix_role
+                    suffix_candidate = candidate
+                    final_topic, resolved_role = self._finalise_topic_candidate(candidate, role)
+                    if final_topic:
+                        suffix_topic = final_topic
+                        role = resolved_role
+                        working = candidate
+                        lowered = working.lower()
+                break
+
+        topic_record_candidate: Optional[str] = None
+        for strategy in self._SUBJECT_STRATEGIES:
+            try:
+                candidate = strategy(working)
+            except Exception:  # pragma: no cover - defensive against custom hooks
+                continue
+            if not candidate:
+                continue
+            final_topic, resolved_role = self._finalise_topic_candidate(candidate, role)
+            if final_topic:
+                topic_record_candidate = final_topic
+                role = resolved_role
+                break
+
+        record_name_candidate: Optional[str] = None
+        if "-" in working:
+            base, tail = working.rsplit("-", 1)
+            tail_clean = tail.strip()
+            if tail_clean.lower() in {"json", "avro", "proto", "protobuf", "binary"}:
+                base_topic, resolved_role = self._finalise_topic_candidate(base, role)
+                if base_topic:
+                    record_name_candidate = base_topic
+                    role = resolved_role
+
+        if record_name_candidate is None and "." in working:
+            record_tail = working.rsplit(".", 1)[-1].strip()
+            if record_tail and record_tail.lower() not in {"key", "value"}:
+                base_topic, resolved_role = self._finalise_topic_candidate(record_tail, role)
+                if base_topic:
+                    record_name_candidate = base_topic
+                    role = resolved_role
+
+        topic_name_candidate: Optional[str] = None
+        if suffix_topic:
+            topic_name_candidate = suffix_topic
+        elif suffix_candidate:
+            base_topic, _resolved_role = self._finalise_topic_candidate(suffix_candidate, role)
+            if base_topic:
+                topic_name_candidate = base_topic
+
+        ordered: List[Tuple[str, str]] = []
+        seen: set[str] = set()
+        for topic, label in (
+            (topic_record_candidate, "topic-record-name"),
+            (topic_name_candidate, "topic-name"),
+            (record_name_candidate, "record-name"),
+        ):
+            if not topic or topic in seen:
+                continue
+            seen.add(topic)
+            ordered.append((topic, label))
+
+        return ordered
+
     @staticmethod
     def _detect_role_from_prefix(subject: str) -> Optional[str]:
         lowered = subject.lower()
@@ -386,32 +479,19 @@ class KafkaTransport:
         if explicit_candidate:
             return explicit_candidate
 
-        inferred_topic, _role = self._derive_topic_from_subject(subject)
-        if inferred_topic:
-            return inferred_topic
-
         properties = client_properties or {}
 
-        subject_key_candidates: List[str] = []
         subject_key: Optional[str] = None
         if isinstance(subject, str) and subject.strip():
             subject_key = subject.strip()
-            subject_key_candidates.append(
-                f"streamweaver.producer.topic.{subject_key}"
-            )
-            env_key = (
-                f"STREAM_WEAVER_KAFKA_TOPIC_"
-                f"{self._normalise_subject_for_env(subject_key)}"
-            )
-            env_topic = self._env.get(env_key)
-            if isinstance(env_topic, str) and env_topic.strip():
-                return env_topic.strip()
 
+        candidates = self.infer_topic_candidates(subject)
+        if candidates:
+            return candidates[0][0]
 
-        for candidate in subject_key_candidates:
-            topic_value = properties.get(candidate)
-            if isinstance(topic_value, str) and topic_value.strip():
-                return topic_value.strip()
+        configured_topic = self._extract_configured_topic(subject, properties)
+        if isinstance(configured_topic, str) and configured_topic.strip():
+            return configured_topic.strip()
 
         default_topic = properties.get("streamweaver.producer.topic") or properties.get(
             "topic"
@@ -424,11 +504,12 @@ class KafkaTransport:
             return env_default.strip()
 
         prefix = properties.get("streamweaver.producer.topic_prefix")
-        if not prefix:
-            prefix = self._env.get("STREAM_WEAVER_KAFKA_TOPIC_PREFIX")
-            
         if prefix and subject_key:
             return f"{prefix}{self._normalise_subject_for_topic(subject_key)}"
+
+        env_prefix = self._env.get("STREAM_WEAVER_KAFKA_TOPIC_PREFIX")
+        if env_prefix and subject_key:
+            return f"{env_prefix}{self._normalise_subject_for_topic(subject_key)}"
 
         return None
 
@@ -442,6 +523,49 @@ class KafkaTransport:
         """Public wrapper around :meth:`_resolve_topic` for reuse in helpers."""
 
         return self._resolve_topic(explicit_topic, subject, client_properties)
+
+    def _extract_configured_topic(
+        self, subject: Optional[str], client_properties: Mapping[str, str] | None
+    ) -> Optional[str]:
+        if not isinstance(subject, str):
+            return None
+        subject_key = subject.strip()
+        if not subject_key:
+            return None
+
+        properties = client_properties or {}
+        property_key = f"streamweaver.producer.topic.{subject_key}"
+        property_topic = properties.get(property_key)
+        if isinstance(property_topic, str) and property_topic.strip():
+            return property_topic.strip()
+
+        env_key = (
+            f"STREAM_WEAVER_KAFKA_TOPIC_{self._normalise_subject_for_env(subject_key)}"
+        )
+        env_topic = self._env.get(env_key)
+        if isinstance(env_topic, str) and env_topic.strip():
+            return env_topic.strip()
+
+        return None
+
+    def _baseline_topic_from_subject(self, subject: str) -> Optional[str]:
+        working = subject.strip()
+        if not working:
+            return None
+        role = self._detect_role_from_prefix(working)
+        working, role = self._strip_role_prefix(working, role)
+        working = working.strip()
+        if not working:
+            return None
+
+        lowered = working.lower()
+        for suffix, _role in self._ROLE_SUFFIXES:
+            suffix_lower = suffix.lower()
+            if lowered.endswith(suffix_lower):
+                candidate = working[: -len(suffix)].strip()
+                if candidate:
+                    return candidate
+        return working
 
     def fetch_topic_partitions(
         self,
@@ -769,6 +893,10 @@ class KafkaTransport:
     ) -> Optional[Dict[str, Any]]:
         config = self._build_producer_config(client_properties)
         resolved_topic = self._resolve_topic(topic, subject, client_properties)
+        if topic is None:
+            configured_topic = self._extract_configured_topic(subject, client_properties)
+            if configured_topic:
+                resolved_topic = configured_topic
 
         base_ack: Dict[str, Any] = {}
         if session_id:

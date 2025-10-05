@@ -1628,7 +1628,7 @@ def list_topics():
             requested_subjects.append(candidate)
 
     try:
-        topics, subject_topics, topic_partitions = collect_subject_topics(
+        topics, subject_topics, topic_partitions, topic_candidates = collect_subject_topics(
             session, subjects=requested_subjects if requested_subjects else None
         )
     except SchemaRegistryConnectionError:
@@ -1636,11 +1636,20 @@ def list_topics():
     except SchemaRegistryError as exc:
         return jsonify(error=str(exc)), 502
 
+    candidate_payload = {
+        subject: [
+            {"topic": topic, "strategy": strategy}
+            for topic, strategy in entries
+        ]
+        for subject, entries in (topic_candidates or {}).items()
+    }
+
     return jsonify(
         session=session_id,
         topics=topics,
         subject_topics=subject_topics,
         topic_partitions=topic_partitions,
+        subject_topic_candidates=candidate_payload,
     )
 
 
@@ -1690,7 +1699,7 @@ def api_subscribe():
     version = payload.get("version")
 
     try:
-        topics, subject_topics, topic_partitions = collect_subject_topics(
+        topics, subject_topics, topic_partitions, _topic_candidates = collect_subject_topics(
             session, subjects=[requested_subject] if requested_subject else None
         )
     except SchemaRegistryConnectionError:
