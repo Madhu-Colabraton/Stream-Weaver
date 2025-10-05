@@ -255,6 +255,40 @@ def test_schema_studio_loads_avro_container_from_url(client, monkeypatch):
     assert payload["populated"] == record
 
 
+def test_schema_studio_serializes_avro_bytes_record(client):
+    schema = {
+        "type": "record",
+        "name": "BinaryPayload",
+        "fields": [
+            {"name": "identifier", "type": "string"},
+            {"name": "payload", "type": "bytes"},
+            {"name": "values", "type": {"type": "array", "items": "bytes"}},
+        ],
+    }
+    record = {
+        "identifier": "event-1",
+        "payload": b"\x00\x01\xff",
+        "values": [b"\x02", b"\x03"],
+    }
+    buffer = BytesIO()
+    avro_writer(buffer, schema, [record])
+
+    data = {"file": (BytesIO(buffer.getvalue()), "binary.avro")}
+
+    response = client.post("/api/load", data=data, content_type="multipart/form-data")
+    assert response.status_code == 200
+    payload = response.get_json()
+
+    assert payload["kind"] == "avro"
+    assert payload["metadata"]["name"] == "binary.avro"
+    assert payload["flattened_schema"]["name"] == "BinaryPayload"
+    assert payload["populated"]["identifier"] == record["identifier"]
+    expected_payload = f"base64:{base64.b64encode(record['payload']).decode('ascii')}"
+    expected_values = [f"base64:{base64.b64encode(item).decode('ascii')}" for item in record["values"]]
+    assert payload["populated"]["payload"] == expected_payload
+    assert payload["populated"]["values"] == expected_values
+
+
 def test_registry_session_upload(client, monkeypatch):
     class DummySession:
         def __init__(self, settings, *, client_properties=None):

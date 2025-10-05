@@ -1,10 +1,11 @@
 """Stream-Weaver Schema-Studio (App A)."""
 from __future__ import annotations
 
+import base64
 import json
 import os
 from collections import OrderedDict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 from urllib.parse import unquote, urlparse
 
@@ -115,6 +116,20 @@ def _schema_source_from_request() -> SchemaSource:
     metadata = {"name": name} if name else {}
     return SchemaSource(url=url, metadata=metadata)
 
+
+def _json_safe_populated(value: Any) -> Any:
+    if isinstance(value, bytes):
+        encoded = base64.b64encode(value).decode("ascii")
+        return f"base64:{encoded}"
+
+    if isinstance(value, Mapping):
+        return {key: _json_safe_populated(child) for key, child in value.items()}
+
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        return [_json_safe_populated(child) for child in value]
+
+    return value
+
 @schema_studio.get("/schema-studio/")
 @schema_studio.get("/schema-studio")
 def schema_studio_home():
@@ -149,7 +164,7 @@ def api_load():
         if metadata:
             view_model.metadata.update(metadata)
         if container_preview.first_record is not None:
-            view_model.populated = container_preview.first_record
+            view_model.populated = _json_safe_populated(container_preview.first_record)
         return jsonify(view_model.as_dict())
 
     raw_text = fetch_result.text
@@ -186,7 +201,7 @@ def _build_inferred_result(raw_text: str, metadata: dict[str, Any]):
     view_model = workflow.build_view_model(kind, flattened)
     if metadata:
         view_model.metadata.update(metadata)
-    view_model.populated = record
+    view_model.populated = _json_safe_populated(record)
     return view_model.as_dict()
 
 
