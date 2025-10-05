@@ -13,6 +13,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from stream_weaver import create_app
+from stream_weaver.apps.schema_studio import _json_safe_populated
 from stream_weaver.core import DeliveryResult, FetchError, SchemaSource
 from stream_weaver.apps.kafka_consumer import (
     SUBSCRIPTIONS,
@@ -287,6 +288,22 @@ def test_schema_studio_serializes_avro_bytes_record(client):
     expected_values = [f"base64:{base64.b64encode(item).decode('ascii')}" for item in record["values"]]
     assert payload["populated"]["payload"] == expected_payload
     assert payload["populated"]["values"] == expected_values
+
+
+def test_json_safe_populated_handles_memoryview_and_bytearray():
+    raw = bytearray(b"\x10\x20")
+    view = memoryview(b"\xff")
+    nested = {"chunks": [memoryview(b"\x00\x01")], "raw": raw, "view": view}
+
+    result = _json_safe_populated(nested)
+
+    expected_raw = f"base64:{base64.b64encode(bytes(raw)).decode('ascii')}"
+    expected_view = f"base64:{base64.b64encode(view.tobytes()).decode('ascii')}"
+    expected_nested = f"base64:{base64.b64encode(b'\x00\x01').decode('ascii')}"
+
+    assert result["raw"] == expected_raw
+    assert result["view"] == expected_view
+    assert result["chunks"] == [expected_nested]
 
 
 def test_registry_session_upload(client, monkeypatch):

@@ -118,8 +118,9 @@ def _schema_source_from_request() -> SchemaSource:
 
 
 def _json_safe_populated(value: Any) -> Any:
-    if isinstance(value, bytes):
-        encoded = base64.b64encode(value).decode("ascii")
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        raw_bytes = value if isinstance(value, bytes) else bytes(value)
+        encoded = base64.b64encode(raw_bytes).decode("ascii")
         return f"base64:{encoded}"
 
     if isinstance(value, Mapping):
