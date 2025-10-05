@@ -3,11 +3,13 @@ import importlib
 import json
 import pathlib
 import sys
+from datetime import date, datetime, time, timezone
 from io import BytesIO
 from datetime import date, datetime, time
 
 import pytest
 from fastavro import reader as avro_reader, writer as avro_writer
+from fastavro.schema import parse_schema
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -751,6 +753,113 @@ def test_kafka_consumer_next_consumes_transport_message(client, registry_session
     assert empty_response.get_json()["status"] == "empty"
 
 
+def test_kafka_consumer_next_sanitizes_temporal_and_bytes_payload(
+    client, registry_session_id
+):
+    subject = "stream-weaver.customer-value"
+    topics_response = client.get(
+        f"/kafka-consumer/api/topics?session={registry_session_id}&subject={subject}"
+    )
+    topic = topics_response.get_json()["subject_topics"][subject]
+
+    subscribe_response = client.post(
+        "/kafka-consumer/api/subscribe",
+        json={"session": registry_session_id, "subject": subject, "topic": topic},
+    )
+    assert subscribe_response.status_code == 200
+
+    avro_schema = {
+        "type": "record",
+        "name": "TemporalRecord",
+        "fields": [
+            {"name": "id", "type": "string"},
+            {"name": "binary_blob", "type": "bytes"},
+            {"name": "event_date", "type": {"type": "int", "logicalType": "date"}},
+            {"name": "event_time", "type": {"type": "int", "logicalType": "time-millis"}},
+            {
+                "name": "event_timestamp",
+                "type": {"type": "long", "logicalType": "timestamp-micros"},
+            },
+        ],
+    }
+
+    temporal_record = {
+        "id": "event-1",
+        "binary_blob": b"\x00\x01\x02\x03",
+        "event_date": date(2024, 6, 1),
+        "event_time": time(7, 8, 9, 654000),
+        "event_timestamp": datetime(2024, 6, 1, 7, 8, 9, 987654, tzinfo=timezone.utc),
+    }
+
+    buffer = BytesIO()
+    avro_writer(buffer, parse_schema(avro_schema), [temporal_record])
+    buffer.seek(0)
+    decoded_record = next(avro_reader(BytesIO(buffer.getvalue())))
+
+    header_bytes = b"\x00\xff"
+    header_base64 = base64.b64encode(header_bytes).decode("ascii")
+    expected_blob_base64 = base64.b64encode(b"\x00\x01\x02\x03").decode("ascii")
+    transport_timestamp = datetime(2024, 6, 1, 7, 8, 9, 987654, tzinfo=timezone.utc)
+
+    subscription = SUBSCRIPTIONS.get(registry_session_id)
+    assert subscription is not None
+    kafka_consumer_module._ensure_subscription_queue(subscription)
+    message_entry = {
+        "id": 1,
+        "offset": 1,
+        "has_value": True,
+        "payload": {
+            "headers": {"kafka": {"binary_header": header_bytes}},
+            "instance": decoded_record,
+            "transport": {
+                "session": registry_session_id,
+                "subject": subject,
+                "topic": topic,
+                "partition": 0,
+                "timestamp": transport_timestamp,
+            },
+        },
+        "metadata": {
+            "transport": {"arrival": transport_timestamp},
+            "ingest_time": transport_timestamp,
+        },
+    }
+
+    with subscription.queue_lock:
+        subscription.message_queue.append(message_entry)
+        subscription.message_notified = True
+
+    next_response = client.post(
+        "/kafka-consumer/api/next",
+        json={"session": registry_session_id},
+    )
+    assert next_response.status_code == 200
+    payload = next_response.get_json()
+
+    payload_instance = payload["payload"]["instance"]
+    assert payload_instance["binary_blob"] == expected_blob_base64
+    assert payload_instance["event_date"] == "2024-06-01"
+    assert payload_instance["event_time"] == "07:08:09.654000"
+    assert (
+        payload_instance["event_timestamp"]
+        == "2024-06-01T07:08:09.987654+00:00"
+    )
+
+    headers = payload["headers"]
+    assert headers["kafka"]["binary_header"] == header_base64
+
+    transport_info = payload["transport"]
+    assert transport_info["timestamp"] == "2024-06-01T07:08:09.987654+00:00"
+
+    metadata = payload["metadata"]
+    assert metadata["timestamp"] == "2024-06-01T07:08:09.987654+00:00"
+    assert metadata["arrival"] == "2024-06-01T07:08:09.987654+00:00"
+    assert metadata["ingest_time"] == "2024-06-01T07:08:09.987654+00:00"
+
+    validated_instance = payload["validated_instance"]
+    assert validated_instance["binary_blob"] == expected_blob_base64
+    assert validated_instance["event_time"] == "07:08:09.654000"
+
 def test_kafka_consumer_next_uses_server_buffer(client, registry_session_id):
     subject = "stream-weaver.customer-value"
     topics_response = client.get(
@@ -975,3 +1084,35 @@ def test_consumer_validates_and_reuses_delivery(client, registry_session_id):
     kafka_ack = transport_ack.get("kafka")
     if kafka_ack is not None:
         assert kafka_ack.get("status") in {"skipped", "delivered", "error", "timeout"}
+
+
+def test_kafka_consumer_consume_sanitizes_bytes_fields(client):
+    subject = "stream-weaver.binary-value"
+    binary_schema = {
+        "type": "record",
+        "name": "BinaryMessage",
+        "fields": [
+            {"name": "id", "type": "string"},
+            {"name": "payload", "type": "bytes"},
+        ],
+    }
+    session = InMemorySchemaRegistrySession({subject: [json.dumps(binary_schema)]})
+    session_id = SESSION_STORE.create(session, session_id="binary-session")
+
+    payload_bytes = b"\x01\x02\x03"
+    payload_base64 = base64.b64encode(payload_bytes).decode("ascii")
+
+    response = client.post(
+        "/kafka-consumer/api/consume",
+        json={
+            "subject": subject,
+            "session": session_id,
+            "instance": {"id": "bin-1", "payload": payload_base64},
+        },
+    )
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["kind"] == "avro"
+    validated = data["validated_instance"]
+    assert validated["payload"] == payload_base64
+    assert isinstance(validated["payload"], str)

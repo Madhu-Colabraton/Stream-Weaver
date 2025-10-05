@@ -20,6 +20,8 @@ from stream_weaver.core import (
     SchemaSource,
 )
 
+from .json_utils import json_safe_data
+
 try:  # pragma: no cover - optional dependency
     from confluent_kafka import (
         Consumer as ConfluentConsumer,
@@ -2008,6 +2010,12 @@ def api_next():
     if not isinstance(instance_payload, dict):
         instance_payload = None
 
+    sanitized_instance = json_safe_data(instance_payload)
+    payload_body = json_safe_data(payload_body)
+    headers_info = json_safe_data(headers_info)
+    transport_info = json_safe_data(transport_info)
+    response_metadata = json_safe_data(response_metadata)
+
     message_id = message_entry.get("id")
     if not isinstance(message_id, int) and isinstance(message_entry.get("offset"), int):
         message_id = message_entry.get("offset")
@@ -2025,7 +2033,7 @@ def api_next():
         payload=payload_body,
         headers=headers_info,
         transport=transport_info,
-        validated_instance=instance_payload,
+        validated_instance=sanitized_instance,
         msgNotifiedToJS=subscription.message_notified,
     )
 
@@ -2058,4 +2066,4 @@ def api_consume():
     except FieldValidationError as exc:
         return jsonify(error=str(exc)), 400
 
-    return jsonify(result)
+    return jsonify(json_safe_data(result))

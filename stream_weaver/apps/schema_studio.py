@@ -24,6 +24,7 @@ from stream_weaver.core import (
 from server.schema_infer import infer_schema_from_payload
 from server.schema_ref import flatten_refs_or_fail
 
+from .json_utils import json_safe_populated
 from .utils import send_delivery
 
 schema_studio = Blueprint("schema_studio", __name__)
@@ -174,9 +175,8 @@ def api_load():
         if metadata:
             view_model.metadata.update(metadata)
         if container_preview.first_record is not None:
-            view_model.populated = _json_safe_populated(container_preview.first_record)
-        response_payload = _json_safe_populated(view_model.as_dict())
-        return jsonify(response_payload)
+            view_model.populated = json_safe_populated(container_preview.first_record)
+        return jsonify(view_model.as_dict())
 
     raw_text = fetch_result.text
     if raw_text is None:
@@ -212,7 +212,7 @@ def _build_inferred_result(raw_text: str, metadata: dict[str, Any]):
     view_model = workflow.build_view_model(kind, flattened)
     if metadata:
         view_model.metadata.update(metadata)
-    view_model.populated = _json_safe_populated(record)
+    view_model.populated = json_safe_populated(record)
     return view_model.as_dict()
 
 
