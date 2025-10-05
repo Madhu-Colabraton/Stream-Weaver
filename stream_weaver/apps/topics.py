@@ -29,7 +29,7 @@ def collect_subject_topics(
     subjects: Optional[Iterable[str]] = None,
     *,
     transport: Optional[KafkaTransport] = None,
-) -> Tuple[List[str], Dict[str, str], Dict[str, int]]:
+) -> Tuple[List[str], Dict[str, str], Dict[str, int], Dict[str, List[Tuple[str, str]]]]:
     """Resolve Kafka topics for the provided Schema Registry session.
 
     When ``subjects`` is omitted or empty, the function queries the session for
@@ -48,20 +48,90 @@ def collect_subject_topics(
     client_properties = getattr(session, "client_properties", None)
 
     subject_topics: Dict[str, str] = {}
+    subject_candidates: Dict[str, List[Tuple[str, str]]] = {}
     unique_topics: List[str] = []
     seen_topics: Set[str] = set()
 
     for subject in resolved_subjects:
-        topic = transport_instance.resolve_topic(subject=subject, client_properties=client_properties)
-        if not topic:
+        resolved_topic = transport_instance.resolve_topic(
+            subject=subject, client_properties=client_properties
+        )
+        configured_topic = None
+        if hasattr(transport_instance, "_extract_configured_topic"):
+            try:
+                configured_topic = transport_instance._extract_configured_topic(  # type: ignore[attr-defined]
+                    subject, client_properties
+                )
+            except Exception:  # pragma: no cover - defensive against custom transports
+                configured_topic = None
+        inferred = transport_instance.infer_topic_candidates(subject)
+
+        configured_topic_key: Optional[str] = None
+        if isinstance(configured_topic, str):
+            configured_topic_key = configured_topic.strip() or None
+
+        inferred_candidates: List[Tuple[str, str]] = []
+        for topic_candidate, strategy in inferred:
+            topic_key = topic_candidate.strip()
+            if not topic_key:
+                continue
+            inferred_candidates.append((topic_key, strategy))
+
+        chosen_topic: Optional[str] = None
+        chosen_strategy: Optional[str] = None
+        strategy_priority: Tuple[str, ...] = (
+            "topic-record-name",
+            "topic-name",
+            "record-name",
+        )
+
+        for preferred in strategy_priority:
+            for topic_key, strategy in inferred_candidates:
+                if strategy == preferred:
+                    chosen_topic = topic_key
+                    chosen_strategy = strategy
+                    break
+            if chosen_topic:
+                break
+
+        if not chosen_topic and configured_topic_key:
+            chosen_topic = configured_topic_key
+            chosen_strategy = "configured"
+
+        if not chosen_topic and isinstance(resolved_topic, str) and resolved_topic.strip():
+            chosen_topic = resolved_topic.strip()
+            chosen_strategy = chosen_strategy or "resolved"
+
+        formatted_candidates: List[Tuple[str, str]] = []
+        seen_candidate_topics: Set[str] = set()
+
+        if chosen_topic:
+            primary_strategy = (
+                "configured" if configured_topic_key else chosen_strategy or ""
+            )
+            formatted_candidates.append((chosen_topic, primary_strategy))
+            seen_candidate_topics.add(chosen_topic)
+
+        if configured_topic_key and configured_topic_key not in seen_candidate_topics:
+            formatted_candidates.append((configured_topic_key, "configured"))
+            seen_candidate_topics.add(configured_topic_key)
+
+        for topic_key, strategy in inferred_candidates:
+            if topic_key in seen_candidate_topics:
+                continue
+            formatted_candidates.append((topic_key, strategy))
+            seen_candidate_topics.add(topic_key)
+
+        if formatted_candidates:
+            subject_candidates[subject] = formatted_candidates
+
+        if not chosen_topic:
             continue
-        candidate = topic.strip()
-        if not candidate:
-            continue
-        subject_topics[subject] = candidate
-        if candidate not in seen_topics:
-            seen_topics.add(candidate)
-            unique_topics.append(candidate)
+
+        subject_topics[subject] = chosen_topic
+        if chosen_topic not in seen_topics:
+            seen_topics.add(chosen_topic)
+            unique_topics.append(chosen_topic)
 
     unique_topics.sort()
 
@@ -69,4 +139,4 @@ def collect_subject_topics(
         unique_topics, client_properties=client_properties
     )
 
-    return unique_topics, subject_topics, topic_partitions
+    return unique_topics, subject_topics, topic_partitions, subject_candidates

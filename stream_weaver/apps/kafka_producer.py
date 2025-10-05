@@ -11,6 +11,7 @@ from stream_weaver.core import SchemaProcessingError
 from .registry import SESSION_STORE, SchemaRegistryError
 from .topics import collect_subject_topics
 from .workflows import ProducerWorkflow
+from .utils import convert_app_properties_payload
 
 kafka_producer = Blueprint("kafka_producer", __name__, url_prefix="/kafka-producer")
 workflow = ProducerWorkflow(session_store=SESSION_STORE)
@@ -107,18 +108,92 @@ def list_topics():
             requested_subjects.append(candidate)
 
     try:
-        topics, subject_topics, topic_partitions = collect_subject_topics(
+        topics, subject_topics, topic_partitions, topic_candidates = collect_subject_topics(
             session, subjects=requested_subjects if requested_subjects else None
         )
     except SchemaRegistryError as exc:
         return jsonify(error=str(exc)), 502
+
+    candidate_payload = {
+        subject: [
+            {"topic": topic, "strategy": strategy}
+            for topic, strategy in entries
+        ]
+        for subject, entries in (topic_candidates or {}).items()
+    }
 
     return jsonify(
         session=session_id,
         topics=topics,
         subject_topics=subject_topics,
         topic_partitions=topic_partitions,
+        subject_topic_candidates=candidate_payload,
     )
+
+
+@kafka_producer.post("/api/app-properties")
+def api_app_properties():
+    file_storage = request.files.get("file")
+    json_payload: Optional[Dict[str, Any]] = None
+    avro_payload: Optional[Dict[str, Any]] = None
+    source_format = "unknown"
+    file_name = ""
+
+    if file_storage:
+        file_name = file_storage.filename or ""
+        raw_bytes = file_storage.read()
+        if not raw_bytes:
+            return jsonify(error="App-properties file was empty."), 400
+
+        mimetype = (file_storage.mimetype or "").lower()
+        extension = file_name.lower().rsplit(".", 1)[-1] if "." in file_name else ""
+        is_avro = mimetype in {"application/avro", "avro/binary"} or extension == "avro"
+
+        if is_avro:
+            try:
+                json_payload, avro_payload = convert_app_properties_payload(avro_bytes=raw_bytes)
+            except ValueError as exc:
+                return jsonify(error=str(exc)), 400
+            source_format = "avro"
+        else:
+            try:
+                text = raw_bytes.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                return jsonify(error=f"App-properties file must be UTF-8: {exc}"), 400
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError as exc:
+                return jsonify(error=f"App-properties JSON is invalid: {exc}"), 400
+            if not isinstance(parsed, dict):
+                return jsonify(error="App-properties JSON must contain an object of key/value pairs."), 400
+            try:
+                json_payload, avro_payload = convert_app_properties_payload(json_source=parsed)
+            except ValueError as exc:
+                return jsonify(error=str(exc)), 400
+            source_format = "json"
+    else:
+        try:
+            payload = request.get_json(force=True, silent=False)
+        except Exception:
+            payload = None
+        if not isinstance(payload, dict):
+            return jsonify(error="Provide a JSON body or file upload for app-properties."), 400
+        raw_json = payload.get("json")
+        if not isinstance(raw_json, dict):
+            return jsonify(error="JSON payload must include a 'json' object."), 400
+        try:
+            json_payload, avro_payload = convert_app_properties_payload(json_source=raw_json)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        source_format = payload.get("format") or "json"
+
+    response_body: Dict[str, Any] = {
+        "json": json_payload or {},
+        "avro": avro_payload or {},
+        "source": {"format": source_format, "filename": file_name},
+    }
+
+    return jsonify(response_body)
 
 
 @kafka_producer.post("/api/send")

@@ -530,6 +530,7 @@
         : null;
       const topicMap = new Map();
       const topicSubjectsMap = new Map();
+      const topicCandidateMap = new Map();
       if (mappingSource && typeof mappingSource === "object") {
         Object.entries(mappingSource).forEach(([subject, topic]) => {
           if (typeof subject !== "string") return;
@@ -549,6 +550,43 @@
 
       safeRegistryState.topicBySubject = topicMap;
       safeRegistryState.subjectByTopic = topicSubjectsMap;
+
+      const candidateSource = payload && typeof payload === "object"
+        ? (payload.subject_topic_candidates
+          || payload.subjectTopicCandidates
+          || payload.topic_candidates
+          || payload.topicCandidates)
+        : null;
+
+      if (candidateSource && typeof candidateSource === "object") {
+        Object.entries(candidateSource).forEach(([subject, entries]) => {
+          if (typeof subject !== "string") return;
+          const subjectKey = subject.trim();
+          if (!subjectKey) return;
+          const normalized = Array.isArray(entries)
+            ? entries
+              .map((entry) => {
+                if (!entry || typeof entry !== "object") return null;
+                const topicValue = typeof entry.topic === "string"
+                  ? entry.topic.trim()
+                  : typeof entry.topic === "number"
+                    ? String(entry.topic)
+                    : "";
+                if (!topicValue) return null;
+                const strategyValue = typeof entry.strategy === "string"
+                  ? entry.strategy.trim()
+                  : "";
+                return { topic: topicValue, strategy: strategyValue };
+              })
+              .filter((entry) => entry && entry.topic)
+            : [];
+          if (normalized.length > 0) {
+            topicCandidateMap.set(subjectKey, normalized);
+          }
+        });
+      }
+
+      safeRegistryState.topicCandidatesBySubject = topicCandidateMap;
 
       const partitionsSource = payload && typeof payload === "object"
         ? (payload.topic_partitions || payload.topicPartitions)
@@ -586,6 +624,9 @@
       }
 
       topicMap.forEach((topic) => addTopicCandidate(topic));
+      topicCandidateMap.forEach((entries) => {
+        entries.forEach((entry) => addTopicCandidate(entry.topic));
+      });
 
       uniqueTopics.sort((a, b) => a.localeCompare(b));
       safeRegistryState.availableTopics = uniqueTopics;

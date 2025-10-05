@@ -42,7 +42,7 @@ test('consumer subscribe omits partition when not manually selected', () => {
   const resolved = resolveConsumerRequestDetail(detail);
   const payload = buildConsumerRequestPayload(resolved);
 
-  assert.equal(resolved.partition, '0');
+  assert.equal(resolved.partition, '');
   assert.equal(resolved.partitionProvided, false);
   assert.equal(Object.prototype.hasOwnProperty.call(payload, 'partition'), false);
 });
