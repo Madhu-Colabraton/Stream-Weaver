@@ -1,9 +1,10 @@
-import json
 import base64
 import importlib
+import json
 import pathlib
 import sys
 from io import BytesIO
+from datetime import date, datetime, time
 
 import pytest
 from fastavro import reader as avro_reader, writer as avro_writer
@@ -304,6 +305,26 @@ def test_json_safe_populated_handles_memoryview_and_bytearray():
     assert result["raw"] == expected_raw
     assert result["view"] == expected_view
     assert result["chunks"] == [expected_nested]
+
+
+def test_json_safe_populated_serializes_temporal_values():
+    temporal_record = {
+        "date": date(2021, 7, 26),
+        "time": time(14, 3, 45, 120000),
+        "datetime": datetime(2021, 7, 26, 14, 3, 45, 120000),
+        "nested": [
+            {"when": datetime(2020, 1, 2, 3, 4, 5)},
+            time(9, 30, 15),
+        ],
+    }
+
+    result = _json_safe_populated(temporal_record)
+
+    assert result["date"] == temporal_record["date"].isoformat()
+    assert result["time"] == temporal_record["time"].isoformat()
+    assert result["datetime"] == temporal_record["datetime"].isoformat()
+    assert result["nested"][0]["when"] == temporal_record["nested"][0]["when"].isoformat()
+    assert result["nested"][1] == temporal_record["nested"][1].isoformat()
 
 
 def test_registry_session_upload(client, monkeypatch):

@@ -6,6 +6,7 @@ import json
 import os
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
+from datetime import date, datetime, time
 from typing import Any, Optional
 from urllib.parse import unquote, urlparse
 
@@ -122,6 +123,9 @@ def _json_safe_populated(value: Any) -> Any:
         raw_bytes = value if isinstance(value, bytes) else bytes(value)
         encoded = base64.b64encode(raw_bytes).decode("ascii")
         return f"base64:{encoded}"
+
+    if isinstance(value, (datetime, date, time)):
+        return value.isoformat()
 
     if isinstance(value, Mapping):
         return {key: _json_safe_populated(child) for key, child in value.items()}
