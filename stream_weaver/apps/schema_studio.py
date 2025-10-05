@@ -1,10 +1,12 @@
 """Stream-Weaver Schema-Studio (App A)."""
 from __future__ import annotations
 
+import base64
 import json
 import os
 from collections import OrderedDict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from datetime import date, datetime, time
 from typing import Any, Optional
 from urllib.parse import unquote, urlparse
 
@@ -116,6 +118,29 @@ def _schema_source_from_request() -> SchemaSource:
     metadata = {"name": name} if name else {}
     return SchemaSource(url=url, metadata=metadata)
 
+
+def _json_safe_populated(value: Any) -> Any:
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        raw_bytes = value if isinstance(value, bytes) else bytes(value)
+        encoded = base64.b64encode(raw_bytes).decode("ascii")
+        return f"base64:{encoded}"
+
+    if isinstance(value, (datetime, date, time)):
+        return value.isoformat()
+
+    if isinstance(value, Mapping):
+        try:
+            return type(value)(
+                (key, _json_safe_populated(child)) for key, child in value.items()
+            )
+        except TypeError:
+            return {key: _json_safe_populated(child) for key, child in value.items()}
+
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        return [_json_safe_populated(child) for child in value]
+
+    return value
+
 @schema_studio.get("/schema-studio/")
 @schema_studio.get("/schema-studio")
 def schema_studio_home():
@@ -164,13 +189,13 @@ def api_load():
         if _looks_like_raw_payload(result):
             inferred = _build_inferred_result(raw_text, metadata)
             if inferred is not None:
-                return jsonify(inferred)
-        return jsonify(result.as_dict())
+                return jsonify(_json_safe_populated(inferred))
+        return jsonify(_json_safe_populated(result.as_dict()))
     except (SchemaProcessingError, ValueError) as exc:
         inferred = _build_inferred_result(raw_text, metadata)
         if inferred is None:
             return jsonify(error=str(exc)), 400
-        return jsonify(inferred)
+        return jsonify(_json_safe_populated(inferred))
 
 
 def _build_inferred_result(raw_text: str, metadata: dict[str, Any]):
