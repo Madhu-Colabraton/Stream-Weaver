@@ -218,6 +218,31 @@ if (typeof globalThis === "object" && globalThis !== null) {
   }
 }
 
+function serializeExportPayload(payload) {
+  if (!payload || typeof payload !== "object") {
+    return null;
+  }
+
+  if (typeof stringifyJsonValue === "function") {
+    const serialised = stringifyJsonValue(payload);
+    if (typeof serialised === "string" && serialised.trim() !== "") {
+      return serialised;
+    }
+  }
+
+  try {
+    return JSON.stringify(payload, (key, value) => (
+      typeof value === "bigint" ? value.toString() : value
+    ));
+  } catch {
+    return null;
+  }
+}
+
+if (typeof globalThis === "object" && globalThis !== null) {
+  globalThis.serializeExportPayload = serializeExportPayload;
+}
+
 // ---------- DOM ----------
 const fileInput        = document.getElementById("fileInput");
 const schemaUrl        = document.getElementById("schemaUrl");
@@ -7969,14 +7994,21 @@ if (primaryActionButton && usesLegacyExport) {
 
     try {
       const exportUrl = API_ENDPOINTS.export;
+      const payload = {
+        kind: CURRENT.kind,
+        flattened_schema: CURRENT.flattened_schema,
+        instance,
+      };
+      const serializedBody = serializeExportPayload(payload);
+      if (typeof serializedBody !== "string" || serializedBody.length === 0) {
+        setStatus("Failed to prepare export payload.", "err");
+        console.error("Failed to serialise export payload", payload);
+        return;
+      }
       const res = await fetch(exportUrl, {
         method: "POST",
-        headers: {"Content-Type":"application/json"},
-        body: JSON.stringify({
-          kind: CURRENT.kind,
-          flattened_schema: CURRENT.flattened_schema,
-          instance
-        })
+        headers: { "Content-Type": "application/json" },
+        body: serializedBody,
       });
 
       if (!res.ok) {
