@@ -29,24 +29,32 @@ def _interpret_app_properties_payload(
     format_value = app_properties.get("format")
     format_hint = format_value.lower().strip() if isinstance(format_value, str) else None
 
-    json_entries = None
-    json_candidate = app_properties.get("json")
-    if isinstance(json_candidate, dict):
-        json_entries = dict(json_candidate)
+    json_entries: Dict[str, Any] | None = None
+    if "json" in app_properties:
+        json_candidate = app_properties.get("json")
+        if isinstance(json_candidate, dict):
+            json_entries = dict(json_candidate)
+        elif json_candidate is None:
+            json_entries = None
 
-    avro_payload = None
-    avro_candidate = app_properties.get("avro")
-    if isinstance(avro_candidate, dict):
-        avro_payload = {}
-        entries_candidate = avro_candidate.get("entries")
-        if isinstance(entries_candidate, dict):
-            avro_payload["entries"] = dict(entries_candidate)
-        binary_candidate = avro_candidate.get("binary")
-        if isinstance(binary_candidate, str):
-            avro_payload["binary"] = binary_candidate
-        schema_candidate = avro_candidate.get("schema")
-        if isinstance(schema_candidate, dict):
-            avro_payload["schema"] = dict(schema_candidate)
+    avro_payload: Dict[str, Any] | None = None
+    if "avro" in app_properties:
+        avro_candidate = app_properties.get("avro")
+        if isinstance(avro_candidate, dict):
+            avro_payload = {}
+            entries_candidate = avro_candidate.get("entries")
+            if isinstance(entries_candidate, dict):
+                avro_payload["entries"] = dict(entries_candidate)
+            binary_candidate = avro_candidate.get("binary")
+            if isinstance(binary_candidate, str):
+                avro_payload["binary"] = binary_candidate
+            schema_candidate = avro_candidate.get("schema")
+            if isinstance(schema_candidate, dict):
+                avro_payload["schema"] = dict(schema_candidate)
+            if not avro_payload:
+                avro_payload = None
+        elif avro_candidate is None:
+            avro_payload = None
 
     entries_candidate = app_properties.get("entries")
     if isinstance(entries_candidate, dict):
@@ -55,6 +63,16 @@ def _interpret_app_properties_payload(
             avro_payload.setdefault("entries", dict(entries_candidate))
         elif json_entries is None:
             json_entries = dict(entries_candidate)
+
+    binary_candidate = app_properties.get("binary")
+    if isinstance(binary_candidate, str):
+        avro_payload = avro_payload or {}
+        avro_payload["binary"] = binary_candidate
+
+    schema_candidate = app_properties.get("schema")
+    if isinstance(schema_candidate, dict):
+        avro_payload = avro_payload or {}
+        avro_payload["schema"] = dict(schema_candidate)
 
     if json_entries is None and avro_payload is None:
         recognised = {"format", "json", "avro", "entries", "binary", "schema"}
@@ -110,9 +128,11 @@ def _build_avro_app_headers(payload: Dict[str, Any]) -> Dict[str, Any]:
     binary_value = payload.get("binary")
     if isinstance(binary_value, str) and binary_value:
         try:
-            headers["app.properties.avro"] = base64.b64decode(binary_value)
-        except (binascii.Error, ValueError):
-            headers["app.properties.avro"] = binary_value.encode("utf-8")
+            headers["app.properties.avro"] = base64.b64decode(
+                binary_value, validate=True
+            )
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError("Invalid base64 value for app.properties.avro") from exc
 
     schema_value = payload.get("schema")
     if isinstance(schema_value, dict) and schema_value:
