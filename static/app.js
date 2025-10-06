@@ -1367,6 +1367,7 @@ function prefillValue(f, ctx) {
     ? String(f.logicalType).toLowerCase()
     : "";
   const preferRandomNumericDefaults = context.preferRandomNumericDefaults === true;
+  const skipSchemaDefaults = context.skipSchemaDefaults === true;
   let deferredDefault = null;
   if (f && Object.prototype.hasOwnProperty.call(f, "default")) {
     const def = f.default;
@@ -1393,12 +1394,15 @@ function prefillValue(f, ctx) {
       if (candidateDefault !== null) {
         const validation = validatePrefillCandidate(candidateDefault, f);
         if (validation && validation.ok) {
-          if (logicalType === "duration") {
-            deferredDefault = candidateDefault;
+          const resolvedDefault = formattedDefault !== undefined ? formattedDefault : def;
+          if (skipSchemaDefaults) {
+            deferredDefault = resolvedDefault;
+          } else if (logicalType === "duration") {
+            deferredDefault = resolvedDefault;
           } else if (preferRandomNumericDefaults && typeof def === "number" && Number.isFinite(def)) {
-            deferredDefault = candidateDefault;
+            deferredDefault = resolvedDefault;
           } else {
-            return formattedDefault !== undefined ? formattedDefault : def;
+            return resolvedDefault;
           }
         }
       } else {
@@ -8810,7 +8814,7 @@ async function handleLoadResponse(res) {
       applyKafkaTopicSuggestionForSubject(metadataSubject);
     }
   }
-CURRENT.seedBase = prefillComputeDynamicSeedBase(CURRENT.flattened_schema);
+  CURRENT.seedBase = prefillComputeDynamicSeedBase(CURRENT.flattened_schema);
   CURRENT.seedBase = CURRENT.seedBase >>> 0;
 
   syncTreeDependentActionAvailability(false);
@@ -10442,7 +10446,8 @@ function renderMergedFormTree(options = {}) {
     ? String(options.reason)
     : "";
   const preferRandomNumericDefaults = renderReason === "regenerate";
-  const prefillContext = { preferRandomNumericDefaults };
+  const skipSchemaDefaults = renderReason === "regenerate";
+  const prefillContext = { preferRandomNumericDefaults, skipSchemaDefaults };
   const tree = buildFieldTree(specMap);
   const list = document.createElement("ul");
   list.className = "merged-list merged-root";

@@ -6273,7 +6273,8 @@ function renderMergedFormTree(options = {}) {
     ? String(options.reason)
     : "";
   const preferRandomNumericDefaults = renderReason === "regenerate";
-  const prefillContext = { preferRandomNumericDefaults };
+  const skipSchemaDefaults = renderReason === "regenerate";
+  const prefillContext = { preferRandomNumericDefaults, skipSchemaDefaults };
   const tree = buildFieldTree(specMap);
   const list = document.createElement("ul");
   list.className = "merged-list merged-root";

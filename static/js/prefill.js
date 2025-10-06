@@ -845,6 +845,7 @@ function prefillValue(f, ctx) {
     ? String(f.logicalType).toLowerCase()
     : "";
   const preferRandomNumericDefaults = context.preferRandomNumericDefaults === true;
+  const skipSchemaDefaults = context.skipSchemaDefaults === true;
   let deferredDefault = null;
   if (f && Object.prototype.hasOwnProperty.call(f, "default")) {
     const def = f.default;
@@ -871,12 +872,15 @@ function prefillValue(f, ctx) {
       if (candidateDefault !== null) {
         const validation = validatePrefillCandidate(candidateDefault, f);
         if (validation && validation.ok) {
-          if (logicalType === "duration") {
-            deferredDefault = candidateDefault;
+          const resolvedDefault = formattedDefault !== undefined ? formattedDefault : def;
+          if (skipSchemaDefaults) {
+            deferredDefault = resolvedDefault;
+          } else if (logicalType === "duration") {
+            deferredDefault = resolvedDefault;
           } else if (preferRandomNumericDefaults && typeof def === "number" && Number.isFinite(def)) {
-            deferredDefault = candidateDefault;
+            deferredDefault = resolvedDefault;
           } else {
-            return formattedDefault !== undefined ? formattedDefault : def;
+            return resolvedDefault;
           }
         }
       } else {
