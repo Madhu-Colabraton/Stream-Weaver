@@ -64,6 +64,11 @@ _SCHEMA_REGISTRY_CONNECTION_ERROR = (
 )
 
 
+_CLONE_COMMIT_MARKER = "_clone_commit_on_delivery"
+_CLONE_INDEX_KEY = "_clone_index"
+_CLONE_COUNT_KEY = "_clone_count"
+
+
 def _log_consumer_warning(message: str) -> None:
     """Log Kafka consumer warnings without failing when no app context exists."""
 
@@ -1176,6 +1181,70 @@ def _message_entry_is_meaningful(entry: Dict[str, Any]) -> bool:
     return False
 
 
+def _expand_message_entry_records(message_entry: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Split multi-record payloads into separate message entries."""
+
+    if not isinstance(message_entry, dict):
+        return []
+
+    payload = message_entry.get("payload")
+    if not isinstance(payload, dict):
+        message_entry[_CLONE_COMMIT_MARKER] = True
+        message_entry.pop(_CLONE_INDEX_KEY, None)
+        message_entry.pop(_CLONE_COUNT_KEY, None)
+        return [message_entry]
+
+    records_data = payload.get("records")
+    if not isinstance(records_data, Sequence) or isinstance(
+        records_data, (str, bytes, bytearray)
+    ):
+        message_entry[_CLONE_COMMIT_MARKER] = True
+        message_entry.pop(_CLONE_INDEX_KEY, None)
+        message_entry.pop(_CLONE_COUNT_KEY, None)
+        return [message_entry]
+
+    records_list = list(records_data)
+    if len(records_list) <= 1:
+        if len(records_list) == 1:
+            payload["records"] = [records_list[0]]
+            record = records_list[0]
+            if isinstance(record, dict) and "instance" in record:
+                payload.setdefault("instance", record["instance"])
+            elif not isinstance(record, dict):
+                payload.setdefault("instance", record)
+        message_entry[_CLONE_COMMIT_MARKER] = True
+        message_entry.pop(_CLONE_INDEX_KEY, None)
+        message_entry.pop(_CLONE_COUNT_KEY, None)
+        return [message_entry]
+
+    clones: List[Dict[str, Any]] = []
+    total = len(records_list)
+    for index, record in enumerate(records_list):
+        clone = dict(message_entry)
+        clone_payload = dict(payload)
+        clone_payload["records"] = [record]
+        if isinstance(record, dict) and "instance" in record:
+            clone_payload["instance"] = record["instance"]
+        elif not isinstance(record, dict):
+            clone_payload["instance"] = record
+        else:
+            clone_payload.pop("instance", None)
+        clone["payload"] = clone_payload
+        clone[_CLONE_INDEX_KEY] = index
+        clone[_CLONE_COUNT_KEY] = total
+        clone[_CLONE_COMMIT_MARKER] = index == total - 1
+        clones.append(clone)
+
+    return clones
+
+
+def _should_commit_message(message_entry: Dict[str, Any]) -> bool:
+    marker = message_entry.get(_CLONE_COMMIT_MARKER)
+    if marker is None:
+        return True
+    return bool(marker)
+
+
 def _prefetch_subscription_messages(
     subscription: SubscriptionState, *, poll_timeout: float = 60.0
 ) -> Optional[Tuple[Any, int]]:
@@ -1220,11 +1289,15 @@ def _prefetch_subscription_messages(
 
     _ensure_subscription_queue(subscription)
 
-    buffered = 1
+    expanded_entries = _expand_message_entry_records(message_entry)
+    if not expanded_entries:
+        return None
+
+    buffered = len(expanded_entries)
 
     with subscription.queue_lock:
-        subscription.message_queue.append(message_entry)
-        subscription.message_notified = True
+        subscription.message_queue.extend(expanded_entries)
+        subscription.message_notified = bool(subscription.message_queue)
 
     batch_first_poll = True
 
@@ -1253,10 +1326,14 @@ def _prefetch_subscription_messages(
             _record_subscription_progress(subscription, message_entry)
             continue
 
+        expanded_entries = _expand_message_entry_records(message_entry)
+        if not expanded_entries:
+            continue
+
         with subscription.queue_lock:
-            subscription.message_queue.append(message_entry)
-            subscription.message_notified = True
-        buffered += 1
+            subscription.message_queue.extend(expanded_entries)
+            subscription.message_notified = bool(subscription.message_queue)
+        buffered += len(expanded_entries)
 
     return None
 
@@ -1281,15 +1358,18 @@ def _buffer_next_message(
     else:
         has_value = bool(has_value)
 
+    commit_on_delivery = _should_commit_message(message_entry)
+
     if not has_value or not _message_entry_is_meaningful(message_entry):
-        if commit_required:
+        if commit_required and commit_on_delivery:
             try:
                 _commit_subscription_message(subscription, message_entry)
             except RuntimeError as exc:
                 _requeue_subscription_message(subscription, message_entry)
                 return None, _build_commit_error_response(exc)
 
-        _record_subscription_progress(subscription, message_entry)
+        if commit_on_delivery:
+            _record_subscription_progress(subscription, message_entry)
         return None, None
 
     return message_entry, None
@@ -1954,13 +2034,16 @@ def api_next():
             msgNotifiedToJS=subscription.message_notified,
         )
 
-    if commit_required:
+    commit_on_delivery = _should_commit_message(message_entry)
+
+    if commit_required and commit_on_delivery:
         try:
             _commit_subscription_message(subscription, message_entry)
         except RuntimeError as exc:
             return _build_commit_error_response(exc)
 
-    _record_subscription_progress(subscription, message_entry)
+    if commit_on_delivery:
+        _record_subscription_progress(subscription, message_entry)
 
     payload_body = message_entry.get("payload")
     if not isinstance(payload_body, dict):

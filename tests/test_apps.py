@@ -1044,6 +1044,72 @@ def test_kafka_consumer_next_uses_server_buffer(client, registry_session_id):
     assert second_payload["validated_instance"] == second_instance
 
 
+def test_kafka_consumer_next_splits_multi_record_payload(client, registry_session_id):
+    subject = "stream-weaver.customer-value"
+    topics_response = client.get(
+        f"/kafka-consumer/api/topics?session={registry_session_id}&subject={subject}"
+    )
+    topic = topics_response.get_json()["subject_topics"][subject]
+
+    subscribe_response = client.post(
+        "/kafka-consumer/api/subscribe",
+        json={"session": registry_session_id, "subject": subject, "topic": topic},
+    )
+    assert subscribe_response.status_code == 200
+
+    first_record = {"instance": {"customer_id": "c-301", "email": "first@batch"}}
+    second_record = {"instance": {"customer_id": "c-302", "email": "second@batch"}}
+
+    TRANSPORT.send(
+        {
+            "transport": {
+                "session": registry_session_id,
+                "subject": subject,
+                "topic": topic,
+                "partition": 0,
+            },
+            "schema": {"type": "record", "name": "BatchCustomer"},
+            "records": [first_record, second_record],
+        }
+    )
+
+    first_response = client.post(
+        "/kafka-consumer/api/next",
+        json={"session": registry_session_id},
+    )
+    assert first_response.status_code == 200
+    first_payload = first_response.get_json()
+    assert first_payload["status"] == "ok"
+    assert first_payload["payload"]["records"][0] == first_record
+    assert first_payload["validated_instance"] == first_record["instance"]
+
+    subscription = SUBSCRIPTIONS.get(registry_session_id)
+    assert subscription is not None
+    assert subscription.last_message_id == 0
+
+    second_response = client.post(
+        "/kafka-consumer/api/next",
+        json={"session": registry_session_id},
+    )
+    assert second_response.status_code == 200
+    second_payload = second_response.get_json()
+    assert second_payload["status"] == "ok"
+    assert second_payload["payload"]["records"][0] == second_record
+    assert second_payload["validated_instance"] == second_record["instance"]
+
+    assert subscription.last_message_id == 1
+    assert subscription.resume_offsets.get(0) == 2
+
+    empty_response = client.post(
+        "/kafka-consumer/api/next",
+        json={"session": registry_session_id},
+    )
+    assert empty_response.status_code == 200
+    empty_payload = empty_response.get_json()
+    assert empty_payload["status"] == "empty"
+    assert empty_payload["msgNotifiedToJS"] is False
+
+
 def test_kafka_consumer_skips_empty_messages_but_advances_progress(
     client, registry_session_id
 ):
