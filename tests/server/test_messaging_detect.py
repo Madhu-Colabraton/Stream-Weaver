@@ -1,12 +1,7 @@
 import json
-import sys
 from pathlib import Path
 
 import pytest
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
 
 from server.messaging_detect import (
     ContentType,
@@ -191,15 +186,15 @@ def test_detects_protobuf_binary(write_bytes):
         [
             0x0A,
             0x01,
-            0x61,
+            0x00,
             0x10,
             0x01,
             0x18,
-            0x02,
-            0x20,
             0x03,
-            0x28,
+            0x20,
             0x04,
+            0x28,
+            0x05,
         ]
     )
     path = write_bytes("message.bin", protobuf_message)
@@ -209,4 +204,4 @@ def test_detects_protobuf_binary(write_bytes):
     assert result.is_messaging_format
     assert result.standard is MessagingStandard.PROTOBUF
     assert result.content_type is ContentType.DATA
-    assert result.metadata["confidence"] in {"high", "medium"}
+    assert result.metadata["confidence"] == "medium"
