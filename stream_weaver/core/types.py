@@ -24,11 +24,22 @@ class AvroContainerPreview:
 
 
 @dataclass
+class MessagingDetection:
+    """Metadata returned by the messaging detector."""
+
+    standard: str
+    content_type: str
+    metadata: Dict[str, Any] = field(default_factory=dict)
+    supported: bool = False
+
+
+@dataclass
 class SchemaFetchResult:
     """Result returned by :meth:`SchemaWorkflow.fetch_schema`."""
 
     text: Optional[str] = None
     avro_container: Optional[AvroContainerPreview] = None
+    messaging_detection: Optional[MessagingDetection] = None
 
 
 @dataclass

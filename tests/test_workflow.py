@@ -247,6 +247,57 @@ def test_fetch_schema_detects_avro_container():
     assert result.avro_container is not None
     assert result.avro_container.schema["name"] == "OrderEvent"
     assert result.avro_container.first_record == record
+    assert result.messaging_detection is not None
+    assert result.messaging_detection.standard == "avro"
+    assert result.messaging_detection.supported is True
+
+
+def test_fetch_schema_detects_proto_schema():
+    workflow = SchemaWorkflow()
+
+    proto_text = """
+        syntax = "proto3";
+        package demo.events;
+        message Event {
+            string id = 1;
+        }
+    """
+
+    result = workflow.fetch_schema(
+        SchemaSource(file_bytes=proto_text.encode("utf-8"), metadata={"name": "event.proto"})
+    )
+
+    assert result.avro_container is None
+    assert result.text is not None
+    detection = result.messaging_detection
+    assert detection is not None
+    assert detection.standard == "protobuf"
+    assert detection.content_type == "schema"
+    assert detection.supported is False
+    assert detection.metadata["message_count"] == 1
+
+
+def test_fetch_schema_detects_schema_payload_bundle():
+    workflow = SchemaWorkflow()
+
+    payload = {
+        "schema": {"type": "struct", "name": "Value", "fields": [{"field": "id", "type": "string"}]},
+        "payload": {"id": "123"},
+        "topic": "orders",
+    }
+
+    body = json.dumps(payload)
+
+    result = workflow.fetch_schema(
+        SchemaSource(file_bytes=body.encode("utf-8"), metadata={"name": "connect.json"})
+    )
+
+    detection = result.messaging_detection
+    assert detection is not None
+    assert detection.standard == "kafka_connect"
+    assert detection.content_type == "schema+data"
+    assert detection.metadata["schema"]["name"] == "Value"
+    assert detection.supported is False
 
 
 def test_fetch_schema_detects_avro_container_from_url(monkeypatch):

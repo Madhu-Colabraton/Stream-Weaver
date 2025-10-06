@@ -7,7 +7,7 @@ import os
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, time
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 from urllib.parse import unquote, urlparse
 
 from flask import Blueprint, jsonify, render_template, request
@@ -15,6 +15,7 @@ from flask import Blueprint, jsonify, render_template, request
 from stream_weaver.core import (
     FetchError,
     FieldValidationError,
+    MessagingDetection,
     SchemaProcessingError,
     SchemaSource,
     SchemaWorkflow,
@@ -141,6 +142,73 @@ def _json_safe_populated(value: Any) -> Any:
 
     return value
 
+
+def _serialize_detection(
+    detection: MessagingDetection,
+    *,
+    include_hint: bool = False,
+    metadata_override: Dict[str, Any] | None = None,
+) -> Dict[str, Any]:
+    payload: Dict[str, Any] = {
+        "standard": detection.standard,
+        "content_type": detection.content_type,
+        "supported": detection.supported,
+    }
+    metadata = metadata_override if metadata_override is not None else detection.metadata
+    if metadata:
+        payload["metadata"] = _json_safe_populated(metadata)
+    if include_hint:
+        payload["hint"] = _detection_hint(detection)
+    return payload
+
+
+def _detection_hint(detection: MessagingDetection) -> str:
+    friendly_names = {
+        "protobuf": "Protocol Buffers",
+        "thrift": "Apache Thrift",
+        "kafka_connect": "Kafka Connect",
+        "avro": "Avro",
+    }
+    label = friendly_names.get(
+        detection.standard, detection.standard.replace("_", " ").title()
+    )
+    if detection.supported:
+        return f"Detected {label} content."
+    if detection.content_type == "schema+data":
+        return (
+            f"Detected {label} schema+data payload. Stream-Weaver does not currently "
+            "auto-load this format, but a structured preview is available."
+        )
+    return (
+        f"Detected {label} schema. Stream-Weaver does not currently auto-load this "
+        "format, but detection metadata is provided for reference."
+    )
+
+
+def _build_detection_response(
+    detection: MessagingDetection,
+    metadata: Dict[str, Any],
+    raw_text: str | None,
+) -> Dict[str, Any]:
+    metadata_copy = dict(detection.metadata or {})
+    schema_preview = metadata_copy.pop("schema", None)
+    payload_preview = metadata_copy.pop("payload", None)
+
+    response: Dict[str, Any] = {
+        "detected": _serialize_detection(
+            detection, include_hint=True, metadata_override=metadata_copy or None
+        )
+    }
+    if metadata:
+        response["metadata"] = metadata
+    if schema_preview is not None:
+        response["schema"] = _json_safe_populated(schema_preview)
+    if payload_preview is not None:
+        response["payload"] = _json_safe_populated(payload_preview)
+    if raw_text:
+        response["text"] = raw_text
+    return response
+
 @schema_studio.get("/schema-studio/")
 @schema_studio.get("/schema-studio")
 def schema_studio_home():
@@ -164,6 +232,12 @@ def api_load():
     except FetchError as exc:
         return jsonify(error=str(exc)), 400
 
+    detection = fetch_result.messaging_detection
+
+    if detection and not detection.supported:
+        response_payload = _build_detection_response(detection, metadata, fetch_result.text)
+        return jsonify(response_payload)
+
     container_preview = fetch_result.avro_container
     if container_preview is not None:
         try:
@@ -176,7 +250,10 @@ def api_load():
             view_model.metadata.update(metadata)
         if container_preview.first_record is not None:
             view_model.populated = _json_safe_populated(container_preview.first_record)
-        return jsonify(view_model.as_dict())
+        payload = view_model.as_dict()
+        if detection:
+            payload["detected"] = _serialize_detection(detection)
+        return jsonify(payload)
 
     raw_text = fetch_result.text
     if raw_text is None:
@@ -189,8 +266,14 @@ def api_load():
         if _looks_like_raw_payload(result):
             inferred = _build_inferred_result(raw_text, metadata)
             if inferred is not None:
-                return jsonify(_json_safe_populated(inferred))
-        return jsonify(_json_safe_populated(result.as_dict()))
+                payload = _json_safe_populated(inferred)
+                if detection:
+                    payload["detected"] = _serialize_detection(detection)
+                return jsonify(payload)
+        response_payload = _json_safe_populated(result.as_dict())
+        if detection:
+            response_payload["detected"] = _serialize_detection(detection)
+        return jsonify(response_payload)
     except (SchemaProcessingError, ValueError) as exc:
         inferred = _build_inferred_result(raw_text, metadata)
         if inferred is None:

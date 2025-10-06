@@ -259,6 +259,81 @@ def test_schema_studio_loads_avro_container_from_url(client, monkeypatch):
     assert payload["populated"] == record
 
 
+def test_schema_studio_returns_detection_for_proto_upload(client):
+    proto = """
+        syntax = "proto3";
+        package demo.sample;
+        message Person {
+            string id = 1;
+        }
+    """
+
+    data = {"file": (BytesIO(proto.encode("utf-8")), "person.proto")}
+
+    response = client.post("/api/load", data=data, content_type="multipart/form-data")
+    assert response.status_code == 200
+    payload = response.get_json()
+
+    detection = payload["detected"]
+    assert detection["standard"] == "protobuf"
+    assert detection["content_type"] == "schema"
+    assert detection["supported"] is False
+    assert detection["metadata"]["message_count"] == 1
+    assert "hint" in detection
+    assert payload["metadata"]["name"] == "person.proto"
+    assert "text" in payload and "syntax" in payload["text"]
+
+
+def test_schema_studio_returns_detection_for_thrift_upload(client):
+    thrift = """
+        namespace py demo.thrift
+        struct Order {
+            1: string id
+        }
+    """
+
+    data = {"file": (BytesIO(thrift.encode("utf-8")), "order.thrift")}
+
+    response = client.post("/api/load", data=data, content_type="multipart/form-data")
+    assert response.status_code == 200
+    payload = response.get_json()
+
+    detection = payload["detected"]
+    assert detection["standard"] == "thrift"
+    assert detection["supported"] is False
+    assert detection["metadata"]["struct_count"] == 1
+    assert "hint" in detection
+    assert payload["metadata"]["name"] == "order.thrift"
+
+
+def test_schema_studio_returns_detection_for_schema_payload_bundle(client):
+    payload_body = {
+        "schema": {
+            "type": "struct",
+            "name": "Value",
+            "fields": [
+                {"field": "id", "type": "string"},
+            ],
+        },
+        "payload": {"id": "xyz-1"},
+        "topic": "orders",
+    }
+
+    data = {"file": (BytesIO(json.dumps(payload_body).encode("utf-8")), "value.json")}
+
+    response = client.post("/api/load", data=data, content_type="multipart/form-data")
+    assert response.status_code == 200
+    payload = response.get_json()
+
+    detection = payload["detected"]
+    assert detection["standard"] == "kafka_connect"
+    assert detection["content_type"] == "schema+data"
+    assert detection["supported"] is False
+    assert detection["metadata"]["schema_type"] == "struct"
+    assert payload["schema"]["name"] == "Value"
+    assert payload["payload"]["id"] == "xyz-1"
+
+
 def test_schema_studio_serializes_avro_bytes_record(client):
     schema = {
         "type": "record",
