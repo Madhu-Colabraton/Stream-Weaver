@@ -8267,8 +8267,12 @@ function base64DecodedLength(str) {
 }
 
 function decodeBase64ToBytes(str) {
-  const raw = (typeof str === "string") ? str.trim() : "";
+  let raw = (typeof str === "string") ? str.trim() : "";
   if (raw === "") return [];
+  if (/^base64:/i.test(raw)) {
+    raw = raw.slice(raw.indexOf(":") + 1).trim();
+    if (raw === "") return [];
+  }
   if (raw.length % 4 !== 0) {
     throw new Error("Invalid base64 length");
   }
