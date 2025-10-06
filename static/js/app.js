@@ -4107,19 +4107,18 @@ function base64DecodedLength(str) {
 function decodeBase64ToBytes(str) {
   let raw = (typeof str === "string") ? str.trim() : "";
   if (raw === "") return [];
-  if (/^base64:/i.test(raw)) {
-    raw = raw.slice(raw.indexOf(":") + 1).trim();
-    if (raw === "") return [];
-  }
-  if (raw.length % 4 !== 0) {
+  const prefixMatch = /^base64:/i.test(raw);
+  const payload = prefixMatch ? raw.slice(7).trim() : raw;
+  if (payload === "") return [];
+  if (payload.length % 4 !== 0) {
     throw new Error("Invalid base64 length");
   }
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) {
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(payload)) {
     throw new Error("Invalid base64 alphabet");
   }
 
   if (typeof atob === "function") {
-    const binary = atob(raw);
+    const binary = atob(payload);
     const out = new Array(binary.length);
     for (let i = 0; i < binary.length; i += 1) {
       out[i] = binary.charCodeAt(i);
@@ -4128,7 +4127,7 @@ function decodeBase64ToBytes(str) {
   }
 
   if (typeof Buffer !== "undefined") {
-    const buf = Buffer.from(raw, "base64");
+    const buf = Buffer.from(payload, "base64");
     return Array.from(buf.values());
   }
 
