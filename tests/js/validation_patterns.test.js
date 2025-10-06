@@ -470,6 +470,20 @@ test('validateValueAgainstSpec enforces const equality', () => {
   assertInvalid(spec, 'phb.other', 'const string');
 });
 
+test('validateValueAgainstSpec respects required null allowances', () => {
+  const nullSpec = { name: 'nullField', type: 'null', required: true };
+  assert.equal(validateValueAgainstSpec('', nullSpec).ok, true);
+  assert.equal(validateValueAgainstSpec('null', nullSpec).ok, true);
+
+  const nullableSpec = { name: 'nullableField', type: 'string', required: true, nullable: true };
+  assert.equal(validateValueAgainstSpec('', nullableSpec).ok, true);
+
+  const requiredSpec = { name: 'nonNullField', type: 'string', required: true };
+  const missing = validateValueAgainstSpec('', requiredSpec);
+  assert.equal(missing.ok, false);
+  assert.equal(missing.msg, '“nonNullField” is required.');
+});
+
 test('coerceBySpec returns constant literal values', () => {
   const spec = { name: 'region', type: 'string', const: 'us-west-2' };
   const coerced = coerceBySpec('ignored', spec);
