@@ -6339,7 +6339,14 @@ function renderMergedFormTree(options = {}) {
   const list = document.createElement("ul");
   list.className = "merged-list merged-root";
 
-  const context = { collapseState, autoCollapse, prefillContext, disablePrefill, prefillMode };
+  const context = {
+    collapseState,
+    autoCollapse,
+    prefillContext,
+    disablePrefill,
+    prefillMode,
+    skipSchemaDefaults,
+  };
   let renderedCount = 0;
   for (const child of tree.children.values()) {
     const item = renderTreeNode(child, context);

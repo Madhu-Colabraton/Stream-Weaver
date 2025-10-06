@@ -186,6 +186,52 @@ test('prefillValue skips object defaults when regenerating samples', () => {
   assert.equal(validation.ok, true, `regenerated value should satisfy object validation: ${validation.msg || ''}`);
 });
 
+test('prefillValue skips array defaults when regenerating samples', () => {
+  resetSeed();
+  const spec = {
+    name: 'items',
+    path: 'items',
+    type: 'array',
+    items: { type: 'string' },
+    default: ['default-item'],
+  };
+
+  const baseline = prefillValue(spec);
+  assert.equal(baseline, JSON.stringify(spec.default), 'initial prefill should honour array defaults');
+
+  resetSeed();
+  const regenerateContext = { skipSchemaDefaults: true, preferRandomNumericDefaults: true };
+  const regenerated = prefillValue(spec, regenerateContext);
+  assert.equal(typeof regenerated, 'string', 'regenerated value should be serialized JSON');
+  assert.notEqual(regenerated, baseline, 'regeneration should not reuse the array default');
+
+  const validation = validateValueAgainstSpec(regenerated, { ...spec });
+  assert.equal(validation.ok, true, `regenerated value should satisfy array validation: ${validation.msg || ''}`);
+});
+
+test('prefillValue skips map defaults when regenerating samples', () => {
+  resetSeed();
+  const spec = {
+    name: 'translations',
+    path: 'translations',
+    type: 'map',
+    values: { type: 'string' },
+    default: { en: 'hello' },
+  };
+
+  const baseline = prefillValue(spec);
+  assert.equal(baseline, JSON.stringify(spec.default), 'initial prefill should honour map defaults');
+
+  resetSeed();
+  const regenerateContext = { skipSchemaDefaults: true, preferRandomNumericDefaults: true };
+  const regenerated = prefillValue(spec, regenerateContext);
+  assert.equal(typeof regenerated, 'string', 'regenerated value should be serialized JSON');
+  assert.notEqual(regenerated, baseline, 'regeneration should not reuse the map default');
+
+  const validation = validateValueAgainstSpec(regenerated, { ...spec });
+  assert.equal(validation.ok, true, `regenerated value should satisfy map validation: ${validation.msg || ''}`);
+});
+
 test('prefillValue skips binary defaults when regenerating samples', () => {
   resetSeed();
   const spec = {
