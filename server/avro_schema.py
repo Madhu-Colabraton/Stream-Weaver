@@ -421,7 +421,7 @@ def _canonicalize_node(
     depth: int,
     stack: set[str],
     skip_reuse: set[str] | None,
-):
+) -> Any:
     if depth >= SCHEMA_REFERENCE_RECURSION_LIMIT:
         return node
 
