@@ -1690,11 +1690,28 @@ function renderKafkaConsumerRecord(entry) {
   }
 
   const hasInstance = Boolean(instance && typeof instance === "object");
+  const instanceValueMap = buildPopulatedValueMap(instance);
+  const hasPopulatedInstance = instanceValueMap instanceof Map && instanceValueMap.size > 0;
 
-  renderMergedFormTree({ disablePrefill: hasInstance });
+  if (hasInstance || hasPopulatedInstance) {
+    const renderOptions = {};
+    if (hasInstance) {
+      renderOptions.disablePrefill = true;
+    }
+    if (hasPopulatedInstance) {
+      renderOptions.skipPrefill = true;
+      renderOptions.prefillMode = "skip";
+    }
+    renderMergedFormTree(renderOptions);
+  } else {
+    renderMergedFormTree();
+  }
 
   if (hasInstance) {
-    populateFieldsFromProvided(instance, { allowPrefillFallbacks: false });
+    populateFieldsFromProvided(instance, {
+      allowPrefillFallbacks: false,
+      populatedMap: instanceValueMap,
+    });
   }
 
   const previewValue = deriveConsumerPreviewValue(payload, eventDetail);
@@ -4650,9 +4667,23 @@ async function handleLoadResponse(res) {
   }
 
   const providedValues = extractPopulatedValues(data);
+  const providedValueMap = buildPopulatedValueMap(providedValues);
+  const hasPopulatedValues = providedValueMap instanceof Map && providedValueMap.size > 0;
   const disablePrefill = Boolean(providedValues);
+  const renderOptions = {};
+  if (disablePrefill) {
+    renderOptions.disablePrefill = true;
+  }
+  if (hasPopulatedValues) {
+    renderOptions.skipPrefill = true;
+    renderOptions.prefillMode = "skip";
+  }
 
-  renderMergedFormTree({ disablePrefill });  // compact single-line rows
+  if (Object.keys(renderOptions).length > 0) {
+    renderMergedFormTree(renderOptions);  // compact single-line rows
+  } else {
+    renderMergedFormTree();
+  }
   let statusKind = "ok";
   const kindLabel = schemaKind.toUpperCase();
   const baseMessage = `Loaded ${kindLabel} schema.`;
@@ -4660,7 +4691,10 @@ async function handleLoadResponse(res) {
     ? `${baseMessage} Prefilled values are ready.`
     : baseMessage;
   if (providedValues) {
-    const result = populateFieldsFromProvided(providedValues, { allowPrefillFallbacks: false });
+    const result = populateFieldsFromProvided(providedValues, {
+      allowPrefillFallbacks: false,
+      populatedMap: providedValueMap,
+    });
     if (result && result.total > 0) {
       const base = `Loaded ${CURRENT.kind.toUpperCase()} schema.`;
       if (result.missing.length > 0) {
@@ -5479,9 +5513,14 @@ function setControlGroupValue(controls, value, spec) {
 }
 
 function populateFieldsFromProvided(raw, options = {}) {
-  const { allowPrefillFallbacks = true } = options;
-  const builtMap = buildPopulatedValueMap(raw);
+  const providedMap = (options && typeof options === "object" && options.populatedMap instanceof Map)
+    ? options.populatedMap
+    : null;
+  const builtMap = providedMap || buildPopulatedValueMap(raw);
   const valueMap = builtMap instanceof Map ? builtMap : new Map();
+  const allowPrefillFallbacks = (options && Object.prototype.hasOwnProperty.call(options, "allowPrefillFallbacks"))
+    ? Boolean(options.allowPrefillFallbacks)
+    : (valueMap.size === 0);
 
   const controlsByPath = groupControlsByPath();
   const specByPath = {};
@@ -6268,7 +6307,28 @@ function renderMergedFormTree(options = {}) {
 
   const collapseState = ensureCollapsedState();
   const autoCollapse = collapseState.size === 0;
-  const disablePrefill = Boolean(options && typeof options === "object" && options.disablePrefill);
+  const disablePrefillOption = Boolean(options && typeof options === "object" && options.disablePrefill);
+  const skipPrefillOption = Boolean(options && typeof options === "object" && options.skipPrefill);
+  let prefillMode = (() => {
+    if (!options || typeof options !== "object") {
+      return "auto";
+    }
+    const raw = options.prefillMode;
+    if (typeof raw === "string" && raw.trim()) {
+      return raw.trim().toLowerCase();
+    }
+    if (skipPrefillOption) {
+      return "skip";
+    }
+    if (disablePrefillOption) {
+      return "disabled";
+    }
+    return "auto";
+  })();
+  if (!prefillMode || (prefillMode !== "skip" && prefillMode !== "disabled" && prefillMode !== "auto")) {
+    prefillMode = disablePrefillOption ? "disabled" : "auto";
+  }
+  const disablePrefill = prefillMode === "skip" || prefillMode === "disabled";
   const renderReason = (options && typeof options === "object" && options.reason)
     ? String(options.reason)
     : "";
@@ -6279,7 +6339,7 @@ function renderMergedFormTree(options = {}) {
   const list = document.createElement("ul");
   list.className = "merged-list merged-root";
 
-  const context = { collapseState, autoCollapse, prefillContext, disablePrefill };
+  const context = { collapseState, autoCollapse, prefillContext, disablePrefill, prefillMode };
   let renderedCount = 0;
   for (const child of tree.children.values()) {
     const item = renderTreeNode(child, context);
@@ -6423,7 +6483,7 @@ function buildFieldTree(specMap) {
 }
 
 function renderTreeNode(node, context) {
-  const { collapseState, autoCollapse, prefillContext, disablePrefill } = context;
+  const { collapseState, autoCollapse, prefillContext, disablePrefill, prefillMode } = context;
   const li = document.createElement("li");
   li.className = "merged-node";
   if (node.path) {
@@ -6433,7 +6493,7 @@ function renderTreeNode(node, context) {
   const astNode = findAstNodeForPath(node.path);
   let rowInfo = null;
   if (node.spec) {
-    rowInfo = createSpecRow(node, astNode, { prefillContext, disablePrefill });
+    rowInfo = createSpecRow(node, astNode, { prefillContext, disablePrefill, prefillMode });
   } else if (node.children.size > 0) {
     rowInfo = createStructuralRow(node, astNode);
     li.classList.add("structural-node");
@@ -6535,10 +6595,27 @@ function createSpecRow(node, astNode, renderContext) {
   row.appendChild(nameCell);
 
   const path = spec.path || spec.name;
-  const prefillDisabled = Boolean(renderContext && typeof renderContext === "object" && renderContext.disablePrefill);
-  const contextPrefill = (!prefillDisabled && renderContext && typeof renderContext === "object")
+  const legacyDisablePrefill = Boolean(renderContext && typeof renderContext === "object" && renderContext.disablePrefill);
+  const requestedPrefillMode = (() => {
+    if (!renderContext || typeof renderContext !== "object") {
+      return "auto";
+    }
+    const raw = renderContext.prefillMode;
+    if (typeof raw === "string" && raw.trim()) {
+      return raw.trim().toLowerCase();
+    }
+    return legacyDisablePrefill ? "disabled" : "auto";
+  })();
+  const prefillMode = ["auto", "skip", "disabled"].includes(requestedPrefillMode)
+    ? requestedPrefillMode
+    : (legacyDisablePrefill ? "disabled" : "auto");
+  const prefillDisabled = prefillMode === "skip" || prefillMode === "disabled";
+  const skipPrefill = prefillMode === "skip";
+  const allowPrefillFallbacks = !skipPrefill;
+  const contextPrefillCandidate = (renderContext && typeof renderContext === "object")
     ? renderContext.prefillContext
     : undefined;
+  const contextPrefill = prefillDisabled ? undefined : contextPrefillCandidate;
   const prefilled = prefillDisabled ? undefined : prefillValueFn(spec, contextPrefill);
   const isEnum = Array.isArray(spec.enum) && spec.enum.length > 0;
   const typeValues = Array.isArray(spec.type) ? spec.type : [spec.type];
@@ -6718,14 +6795,15 @@ function createSpecRow(node, astNode, renderContext) {
     const normalizedPrefill = normalizeHexInput(hexStringFromValue(prefilled));
     const expectedLength = Number(input.dataset.byteLength);
     let initialValue = normalizedPrefill;
-    if (!initialValue) {
+    if (!initialValue && allowPrefillFallbacks) {
       if (Number.isFinite(expectedLength)) {
         initialValue = prefillZeroFilledHexString(expectedLength);
       } else {
         initialValue = prefillZeroFilledHexString(undefined);
       }
     }
-    input.value = normalizeHexInput(initialValue);
+    const normalizedInitial = normalizeHexInput(initialValue);
+    input.value = typeof normalizedInitial === "string" ? normalizedInitial : "";
     input.addEventListener("blur", () => {
       const normalized = normalizeHexInput(input.value);
       if (input.value !== normalized) input.value = normalized;
