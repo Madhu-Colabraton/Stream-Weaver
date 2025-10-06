@@ -847,15 +847,31 @@ function prefillValue(f, ctx) {
   const preferRandomNumericDefaults = context.preferRandomNumericDefaults === true;
   const skipSchemaDefaults = context.skipSchemaDefaults === true;
   let deferredDefault = null;
+  const deferDefault = (value) => {
+    if (value === undefined || value === null) return;
+    if (deferredDefault === null) {
+      deferredDefault = value;
+    }
+  };
   if (f && Object.prototype.hasOwnProperty.call(f, "default")) {
     const def = f.default;
     if (def === null) {
-      if (f.nullable === true) return "";
+      if (f.nullable === true) {
+        if (skipSchemaDefaults) {
+          deferDefault("");
+        } else {
+          return "";
+        }
+      }
     } else if (def === "") {
       if (!f.required) {
         const validation = validatePrefillCandidate("", f);
         if (validation && validation.ok) {
-          return "";
+          if (skipSchemaDefaults) {
+            deferDefault("");
+          } else {
+            return "";
+          }
         }
       }
     } else if (def !== undefined) {
@@ -873,25 +889,37 @@ function prefillValue(f, ctx) {
         const validation = validatePrefillCandidate(candidateDefault, f);
         if (validation && validation.ok) {
           const resolvedDefault = formattedDefault !== undefined ? formattedDefault : def;
-          if (skipSchemaDefaults) {
-            deferredDefault = resolvedDefault;
-          } else if (logicalType === "duration") {
-            deferredDefault = resolvedDefault;
-          } else if (preferRandomNumericDefaults && typeof def === "number" && Number.isFinite(def)) {
-            deferredDefault = resolvedDefault;
+          const shouldDefer = skipSchemaDefaults
+            || logicalType === "duration"
+            || (preferRandomNumericDefaults && typeof def === "number" && Number.isFinite(def));
+          if (shouldDefer) {
+            deferDefault(resolvedDefault);
           } else {
             return resolvedDefault;
           }
         }
       } else {
         if (typeof def === "object") {
+          let resolvedDefault;
           try {
-            return JSON.stringify(def);
+            resolvedDefault = JSON.stringify(def);
           } catch {
-            return String(def);
+            resolvedDefault = String(def);
+          }
+          if (resolvedDefault !== undefined) {
+            if (skipSchemaDefaults) {
+              deferDefault(resolvedDefault);
+            } else {
+              return resolvedDefault;
+            }
+          }
+        } else {
+          if (skipSchemaDefaults) {
+            deferDefault(def);
+          } else {
+            return def;
           }
         }
-        return def;
       }
     }
   }
