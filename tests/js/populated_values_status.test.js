@@ -399,3 +399,49 @@ test('populateFieldsFromProvided samples pattern-compatible values when missing'
   assert.equal(result.missing.length, 0);
 });
 
+test('populateFieldsFromProvided normalizes base64-prefixed byte map entries to hex', () => {
+  const sandbox = loadAppSandbox();
+  const { document } = sandbox;
+  const treePane = document.getElementById('treePane');
+
+  sandbox.Buffer = Buffer;
+  sandbox.window.Buffer = Buffer;
+
+  const byteInput = document.createElement('input');
+  byteInput.dataset.path = 'metadata.api_key';
+  byteInput.dataset.byteField = 'true';
+
+  treePane.querySelectorAll = (selector) => {
+    if (selector === '[data-path]') {
+      return [byteInput];
+    }
+    if (selector === '[data-path].invalid' || selector === '.invalid') {
+      return [byteInput].filter((el) => el.classList.contains('invalid'));
+    }
+    return [];
+  };
+
+  sandbox.__TEST_FIELDS__ = [
+    { name: 'metadata.api_key', path: 'metadata.api_key', type: 'bytes' },
+  ];
+  vm.runInContext('CURRENT.fields = __TEST_FIELDS__;', sandbox);
+  vm.runInContext('CURRENT.kind = CURRENT.kind || "avro";', sandbox);
+  delete sandbox.__TEST_FIELDS__;
+
+  const hexPreview = vm.runInContext('hexStringFromValue("base64:AAEC")', sandbox);
+  assert.equal(hexPreview, '00 01 02');
+
+  const populated = {
+    nested: { metadata: { api_key: 'base64:AAEC' } },
+    flat: { 'metadata.api_key': 'base64:AAEC' },
+  };
+
+  const result = sandbox.populateFieldsFromProvided(populated);
+
+  assert.equal(byteInput.value, '00 01 02');
+  assert.equal(result.total, 1);
+  assert.equal(result.applied, 1);
+  assert.equal(Array.isArray(result.missing), true);
+  assert.equal(result.missing.length, 0);
+});
+
