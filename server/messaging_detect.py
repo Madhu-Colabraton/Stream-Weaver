@@ -6,12 +6,21 @@ Determines if files contain schema, data, or both for appropriate processing
 """
 
 import json
-import yaml
 import re
-from pathlib import Path
-from enum import Enum
 from dataclasses import dataclass
-from typing import Optional, Dict, Any
+from enum import Enum
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+import yaml
+
+__all__ = [
+    "ContentType",
+    "MessagingStandard",
+    "DetectionResult",
+    "MessagingFileDetector",
+    "detect_messaging_file",
+]
 
 
 class ContentType(Enum):
@@ -860,95 +869,3 @@ def detect_messaging_file(filepath: str) -> DetectionResult:
     return detector.detect()
 
 
-def print_detection_result(result: DetectionResult):
-    """Pretty print detection results"""
-    print(f"\n{'='*70}")
-    print(f"Messaging File Detection Results")
-    print(f"{'='*70}")
-    print(f"File:              {result.filename}")
-    print(f"Path:              {result.filepath}")
-    print(f"Size:              {result.file_size:,} bytes")
-    print(f"\nMessaging Format:  {'✓ YES' if result.is_messaging_format else '✗ NO'}")
-    
-    if result.is_messaging_format:
-        print(f"Standard:          {result.standard.value}")
-        print(f"Content Type:      {result.content_type.value.upper()}")
-        
-        if result.should_process():
-            print(f"Should Process:    ✓ YES")
-            processor = result.get_processor_hint()
-            if processor:
-                print(f"Suggested Handler: {processor}")
-        else:
-            print(f"Should Process:    ✗ NO")
-        
-        if result.metadata:
-            print(f"\nMetadata:")
-            for key, value in result.metadata.items():
-                if value:  # Only show non-empty values
-                    print(f"  {key:20s}: {value}")
-    else:
-        print(f"Note:              {result.metadata.get('note', 'Unknown format')}")
-    
-    print(f"{'='*70}\n")
-
-
-def main():
-    """Command line interface"""
-    import sys
-    
-    if len(sys.argv) < 2:
-        print("Messaging Format File Detector")
-        print("=" * 70)
-        print("\nUsage: python file_detector.py <filepath>")
-        print("\nDetects messaging/streaming format files:")
-        print("\n  Schema Formats:")
-        print("    ✓ Apache Avro (.avsc)")
-        print("    ✓ Protocol Buffers (.proto)")
-        print("    ✓ Apache Thrift (.thrift)")
-        print("    ✓ JSON Schema")
-        print("    ✓ AsyncAPI")
-        print("    ✓ OpenAPI/Swagger")
-        print("    ✓ YAML schemas")
-        print("\n  Data Formats:")
-        print("    ✓ Avro binary (.avro) - schema+data")
-        print("    ✓ Protocol Buffer binary - data")
-        print("    ✓ JSON data")
-        print("    ✓ YAML data")
-        print("    ✓ Kafka Connect format - schema+data")
-        print("\nDetermines:")
-        print("  • Content type: SCHEMA, DATA, or SCHEMA+DATA")
-        print("  • Which standard/spec the file follows")
-        print("  • Suggested processor/handler for the file")
-        print("\nExamples:")
-        print("  python file_detector.py customer.avsc         # Avro schema")
-        print("  python file_detector.py messages.avro         # Avro schema+data")
-        print("  python file_detector.py user.proto            # Protobuf schema")
-        print("  python file_detector.py schema.json           # JSON Schema")
-        print("  python file_detector.py data.json             # JSON data")
-        print("  python file_detector.py config.yaml           # YAML data")
-        print("  python file_detector.py api.yaml              # OpenAPI/AsyncAPI")
-        print("=" * 70)
-        sys.exit(1)
-    
-    filepath = sys.argv[1]
-    
-    try:
-        result = detect_messaging_file(filepath)
-        print_detection_result(result)
-        
-        # Exit code based on whether it's a processable messaging format
-        sys.exit(0 if result.should_process() else 1)
-        
-    except FileNotFoundError as e:
-        print(f"\n✗ Error: {e}\n")
-        sys.exit(2)
-    except Exception as e:
-        print(f"\n✗ Unexpected error: {e}\n")
-        import traceback
-        traceback.print_exc()
-        sys.exit(3)
-
-
-if __name__ == "__main__":
-    main()
