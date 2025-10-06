@@ -5361,7 +5361,32 @@ function formatValueForSpec(value, spec) {
     return "";
   }
 
-  if (value instanceof Date) {
+  const isDateValue = value instanceof Date || Object.prototype.toString.call(value) === "[object Date]";
+  if (isDateValue) {
+    const logicalTimestamp = (() => {
+      switch (logicalType) {
+        case "timestamp-millis":
+        case "local-timestamp-millis":
+          return String(Math.trunc(value.getTime()));
+        case "timestamp-micros":
+        case "local-timestamp-micros": {
+          const millis = BigInt(Math.trunc(value.getTime()));
+          return (millis * 1000n).toString();
+        }
+        case "timestamp-nanos":
+        case "local-timestamp-nanos": {
+          const millis = BigInt(Math.trunc(value.getTime()));
+          return (millis * 1_000_000n).toString();
+        }
+        default:
+          return null;
+      }
+    })();
+
+    if (logicalTimestamp !== null && ["int", "integer", "long", "number"].includes(baseType)) {
+      return logicalTimestamp;
+    }
+
     return value.toISOString();
   }
 
