@@ -5858,9 +5858,11 @@ function renderKafkaConsumerRecord(entry) {
     }
   }
 
-  renderMergedFormTree();
+  const hasInstance = Boolean(instance && typeof instance === "object");
 
-  if (instance && typeof instance === "object") {
+  renderMergedFormTree({ disablePrefill: hasInstance });
+
+  if (hasInstance) {
     populateFieldsFromProvided(instance, { allowPrefillFallbacks: false });
   }
 
@@ -8816,9 +8818,10 @@ CURRENT.seedBase = prefillComputeDynamicSeedBase(CURRENT.flattened_schema);
     setButtonAvailability(primaryActionButton, isKafkaProducer);
   }
 
-  renderMergedFormTree();  // compact single-line rows
-
   const providedValues = extractPopulatedValues(data);
+  const disablePrefill = Boolean(providedValues);
+
+  renderMergedFormTree({ disablePrefill });  // compact single-line rows
   let statusKind = "ok";
   const kindLabel = schemaKind.toUpperCase();
   const baseMessage = `Loaded ${kindLabel} schema.`;
@@ -8826,7 +8829,7 @@ CURRENT.seedBase = prefillComputeDynamicSeedBase(CURRENT.flattened_schema);
     ? `${baseMessage} Prefilled values are ready.`
     : baseMessage;
   if (providedValues) {
-    const result = populateFieldsFromProvided(providedValues);
+    const result = populateFieldsFromProvided(providedValues, { allowPrefillFallbacks: false });
     if (result && result.total > 0) {
       const base = `Loaded ${CURRENT.kind.toUpperCase()} schema.`;
       if (result.missing.length > 0) {
@@ -9704,7 +9707,8 @@ function populateFieldsFromProvided(raw, options = {}) {
   });
 
   const fields = Array.isArray(CURRENT.fields) ? CURRENT.fields : [];
-  const prefillContext = {};
+  const shouldInjectFallbacks = allowPrefillFallbacks === true;
+  const prefillContext = shouldInjectFallbacks ? {} : undefined;
   fields.forEach((field) => {
     if (!field) return;
     const rawPath = field.path || field.name;
@@ -9722,7 +9726,7 @@ function populateFieldsFromProvided(raw, options = {}) {
 
     if (assigned.has(path)) return;
 
-    if (!allowPrefillFallbacks) {
+    if (!shouldInjectFallbacks) {
       return;
     }
 
@@ -10433,6 +10437,7 @@ function renderMergedFormTree(options = {}) {
 
   const collapseState = ensureCollapsedState();
   const autoCollapse = collapseState.size === 0;
+  const disablePrefill = Boolean(options && typeof options === "object" && options.disablePrefill);
   const renderReason = (options && typeof options === "object" && options.reason)
     ? String(options.reason)
     : "";
@@ -10442,7 +10447,7 @@ function renderMergedFormTree(options = {}) {
   const list = document.createElement("ul");
   list.className = "merged-list merged-root";
 
-  const context = { collapseState, autoCollapse, prefillContext };
+  const context = { collapseState, autoCollapse, prefillContext, disablePrefill };
   let renderedCount = 0;
   for (const child of tree.children.values()) {
     const item = renderTreeNode(child, context);
@@ -10586,7 +10591,7 @@ function buildFieldTree(specMap) {
 }
 
 function renderTreeNode(node, context) {
-  const { collapseState, autoCollapse, prefillContext } = context;
+  const { collapseState, autoCollapse, prefillContext, disablePrefill } = context;
   const li = document.createElement("li");
   li.className = "merged-node";
   if (node.path) {
@@ -10596,7 +10601,7 @@ function renderTreeNode(node, context) {
   const astNode = findAstNodeForPath(node.path);
   let rowInfo = null;
   if (node.spec) {
-    rowInfo = createSpecRow(node, astNode, { prefillContext });
+    rowInfo = createSpecRow(node, astNode, { prefillContext, disablePrefill });
   } else if (node.children.size > 0) {
     rowInfo = createStructuralRow(node, astNode);
     li.classList.add("structural-node");
@@ -10698,10 +10703,11 @@ function createSpecRow(node, astNode, renderContext) {
   row.appendChild(nameCell);
 
   const path = spec.path || spec.name;
-  const contextPrefill = (renderContext && typeof renderContext === "object")
+  const prefillDisabled = Boolean(renderContext && typeof renderContext === "object" && renderContext.disablePrefill);
+  const contextPrefill = (!prefillDisabled && renderContext && typeof renderContext === "object")
     ? renderContext.prefillContext
     : undefined;
-  const prefilled = prefillValueFn(spec, contextPrefill);
+  const prefilled = prefillDisabled ? undefined : prefillValueFn(spec, contextPrefill);
   const isEnum = Array.isArray(spec.enum) && spec.enum.length > 0;
   const typeValues = Array.isArray(spec.type) ? spec.type : [spec.type];
   const normalizedTypes = typeValues
