@@ -532,6 +532,35 @@ test('coerceBySpec surfaces invalid hex for bytes fields', () => {
   assert.throws(() => coerceBySpec('GG', spec), /hexadecimal/);
 });
 
+test('coerceBySpec preserves JSON null placeholders but normalizes Avro nulls', () => {
+  const spec = { name: 'nullableOnly', path: 'nullableOnly', type: 'null' };
+  const originalKind = vm.runInContext('CURRENT.kind', sandbox);
+
+  const restoreLiteral = originalKind === undefined
+    ? 'void 0'
+    : originalKind === null
+      ? 'null'
+      : JSON.stringify(String(originalKind));
+
+  try {
+    vm.runInContext("CURRENT.kind = 'json';", sandbox);
+    assert.equal(
+      coerceBySpec('', spec),
+      '',
+      'JSON null-only fields should keep the empty placeholder',
+    );
+
+    vm.runInContext("CURRENT.kind = 'avro';", sandbox);
+    assert.equal(
+      coerceBySpec('', spec),
+      null,
+      'Avro null-only fields should normalize to null',
+    );
+  } finally {
+    vm.runInContext(`CURRENT.kind = ${restoreLiteral};`, sandbox);
+  }
+});
+
 test('coerceBySpec coerces ISO timestamp-millis literals to epoch milliseconds', () => {
   const spec = {
     name: 'eventTime',
