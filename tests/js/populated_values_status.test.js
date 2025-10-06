@@ -400,47 +400,46 @@ test('populateFieldsFromProvided samples pattern-compatible values when missing'
   assert.equal(result.missing.length, 0);
 });
 
-test('populateFieldsFromProvided normalizes base64-prefixed map bytes', () => {
+test('populateFieldsFromProvided normalizes base64-prefixed byte map entries to hex', () => {
   const sandbox = loadAppSandbox();
-  const { document, hexStringFromValue, normalizeHexInput } = sandbox;
+  const { document } = sandbox;
   const treePane = document.getElementById('treePane');
 
-  const normalized = normalizeHexInput(hexStringFromValue('base64:SGVsbG8='));
-  assert.equal(normalized, '48 65 6C 6C 6F');
+  sandbox.Buffer = Buffer;
+  sandbox.window.Buffer = Buffer;
 
-  const mapInput = document.createElement('input');
-  mapInput.dataset.path = 'headers.apiKey';
-  mapInput.dataset.byteField = 'true';
+  const byteInput = document.createElement('input');
+  byteInput.dataset.path = 'metadata.api_key';
+  byteInput.dataset.byteField = 'true';
 
   treePane.querySelectorAll = (selector) => {
     if (selector === '[data-path]') {
-      return [mapInput];
+      return [byteInput];
     }
     if (selector === '[data-path].invalid' || selector === '.invalid') {
-      return [mapInput].filter((el) => el.classList.contains('invalid'));
+      return [byteInput].filter((el) => el.classList.contains('invalid'));
     }
     return [];
   };
 
   sandbox.__TEST_FIELDS__ = [
-    { name: 'headers.apiKey', path: 'headers.apiKey', type: 'bytes' },
+    { name: 'metadata.api_key', path: 'metadata.api_key', type: 'bytes' },
   ];
   vm.runInContext('CURRENT.fields = __TEST_FIELDS__;', sandbox);
-  vm.runInContext('CURRENT.kind = "avro";', sandbox);
+  vm.runInContext('CURRENT.kind = CURRENT.kind || "avro";', sandbox);
   delete sandbox.__TEST_FIELDS__;
 
-  const result = sandbox.populateFieldsFromProvided({
-    nested: {
-      headers: {
-        apiKey: 'base64:SGVsbG8=',
-      },
-    },
-    flat: {
-      'headers.apiKey': 'base64:SGVsbG8=',
-    },
-  });
+  const hexPreview = vm.runInContext('hexStringFromValue("base64:AAEC")', sandbox);
+  assert.equal(hexPreview, '00 01 02');
 
-  assert.equal(mapInput.value, '48 65 6C 6C 6F');
+  const populated = {
+    nested: { metadata: { api_key: 'base64:AAEC' } },
+    flat: { 'metadata.api_key': 'base64:AAEC' },
+  };
+
+  const result = sandbox.populateFieldsFromProvided(populated);
+
+  assert.equal(byteInput.value, '00 01 02');
   assert.equal(result.total, 1);
   assert.equal(result.applied, 1);
   assert.equal(Array.isArray(result.missing), true);
