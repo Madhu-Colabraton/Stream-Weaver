@@ -187,6 +187,7 @@ function loadAppSandbox() {
     window: {},
     URL,
     Blob: BlobCtor,
+    Buffer,
   };
   sandbox.window = sandbox;
   const windowListeners = new Map();

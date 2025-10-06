@@ -8267,7 +8267,7 @@ function base64DecodedLength(str) {
 }
 
 function decodeBase64ToBytes(str) {
-  const raw = (typeof str === "string") ? str.trim() : "";
+  let raw = (typeof str === "string") ? str.trim() : "";
   if (raw === "") return [];
   const prefixMatch = /^base64:/i.test(raw);
   const payload = prefixMatch ? raw.slice(7).trim() : raw;
