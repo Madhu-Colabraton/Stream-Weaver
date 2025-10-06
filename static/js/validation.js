@@ -450,7 +450,9 @@
     const multipleOf = num(spec?.multipleOf);
 
     // Required
-    if (spec?.required && trimmed === "") {
+    const satisfiesNullRequirement = allowNull && (trimmed === "" || isNull);
+    const hasAnyValue = trimmed !== "" || satisfiesNullRequirement;
+    if (spec?.required && !hasAnyValue) {
       return { ok: false, msg: `“${name}” is required.` };
     }
 
