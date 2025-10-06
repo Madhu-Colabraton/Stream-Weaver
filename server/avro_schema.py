@@ -542,7 +542,7 @@ def _canonicalize_named_type(
                         cloned_field.get("type"),
                         seen,
                         enclosing_namespace,
-                        depth=depth,
+                        depth=depth + 1,
                         stack=stack,
                         skip_reuse=skip_reuse,
                     )
