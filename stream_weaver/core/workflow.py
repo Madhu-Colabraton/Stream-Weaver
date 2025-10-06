@@ -11,6 +11,7 @@ from fastavro import reader as avro_reader, writer as avro_writer
 from fastavro.schema import parse_schema
 
 from server.avro_schema import prepare_named_types_for_parsing
+from server.messaging_detect import detect_messaging_file
 from server.utils import fetch_bytes_limit, fetch_text_limit, format_size_limit
 from server.schema_detect import detect_schema_kind_or_fail
 from server.schema_ref import flatten_refs_or_fail
@@ -29,6 +30,7 @@ from .errors import (
 from .types import (
     AvroContainerPreview,
     DeliveryResult,
+    MessagingDetection,
     SchemaFetchResult,
     SchemaSource,
     WorkflowExportResult,
@@ -51,14 +53,55 @@ class SchemaWorkflow:
             if len(data) > self.max_bytes:
                 limit_label = format_size_limit(self.max_bytes)
                 raise FetchError(f"Schema size exceeds {limit_label} limit.")
+            filename_hint = None
+            if source.metadata and isinstance(source.metadata.get("name"), str):
+                filename_hint = source.metadata.get("name")
+
+            detection_result = detect_messaging_file(data, filename=filename_hint)
+            detection_payload: MessagingDetection | None = None
+            if detection_result is not None:
+                detection_payload = MessagingDetection(
+                    standard=detection_result.standard,
+                    content_type=detection_result.content_type,
+                    metadata=dict(detection_result.metadata),
+                    supported=detection_result.supported,
+                )
+
+                if (
+                    detection_result.supported
+                    and detection_result.standard == "avro"
+                    and detection_result.content_type == "schema+data"
+                ):
+                    container = self._extract_avro_container_preview(data)
+                    return SchemaFetchResult(
+                        avro_container=container,
+                        messaging_detection=detection_payload,
+                    )
+
+                if not detection_result.supported:
+                    text_payload = detection_result.text_preview
+                    if text_payload is None:
+                        try:
+                            text_payload = data.decode("utf-8", errors="strict")
+                        except UnicodeDecodeError as exc:  # pragma: no cover - defensive
+                            raise FetchError(f"Schema is not valid UTF-8: {exc}") from exc
+
+                    return SchemaFetchResult(
+                        text=text_payload,
+                        messaging_detection=detection_payload,
+                    )
+
             if self._is_avro_object_container(data):
                 container = self._extract_avro_container_preview(data)
-                return SchemaFetchResult(avro_container=container)
+                return SchemaFetchResult(
+                    avro_container=container,
+                    messaging_detection=detection_payload,
+                )
             try:
                 text = data.decode("utf-8", errors="strict")
             except UnicodeDecodeError as exc:  # pragma: no cover - defensive
                 raise FetchError(f"Schema is not valid UTF-8: {exc}") from exc
-            return SchemaFetchResult(text=text)
+            return SchemaFetchResult(text=text, messaging_detection=detection_payload)
 
         if source.url:
             trimmed = source.url

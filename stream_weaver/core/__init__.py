@@ -3,6 +3,7 @@ from .workflow import SchemaWorkflow
 from .types import (
     AvroContainerPreview,
     DeliveryResult,
+    MessagingDetection,
     SchemaFetchResult,
     SchemaSource,
     WorkflowExportResult,
@@ -19,6 +20,7 @@ from .errors import (
 __all__ = [
     "SchemaWorkflow",
     "AvroContainerPreview",
+    "MessagingDetection",
     "SchemaFetchResult",
     "SchemaSource",
     "WorkflowLoadResult",
