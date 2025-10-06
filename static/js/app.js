@@ -4241,6 +4241,11 @@ function hexStringFromValue(value) {
     } catch {
       // ignore and fall through
     }
+    const containsBinary = /[\u0000-\u001F\u007F-\u009F]/.test(trimmed);
+    if (containsBinary) {
+      const byteValues = Array.from(trimmed, (ch) => ch.charCodeAt(0) & 0xFF);
+      return prefillBytesToHexString(byteValues);
+    }
     return normalized;
   }
   if (Array.isArray(value)) {
@@ -7943,6 +7948,41 @@ function coerceBySpec(raw, spec) {
   };
 
   if (allowNull && (s === "" || isNullLiteral(s))) {
+    const schemaKind = typeof CURRENT?.kind === "string"
+      ? CURRENT.kind.toLowerCase()
+      : "";
+    const isEmptyPlaceholder = s === "";
+    const isNullOnlySpec = (() => {
+      if (baseType === "null") {
+        return true;
+      }
+      const declaredType = spec?.type;
+      if (typeof declaredType === "string") {
+        return declaredType.toLowerCase() === "null";
+      }
+      if (Array.isArray(declaredType)) {
+        if (declaredType.length !== 1) {
+          return false;
+        }
+        const [firstType] = declaredType;
+        if (typeof firstType === "string") {
+          return firstType.toLowerCase() === "null";
+        }
+        if (firstType && typeof firstType === "object" && typeof firstType.type === "string") {
+          return firstType.type.toLowerCase() === "null";
+        }
+        return false;
+      }
+      if (declaredType && typeof declaredType === "object" && typeof declaredType.type === "string") {
+        return declaredType.type.toLowerCase() === "null";
+      }
+      return false;
+    })();
+
+    if (schemaKind === "json" && isEmptyPlaceholder && isNullOnlySpec) {
+      return "";
+    }
+
     return null;
   }
 
