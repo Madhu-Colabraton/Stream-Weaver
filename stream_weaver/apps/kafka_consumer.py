@@ -1181,6 +1181,24 @@ def _message_entry_is_meaningful(entry: Dict[str, Any]) -> bool:
     return False
 
 
+def _is_record_sequence(value: Any) -> bool:
+    return isinstance(value, Sequence) and not isinstance(
+        value, (str, bytes, bytearray)
+    )
+
+
+def _assign_record_instance(target: Dict[str, Any], record: Any) -> None:
+    if not isinstance(target, dict):
+        return
+    if isinstance(record, dict) and "instance" in record:
+        target["instance"] = record["instance"]
+        return
+    if not isinstance(record, dict):
+        target["instance"] = record
+        return
+    target.pop("instance", None)
+
+
 def _expand_message_entry_records(message_entry: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Split multi-record payloads into separate message entries."""
 
@@ -1194,10 +1212,19 @@ def _expand_message_entry_records(message_entry: Dict[str, Any]) -> List[Dict[st
         message_entry.pop(_CLONE_COUNT_KEY, None)
         return [message_entry]
 
+    records_parent: Dict[str, Any] = payload
     records_data = payload.get("records")
-    if not isinstance(records_data, Sequence) or isinstance(
-        records_data, (str, bytes, bytearray)
-    ):
+    if not _is_record_sequence(records_data):
+        data_section = payload.get("data")
+        if isinstance(data_section, dict) and _is_record_sequence(
+            data_section.get("records")
+        ):
+            records_parent = data_section
+            records_data = data_section.get("records")
+        else:
+            records_data = None
+
+    if not _is_record_sequence(records_data):
         message_entry[_CLONE_COMMIT_MARKER] = True
         message_entry.pop(_CLONE_INDEX_KEY, None)
         message_entry.pop(_CLONE_COUNT_KEY, None)
@@ -1206,12 +1233,15 @@ def _expand_message_entry_records(message_entry: Dict[str, Any]) -> List[Dict[st
     records_list = list(records_data)
     if len(records_list) <= 1:
         if len(records_list) == 1:
-            payload["records"] = [records_list[0]]
             record = records_list[0]
-            if isinstance(record, dict) and "instance" in record:
-                payload.setdefault("instance", record["instance"])
-            elif not isinstance(record, dict):
-                payload.setdefault("instance", record)
+            if records_parent is not payload:
+                parent_copy = dict(records_parent)
+                parent_copy["records"] = [record]
+                _assign_record_instance(parent_copy, record)
+                payload["data"] = parent_copy
+            else:
+                payload["records"] = [record]
+            _assign_record_instance(payload, record)
         message_entry[_CLONE_COMMIT_MARKER] = True
         message_entry.pop(_CLONE_INDEX_KEY, None)
         message_entry.pop(_CLONE_COUNT_KEY, None)
@@ -1222,13 +1252,14 @@ def _expand_message_entry_records(message_entry: Dict[str, Any]) -> List[Dict[st
     for index, record in enumerate(records_list):
         clone = dict(message_entry)
         clone_payload = dict(payload)
-        clone_payload["records"] = [record]
-        if isinstance(record, dict) and "instance" in record:
-            clone_payload["instance"] = record["instance"]
-        elif not isinstance(record, dict):
-            clone_payload["instance"] = record
+        if records_parent is not payload:
+            parent_copy = dict(records_parent)
+            parent_copy["records"] = [record]
+            _assign_record_instance(parent_copy, record)
+            clone_payload["data"] = parent_copy
         else:
-            clone_payload.pop("instance", None)
+            clone_payload["records"] = [record]
+        _assign_record_instance(clone_payload, record)
         clone["payload"] = clone_payload
         clone[_CLONE_INDEX_KEY] = index
         clone[_CLONE_COUNT_KEY] = total
