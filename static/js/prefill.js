@@ -858,18 +858,25 @@ function prefillValue(f, ctx) {
         }
       }
     } else if (def !== undefined) {
-      const primitiveDefault = (typeof def === "string" || typeof def === "number" || typeof def === "boolean")
-        ? String(def)
-        : null;
-      if (primitiveDefault !== null) {
-        const validation = validatePrefillCandidate(primitiveDefault, f);
+      const formattedDefault = formatValueForSpec(def, f);
+      const candidateDefault = (() => {
+        if (formattedDefault !== undefined) {
+          return String(formattedDefault);
+        }
+        if (typeof def === "string" || typeof def === "number" || typeof def === "boolean") {
+          return String(def);
+        }
+        return null;
+      })();
+      if (candidateDefault !== null) {
+        const validation = validatePrefillCandidate(candidateDefault, f);
         if (validation && validation.ok) {
           if (logicalType === "duration") {
-            deferredDefault = primitiveDefault;
+            deferredDefault = candidateDefault;
           } else if (preferRandomNumericDefaults && typeof def === "number" && Number.isFinite(def)) {
-            deferredDefault = primitiveDefault;
+            deferredDefault = candidateDefault;
           } else {
-            return def;
+            return formattedDefault !== undefined ? formattedDefault : def;
           }
         }
       } else {
