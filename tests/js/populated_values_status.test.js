@@ -187,6 +187,7 @@ function loadAppSandbox() {
     window: {},
     URL,
     Blob: BlobCtor,
+    Buffer,
   };
   sandbox.window = sandbox;
   const windowListeners = new Map();
@@ -393,6 +394,53 @@ test('populateFieldsFromProvided samples pattern-compatible values when missing'
   assert.equal(typeof patternInput.value, 'string');
   assert.notEqual(patternInput.value.length, 0);
   assert.match(patternInput.value, /^[A-Z]{3}$/);
+  assert.equal(result.total, 1);
+  assert.equal(result.applied, 1);
+  assert.equal(Array.isArray(result.missing), true);
+  assert.equal(result.missing.length, 0);
+});
+
+test('populateFieldsFromProvided normalizes base64-prefixed map bytes', () => {
+  const sandbox = loadAppSandbox();
+  const { document, hexStringFromValue, normalizeHexInput } = sandbox;
+  const treePane = document.getElementById('treePane');
+
+  const normalized = normalizeHexInput(hexStringFromValue('base64:SGVsbG8='));
+  assert.equal(normalized, '48 65 6C 6C 6F');
+
+  const mapInput = document.createElement('input');
+  mapInput.dataset.path = 'headers.apiKey';
+  mapInput.dataset.byteField = 'true';
+
+  treePane.querySelectorAll = (selector) => {
+    if (selector === '[data-path]') {
+      return [mapInput];
+    }
+    if (selector === '[data-path].invalid' || selector === '.invalid') {
+      return [mapInput].filter((el) => el.classList.contains('invalid'));
+    }
+    return [];
+  };
+
+  sandbox.__TEST_FIELDS__ = [
+    { name: 'headers.apiKey', path: 'headers.apiKey', type: 'bytes' },
+  ];
+  vm.runInContext('CURRENT.fields = __TEST_FIELDS__;', sandbox);
+  vm.runInContext('CURRENT.kind = "avro";', sandbox);
+  delete sandbox.__TEST_FIELDS__;
+
+  const result = sandbox.populateFieldsFromProvided({
+    nested: {
+      headers: {
+        apiKey: 'base64:SGVsbG8=',
+      },
+    },
+    flat: {
+      'headers.apiKey': 'base64:SGVsbG8=',
+    },
+  });
+
+  assert.equal(mapInput.value, '48 65 6C 6C 6F');
   assert.equal(result.total, 1);
   assert.equal(result.applied, 1);
   assert.equal(Array.isArray(result.missing), true);
