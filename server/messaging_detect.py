@@ -81,17 +81,17 @@ def _detect_proto(text: str, extension_hint: str | None) -> Optional[MessagingDe
         return None
 
     has_syntax = bool(re.search(r"^\s*syntax\s*=\s*\"proto[23]\"\s*;", text, re.MULTILINE))
-    has_message = bool(re.search(r"^\s*message\s+\w+", text, re.MULTILINE))
-    has_service = bool(re.search(r"^\s*service\s+\w+", text, re.MULTILINE))
+    message_matches = re.findall(r"^\s*message\s+\w+", text, re.MULTILINE)
+    service_matches = re.findall(r"^\s*service\s+\w+", text, re.MULTILINE)
 
-    if not has_message and not has_service:
+    if not message_matches and not service_matches:
         return None
     if not has_syntax and extension_hint != "protobuf":
         return None
 
     metadata: Dict[str, Any] = {
-        "message_count": len(re.findall(r"^\s*message\s+\w+", text, re.MULTILINE)),
-        "service_count": len(re.findall(r"^\s*service\s+\w+", text, re.MULTILINE)),
+        "message_count": len(message_matches),
+        "service_count": len(service_matches),
     }
     package_match = re.search(r"^\s*package\s+([^;]+);", text, re.MULTILINE)
     if package_match:
@@ -113,15 +113,15 @@ def _detect_thrift(text: str, extension_hint: str | None) -> Optional[MessagingD
         return None
 
     has_namespace = bool(re.search(r"^\s*namespace\s+\w+\s+\w+", text, re.MULTILINE))
-    has_struct = bool(re.search(r"^\s*struct\s+\w+", text, re.MULTILINE))
-    has_service = bool(re.search(r"^\s*service\s+\w+", text, re.MULTILINE))
+    struct_matches = re.findall(r"^\s*struct\s+\w+", text, re.MULTILINE)
+    service_matches = re.findall(r"^\s*service\s+\w+", text, re.MULTILINE)
 
-    if not any((has_namespace, has_struct, has_service)):
+    if not any((has_namespace, struct_matches, service_matches)):
         return None
 
     metadata: Dict[str, Any] = {
-        "struct_count": len(re.findall(r"^\s*struct\s+\w+", text, re.MULTILINE)),
-        "service_count": len(re.findall(r"^\s*service\s+\w+", text, re.MULTILINE)),
+        "struct_count": len(struct_matches),
+        "service_count": len(service_matches),
     }
     namespace_match = re.search(r"^\s*namespace\s+\w+\s+([\w\.]+)", text, re.MULTILINE)
     if namespace_match:
