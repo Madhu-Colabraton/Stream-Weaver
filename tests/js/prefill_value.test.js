@@ -109,15 +109,103 @@ test('prefillValue can bypass numeric defaults when requested', () => {
   };
 
   const baseline = prefillValue(spec);
-  assert.equal(baseline, 123.4567, 'initial prefill should honour numeric defaults');
+  assert.equal(baseline, '123.4567', 'initial prefill should honour numeric defaults');
 
   resetSeed();
-  const overrideContext = { preferRandomNumericDefaults: true };
+  const overrideContext = { preferRandomNumericDefaults: true, skipSchemaDefaults: true };
   const regenerated = prefillValue(spec, overrideContext);
   assert.notEqual(String(regenerated), String(spec.default), 'regeneration mode should not return the numeric default');
 
   const validation = validateValueAgainstSpec(regenerated, { ...spec });
   assert.equal(validation.ok, true, `regenerated value should satisfy numeric validation: ${validation.msg || ''}`);
+});
+
+test('prefillValue skips string defaults when regenerating samples', () => {
+  resetSeed();
+  const spec = {
+    name: 'nickname',
+    path: 'nickname',
+    type: 'string',
+    default: 'captain',
+  };
+
+  const baseline = prefillValue(spec);
+  assert.equal(baseline, spec.default, 'initial prefill should honour string defaults');
+
+  resetSeed();
+  const regenerateContext = { skipSchemaDefaults: true, preferRandomNumericDefaults: true };
+  const regenerated = prefillValue(spec, regenerateContext);
+  assert.equal(typeof regenerated, 'string', 'regenerated value should be a string');
+  assert.notEqual(regenerated, spec.default, 'regeneration should not reuse the string default');
+
+  const validation = validateValueAgainstSpec(regenerated, { ...spec });
+  assert.equal(validation.ok, true, `regenerated value should satisfy string validation: ${validation.msg || ''}`);
+});
+
+test('prefillValue skips boolean defaults when regenerating samples', () => {
+  resetSeed();
+  const spec = {
+    name: 'flag',
+    path: 'flag',
+    type: 'boolean',
+    default: false,
+  };
+
+  const baseline = prefillValue(spec);
+  assert.equal(baseline, 'false', 'initial prefill should honour boolean defaults');
+
+  resetSeed();
+  const regenerateContext = { skipSchemaDefaults: true, preferRandomNumericDefaults: true };
+  const regenerated = prefillValue(spec, regenerateContext);
+  assert.ok(['true', 'false'].includes(regenerated), 'regenerated value should be boolean-like');
+  assert.notEqual(regenerated, baseline, 'regeneration should not reuse the boolean default');
+
+  const validation = validateValueAgainstSpec(regenerated, { ...spec });
+  assert.equal(validation.ok, true, `regenerated value should satisfy boolean validation: ${validation.msg || ''}`);
+});
+
+test('prefillValue skips object defaults when regenerating samples', () => {
+  resetSeed();
+  const spec = {
+    name: 'config',
+    path: 'config',
+    type: 'object',
+    default: { enabled: true },
+  };
+
+  const baseline = prefillValue(spec);
+  assert.equal(baseline, JSON.stringify(spec.default), 'initial prefill should honour object defaults');
+
+  resetSeed();
+  const regenerateContext = { skipSchemaDefaults: true, preferRandomNumericDefaults: true };
+  const regenerated = prefillValue(spec, regenerateContext);
+  assert.equal(typeof regenerated, 'string', 'regenerated value should be serialized JSON');
+  assert.notEqual(regenerated, baseline, 'regeneration should not reuse the object default');
+
+  const validation = validateValueAgainstSpec(regenerated, { ...spec });
+  assert.equal(validation.ok, true, `regenerated value should satisfy object validation: ${validation.msg || ''}`);
+});
+
+test('prefillValue skips binary defaults when regenerating samples', () => {
+  resetSeed();
+  const spec = {
+    name: 'payloadHex',
+    path: 'payloadHex',
+    type: 'bytes',
+    default: 'AA BB CC DD',
+  };
+
+  const baseline = prefillValue(spec);
+  assert.equal(baseline, 'AA BB CC DD', 'initial prefill should honour binary defaults');
+
+  resetSeed();
+  const regenerateContext = { skipSchemaDefaults: true, preferRandomNumericDefaults: true };
+  const regenerated = prefillValue(spec, regenerateContext);
+  assert.equal(typeof regenerated, 'string', 'regenerated value should be a hex string');
+  assert.notEqual(regenerated, baseline, 'regeneration should not reuse the binary default');
+
+  const validation = validateValueAgainstSpec(regenerated, { ...spec });
+  assert.equal(validation.ok, true, `regenerated value should satisfy binary validation: ${validation.msg || ''}`);
 });
 
 test('prefillValue provides sample hostnames for hostname format', () => {
