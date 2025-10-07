@@ -7,6 +7,7 @@ import os
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, time
+from enum import Enum
 from typing import Any, Dict, Optional
 from urllib.parse import unquote, urlparse
 
@@ -149,9 +150,12 @@ def _serialize_detection(
     include_hint: bool = False,
     metadata_override: Dict[str, Any] | None = None,
 ) -> Dict[str, Any]:
+    def _enum_value(raw: Any) -> Any:
+        return raw.value if isinstance(raw, Enum) else raw
+
     payload: Dict[str, Any] = {
-        "standard": detection.standard,
-        "content_type": detection.content_type,
+        "standard": _enum_value(detection.standard),
+        "content_type": _enum_value(detection.content_type),
         "supported": detection.supported,
     }
     metadata = metadata_override if metadata_override is not None else detection.metadata
@@ -163,6 +167,11 @@ def _serialize_detection(
 
 
 def _detection_hint(detection: MessagingDetection) -> str:
+    def _enum_value(raw: Any) -> Any:
+        return raw.value if isinstance(raw, Enum) else raw
+
+    standard_value = _enum_value(detection.standard)
+    content_type_value = _enum_value(detection.content_type)
     friendly_names = {
         "protobuf": "Protocol Buffers",
         "thrift": "Apache Thrift",
@@ -170,11 +179,11 @@ def _detection_hint(detection: MessagingDetection) -> str:
         "avro": "Avro",
     }
     label = friendly_names.get(
-        detection.standard, detection.standard.replace("_", " ").title()
+        standard_value, standard_value.replace("_", " ").title()
     )
     if detection.supported:
         return f"Detected {label} content."
-    if detection.content_type == "schema+data":
+    if content_type_value == "schema+data":
         return (
             f"Detected {label} schema+data payload. Stream-Weaver does not currently "
             "auto-load this format, but a structured preview is available."

@@ -1,0 +1,15 @@
+{
+  "type": "record",
+  "name": "SampleInvoice",
+  "namespace": "stream_weaver.test",
+  "fields": [
+    { "name": "invoice_id", "type": "string", "default": "INV-000" },
+    { "name": "amount_cents", "type": "int", "default": 0 },
+    { "name": "customer_code", "type": "string", "default": "CUST-0" },
+    {
+      "name": "status",
+      "type": ["null", "string"],
+      "default": null
+    }
+  ]
+}

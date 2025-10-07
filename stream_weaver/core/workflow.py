@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import traceback
 from collections import OrderedDict
+from enum import Enum
 from io import BytesIO
 from typing import Any, Dict
 
@@ -60,17 +61,22 @@ class SchemaWorkflow:
             detection_result = detect_messaging_file(data, filename=filename_hint)
             detection_payload: MessagingDetection | None = None
             if detection_result is not None:
+                def _enum_value(raw: Any) -> Any:
+                    return raw.value if isinstance(raw, Enum) else raw
+
+                standard_value = _enum_value(detection_result.standard)
+                content_type_value = _enum_value(detection_result.content_type)
                 detection_payload = MessagingDetection(
-                    standard=detection_result.standard,
-                    content_type=detection_result.content_type,
+                    standard=standard_value,
+                    content_type=content_type_value,
                     metadata=dict(detection_result.metadata),
                     supported=detection_result.supported,
                 )
 
                 if (
                     detection_result.supported
-                    and detection_result.standard == "avro"
-                    and detection_result.content_type == "schema+data"
+                    and standard_value == "avro"
+                    and content_type_value == "schema+data"
                 ):
                     container = self._extract_avro_container_preview(data)
                     return SchemaFetchResult(

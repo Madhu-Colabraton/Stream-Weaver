@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Sample Order",
+  "type": "object",
+  "properties": {
+    "order_id": { "type": "string", "minLength": 6, "maxLength": 12 },
+    "customer_name": { "type": "string", "default": "captain" },
+    "quantity": { "type": "integer", "minimum": 1 },
+    "price": { "type": "number", "minimum": 0 }
+  },
+  "required": ["order_id", "customer_name", "quantity", "price"]
+}
