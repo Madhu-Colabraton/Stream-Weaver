@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import traceback
 from collections import OrderedDict
+from copy import deepcopy
 from io import BytesIO
 from typing import Any, Dict
 
@@ -17,7 +18,11 @@ from server.schema_detect import detect_schema_kind_or_fail
 from server.schema_ref import flatten_refs_or_fail
 from server.schema_normalize import normalize_to_ordered_ast
 from server.field_spec import build_json_field_specs, build_avro_field_specs
-from server.validate_export import validate_and_render_export, _normalize_avro_nulls
+from server.validate_export import (
+    validate_and_render_export,
+    _normalize_avro_nulls,
+    _normalize_avro_preview_types,
+)
 
 from .coercion import coerce_instance_by_fields
 from .debug import build_debug_zip_bytes
@@ -282,16 +287,23 @@ class SchemaWorkflow:
 
         normalized_record = first_record
         if first_record is not None and isinstance(schema, dict):
+            preview_ready = deepcopy(first_record)
+            try:
+                preview_ready = _normalize_avro_preview_types(schema, preview_ready)
+            except Exception:
+                preview_ready = deepcopy(first_record)
+
+            normalized_record = preview_ready
             try:
                 flattened_schema = flatten_refs_or_fail(OrderedDict(schema), "avro")
             except ValueError:
                 flattened_schema = None
-            if flattened_schema is not None and isinstance(first_record, dict):
+            if flattened_schema is not None and isinstance(preview_ready, dict):
                 try:
-                    coerced = coerce_instance_by_fields("avro", flattened_schema, first_record)
+                    coerced = coerce_instance_by_fields("avro", flattened_schema, preview_ready)
                     normalized_record = _normalize_avro_nulls(flattened_schema, coerced)
                 except Exception:
-                    normalized_record = first_record
+                    normalized_record = preview_ready
 
         return AvroContainerPreview(schema=schema, first_record=normalized_record)
 

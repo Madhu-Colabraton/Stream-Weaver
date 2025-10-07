@@ -397,3 +397,62 @@ def test_avro_union_placeholder_treated_as_null(workflow: SchemaWorkflow, schema
 
     load_result, prefill = _load_schema(workflow, schema_path)
     validator(workflow, load_result, prefill)
+
+
+def test_avro_export_preview_matches_validated_payload(workflow: SchemaWorkflow) -> None:
+    schema_path = SCHEMA_DIR / "avro_mega_root.avsc"
+    load_result, prefill = _load_schema(workflow, schema_path)
+
+    nested = _deep_copy(prefill["nested"])
+    nested.update(
+        {
+            "ratio_float": 77.045,
+            "birth_date": 20362,
+            "login_time_ms": 36_000_000,
+            "login_time_us": 36_000_000_000,
+            "created_at_ms": 1_703_568_000_000,
+            "created_at_us": 1_703_568_000_000_000,
+            "created_at_ns": 1_703_568_000_000_000_000,
+            "local_created_ms": 1_703_568_000_000,
+            "local_created_us": 1_703_568_000_000_000,
+            "local_created_ns": 1_703_568_000_000_000_000,
+        }
+    )
+
+    export_result = workflow.export(
+        load_result.kind, load_result.flattened_schema, nested
+    )
+
+    fetch_result = workflow.fetch_schema(
+        SchemaSource(file_bytes=export_result.delivery.payload)
+    )
+
+    container_preview = fetch_result.avro_container
+    assert container_preview is not None
+    record = container_preview.first_record
+    assert isinstance(record, dict)
+
+    validated = export_result.validated_instance
+    fields_to_check = [
+        "ratio_float",
+        "birth_date",
+        "login_time_ms",
+        "login_time_us",
+        "created_at_ms",
+        "created_at_us",
+        "created_at_ns",
+        "local_created_ms",
+        "local_created_us",
+        "local_created_ns",
+    ]
+
+    for key in fields_to_check:
+        expected = validated[key]
+        actual = record.get(key)
+        if isinstance(expected, float):
+            assert actual == pytest.approx(expected)
+        else:
+            assert actual == expected
+
+    assert record["price_decimal_bytes"] == validated["price_decimal_bytes"]
+    assert record["price_decimal_fixed"] == validated["price_decimal_fixed"]

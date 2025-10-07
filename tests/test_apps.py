@@ -390,7 +390,12 @@ def test_schema_studio_serializes_avro_time_record(client):
 
     payload = response.get_json()
     assert payload["kind"] == "avro"
-    assert payload["populated"]["starts_at"] == record["starts_at"].isoformat()
+    expected_millis = (
+        (record["starts_at"].hour * 3600 + record["starts_at"].minute * 60 + record["starts_at"].second)
+        * 1_000
+        + record["starts_at"].microsecond // 1_000
+    )
+    assert payload["populated"]["starts_at"] == expected_millis
 
 
 def test_json_safe_populated_handles_memoryview_and_bytearray():

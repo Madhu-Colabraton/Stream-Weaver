@@ -2,6 +2,7 @@
 
 from collections import OrderedDict
 from copy import deepcopy
+from datetime import date, datetime, time, timezone
 import traceback
 
 from jsonschema import Draft202012Validator, Draft7Validator, exceptions as js_exc
@@ -16,6 +17,11 @@ from server.constants import SCHEMA_REFERENCE_RECURSION_LIMIT
 
 
 _MISSING = object()
+_PREVIEW_UNSET = object()
+
+_EPOCH_DATE = date(1970, 1, 1)
+_EPOCH_DATETIME_UTC = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_EPOCH_DATETIME_LOCAL = datetime(1970, 1, 1)
 
 
 def validate_and_render_export(kind: str, schema, instance):
@@ -106,6 +112,272 @@ def _describe_validation_error_data(err) -> str | None:
             )
 
     return None
+
+
+def _normalize_preview_temporal_integer(value, logical_type):
+    if logical_type == "date":
+        if isinstance(value, datetime):
+            value = value.date()
+        if isinstance(value, date) and not isinstance(value, datetime):
+            delta = value - _EPOCH_DATE
+            return delta.days
+        return _PREVIEW_UNSET
+
+    if logical_type in {"time-millis", "time-micros", "time-nanos"}:
+        if isinstance(value, datetime):
+            value = value.time()
+        if isinstance(value, time):
+            if value.tzinfo is not None:
+                value = value.replace(tzinfo=None)
+            total_seconds = value.hour * 3600 + value.minute * 60 + value.second
+            micros = value.microsecond
+            if logical_type.endswith("nanos"):
+                return total_seconds * 1_000_000_000 + micros * 1_000
+            if logical_type.endswith("micros"):
+                return total_seconds * 1_000_000 + micros
+            return total_seconds * 1_000 + micros // 1_000
+        return _PREVIEW_UNSET
+
+    if logical_type in {
+        "timestamp-millis",
+        "timestamp-micros",
+        "timestamp-nanos",
+        "local-timestamp-millis",
+        "local-timestamp-micros",
+        "local-timestamp-nanos",
+    }:
+        if not isinstance(value, datetime):
+            return _PREVIEW_UNSET
+        is_local = logical_type.startswith("local-")
+        if is_local:
+            if value.tzinfo is not None:
+                value = value.astimezone(timezone.utc).replace(tzinfo=None)
+            epoch = _EPOCH_DATETIME_LOCAL
+        else:
+            if value.tzinfo is None:
+                value = value.replace(tzinfo=timezone.utc)
+            else:
+                value = value.astimezone(timezone.utc)
+            epoch = _EPOCH_DATETIME_UTC
+        delta = value - epoch
+        total_seconds = delta.days * 86400 + delta.seconds
+        micros = delta.microseconds
+        if logical_type.endswith("nanos"):
+            return total_seconds * 1_000_000_000 + micros * 1_000
+        if logical_type.endswith("micros"):
+            return total_seconds * 1_000_000 + micros
+        return total_seconds * 1_000 + micros // 1_000
+
+    return _PREVIEW_UNSET
+
+
+def _normalize_preview_numeric(value, logical_type, avro_type):
+    if logical_type:
+        converted = _normalize_preview_temporal_integer(value, logical_type)
+        if converted is not _PREVIEW_UNSET:
+            return converted
+
+    if avro_type in {"int", "long"}:
+        if isinstance(value, bool):
+            return int(value)
+        if isinstance(value, (int, float)):
+            try:
+                return int(value)
+            except Exception:  # pragma: no cover - defensive
+                return value
+        return value
+
+    if avro_type in {"float", "double"}:
+        if isinstance(value, (int, float)):
+            return float(value)
+        try:
+            return float(value)
+        except Exception:  # pragma: no cover - defensive
+            return value
+
+    return value
+
+
+def _normalize_preview_bytes(value):
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value)
+    if isinstance(value, list):
+        try:
+            return bytes(int(v) & 0xFF for v in value)
+        except Exception:  # pragma: no cover - defensive
+            return value
+    return value
+
+
+def _value_matches_schema(schema_node, value, named_schemas=None, *, depth: int = 0):
+    if depth >= SCHEMA_REFERENCE_RECURSION_LIMIT:
+        return True
+
+    if isinstance(schema_node, str):
+        label = schema_node.lower()
+        if label == "null":
+            return value is None
+        if label == "boolean":
+            return isinstance(value, bool)
+        if label in {"int", "long"}:
+            return isinstance(value, int) and not isinstance(value, bool)
+        if label in {"float", "double"}:
+            return isinstance(value, (int, float)) and not isinstance(value, bool)
+        if label == "bytes":
+            return isinstance(value, (bytes, bytearray, memoryview))
+        if label == "string":
+            return isinstance(value, str)
+        if named_schemas and schema_node in named_schemas:
+            return _value_matches_schema(
+                named_schemas[schema_node], value, named_schemas, depth=depth + 1
+            )
+        return True
+
+    if isinstance(schema_node, dict):
+        type_decl = schema_node.get("type")
+        if isinstance(type_decl, str):
+            label = type_decl.lower()
+            if label == "enum":
+                return isinstance(value, str)
+            if label == "record":
+                return isinstance(value, dict)
+            if label == "array":
+                return isinstance(value, list)
+            if label == "map":
+                return isinstance(value, dict)
+            if label in {"int", "long"}:
+                return isinstance(value, int) and not isinstance(value, bool)
+            if label in {"float", "double"}:
+                return isinstance(value, (int, float)) and not isinstance(value, bool)
+            if label in {"bytes", "fixed"}:
+                return isinstance(value, (bytes, bytearray, memoryview))
+            if label == "boolean":
+                return isinstance(value, bool)
+            if label == "string":
+                return isinstance(value, str)
+            if label == "null":
+                return value is None
+        if isinstance(type_decl, (list, tuple)):
+            return _value_matches_schema(type_decl, value, named_schemas, depth=depth + 1)
+        if isinstance(type_decl, dict):
+            return _value_matches_schema(type_decl, value, named_schemas, depth=depth + 1)
+        return True
+
+    if isinstance(schema_node, (list, tuple)):
+        for branch in schema_node:
+            if _value_matches_schema(branch, value, named_schemas, depth=depth + 1):
+                return True
+        return False
+
+    return True
+
+
+def _normalize_avro_preview_types(
+    schema_node,
+    datum,
+    named_schemas=None,
+    *,
+    depth: int = 0,
+):
+    if depth >= SCHEMA_REFERENCE_RECURSION_LIMIT:
+        return datum
+
+    next_depth = depth + 1
+
+    if isinstance(schema_node, (list, tuple)):
+        if datum is None:
+            for branch in schema_node:
+                if _is_null_branch(branch, named_schemas, depth=depth):
+                    return None
+            return None
+        for branch in schema_node:
+            if _is_null_branch(branch, named_schemas, depth=depth):
+                continue
+            converted = _normalize_avro_preview_types(
+                branch, datum, named_schemas, depth=next_depth
+            )
+            if converted is not datum:
+                return converted
+            if _value_matches_schema(branch, converted, named_schemas, depth=next_depth):
+                return converted
+        return datum
+
+    if isinstance(schema_node, dict):
+        type_decl = schema_node.get("type")
+
+        if named_schemas is None and "__named_schemas" in schema_node:
+            named_schemas = schema_node.get("__named_schemas")
+
+        if isinstance(type_decl, (list, tuple)):
+            return _normalize_avro_preview_types(
+                type_decl, datum, named_schemas, depth=next_depth
+            )
+
+        if isinstance(type_decl, dict):
+            return _normalize_avro_preview_types(
+                type_decl, datum, named_schemas, depth=next_depth
+            )
+
+        avro_type = type_decl.lower() if isinstance(type_decl, str) else None
+        logical_type = str(schema_node.get("logicalType") or "").lower()
+
+        if avro_type == "record":
+            if isinstance(datum, dict):
+                for field in schema_node.get("fields", []):
+                    name = field.get("name")
+                    if name in datum:
+                        datum[name] = _normalize_avro_preview_types(
+                            field.get("type"),
+                            datum[name],
+                            named_schemas,
+                            depth=next_depth,
+                        )
+            return datum
+
+        if avro_type == "array":
+            if isinstance(datum, list):
+                item_schema = schema_node.get("items")
+                for idx in range(len(datum)):
+                    datum[idx] = _normalize_avro_preview_types(
+                        item_schema,
+                        datum[idx],
+                        named_schemas,
+                        depth=next_depth,
+                    )
+            return datum
+
+        if avro_type == "map":
+            if isinstance(datum, dict):
+                value_schema = schema_node.get("values")
+                for key in list(datum.keys()):
+                    datum[key] = _normalize_avro_preview_types(
+                        value_schema,
+                        datum[key],
+                        named_schemas,
+                        depth=next_depth,
+                    )
+            return datum
+
+        if avro_type in {"bytes", "fixed"}:
+            return _normalize_preview_bytes(datum)
+
+        if avro_type in {"int", "long", "float", "double"}:
+            return _normalize_preview_numeric(datum, logical_type, avro_type)
+
+        return datum
+
+    if isinstance(schema_node, str):
+        if schema_node.lower() == "null":
+            return None
+        if named_schemas and schema_node in named_schemas:
+            return _normalize_avro_preview_types(
+                named_schemas[schema_node],
+                datum,
+                named_schemas,
+                depth=next_depth,
+            )
+
+    return datum
 
 
 def _normalize_avro_nulls(
