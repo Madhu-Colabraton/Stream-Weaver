@@ -903,18 +903,10 @@ function prefillValue(f, ctx) {
   if (f && Object.prototype.hasOwnProperty.call(f, "default")) {
     const def = f.default;
     if (def === null) {
-      if (avroNullDefault) {
-        if (skipSchemaDefaults) {
-          deferDefault("null");
-        } else {
-          return "null";
-        }
-      } else if (f.nullable === true) {
-        if (skipSchemaDefaults) {
-          deferDefault("");
-        } else {
-          return "";
-        }
+      if (skipSchemaDefaults) {
+        deferDefault("null");
+      } else {
+        return "null";
       }
     } else if (def === "") {
       if (!f.required) {
