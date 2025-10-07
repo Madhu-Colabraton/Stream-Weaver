@@ -406,6 +406,7 @@ def _fingerprint_named_type(
         depth=depth,
         stack=set(),
         skip_reuse={full_name},
+        allow_reuse=False,
     )
     fingerprint = json.dumps(
         canonical, sort_keys=True, separators=(",", ":")
@@ -421,6 +422,7 @@ def _canonicalize_node(
     depth: int,
     stack: set[str],
     skip_reuse: set[str] | None,
+    allow_reuse: bool,
 ) -> Any:
     if depth >= SCHEMA_REFERENCE_RECURSION_LIMIT:
         return node
@@ -429,14 +431,15 @@ def _canonicalize_node(
 
     if isinstance(node, list):
         return [
-            _canonicalize_node(
-                item,
-                seen,
-                enclosing_namespace,
-                depth=next_depth,
-                stack=stack,
-                skip_reuse=skip_reuse,
-            )
+                _canonicalize_node(
+                    item,
+                    seen,
+                    enclosing_namespace,
+                    depth=next_depth,
+                    stack=stack,
+                    skip_reuse=skip_reuse,
+                    allow_reuse=allow_reuse,
+                )
             for item in node
         ]
 
@@ -453,6 +456,7 @@ def _canonicalize_node(
                     depth=next_depth,
                     stack=stack,
                     skip_reuse=skip_reuse,
+                    allow_reuse=allow_reuse,
                 )
                 for branch in node_type
             ]
@@ -466,6 +470,7 @@ def _canonicalize_node(
                 depth=next_depth,
                 stack=stack,
                 skip_reuse=skip_reuse,
+                allow_reuse=allow_reuse,
             )
             return container
 
@@ -480,6 +485,7 @@ def _canonicalize_node(
                     depth=next_depth,
                     stack=stack,
                     skip_reuse=skip_reuse,
+                    allow_reuse=allow_reuse,
                 )
             if lowered == "array" and "items" in container:
                 container["items"] = _canonicalize_node(
@@ -489,6 +495,7 @@ def _canonicalize_node(
                     depth=next_depth,
                     stack=stack,
                     skip_reuse=skip_reuse,
+                    allow_reuse=allow_reuse,
                 )
             elif lowered == "map" and "values" in container:
                 container["values"] = _canonicalize_node(
@@ -498,6 +505,7 @@ def _canonicalize_node(
                     depth=next_depth,
                     stack=stack,
                     skip_reuse=skip_reuse,
+                    allow_reuse=allow_reuse,
                 )
             return container
 
@@ -505,17 +513,19 @@ def _canonicalize_node(
 
     if isinstance(node, str):
         full_name = _maybe_resolve_named_reference(node, enclosing_namespace, seen)
-        if (
-            full_name is not None
-            and full_name not in stack
-            and (skip_reuse is None or full_name not in skip_reuse)
-        ):
+        if full_name is None:
+            return node
+
+        if not allow_reuse:
+            return full_name
+
+        if full_name not in stack and (skip_reuse is None or full_name not in skip_reuse):
             existing = seen.get(full_name)
             if isinstance(existing, Mapping):
                 canonical = existing.get("canonical")
                 if canonical is not None:
                     return deepcopy(canonical)
-        return node
+        return full_name
 
     return node
 
@@ -529,6 +539,7 @@ def _canonicalize_named_type(
     depth: int,
     stack: set[str],
     skip_reuse: set[str] | None,
+    allow_reuse: bool,
 ):
     name = node.get("name")
     if not isinstance(name, str) or name == "":
@@ -545,6 +556,7 @@ def _canonicalize_named_type(
                         depth=depth + 1,
                         stack=stack,
                         skip_reuse=skip_reuse,
+                        allow_reuse=allow_reuse,
                     )
                     new_fields.append(cloned_field)
                 else:
@@ -557,7 +569,8 @@ def _canonicalize_named_type(
 
     existing = seen.get(full_name)
     if (
-        isinstance(existing, Mapping)
+        allow_reuse
+        and isinstance(existing, Mapping)
         and existing is not _SENTINEL
         and existing.get("canonical") is not None
         and full_name not in stack
@@ -588,6 +601,7 @@ def _canonicalize_named_type(
                             depth=depth,
                             stack=stack,
                             skip_reuse=skip_reuse,
+                            allow_reuse=allow_reuse,
                         )
                         new_fields.append(cloned_field)
                     else:
