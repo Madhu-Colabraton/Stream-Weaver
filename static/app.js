@@ -12951,7 +12951,7 @@ function expandFlat(map) {
         cur[p] = value;
       } else {
         const existing = cur[p];
-        if (!existing || typeof existing !== "object" || existing === null || Array.isArray(existing)) {
+        if (!existing || typeof existing !== "object" || Array.isArray(existing)) {
           cur[p] = {};
         }
         cur = cur[p];
