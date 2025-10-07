@@ -51,7 +51,7 @@ def _validate_avro_instance(schema, instance):
             return _normalize_avro_nulls(schema, coerced)
         except Exception:
             raise ValueError(
-                "Avro validation error: parse_schema failed\n" + traceback.format_exc()
+                "Avro validation error: schema parsing failed, and fallback coercion also failed.\n" + traceback.format_exc()
             )
 
     try:
