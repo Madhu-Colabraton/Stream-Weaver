@@ -1334,6 +1334,42 @@ def test_producer_send_uses_prevalidated_instance(client, registry_session_id):
     assert payload["validated_instance"] == instance
 
 
+def test_producer_send_forwards_avro_payload_bytes(client, registry_session_id):
+    subject = "stream-weaver.customer-value"
+    instance = {
+        "customer_id": "c-42",
+        "email": "carol@example.com",
+    }
+
+    response = client.post(
+        "/kafka-producer/api/send",
+        json={
+            "subject": subject,
+            "session": registry_session_id,
+            "kind": "avro",
+            "flattened_schema": CUSTOMER_AVRO_SCHEMA,
+            "instance": instance,
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    validated = payload["validated_instance"]
+    assert validated["customer_id"] == instance["customer_id"]
+    assert validated["email"] == instance["email"]
+    assert validated["is_premium"] is None
+
+    assert TRANSPORT.messages, "expected in-memory transport to record the message"
+    stored_record = TRANSPORT.messages[-1]["payload"]
+    assert stored_record["mimetype"] == "application/avro"
+    avro_payload = stored_record["payload"]
+    assert isinstance(avro_payload, (bytes, bytearray))
+
+    buffer = BytesIO(bytes(avro_payload))
+    records = list(avro_reader(buffer))
+    assert records == [validated]
+
+
 def test_consumer_validates_and_reuses_delivery(client, registry_session_id):
     subject = "stream-weaver.customer-value"
     response = client.post(
