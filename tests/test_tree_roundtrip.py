@@ -44,12 +44,12 @@ def _run_tree_script(payload: dict) -> dict:
             "tree_roundtrip.js exited with %s\nSTDOUT:\n%s\nSTDERR:\n%s"
             % (result.returncode, result.stdout, result.stderr)
         )
-    stdout = result.stdout.strip()
-    start = stdout.find("{")
-    end = stdout.rfind("}")
-    if start == -1 or end == -1 or end < start:
-        raise AssertionError(f"Unexpected script output: {stdout}")
-    return json.loads(stdout[start : end + 1])
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise AssertionError(
+            f"Failed to decode JSON from script output: {result.stdout}"
+        ) from exc
 
 
 def _normalize(value):
@@ -112,7 +112,6 @@ def test_tree_export_and_regenerate_roundtrip(sample_path: Path):
     schema_text = sample_path.read_text()
     load_result = workflow.load(SchemaSource(inline=schema_text))
 
-    seed_base = 0
     base_tree = _run_tree_script(
         {
             "kind": load_result.kind,
@@ -128,6 +127,12 @@ def test_tree_export_and_regenerate_roundtrip(sample_path: Path):
     m1 = _pythonize(base_tree["instance"])
     export_result = workflow.export(
         load_result.kind, load_result.flattened_schema, _pythonize(m1)
+        }
+    )
+
+    m1 = base_tree["instance"]
+    export_result = workflow.export(
+        load_result.kind, load_result.flattened_schema, m1
     )
     m2 = _parse_delivery(export_result.delivery)
 
@@ -144,6 +149,9 @@ def test_tree_export_and_regenerate_roundtrip(sample_path: Path):
     )
     seed_base = reopened_tree["seedBase"]
     m3 = _pythonize(reopened_tree["instance"])
+        }
+    )
+    m3 = reopened_tree["instance"]
 
     canon_m1 = _normalize(export_result.validated_instance)
     canon_m2 = _normalize(m2)
@@ -167,6 +175,12 @@ def test_tree_export_and_regenerate_roundtrip(sample_path: Path):
 
     regen_export = workflow.export(
         load_result.kind, load_result.flattened_schema, _pythonize(m4)
+        }
+    )
+    m4 = regenerated_tree["instance"]
+
+    regen_export = workflow.export(
+        load_result.kind, load_result.flattened_schema, m4
     )
     m5 = _parse_delivery(regen_export.delivery)
 
@@ -186,6 +200,9 @@ def test_tree_export_and_regenerate_roundtrip(sample_path: Path):
     )
     seed_base = reopened_regen_tree["seedBase"]
     m6 = _pythonize(reopened_regen_tree["instance"])
+        }
+    )
+    m6 = reopened_regen_tree["instance"]
 
     canon_m5 = _normalize(m5)
     canon_m6 = _normalize(m6)

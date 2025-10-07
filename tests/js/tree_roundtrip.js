@@ -1,6 +1,4 @@
-const { isDeepStrictEqual } = require('node:util');
-
-const { loadAppSandbox } = require('./helpers/load_app_sandbox');
+const { loadAppSandbox, resetSandboxSeed } = require('./helpers/load_app_sandbox');
 
 function toJsonSafe(value) {
   if (value === null || value === undefined) {
@@ -116,34 +114,16 @@ function main() {
   const payload = payloadText ? JSON.parse(payloadText) : {};
 
   const sandbox = loadAppSandbox();
-
-  let currentSeedBase = (() => {
-    const provided = payload && Object.prototype.hasOwnProperty.call(payload, 'seedBase')
-      ? Number(payload.seedBase)
-      : undefined;
-    if (Number.isFinite(provided)) {
-      return provided >>> 0;
-    }
-    return 0;
-  })();
-
-  if (payload.reason === 'regenerate') {
-    currentSeedBase = (currentSeedBase + 1) >>> 0;
-  }
-
-  if (sandbox && typeof sandbox.initializePrefillModule === 'function') {
-    sandbox.initializePrefillModule({
-      getSeedBase: () => currentSeedBase >>> 0,
-      setSeedBase: (value) => {
-        if (Number.isFinite(value)) {
-          currentSeedBase = Number(value) >>> 0;
-        }
-      },
-    });
+  if (payload.reason !== 'regenerate') {
+    resetSandboxSeed(sandbox);
+  } else if (sandbox && sandbox.CURRENT) {
+    const baseSeed = typeof sandbox.CURRENT.seedBase === 'number'
+      ? sandbox.CURRENT.seedBase >>> 0
+      : 0;
+    sandbox.CURRENT.seedBase = (baseSeed + 1) >>> 0;
   }
 
   const fields = Array.isArray(payload.fields) ? payload.fields : [];
-  const avoidValue = payload.avoidInstance ? toJsonSafe(payload.avoidInstance) : null;
   let nested;
   let flat;
 
@@ -151,42 +131,12 @@ function main() {
     nested = toJsonSafe(payload.populated);
     flat = flattenObject(nested);
   } else {
-    const baseContext = payload.reason === 'regenerate'
+    const context = payload.reason === 'regenerate'
       ? { skipSchemaDefaults: true, preferRandomNumericDefaults: true }
       : undefined;
-
-    const generate = () => {
-      const context = baseContext ? { ...baseContext } : undefined;
-      const { nested: generated } = buildPrefill(fields, sandbox, context);
-      return {
-        nested: toJsonSafe(generated),
-        flat: flattenObject(generated),
-      };
-    };
-
-    let attempt = 0;
-    const maxAttempts = 32;
-    let generation = generate();
-    const avoidFlat = avoidValue ? flattenObject(avoidValue) : null;
-
-    const hasCollision = () => {
-      if (!avoidFlat) {
-        return false;
-      }
-      return Object.entries(avoidFlat).some(([key, value]) => (
-        Object.prototype.hasOwnProperty.call(generation.flat, key)
-          && isDeepStrictEqual(generation.flat[key], value)
-      ));
-    };
-
-    while (payload.reason === 'regenerate' && hasCollision() && attempt < maxAttempts) {
-      currentSeedBase = (currentSeedBase + 1) >>> 0;
-      attempt += 1;
-      generation = generate();
-    }
-
-    nested = generation.nested;
-    flat = generation.flat;
+    const { flatStrings, nested: generated } = buildPrefill(fields, sandbox, context);
+    nested = toJsonSafe(generated);
+    flat = flattenObject(generated);
   }
 
   const serialized = typeof sandbox.serializeExportPayload === 'function'
@@ -201,15 +151,20 @@ function main() {
         instance = parsed;
       }
     } catch (err) {
+      console.error('Failed to parse serialized instance. Falling back to pre-serialized version.', err);
       instance = nested;
     }
   }
+
+  const seedBase = sandbox.CURRENT && typeof sandbox.CURRENT.seedBase === 'number'
+    ? sandbox.CURRENT.seedBase >>> 0
+    : 0;
 
   const output = {
     instance,
     serialized: serialized || null,
     flat,
-    seedBase: currentSeedBase >>> 0,
+    seedBase,
   };
 
   process.stdout.write(JSON.stringify(output));

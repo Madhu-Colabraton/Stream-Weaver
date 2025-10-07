@@ -3,10 +3,17 @@
   "title": "Sample Order",
   "type": "object",
   "properties": {
-    "order_id": { "type": "string", "minLength": 6, "maxLength": 12 },
+    "order_id": { "type": "string", "pattern": "^[A-Z0-9]{6}$" },
     "customer_name": { "type": "string", "default": "captain" },
     "quantity": { "type": "integer", "minimum": 1 },
-    "price": { "type": "number", "minimum": 0 }
+    "price": { "type": "number", "minimum": 0 },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string" },
+      "minItems": 0,
+      "default": ["default-tag"]
+    },
+    "active": { "type": "boolean", "default": true }
   },
   "required": ["order_id", "customer_name", "quantity", "price"]
 }
