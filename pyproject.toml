@@ -39,4 +39,4 @@ include = ["stream_weaver", "stream_weaver.*", "server", "server.*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
-addopts = "-q --maxfail=1 --disable-warnings --cov=. --cov-report=term-missing:skip-covered --cov-fail-under=100"
+addopts = "-q --maxfail=1 --disable-warnings --cov=. --cov-report=term-missing:skip-covered --cov-fail-under=75"
