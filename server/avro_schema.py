@@ -12,6 +12,16 @@ from server.constants import SCHEMA_REFERENCE_RECURSION_LIMIT
 
 _SENTINEL = object()
 _NAMED_TYPES = {"record", "enum", "fixed"}
+_PRIMITIVE_TYPES = {
+    "null",
+    "boolean",
+    "int",
+    "long",
+    "float",
+    "double",
+    "bytes",
+    "string",
+}
 _DROP_DEFAULT = object()
 _UNWRAP_UNION_KEYS = {
     "null",
@@ -277,12 +287,18 @@ def _handle_named_type(
             child_namespace,
             depth=next_depth,
         )
-        candidate = _fingerprint(candidate_materialized)
+        candidate_fingerprint, _ = _fingerprint_named_type(
+            candidate_materialized,
+            seen,
+            full_name,
+            child_namespace,
+            depth=next_depth,
+        )
         if not isinstance(existing, Mapping):
             raise ValueError(
                 f"Conflicting Avro named type definition: {full_name}"
             )
-        if candidate != existing["fingerprint"]:
+        if candidate_fingerprint != existing["fingerprint"]:
             raise ValueError(
                 _format_named_type_conflict(
                     full_name,
@@ -300,9 +316,17 @@ def _handle_named_type(
         child_namespace,
         depth=next_depth,
     )
+    fingerprint, canonical = _fingerprint_named_type(
+        materialized,
+        seen,
+        full_name,
+        child_namespace,
+        depth=next_depth,
+    )
     seen[full_name] = {
-        "fingerprint": _fingerprint(materialized),
+        "fingerprint": fingerprint,
         "definition": materialized,
+        "canonical": canonical,
     }
     return materialized
 
@@ -367,8 +391,238 @@ def _namespace_for_children(
     return enclosing_namespace
 
 
-def _fingerprint(node: Mapping[str, Any]) -> str:
-    return json.dumps(node, sort_keys=True, separators=(",", ":"))
+def _fingerprint_named_type(
+    node: Mapping[str, Any],
+    seen: Dict[str, Any],
+    full_name: str,
+    enclosing_namespace: str | None,
+    *,
+    depth: int,
+) -> tuple[str, Any]:
+    canonical = _canonicalize_node(
+        node,
+        seen,
+        enclosing_namespace,
+        depth=depth,
+        stack=set(),
+        skip_reuse={full_name},
+    )
+    fingerprint = json.dumps(
+        canonical, sort_keys=True, separators=(",", ":")
+    )
+    return fingerprint, canonical
+
+
+def _canonicalize_node(
+    node: Any,
+    seen: Dict[str, Any],
+    enclosing_namespace: str | None,
+    *,
+    depth: int,
+    stack: set[str],
+    skip_reuse: set[str] | None,
+) -> Any:
+    if depth >= SCHEMA_REFERENCE_RECURSION_LIMIT:
+        return node
+
+    next_depth = depth + 1
+
+    if isinstance(node, list):
+        return [
+            _canonicalize_node(
+                item,
+                seen,
+                enclosing_namespace,
+                depth=next_depth,
+                stack=stack,
+                skip_reuse=skip_reuse,
+            )
+            for item in node
+        ]
+
+    if isinstance(node, (dict, OrderedDict)):
+        container = node.__class__(node)
+        node_type = container.get("type")
+
+        if isinstance(node_type, list):
+            container["type"] = [
+                _canonicalize_node(
+                    branch,
+                    seen,
+                    enclosing_namespace,
+                    depth=next_depth,
+                    stack=stack,
+                    skip_reuse=skip_reuse,
+                )
+                for branch in node_type
+            ]
+            return container
+
+        if isinstance(node_type, Mapping):
+            container["type"] = _canonicalize_node(
+                node_type,
+                seen,
+                enclosing_namespace,
+                depth=next_depth,
+                stack=stack,
+                skip_reuse=skip_reuse,
+            )
+            return container
+
+        if isinstance(node_type, str):
+            lowered = node_type.lower()
+            if lowered in _NAMED_TYPES:
+                return _canonicalize_named_type(
+                    container,
+                    lowered,
+                    seen,
+                    enclosing_namespace,
+                    depth=next_depth,
+                    stack=stack,
+                    skip_reuse=skip_reuse,
+                )
+            if lowered == "array" and "items" in container:
+                container["items"] = _canonicalize_node(
+                    container.get("items"),
+                    seen,
+                    enclosing_namespace,
+                    depth=next_depth,
+                    stack=stack,
+                    skip_reuse=skip_reuse,
+                )
+            elif lowered == "map" and "values" in container:
+                container["values"] = _canonicalize_node(
+                    container.get("values"),
+                    seen,
+                    enclosing_namespace,
+                    depth=next_depth,
+                    stack=stack,
+                    skip_reuse=skip_reuse,
+                )
+            return container
+
+        return container
+
+    if isinstance(node, str):
+        full_name = _maybe_resolve_named_reference(node, enclosing_namespace, seen)
+        if (
+            full_name is not None
+            and full_name not in stack
+            and (skip_reuse is None or full_name not in skip_reuse)
+        ):
+            existing = seen.get(full_name)
+            if isinstance(existing, Mapping):
+                canonical = existing.get("canonical")
+                if canonical is not None:
+                    return deepcopy(canonical)
+        return node
+
+    return node
+
+
+def _canonicalize_named_type(
+    node: Mapping[str, Any],
+    node_type: str,
+    seen: Dict[str, Any],
+    enclosing_namespace: str | None,
+    *,
+    depth: int,
+    stack: set[str],
+    skip_reuse: set[str] | None,
+):
+    name = node.get("name")
+    if not isinstance(name, str) or name == "":
+        container = node.__class__(node)
+        if node_type == "record" and isinstance(container.get("fields"), list):
+            new_fields = []
+            for field in container.get("fields", []):
+                if isinstance(field, (dict, OrderedDict)) and "type" in field:
+                    cloned_field = field.__class__(field)
+                    cloned_field["type"] = _canonicalize_node(
+                        cloned_field.get("type"),
+                        seen,
+                        enclosing_namespace,
+                        depth=depth + 1,
+                        stack=stack,
+                        skip_reuse=skip_reuse,
+                    )
+                    new_fields.append(cloned_field)
+                else:
+                    new_fields.append(field)
+            container["fields"] = new_fields
+        return container
+
+    namespace = node.get("namespace") if isinstance(node, Mapping) else None
+    full_name = _resolve_fullname(name, namespace, enclosing_namespace)
+
+    existing = seen.get(full_name)
+    if (
+        isinstance(existing, Mapping)
+        and existing is not _SENTINEL
+        and existing.get("canonical") is not None
+        and full_name not in stack
+        and (skip_reuse is None or full_name not in skip_reuse)
+    ):
+        return deepcopy(existing["canonical"])
+
+    child_namespace = _namespace_for_children(node, full_name, enclosing_namespace)
+
+    if full_name in stack:
+        return {"type": node_type, "name": full_name}
+
+    stack.add(full_name)
+    try:
+        container = node.__class__(node)
+
+        if node_type == "record":
+            fields = container.get("fields")
+            if isinstance(fields, (list, tuple)):
+                new_fields = []
+                for field in fields:
+                    if isinstance(field, (dict, OrderedDict)) and "type" in field:
+                        cloned_field = field.__class__(field)
+                        cloned_field["type"] = _canonicalize_node(
+                            cloned_field.get("type"),
+                            seen,
+                            child_namespace,
+                            depth=depth,
+                            stack=stack,
+                            skip_reuse=skip_reuse,
+                        )
+                        new_fields.append(cloned_field)
+                    else:
+                        new_fields.append(field)
+                container["fields"] = new_fields
+        elif node_type == "enum":
+            symbols = container.get("symbols")
+            if isinstance(symbols, list):
+                container["symbols"] = list(symbols)
+        elif node_type == "fixed":
+            size = container.get("size")
+            if size is not None:
+                container["size"] = size
+
+        container["type"] = node_type
+        container["name"] = full_name
+        container.pop("namespace", None)
+        return container
+    finally:
+        stack.remove(full_name)
+
+
+def _maybe_resolve_named_reference(
+    name: str,
+    enclosing_namespace: str | None,
+    seen: Mapping[str, Any],
+) -> str | None:
+    lowered = name.lower()
+    if lowered in _PRIMITIVE_TYPES:
+        return None
+
+    full_name = _resolve_fullname(name, None, enclosing_namespace)
+    if full_name in seen:
+        return full_name
+    return None
 
 
 def _format_named_type_conflict(
