@@ -216,7 +216,7 @@ def _validate_avro_mega_root(
 
     expected_duration_hex = "22 00 00 00 04 00 00 00 89 46 0D 0E"
     expected_duration_bytes = [34, 0, 0, 0, 4, 0, 0, 0, 137, 70, 13, 14]
-    expected_decimal_bytes_hex = "00 00 00 00"
+    expected_decimal_bytes_hex = "00"
     expected_decimal_fixed_hex = " ".join(["00"] * 16)
 
     assert flat["price_decimal_bytes"] == expected_decimal_bytes_hex
@@ -225,7 +225,7 @@ def _validate_avro_mega_root(
     assert isinstance(typed["nullable_string"], str)
     assert typed["nullable_string"]
     assert isinstance(typed["price_decimal_bytes"], list)
-    assert typed["price_decimal_bytes"] == [0, 0, 0, 0]
+    assert typed["price_decimal_bytes"] == [0]
     assert isinstance(typed["price_decimal_fixed"], list)
     assert typed["price_decimal_fixed"] == [0] * 16
     assert typed["duration"] == expected_duration_bytes
@@ -234,7 +234,7 @@ def _validate_avro_mega_root(
 
     assert isinstance(prepared["is_active"], bool)
     assert isinstance(prepared["price_decimal_bytes"], (bytes, bytearray))
-    assert prepared["price_decimal_bytes"] == bytes(4)
+    assert prepared["price_decimal_bytes"] == b"\x00"
     assert isinstance(prepared["price_decimal_fixed"], (bytes, bytearray))
     assert prepared["price_decimal_fixed"] == bytes(16)
     assert isinstance(prepared["duration"], (bytes, bytearray))
@@ -253,10 +253,15 @@ def _validate_avro_enum_placeholder(
 
     nested = _deep_copy(prefill["nested"])
     user_payload = nested.get("user")
-    assert isinstance(user_payload, str)
-    user_data = json.loads(user_payload)
-    user_data["status"] = "<NE>"
-    nested["user"] = json.dumps(user_data)
+    if isinstance(user_payload, str):
+        user_data = json.loads(user_payload)
+        user_data["status"] = "<NE>"
+        nested["user"] = json.dumps(user_data)
+    else:
+        assert isinstance(user_payload, dict)
+        user_data = _deep_copy(user_payload)
+        user_data["status"] = "<NE>"
+        nested["user"] = user_data
 
     prepared = _prepare_instance(workflow, load_result, nested)
 
@@ -277,8 +282,31 @@ def _validate_avro_union_placeholder(
     assert prepared.get("nullable_string") is None
 
 
+def _validate_avro_record_z(
+    workflow: SchemaWorkflow, load_result: WorkflowLoadResult, prefill: PrefillPayload
+) -> None:
+    """Ensure cyclic record placeholders expand into nested objects."""
+
+    flat = prefill["flat"]
+    typed = prefill["typed"]
+    nested = _deep_copy(prefill["nested"])
+
+    assert flat["next_b"] == "{}"
+    assert typed["next_b.next_c"] == "{}"
+
+    current = nested.get("next_b")
+    for key in ("next_c", "next_a", "next_b", "next_c", "next_a", "next_b", "next_c"):
+        assert isinstance(current, dict)
+        assert key in current
+        current = current[key]
+    assert isinstance(current, dict)
+    assert "next_a" in current
+    assert isinstance(current["next_a"], str)
+
+
 AVRO_SCHEMA_VALIDATORS: Dict[str, SchemaValidator] = {
     "avro_mega_root.avsc": _validate_avro_mega_root,
+    "com.example.MyTest.RecordZ.avsc": _validate_avro_record_z,
 }
 
 AVRO_ENUM_PLACEHOLDER_VALIDATORS: Dict[str, SchemaValidator] = {

@@ -434,15 +434,19 @@
     const logicalType = (spec?.logicalType || "").toLowerCase();
     const baseType = t;
     const decimalMeta = decimalMetadata(spec);
-    const treatAsBinaryDecimal = baseType === "bytes" || baseType === "fixed";
+    const decimalBytesDetails = decimalBytesSpecDetails(spec, decimalMeta);
+    const treatAsBinaryDecimal = Boolean(decimalBytesDetails);
     if (decimalMeta && !treatAsBinaryDecimal) {
       t = "decimal";
     }
     const logicalDurationHint = logicalDurationByteLength(spec, logicalType);
     const defaultPatternInfo = (!spec?.pattern) ? resolveDefaultRegexInfo(spec, t, fmt, logicalType) : null;
-    if (defaultPatternInfo && regexSourceEquals(defaultPatternInfo.regex, RX_HEX_SPACED)) {
+    const hexLikePattern = defaultPatternInfo
+      && (regexSourceEquals(defaultPatternInfo.regex, RX_HEX_SPACED)
+        || regexSourceEquals(defaultPatternInfo.regex, RX_DECIMAL_OR_HEX));
+    if (hexLikePattern) {
       const normalized = normalizeHexInput(s);
-      if (normalized !== s) {
+      if (normalized && RX_HEX_SPACED.test(normalized) && normalized !== s) {
         s = normalized;
         trimmed = normalized.trim();
       }
@@ -531,7 +535,20 @@
 
     if (t === "fixed" && typeof spec?.size === "number") {
       const need = Number(spec.size);
-      if (regexSourceEquals(defaultPatternInfo?.regex, RX_HEX_SPACED)) {
+      if (decimalBytesDetails) {
+        if (trimmed === "") {
+          return { ok: true };
+        }
+        const parsedDecimalBytes = parseDecimalByteInputFromString(s, decimalBytesDetails);
+        if (!parsedDecimalBytes) {
+          return { ok: false, msg: `“${name}” must be ${decimalBytesExpectation(decimalBytesDetails)}.` };
+        }
+        if (parsedDecimalBytes.bytes.length !== need) {
+          return { ok: false, msg: `“${name}” must contain exactly ${need} bytes.` };
+        }
+        s = parsedDecimalBytes.hex || trimmed;
+        trimmed = String(s).trim();
+      } else if (regexSourceEquals(defaultPatternInfo?.regex, RX_HEX_SPACED)) {
         const normalized = normalizeHexInput(s);
         const byteLen = hexStringByteLength(normalized);
         if (trimmed === "" || byteLen === null || byteLen !== need) {
@@ -752,6 +769,25 @@
         return { ok: true };
       }
       case "bytes": {
+        if (decimalBytesDetails) {
+          if (trimmed === "") {
+            return { ok: true };
+          }
+          const parsedDecimalBytes = parseDecimalByteInputFromString(s, decimalBytesDetails);
+          if (!parsedDecimalBytes) {
+            return { ok: false, msg: `“${name}” must be ${decimalBytesExpectation(decimalBytesDetails)}.` };
+          }
+          const byteLength = parsedDecimalBytes.bytes.length;
+          const minBytes = num(spec?.minLength);
+          const maxBytes = num(spec?.maxLength);
+          if (minBytes !== undefined && byteLength < Number(minBytes)) {
+            return { ok: false, msg: `“${name}” must contain at least ${minBytes} bytes.` };
+          }
+          if (maxBytes !== undefined && byteLength > Number(maxBytes)) {
+            return { ok: false, msg: `“${name}” must contain at most ${maxBytes} bytes.` };
+          }
+          return { ok: true };
+        }
         if (trimmed === "") {
           return { ok: true };
         }

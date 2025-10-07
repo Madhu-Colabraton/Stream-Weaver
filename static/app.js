@@ -3929,15 +3929,19 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
     const logicalType = (spec?.logicalType || "").toLowerCase();
     const baseType = t;
     const decimalMeta = decimalMetadata(spec);
-    const treatAsBinaryDecimal = baseType === "bytes" || baseType === "fixed";
+    const decimalBytesDetails = decimalBytesSpecDetails(spec, decimalMeta);
+    const treatAsBinaryDecimal = Boolean(decimalBytesDetails);
     if (decimalMeta && !treatAsBinaryDecimal) {
       t = "decimal";
     }
     const logicalDurationHint = logicalDurationByteLength(spec, logicalType);
     const defaultPatternInfo = (!spec?.pattern) ? resolveDefaultRegexInfo(spec, t, fmt, logicalType) : null;
-    if (defaultPatternInfo && regexSourceEquals(defaultPatternInfo.regex, RX_HEX_SPACED)) {
+    const hexLikePattern = defaultPatternInfo
+      && (regexSourceEquals(defaultPatternInfo.regex, RX_HEX_SPACED)
+        || regexSourceEquals(defaultPatternInfo.regex, RX_DECIMAL_OR_HEX));
+    if (hexLikePattern) {
       const normalized = normalizeHexInput(s);
-      if (normalized !== s) {
+      if (normalized && RX_HEX_SPACED.test(normalized) && normalized !== s) {
         s = normalized;
         trimmed = normalized.trim();
       }
@@ -4026,7 +4030,20 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
     if (t === "fixed" && typeof spec?.size === "number") {
       const need = Number(spec.size);
-      if (regexSourceEquals(defaultPatternInfo?.regex, RX_HEX_SPACED)) {
+      if (decimalBytesDetails) {
+        if (trimmed === "") {
+          return { ok: true };
+        }
+        const parsedDecimalBytes = parseDecimalByteInputFromString(s, decimalBytesDetails);
+        if (!parsedDecimalBytes) {
+          return { ok: false, msg: `“${name}” must be ${decimalBytesExpectation(decimalBytesDetails)}.` };
+        }
+        if (parsedDecimalBytes.bytes.length !== need) {
+          return { ok: false, msg: `“${name}” must contain exactly ${need} bytes.` };
+        }
+        s = parsedDecimalBytes.hex || trimmed;
+        trimmed = String(s).trim();
+      } else if (regexSourceEquals(defaultPatternInfo?.regex, RX_HEX_SPACED)) {
         const normalized = normalizeHexInput(s);
         const byteLen = hexStringByteLength(normalized);
         if (trimmed === "" || byteLen === null || byteLen !== need) {
@@ -4247,6 +4264,25 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         return { ok: true };
       }
       case "bytes": {
+        if (decimalBytesDetails) {
+          if (trimmed === "") {
+            return { ok: true };
+          }
+          const parsedDecimalBytes = parseDecimalByteInputFromString(s, decimalBytesDetails);
+          if (!parsedDecimalBytes) {
+            return { ok: false, msg: `“${name}” must be ${decimalBytesExpectation(decimalBytesDetails)}.` };
+          }
+          const byteLength = parsedDecimalBytes.bytes.length;
+          const minBytes = num(spec?.minLength);
+          const maxBytes = num(spec?.maxLength);
+          if (minBytes !== undefined && byteLength < Number(minBytes)) {
+            return { ok: false, msg: `“${name}” must contain at least ${minBytes} bytes.` };
+          }
+          if (maxBytes !== undefined && byteLength > Number(maxBytes)) {
+            return { ok: false, msg: `“${name}” must contain at most ${maxBytes} bytes.` };
+          }
+          return { ok: true };
+        }
         if (trimmed === "") {
           return { ok: true };
         }
@@ -8280,6 +8316,7 @@ const BIGINT_MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 const RX_NON_NEGATIVE_INTEGER = /^(?:0|[1-9]\d*)$/;
 const RX_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 const RX_DECIMAL = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
+const RX_DECIMAL_OR_HEX = /^(?:-?(?:0|[1-9]\d*)(?:\.\d+)?|(?:[0-9A-Fa-f]{2})(?: [0-9A-Fa-f]{2})*)$/;
 const RX_BOOLEAN = /^(?:true|false)$/;
 const RX_BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const RX_HEX_SPACED = /^(?:[0-9A-Fa-f]{2})(?: [0-9A-Fa-f]{2})*$/;
@@ -8714,7 +8751,14 @@ function decimalPatternInfoForSpec(spec) {
   }
   const normalizedType = rawType ? String(rawType).toLowerCase() : "";
   if (normalizedType === "bytes" || normalizedType === "fixed") {
-    return INFO_HEX_BYTES;
+    const details = decimalBytesSpecDetails(spec, meta);
+    if (!details) {
+      return INFO_HEX_BYTES;
+    }
+    return {
+      regex: RX_DECIMAL_OR_HEX,
+      description: decimalBytesExpectation(details),
+    };
   }
   return {
     regex: RX_DECIMAL,
@@ -8784,6 +8828,213 @@ function normalizeDecimalInput(raw, meta) {
     numeric: Number(normalized),
     scale,
   };
+}
+
+function hexPairsToArray(hex) {
+  const length = Math.max(0, Math.trunc(hex.length / 2));
+  const out = new Array(length);
+  for (let i = 0; i < hex.length; i += 2) {
+    out[i / 2] = parseInt(hex.slice(i, i + 2), 16);
+  }
+  return out;
+}
+
+function twosComplementMinimalBytes(value) {
+  if (value === 0n) return [0];
+  if (value > 0n) {
+    let hex = value.toString(16);
+    if (hex.length % 2) hex = `0${hex}`;
+    let bytes = hexPairsToArray(hex);
+    if (bytes.length > 0 && (bytes[0] & 0x80) !== 0) {
+      bytes = [0, ...bytes];
+    }
+    return bytes;
+  }
+
+  let byteLength = Math.max(1, Math.ceil((-value).toString(2).length / 8));
+  while (true) {
+    const bits = BigInt(byteLength * 8);
+    const min = -(1n << (bits - 1n));
+    const max = (1n << (bits - 1n)) - 1n;
+    if (value < min || value > max) {
+      byteLength += 1;
+      continue;
+    }
+    const maxValue = 1n << bits;
+    let representation = maxValue + value;
+    let hex = representation.toString(16);
+    if (hex.length % 2) hex = `0${hex}`;
+    hex = hex.padStart(byteLength * 2, "f");
+    let bytes = hexPairsToArray(hex);
+    if (bytes.length > byteLength) {
+      bytes = bytes.slice(bytes.length - byteLength);
+    }
+    if (bytes.length > 0 && (bytes[0] & 0x80) === 0) {
+      byteLength += 1;
+      continue;
+    }
+    return bytes;
+  }
+}
+
+function bigIntToTwosComplementBytes(value, targetLength) {
+  const minimal = twosComplementMinimalBytes(value);
+  if (targetLength === undefined || targetLength === null) {
+    return minimal;
+  }
+  const length = Number(targetLength);
+  if (!Number.isFinite(length) || length <= 0) {
+    return minimal;
+  }
+  const rounded = Math.trunc(length);
+  if (minimal.length > rounded) {
+    return null;
+  }
+  if (minimal.length === rounded) {
+    return minimal;
+  }
+  const padByte = value < 0n ? 0xFF : 0x00;
+  const padding = Array.from({ length: rounded - minimal.length }, () => padByte);
+  return padding.concat(minimal);
+}
+
+function decimalBytesSpecDetails(spec, existingMeta) {
+  if (!spec) return null;
+  let rawType = spec?.type;
+  if (Array.isArray(rawType)) {
+    rawType = rawType.find((t) => t && String(t).toLowerCase() !== "null") ?? rawType[0];
+  }
+  const typeName = rawType ? String(rawType).toLowerCase() : "";
+  if (typeName !== "bytes" && typeName !== "fixed") {
+    return null;
+  }
+  const decimalMeta = existingMeta || decimalMetadata(spec);
+  if (!decimalMeta) {
+    return null;
+  }
+  const sizeRaw = Number(spec?.size);
+  const fixedSize = (typeName === "fixed" && Number.isFinite(sizeRaw) && sizeRaw > 0)
+    ? Math.trunc(sizeRaw)
+    : null;
+  return { typeName, decimalMeta, fixedSize };
+}
+
+function decimalNumberToLiteral(num, meta) {
+  if (!Number.isFinite(num)) return String(num);
+  if (Number.isInteger(num)) return num.toString();
+  const decimals = decimalPlacesFromNumber(num);
+  const targetScale = meta?.hasScale ? Math.max(meta.scale ?? 0, decimals) : decimals;
+  const precision = Math.min(Math.max(targetScale, decimals), 20);
+  return num.toFixed(precision);
+}
+
+function decimalNormalizedToBytes(normalized, details) {
+  if (!details || typeof normalized !== "string") return null;
+  let working = normalized.trim();
+  if (working === "") return null;
+  let negative = false;
+  if (working[0] === "+" || working[0] === "-") {
+    negative = working[0] === "-";
+    working = working.slice(1);
+  }
+  if (working === "") return null;
+  const parts = working.split(".");
+  if (parts.length > 2) return null;
+  const whole = parts[0] || "0";
+  let fraction = parts[1] || "";
+  const { decimalMeta, fixedSize } = details;
+  const enforceScale = decimalMeta?.hasScale;
+  const targetScale = enforceScale ? Math.max(0, decimalMeta.scale ?? 0) : fraction.length;
+  if (enforceScale) {
+    if (fraction.length < targetScale) {
+      fraction = fraction.padEnd(targetScale, "0");
+    } else if (fraction.length > targetScale) {
+      fraction = fraction.slice(0, targetScale);
+    }
+  }
+  const digits = `${whole}${fraction}`.replace(/^0+/, "") || "0";
+  let big = BigInt(digits);
+  if (negative && big !== 0n) {
+    big = -big;
+  }
+  return bigIntToTwosComplementBytes(big, fixedSize);
+}
+
+function parseDecimalByteInputFromString(literal, details) {
+  if (!details || literal === undefined || literal === null) return null;
+  const str = String(literal);
+  const trimmed = str.trim();
+  if (trimmed === "") {
+    return { bytes: [], hex: "", source: "empty" };
+  }
+  const normalizedHex = normalizeHexInput(trimmed);
+  if (normalizedHex && RX_HEX_SPACED.test(normalizedHex)) {
+    try {
+      const bytes = hexStringToBytes(normalizedHex);
+      return { bytes, hex: normalizedHex, source: "hex" };
+    } catch {
+      // Ignore invalid hex input and attempt decimal parsing.
+    }
+  }
+  const normalizedDecimal = normalizeDecimalInput(trimmed, details.decimalMeta);
+  if (!normalizedDecimal) {
+    return null;
+  }
+  const bytes = decimalNormalizedToBytes(normalizedDecimal.normalized, details);
+  if (!bytes) {
+    return null;
+  }
+  return {
+    bytes,
+    hex: prefillBytesToHexString(bytes),
+    source: "decimal",
+    decimal: normalizedDecimal.normalized,
+  };
+}
+
+function formatDecimalBytesValue(value, details) {
+  if (!details) return "";
+  if (value === undefined || value === null) return "";
+  if (typeof value === "string") {
+    const parsed = parseDecimalByteInputFromString(value, details);
+    if (parsed && typeof parsed.hex === "string") {
+      return parsed.hex;
+    }
+    const normalized = normalizeHexInput(value);
+    return typeof normalized === "string" ? normalized : "";
+  }
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return "";
+    const literal = decimalNumberToLiteral(value, details.decimalMeta);
+    return formatDecimalBytesValue(literal, details);
+  }
+  if (typeof value === "bigint") {
+    const bytes = bigIntToTwosComplementBytes(value, details.fixedSize);
+    if (!bytes) {
+      return "";
+    }
+    return prefillBytesToHexString(bytes);
+  }
+  if (Array.isArray(value)
+    || (typeof Buffer !== "undefined" && Buffer.isBuffer && Buffer.isBuffer(value))) {
+    return prefillBytesToHexString(value);
+  }
+  if (value instanceof ArrayBuffer) {
+    return prefillBytesToHexString(new Uint8Array(value));
+  }
+  if (ArrayBuffer.isView && ArrayBuffer.isView(value)) {
+    return prefillBytesToHexString(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+  }
+  return normalizeHexInput(String(value));
+}
+
+function decimalBytesExpectation(details) {
+  const base = decimalExpectation(details?.decimalMeta);
+  if (!details) return base;
+  if (details.typeName === "fixed" && Number.isFinite(details.fixedSize) && details.fixedSize > 0) {
+    return `${base} or a spaced hexadecimal string with exactly ${details.fixedSize} bytes`;
+  }
+  return `${base} or a spaced hexadecimal string`;
 }
 
 function updateConsumerNextButtonForStatus(text, kind = "info") {
@@ -9737,7 +9988,8 @@ function formatValueForSpec(value, spec) {
   const logicalType = (spec.logicalType || "").toLowerCase();
   const baseType = t;
   const decimalMeta = decimalMetadata(spec);
-  const treatAsBinaryDecimal = baseType === "bytes" || baseType === "fixed";
+  const decimalBytesDetails = decimalBytesSpecDetails(spec, decimalMeta);
+  const treatAsBinaryDecimal = Boolean(decimalBytesDetails);
   if (decimalMeta && !treatAsBinaryDecimal) {
     t = "decimal";
   }
@@ -9766,7 +10018,20 @@ function formatValueForSpec(value, spec) {
     return value ? "true" : "false";
   }
 
-  if (t === "bytes" || (t === "fixed" && logicalType !== "decimal")) {
+  if (t === "bytes") {
+    if (decimalBytesDetails) {
+      const formatted = formatDecimalBytesValue(value, decimalBytesDetails);
+      return typeof formatted === "string" ? formatted : "";
+    }
+    const normalized = normalizeHexInput(hexStringFromValue(value));
+    return typeof normalized === "string" ? normalized : "";
+  }
+
+  if (t === "fixed") {
+    if (decimalBytesDetails) {
+      const formatted = formatDecimalBytesValue(value, decimalBytesDetails);
+      return typeof formatted === "string" ? formatted : "";
+    }
     const normalized = normalizeHexInput(hexStringFromValue(value));
     return typeof normalized === "string" ? normalized : "";
   }
@@ -12401,7 +12666,8 @@ function coerceBySpec(raw, spec) {
   const logicalType = (spec?.logicalType || "").toLowerCase();
   const baseType = t;
   const decimalMeta = decimalMetadata(spec);
-  const treatAsBinaryDecimal = baseType === "bytes" || baseType === "fixed";
+  const decimalBytesDetails = decimalBytesSpecDetails(spec, decimalMeta);
+  const treatAsBinaryDecimal = Boolean(decimalBytesDetails);
   if (decimalMeta && !treatAsBinaryDecimal) {
     t = "decimal";
   }
@@ -12595,6 +12861,13 @@ function coerceBySpec(raw, spec) {
         }
         return [];
       }
+      if (decimalBytesDetails) {
+        const parsedDecimalBytes = parseDecimalByteInputFromString(s, decimalBytesDetails);
+        if (!parsedDecimalBytes) {
+          raiseCoercionError(`“${fieldLabel}” must be ${decimalBytesExpectation(decimalBytesDetails)}.`);
+        }
+        return parsedDecimalBytes.bytes;
+      }
       let parsed;
       try {
         parsed = hexStringToBytes(s);
@@ -12615,6 +12888,16 @@ function coerceBySpec(raw, spec) {
           return Array.from({ length: fixedSize }, () => 0);
         }
         return [];
+      }
+      if (decimalBytesDetails) {
+        const parsedDecimalBytes = parseDecimalByteInputFromString(s, decimalBytesDetails);
+        if (!parsedDecimalBytes) {
+          raiseCoercionError(`“${fieldLabel}” must be ${decimalBytesExpectation(decimalBytesDetails)}.`);
+        }
+        if (Number.isFinite(fixedSize) && parsedDecimalBytes.bytes.length !== fixedSize) {
+          raiseCoercionError(`“${fieldLabel}” must contain exactly ${fixedSize} bytes.`);
+        }
+        return parsedDecimalBytes.bytes;
       }
       let parsed;
       try {
@@ -12654,8 +12937,25 @@ function expandFlat(map) {
     for (let i = 0; i < parts.length; i++) {
       const p = parts[i];
       const last = (i === parts.length - 1);
-      if (last) cur[p] = value;
-      else { if (!(p in cur)) cur[p] = {}; cur = cur[p]; }
+      if (last) {
+        const existing = cur[p];
+        if (
+          existing
+          && typeof existing === "object"
+          && existing !== null
+          && !Array.isArray(existing)
+          && (typeof value !== "object" || value === null || Array.isArray(value))
+        ) {
+          continue;
+        }
+        cur[p] = value;
+      } else {
+        const existing = cur[p];
+        if (!existing || typeof existing !== "object" || existing === null || Array.isArray(existing)) {
+          cur[p] = {};
+        }
+        cur = cur[p];
+      }
     }
   });
   return root;

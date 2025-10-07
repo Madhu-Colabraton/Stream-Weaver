@@ -239,6 +239,56 @@ def test_avro_union_with_primary_default_preserves_value():
     assert status_spec["default"] == "pending"
 
 
+def test_decimal_byte_defaults_preserve_original_bytes():
+    schema = OrderedDict(
+        {
+            "type": "record",
+            "name": "DecimalDefaults",
+            "fields": [
+                OrderedDict(
+                    {
+                        "name": "price_decimal_bytes",
+                        "type": OrderedDict(
+                            {
+                                "type": "bytes",
+                                "logicalType": "decimal",
+                                "precision": 12,
+                                "scale": 4,
+                            }
+                        ),
+                        "default": b"\x02\xdd\xde\xfaL",
+                    }
+                ),
+                OrderedDict(
+                    {
+                        "name": "balance_fixed",
+                        "type": OrderedDict(
+                            {
+                                "type": "fixed",
+                                "name": "Balance",
+                                "size": 4,
+                                "logicalType": "decimal",
+                                "precision": 9,
+                                "scale": 2,
+                            }
+                        ),
+                        "default": b"\x00\x00\x04\xd2",
+                    }
+                ),
+            ],
+        }
+    )
+
+    specs = build_avro_field_specs(schema)
+    by_name = _spec_by_name(specs)
+
+    price_spec = by_name["price_decimal_bytes"]
+    assert price_spec["default"] == "02 DD DE FA 4C"
+
+    balance_spec = by_name["balance_fixed"]
+    assert balance_spec["default"] == "00 00 04 D2"
+
+
 def test_avro_top_level_union_of_named_records_builds_field_specs() -> None:
     schema = json.loads(
         """

@@ -1,6 +1,7 @@
 import json
 import subprocess
 import struct
+import zipfile
 from decimal import Decimal, InvalidOperation, localcontext
 from datetime import date, datetime, time, timedelta, timezone
 from io import BytesIO
@@ -174,6 +175,12 @@ def _parse_delivery(delivery) -> Any:
             avro_records = list(avro_reader(buffer))
         assert len(avro_records) == 1
         return avro_records[0]
+    if delivery.mimetype == "application/zip":
+        with zipfile.ZipFile(BytesIO(delivery.payload)) as archive:
+            if "instance.json" in archive.namelist():
+                raw = archive.read("instance.json")
+                return json.loads(raw.decode("utf-8"))
+        raise AssertionError("Zip delivery did not include instance.json")
     raise AssertionError(f"Unsupported mimetype: {delivery.mimetype}")
 
 

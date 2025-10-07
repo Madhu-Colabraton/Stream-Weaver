@@ -449,7 +449,7 @@ def _normalize_avro_default(ftype, value):
             data = value.encode("latin1", errors="ignore")
         if data is None:
             return value
-        return _decimal_bytes_to_string(data, scale or 0)
+        return _bytes_to_hex_string(data)
 
     if avro_type in {"bytes", "fixed"} and logical_type != "decimal":
         data = _coerce_default_to_bytes(value)
