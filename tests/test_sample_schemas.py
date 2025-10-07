@@ -8,6 +8,8 @@ file into a bespoke test function.
 """
 from __future__ import annotations
 
+import datetime
+import io
 import json
 import pathlib
 import subprocess
@@ -44,6 +46,8 @@ except ModuleNotFoundError:  # pragma: no cover - fallback for minimal environme
     flask_stub.Flask = _Flask
     sys.modules["flask"] = flask_stub
 
+
+from fastavro import reader as avro_reader
 
 from stream_weaver.core.coercion import coerce_instance_by_fields
 from stream_weaver.core.errors import FieldValidationError
@@ -195,6 +199,19 @@ def _validate_jsonschema_mega_root(
     decimal_value = Decimal(str(prepared["price_decimal_number"]))
     assert decimal_value % Decimal("0.01") == 0
 
+    export_payload = _deep_copy(nested)
+    export_result = workflow.export(
+        load_result.kind,
+        load_result.flattened_schema,
+        export_payload,
+    )
+
+    exported = export_result.validated_instance
+    assert exported == prepared
+    assert export_result.delivery.mimetype == "application/json"
+    delivered_json = json.loads(export_result.delivery.payload.decode("utf-8"))
+    assert delivered_json == exported
+
 
 JSON_SCHEMA_VALIDATORS: Dict[str, SchemaValidator] = {
     "jsonschema_mega_root.json": _validate_jsonschema_mega_root,
@@ -257,7 +274,7 @@ def _validate_avro_mega_root(
     assert len(prepared["duration"]) == 12
     assert prepared["duration"] == bytes(expected_duration_bytes)
     assert prepared["nullable_string"] is None
-    assert prepared["ratio_float"] == pytest.approx(77.045)
+    assert prepared["ratio_float"] == 77.045
     assert prepared["birth_date"] == 20362
     assert prepared["login_time_ms"] == 36_000_000
     assert prepared["login_time_us"] == 36_000_000_000
@@ -269,6 +286,40 @@ def _validate_avro_mega_root(
     assert prepared["local_created_ns"] == 1_703_568_000_000_000_000
     assert isinstance(prepared["local_created_ns"], int)
     assert prepared["local_created_ns"] >= 0
+
+    export_payload = _deep_copy(nested)
+    export_result = workflow.export(
+        load_result.kind,
+        load_result.flattened_schema,
+        export_payload,
+    )
+
+    exported = export_result.validated_instance
+    assert exported["ratio_float"] == 77.045
+    assert exported["birth_date"] == 20362
+    assert exported["login_time_ms"] == 36_000_000
+    assert exported["login_time_us"] == 36_000_000_000
+    assert exported["created_at_ms"] == 1_703_568_000_000
+    assert exported["created_at_us"] == 1_703_568_000_000_000
+    assert exported["created_at_ns"] == 1_703_568_000_000_000_000
+    assert exported["local_created_ms"] == 1_703_568_000_000
+    assert exported["local_created_us"] == 1_703_568_000_000_000
+    assert exported["local_created_ns"] == 1_703_568_000_000_000_000
+    assert export_result.delivery.mimetype == "application/avro"
+
+    with io.BytesIO(export_result.delivery.payload) as buffer:
+        reader = avro_reader(buffer)
+        records = list(reader)
+
+    assert len(records) == 1
+    record = records[0]
+    assert record["ratio_float"] == pytest.approx(77.045)
+    birth_value = record.get("birth_date")
+    if isinstance(birth_value, datetime.date):
+        epoch = datetime.date(1970, 1, 1)
+        assert (birth_value - epoch).days == 20362
+    else:
+        assert birth_value == 20362
 
 
 def _validate_avro_enum_placeholder(
