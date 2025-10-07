@@ -392,17 +392,29 @@ def _build_avro_leaf_spec(
     if container_type == "record":
         entry["avroRecordPlaceholder"] = True
 
+    avro_null_default = False
+
     if isinstance(field_meta, dict) and "default" in field_meta:
-        default_value = _normalize_avro_default(ftype, field_meta["default"])
-        if not (prefer_non_null_default and default_value is None):
-            entry["default"] = default_value
+        raw_default = field_meta["default"]
+        default_value = _normalize_avro_default(ftype, raw_default)
+        if raw_default is None:
+            avro_null_default = True
+            if not prefer_non_null_default:
+                entry["default"] = None
+        else:
+            if not (prefer_non_null_default and default_value is None):
+                entry["default"] = default_value
 
     if isinstance(ftype, dict):
         if ftype.get("type") == "enum":
             entry["enum"] = ftype.get("symbols")
         if "default" in ftype:
             default_value = ftype.get("default")
-            if not (prefer_non_null_default and default_value is None):
+            if default_value is None:
+                avro_null_default = True
+                if not prefer_non_null_default:
+                    entry["default"] = None
+            elif not (prefer_non_null_default and default_value is None):
                 entry["default"] = default_value
         for facet in ("logicalType", "min", "max", "minLength", "maxLength", "size"):
             if facet in ftype:
@@ -422,6 +434,9 @@ def _build_avro_leaf_spec(
             entry["precision"] = precision
         if scale is not None:
             entry["scale"] = scale
+
+    if avro_null_default:
+        entry["avroNullDefault"] = True
     return entry
 
 
