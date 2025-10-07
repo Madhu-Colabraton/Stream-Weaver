@@ -116,6 +116,11 @@ function main() {
   const sandbox = loadAppSandbox();
   if (payload.reason !== 'regenerate') {
     resetSandboxSeed(sandbox);
+  } else if (sandbox && sandbox.CURRENT) {
+    const baseSeed = typeof sandbox.CURRENT.seedBase === 'number'
+      ? sandbox.CURRENT.seedBase >>> 0
+      : 0;
+    sandbox.CURRENT.seedBase = (baseSeed + 1) >>> 0;
   }
 
   const fields = Array.isArray(payload.fields) ? payload.fields : [];
@@ -146,6 +151,7 @@ function main() {
         instance = parsed;
       }
     } catch (err) {
+      console.error('Failed to parse serialized instance. Falling back to pre-serialized version.', err);
       instance = nested;
     }
   }

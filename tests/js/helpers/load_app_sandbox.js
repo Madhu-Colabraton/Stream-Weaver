@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { Console } = require('node:console');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../../..');
 const APP_SOURCE = fs.readFileSync(path.join(PROJECT_ROOT, 'static', 'app.js'), 'utf8');
@@ -76,8 +77,10 @@ function loadAppSandbox() {
     },
   };
 
+  const sandboxConsole = new Console({ stdout: process.stderr, stderr: process.stderr });
+
   const sandbox = {
-    console,
+    console: sandboxConsole,
     setTimeout,
     clearTimeout,
     document: documentStub,
