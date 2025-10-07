@@ -1657,9 +1657,38 @@ function prefillValue(f, ctx) {
       break;
     }
     case "boolean": {
-      const baseSeed = normalizeSeedBase(PREFILL_DEPENDENCIES.getSeedBase());
-      const toggled = (baseSeed & 1) === 1;
-      pushCandidate(toggled ? "true" : "false");
+      let boolSample = typeof rnd === "function" ? rnd() >= 0.5 : null;
+      if (boolSample === null) {
+        const baseSeed = normalizeSeedBase(PREFILL_DEPENDENCIES.getSeedBase());
+        boolSample = (baseSeed & 1) === 1;
+      }
+      const hasBooleanDefault = Object.prototype.hasOwnProperty.call(f, "default")
+        && typeof f.default === "boolean";
+      const stateKey = context && (f?.path || f?.name) ? (f.path || f.name) : null;
+      let state;
+      if (stateKey) {
+        if (!context.booleanPrefillState) context.booleanPrefillState = new Map();
+        state = context.booleanPrefillState.get(stateKey) || { last: undefined, avoidedDefault: false };
+      }
+      let avoidDefault = skipSchemaDefaults && hasBooleanDefault;
+      if (state && state.avoidedDefault) {
+        avoidDefault = false;
+      }
+      if (avoidDefault) {
+        const defaultBool = Boolean(f.default);
+        if (boolSample === defaultBool) {
+          boolSample = !defaultBool;
+        }
+      }
+      if (state && state.last === boolSample) {
+        boolSample = !boolSample;
+      }
+      if (stateKey) {
+        const defaultBool = hasBooleanDefault ? Boolean(f.default) : undefined;
+        const avoidedDefault = state.avoidedDefault || (hasBooleanDefault && boolSample !== defaultBool);
+        context.booleanPrefillState.set(stateKey, { last: boolSample, avoidedDefault });
+      }
+      pushCandidate(boolSample ? "true" : "false");
       break;
     }
     case "array": {
