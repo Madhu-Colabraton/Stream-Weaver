@@ -890,6 +890,8 @@ class KafkaTransport:
         key: Any = None,
         subject: Optional[str] = None,
         session_id: Optional[str] = None,
+        payload: bytes | bytearray | memoryview | str | None = None,
+        mimetype: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         config = self._build_producer_config(client_properties)
         resolved_topic = self._resolve_topic(topic, subject, client_properties)
@@ -937,12 +939,12 @@ class KafkaTransport:
         headers = self._normalise_headers(record)
         partition_value = self._coerce_partition(partition)
         key_bytes = self._coerce_key(key)
-        payload = self._serialise(record)
+        payload_bytes = self._coerce_payload(payload, record)
 
         delivery = self._dispatch(
             producer,
             topic=resolved_topic,
-            value=payload,
+            value=payload_bytes,
             headers=headers,
             partition=partition_value,
             key=key_bytes,
@@ -955,9 +957,29 @@ class KafkaTransport:
             delivery.setdefault("backend", self._backend_name)
         if session_id:
             delivery.setdefault("session", session_id)
+        if mimetype and isinstance(mimetype, str):
+            delivery.setdefault("mimetype", mimetype)
         return delivery
 
+    def _coerce_payload(
+        self,
+        payload: bytes | bytearray | memoryview | str | None,
+        record: Mapping[str, Any],
+    ) -> bytes:
+        if isinstance(payload, (bytes, bytearray, memoryview)):
+            return bytes(payload)
+        if isinstance(payload, str):
+            return payload.encode("utf-8")
+        return self._serialise(record)
+
     def _serialise(self, record: Mapping[str, Any]) -> bytes:
+        if isinstance(record, Mapping):
+            existing = record.get("payload")
+            if isinstance(existing, (bytes, bytearray, memoryview)):
+                return bytes(existing)
+            if isinstance(existing, str):
+                return existing.encode("utf-8")
+
         def _default(value: Any) -> Any:
             if isinstance(value, (bytes, bytearray)):
                 return value.decode("utf-8", errors="replace")

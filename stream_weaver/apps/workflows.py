@@ -268,6 +268,14 @@ class ProducerWorkflow(RegistryWorkflow):
         if avro_payload is not None:
             headers_metadata["avro"] = dict(avro_payload)
 
+        base_delivery = super().deliver(kind, schema, instance)
+
+        payload_bytes = base_delivery.payload
+        payload_mimetype = base_delivery.mimetype
+        payload_filename = base_delivery.filename
+        payload_inline = base_delivery.inline
+        payload_metadata = dict(base_delivery.metadata or {})
+
         options = dict(transport_options or {})
         session_id = options.get("session_id")
         subject = options.get("subject")
@@ -279,6 +287,8 @@ class ProducerWorkflow(RegistryWorkflow):
             "kind": kind,
             "schema": schema,
             "instance": instance,
+            "payload": payload_bytes,
+            "mimetype": payload_mimetype,
             "headers": {"kafka": kafka_headers},
             "transport": {
                 "session": session_id,
@@ -314,12 +324,13 @@ class ProducerWorkflow(RegistryWorkflow):
                 key=key,
                 subject=subject,
                 session_id=session_id,
+                payload=payload_bytes,
+                mimetype=payload_mimetype,
             )
         if kafka_ack:
             ack["kafka"] = kafka_ack
 
         headers_metadata["kafka"] = _serialise_header_metadata(kafka_headers)
-        payload = json.dumps({"status": "queued", "ack": ack}).encode("utf-8")
 
         transport_metadata = {
             "session": session_id,
@@ -334,12 +345,20 @@ class ProducerWorkflow(RegistryWorkflow):
             if value not in (None, "")
         }
 
+        status_value = payload_metadata.get("status") or "queued"
+
         return DeliveryResult(
-            payload=payload,
-            mimetype="application/json",
-            filename=None,
-            inline=True,
-            metadata={"ack": ack, "headers": headers_metadata, "transport": transport_metadata},
+            payload=payload_bytes,
+            mimetype=payload_mimetype,
+            filename=payload_filename,
+            inline=payload_inline,
+            metadata={
+                **payload_metadata,
+                "status": status_value,
+                "ack": ack,
+                "headers": headers_metadata,
+                "transport": transport_metadata,
+            },
         )
 
 

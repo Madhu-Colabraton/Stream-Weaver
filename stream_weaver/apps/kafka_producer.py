@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional, Set
 
 from flask import Blueprint, jsonify, render_template, request, url_for
 
-from stream_weaver.core import SchemaProcessingError
+from stream_weaver.core import FieldValidationError, SchemaProcessingError
 
 from .registry import SESSION_STORE, SchemaRegistryError
 from .topics import collect_subject_topics
@@ -367,7 +367,10 @@ def api_send():
     if not isinstance(instance, dict):
         return jsonify(error="Instance must be a JSON object."), 400
 
-    validated = instance
+    try:
+        validated = workflow.prepare_instance(kind, flattened_schema, instance)
+    except FieldValidationError as exc:
+        return jsonify(error=str(exc)), 400
 
     try:
         delivery = workflow.deliver(
@@ -386,21 +389,17 @@ def api_send():
     except SchemaProcessingError as exc:
         return jsonify(error=str(exc)), 400
 
-    ack = (delivery.metadata or {}).get("ack") if isinstance(delivery.metadata, dict) else None
-    transport_meta = (
-        (delivery.metadata or {}).get("transport") if isinstance(delivery.metadata, dict) else None
-    )
-    payload_json = json.loads(delivery.payload.decode("utf-8")) if delivery.payload else {}
-
-    ack_payload = ack if ack else payload_json.get("ack")
+    metadata = delivery.metadata if isinstance(delivery.metadata, dict) else {}
+    ack_payload = metadata.get("ack")
     if ack_payload is not None:
         ack_payload = _normalise_json_field(ack_payload)
+    transport_meta = metadata.get("transport")
     transport_payload = (
         _normalise_json_field(transport_meta) if transport_meta is not None else None
     )
 
     return jsonify(
-        status=payload_json.get("status", "queued"),
+        status=metadata.get("status", "queued"),
         ack=ack_payload,
         validated_instance=validated,
         kind=kind,
