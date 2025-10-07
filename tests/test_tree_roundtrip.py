@@ -426,12 +426,15 @@ def test_tree_export_and_regenerate_roundtrip(sample_path: Path) -> None:
     reopened_tree = run_tree(populated=m2)
     m3 = _pythonize(reopened_tree["instance"])
     reopened_export = export_instance(m3)
+    m3_exported = _parse_delivery(reopened_export.delivery)
 
     canon_m1 = canonicalize(m1)
     canon_m2 = canonicalize(m2)
     canon_m3 = canonicalize(m3)
 
     assert canon_m1 == canon_m2 == canon_m3
+    if load_result.kind == "json":
+        assert canonicalize(m3_exported) == canon_m3
 
     # Phase 2
     regenerated_tree = run_tree(reason="regenerate", avoidInstance=m1)
@@ -441,12 +444,15 @@ def test_tree_export_and_regenerate_roundtrip(sample_path: Path) -> None:
     reopened_regen_tree = run_tree(populated=m5)
     m6 = _pythonize(reopened_regen_tree["instance"])
     reopened_regen_export = export_instance(m6)
+    m6_exported = _parse_delivery(reopened_regen_export.delivery)
 
     canon_m4 = canonicalize(m4)
     canon_m5 = canonicalize(m5)
     canon_m6 = canonicalize(m6)
 
     assert canon_m4 == canon_m5 == canon_m6
+    if load_result.kind == "json":
+        assert canonicalize(m6_exported) == canon_m6
 
     flat_m1 = _flatten(canon_m1)
     flat_m4 = _flatten(canon_m4)
@@ -468,12 +474,17 @@ def test_tree_export_and_regenerate_roundtrip(sample_path: Path) -> None:
     reopened_second_regen_tree = run_tree(populated=m8)
     m9 = _pythonize(reopened_second_regen_tree["instance"])
     reopened_second_regen_export = export_instance(m9)
+    m9_exported = _parse_delivery(reopened_second_regen_export.delivery)
 
     canon_m7 = canonicalize(m7)
     canon_m8 = canonicalize(m8)
     canon_m9 = canonicalize(m9)
 
     assert canon_m7 == canon_m8 == canon_m9
+    if load_result.kind == "json":
+        assert canonicalize(m9_exported) == canon_m9
+
+    assert canon_m4 != canon_m7
 
     flat_m4 = _flatten(canon_m4)
     flat_m7 = _flatten(canon_m7)
