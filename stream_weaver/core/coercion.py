@@ -3,7 +3,14 @@ from __future__ import annotations
 
 import base64
 import json
+from datetime import date, datetime, time, timezone
 from typing import Any, Dict, Optional, Tuple
+
+
+_EPOCH_DATE = date(1970, 1, 1)
+_EPOCH_DATETIME_UTC = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_EPOCH_DATETIME_LOCAL = datetime(1970, 1, 1)
+_UNSET = object()
 
 
 def _decimal_spec(spec: Dict[str, Any]) -> Optional[Tuple[Optional[int], int]]:
@@ -198,6 +205,56 @@ def _ensure_bytes_value(value: Any) -> bytes:
     return b""
 
 
+def _coerce_date_logical(value: Any) -> Any:
+    if isinstance(value, datetime):
+        value = value.date()
+    if isinstance(value, date) and not isinstance(value, datetime):
+        delta = value - _EPOCH_DATE
+        return delta.days
+    return _UNSET
+
+
+def _coerce_time_logical(value: Any, logical_type: str) -> Any:
+    if isinstance(value, datetime):
+        value = value.time()
+    if isinstance(value, time):
+        if value.tzinfo is not None:
+            value = value.replace(tzinfo=None)
+        total_seconds = value.hour * 3600 + value.minute * 60 + value.second
+        micros = value.microsecond
+        if logical_type.endswith("nanos"):
+            return total_seconds * 1_000_000_000 + micros * 1_000
+        if logical_type.endswith("micros"):
+            return total_seconds * 1_000_000 + micros
+        return total_seconds * 1_000 + micros // 1_000
+    return _UNSET
+
+
+def _normalize_timestamp_input(value: datetime, is_local: bool) -> datetime:
+    if is_local:
+        if value.tzinfo is not None:
+            return value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _coerce_timestamp_logical(value: Any, logical_type: str) -> Any:
+    if isinstance(value, datetime):
+        is_local = logical_type.startswith("local-")
+        normalized = _normalize_timestamp_input(value, is_local)
+        epoch = _EPOCH_DATETIME_LOCAL if is_local else _EPOCH_DATETIME_UTC
+        delta = normalized - epoch
+        total_seconds = delta.days * 86400 + delta.seconds
+        if logical_type.endswith("nanos"):
+            return total_seconds * 1_000_000_000 + delta.microseconds * 1_000
+        if logical_type.endswith("micros"):
+            return total_seconds * 1_000_000 + delta.microseconds
+        return total_seconds * 1_000 + delta.microseconds // 1_000
+    return _UNSET
+
+
 def _ensure_avro_integer_range(value: int, spec: Dict[str, Any] | None) -> None:
     if not spec:
         return
@@ -246,6 +303,24 @@ def _coerce_value(value: Any, spec: Dict[str, Any] | None) -> Any:
     logical_type = str(spec.get("logicalType") or "").lower()
     if logical_type == "decimal" and t in {"bytes", "fixed"}:
         return _coerce_decimal_bytes(value, spec, t)
+
+    converted = _UNSET
+    if logical_type == "date":
+        converted = _coerce_date_logical(value)
+    elif logical_type in {"time-millis", "time-micros", "time-nanos"}:
+        converted = _coerce_time_logical(value, logical_type)
+    elif logical_type in {
+        "timestamp-millis",
+        "timestamp-micros",
+        "timestamp-nanos",
+        "local-timestamp-millis",
+        "local-timestamp-micros",
+        "local-timestamp-nanos",
+    }:
+        converted = _coerce_timestamp_logical(value, logical_type)
+
+    if converted is not _UNSET:
+        value = converted
 
     if value is None:
         if allow_null:
