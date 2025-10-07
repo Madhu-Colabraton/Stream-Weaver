@@ -47,3 +47,57 @@ def test_conflicting_named_type_error_includes_definitions() -> None:
     assert "Conflicting Avro named type definition: Datetime" in message
     assert '"doc": "from-first"' in message
     assert '"doc": "from-second"' in message
+
+
+def test_cyclic_named_types_do_not_raise_conflict() -> None:
+    schema = {
+        "doc": "Record A which starts the cyclic dependency.",
+        "fields": [
+            {"name": "name", "type": "string"},
+            {
+                "name": "next_b",
+                "type": [
+                    "null",
+                    {
+                        "doc": "Record B which is part of the cyclic dependency.",
+                        "fields": [
+                            {"name": "description", "type": "string"},
+                            {
+                                "name": "next_c",
+                                "type": [
+                                    "null",
+                                    {
+                                        "doc": "Record C which closes the cyclic dependency.",
+                                        "fields": [
+                                            {"name": "label", "type": "string"},
+                                            {
+                                                "name": "next_a",
+                                                "type": ["null", "RecordA"],
+                                            },
+                                        ],
+                                        "name": "RecordC",
+                                        "type": "record",
+                                    },
+                                ],
+                            },
+                        ],
+                        "name": "RecordB",
+                        "type": "record",
+                    },
+                ],
+            },
+        ],
+        "name": "RecordA",
+        "namespace": "com.example.MyTest",
+        "type": "record",
+    }
+
+    try:
+        result = dedupe_named_types(schema)
+    except ValueError as exc:  # pragma: no cover - exercised in assertion failure
+        pytest.fail(f"Unexpected conflict when deduping cyclic schema: {exc}")
+
+    nested = (
+        result["fields"][1]["type"][1]["fields"][1]["type"][1]["fields"][1]["type"][1]
+    )
+    assert nested == "RecordA"
