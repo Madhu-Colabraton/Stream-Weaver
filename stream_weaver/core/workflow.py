@@ -17,7 +17,7 @@ from server.schema_detect import detect_schema_kind_or_fail
 from server.schema_ref import flatten_refs_or_fail
 from server.schema_normalize import normalize_to_ordered_ast
 from server.field_spec import build_json_field_specs, build_avro_field_specs
-from server.validate_export import validate_and_render_export
+from server.validate_export import validate_and_render_export, _normalize_avro_nulls
 
 from .coercion import coerce_instance_by_fields
 from .debug import build_debug_zip_bytes
@@ -280,7 +280,20 @@ class SchemaWorkflow:
             if callable(close):
                 close()
 
-        return AvroContainerPreview(schema=schema, first_record=first_record)
+        normalized_record = first_record
+        if first_record is not None and isinstance(schema, dict):
+            try:
+                flattened_schema = flatten_refs_or_fail(OrderedDict(schema), "avro")
+            except ValueError:
+                flattened_schema = None
+            if flattened_schema is not None and isinstance(first_record, dict):
+                try:
+                    coerced = coerce_instance_by_fields("avro", flattened_schema, first_record)
+                    normalized_record = _normalize_avro_nulls(flattened_schema, coerced)
+                except Exception:
+                    normalized_record = first_record
+
+        return AvroContainerPreview(schema=schema, first_record=normalized_record)
 
     @staticmethod
     def _require_text(fetch_result: SchemaFetchResult) -> str:

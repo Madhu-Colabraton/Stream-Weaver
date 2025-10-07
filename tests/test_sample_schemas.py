@@ -222,13 +222,29 @@ def _validate_avro_mega_root(
     assert flat["price_decimal_bytes"] == expected_decimal_bytes_hex
     assert flat["price_decimal_fixed"] == expected_decimal_fixed_hex
     assert flat["duration"] == expected_duration_hex
-    assert isinstance(typed["nullable_string"], str)
-    assert typed["nullable_string"]
+    assert flat["nullable_string"] == "null"
+    assert typed["nullable_string"] is None
+    assert nested["nullable_string"] is None
     assert isinstance(typed["price_decimal_bytes"], list)
     assert typed["price_decimal_bytes"] == [0]
     assert isinstance(typed["price_decimal_fixed"], list)
     assert typed["price_decimal_fixed"] == [0] * 16
     assert typed["duration"] == expected_duration_bytes
+
+    nested.update(
+        {
+            "ratio_float": 77.045,
+            "birth_date": 20362,
+            "login_time_ms": 36_000_000,
+            "login_time_us": 36_000_000_000,
+            "created_at_ms": 1_703_568_000_000,
+            "created_at_us": 1_703_568_000_000_000,
+            "created_at_ns": 1_703_568_000_000_000_000,
+            "local_created_ms": 1_703_568_000_000,
+            "local_created_us": 1_703_568_000_000_000,
+            "local_created_ns": 1_703_568_000_000_000_000,
+        }
+    )
 
     prepared = _prepare_instance(workflow, load_result, nested)
 
@@ -240,8 +256,17 @@ def _validate_avro_mega_root(
     assert isinstance(prepared["duration"], (bytes, bytearray))
     assert len(prepared["duration"]) == 12
     assert prepared["duration"] == bytes(expected_duration_bytes)
-    assert isinstance(prepared["nullable_string"], str)
-    assert prepared["nullable_string"]
+    assert prepared["nullable_string"] is None
+    assert prepared["ratio_float"] == pytest.approx(77.045)
+    assert prepared["birth_date"] == 20362
+    assert prepared["login_time_ms"] == 36_000_000
+    assert prepared["login_time_us"] == 36_000_000_000
+    assert prepared["created_at_ms"] == 1_703_568_000_000
+    assert prepared["created_at_us"] == 1_703_568_000_000_000
+    assert prepared["created_at_ns"] == 1_703_568_000_000_000_000
+    assert prepared["local_created_ms"] == 1_703_568_000_000
+    assert prepared["local_created_us"] == 1_703_568_000_000_000
+    assert prepared["local_created_ns"] == 1_703_568_000_000_000_000
     assert isinstance(prepared["local_created_ns"], int)
     assert prepared["local_created_ns"] >= 0
 

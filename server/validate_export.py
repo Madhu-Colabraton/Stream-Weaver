@@ -55,9 +55,10 @@ def _validate_avro_instance(schema, instance):
             )
 
     try:
-        normalized = _normalize_avro_nulls(parsed, instance)
+        candidate = deepcopy(instance)
+        normalized = _normalize_avro_nulls(parsed, candidate)
         # 👇 Correct argument order: datum first, then schema
-        avro_validate(normalized, parsed)
+        avro_validate(deepcopy(normalized), parsed)
         return normalized
     except ValidationError as exc:
         raise ValueError(_format_avro_validation_error(exc)) from None

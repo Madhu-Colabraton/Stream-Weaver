@@ -899,10 +899,17 @@ function prefillValue(f, ctx) {
       deferredDefault = value;
     }
   };
+  const avroNullDefault = Boolean(f && f.avroNullDefault);
   if (f && Object.prototype.hasOwnProperty.call(f, "default")) {
     const def = f.default;
     if (def === null) {
-      if (f.nullable === true) {
+      if (avroNullDefault) {
+        if (skipSchemaDefaults) {
+          deferDefault("null");
+        } else {
+          return "null";
+        }
+      } else if (f.nullable === true) {
         if (skipSchemaDefaults) {
           deferDefault("");
         } else {
@@ -967,6 +974,14 @@ function prefillValue(f, ctx) {
           }
         }
       }
+    }
+  }
+
+  if (avroNullDefault && !Object.prototype.hasOwnProperty.call(f || {}, "default")) {
+    if (skipSchemaDefaults) {
+      deferDefault("null");
+    } else {
+      return "null";
     }
   }
 
