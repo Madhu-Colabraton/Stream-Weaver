@@ -1,8 +1,8 @@
 # server/validate_export.py
-import traceback
 
 from collections import OrderedDict
 from copy import deepcopy
+import traceback
 
 from jsonschema import Draft202012Validator, Draft7Validator, exceptions as js_exc
 from fastavro.schema import parse_schema
