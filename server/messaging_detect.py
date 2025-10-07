@@ -76,41 +76,36 @@ def detect_messaging_file(source: _Source, *, filename: str | None = None) -> Op
     except UnicodeDecodeError:
         text = None
 
-    if text is None:
-        protobuf_detection = _detect_protobuf_binary(extension_hint)
-        if protobuf_detection:
-            return protobuf_detection
-        return None
+    if text is not None:
+        stripped = text.strip()
 
-    stripped = text.strip()
+        # JSON based formats
+        json_detection = _detect_json_payload(stripped, extension_hint)
+        if json_detection:
+            json_detection.text_preview = text
+            return json_detection
 
-    # JSON based formats
-    json_detection = _detect_json_payload(stripped, extension_hint)
-    if json_detection:
-        json_detection.text_preview = text
-        return json_detection
+        # YAML style specifications
+        async_api_detection = _detect_asyncapi(stripped, extension_hint)
+        if async_api_detection:
+            async_api_detection.text_preview = text
+            return async_api_detection
 
-    # YAML style specifications
-    async_api_detection = _detect_asyncapi(stripped, extension_hint)
-    if async_api_detection:
-        async_api_detection.text_preview = text
-        return async_api_detection
+        openapi_detection = _detect_openapi(stripped, extension_hint)
+        if openapi_detection:
+            openapi_detection.text_preview = text
+            return openapi_detection
 
-    openapi_detection = _detect_openapi(stripped, extension_hint)
-    if openapi_detection:
-        openapi_detection.text_preview = text
-        return openapi_detection
+        # Interface definition languages
+        proto_detection = _detect_proto(stripped, extension_hint)
+        if proto_detection:
+            proto_detection.text_preview = text
+            return proto_detection
 
-    # Interface definition languages
-    proto_detection = _detect_proto(stripped, extension_hint)
-    if proto_detection:
-        proto_detection.text_preview = text
-        return proto_detection
-
-    thrift_detection = _detect_thrift(stripped, extension_hint)
-    if thrift_detection:
-        thrift_detection.text_preview = text
-        return thrift_detection
+        thrift_detection = _detect_thrift(stripped, extension_hint)
+        if thrift_detection:
+            thrift_detection.text_preview = text
+            return thrift_detection
 
     protobuf_detection = _detect_protobuf_binary(extension_hint)
     if protobuf_detection:

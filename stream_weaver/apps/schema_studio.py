@@ -7,7 +7,6 @@ import os
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, time
-from enum import Enum
 from typing import Any, Dict, Optional
 from urllib.parse import unquote, urlparse
 
@@ -22,6 +21,7 @@ from stream_weaver.core import (
     SchemaWorkflow,
     WorkflowLoadResult,
 )
+from stream_weaver.core.utils import enum_value
 
 from server.schema_infer import infer_schema_from_payload
 from server.schema_ref import flatten_refs_or_fail
@@ -150,12 +150,9 @@ def _serialize_detection(
     include_hint: bool = False,
     metadata_override: Dict[str, Any] | None = None,
 ) -> Dict[str, Any]:
-    def _enum_value(raw: Any) -> Any:
-        return raw.value if isinstance(raw, Enum) else raw
-
     payload: Dict[str, Any] = {
-        "standard": _enum_value(detection.standard),
-        "content_type": _enum_value(detection.content_type),
+        "standard": enum_value(detection.standard),
+        "content_type": enum_value(detection.content_type),
         "supported": detection.supported,
     }
     metadata = metadata_override if metadata_override is not None else detection.metadata
@@ -167,11 +164,8 @@ def _serialize_detection(
 
 
 def _detection_hint(detection: MessagingDetection) -> str:
-    def _enum_value(raw: Any) -> Any:
-        return raw.value if isinstance(raw, Enum) else raw
-
-    standard_value = _enum_value(detection.standard)
-    content_type_value = _enum_value(detection.content_type)
+    standard_value = enum_value(detection.standard)
+    content_type_value = enum_value(detection.content_type)
     friendly_names = {
         "protobuf": "Protocol Buffers",
         "thrift": "Apache Thrift",

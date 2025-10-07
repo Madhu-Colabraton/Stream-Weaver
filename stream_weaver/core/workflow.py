@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import traceback
 from collections import OrderedDict
-from enum import Enum
 from io import BytesIO
 from typing import Any, Dict
 
@@ -37,6 +36,7 @@ from .types import (
     WorkflowExportResult,
     WorkflowLoadResult,
 )
+from .utils import enum_value
 
 
 class SchemaWorkflow:
@@ -61,11 +61,8 @@ class SchemaWorkflow:
             detection_result = detect_messaging_file(data, filename=filename_hint)
             detection_payload: MessagingDetection | None = None
             if detection_result is not None:
-                def _enum_value(raw: Any) -> Any:
-                    return raw.value if isinstance(raw, Enum) else raw
-
-                standard_value = _enum_value(detection_result.standard)
-                content_type_value = _enum_value(detection_result.content_type)
+                standard_value = enum_value(detection_result.standard)
+                content_type_value = enum_value(detection_result.content_type)
                 detection_payload = MessagingDetection(
                     standard=standard_value,
                     content_type=content_type_value,
@@ -89,9 +86,8 @@ class SchemaWorkflow:
                     if text_payload is None:
                         try:
                             text_payload = data.decode("utf-8", errors="strict")
-                        except UnicodeDecodeError as exc:  # pragma: no cover - defensive
-                            raise FetchError(f"Schema is not valid UTF-8: {exc}") from exc
-
+                        except UnicodeDecodeError:  # pragma: no cover - defensive
+                            text_payload = None
                     return SchemaFetchResult(
                         text=text_payload,
                         messaging_detection=detection_payload,
