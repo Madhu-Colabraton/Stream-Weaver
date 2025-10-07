@@ -505,17 +505,19 @@ def _canonicalize_node(
 
     if isinstance(node, str):
         full_name = _maybe_resolve_named_reference(node, enclosing_namespace, seen)
-        if (
-            full_name is not None
-            and full_name not in stack
-            and (skip_reuse is None or full_name not in skip_reuse)
+        if full_name is None:
+            return node
+
+        if full_name not in stack and (
+            skip_reuse is None or full_name not in skip_reuse
         ):
             existing = seen.get(full_name)
             if isinstance(existing, Mapping):
                 canonical = existing.get("canonical")
                 if canonical is not None:
                     return deepcopy(canonical)
-        return node
+
+        return full_name
 
     return node
 
