@@ -1,0 +1,95 @@
+[
+  {
+    "doc": "Record A which starts the cyclic dependency.",
+    "fields": [
+      {
+        "name": "name",
+        "type": "string"
+      },
+      {
+        "name": "next_b",
+        "type": [
+          "null",
+          "com.example.MyTest.RecordB"
+        ]
+      }
+    ],
+    "name": "RecordA",
+    "type": "record"
+  },
+  {
+    "doc": "Record B which is part of the cyclic dependency.",
+    "fields": [
+      {
+        "name": "description",
+        "type": "string"
+      },
+      {
+        "name": "next_c",
+        "type": [
+          "null",
+          "com.example.MyTest.RecordC"
+        ]
+      }
+    ],
+    "name": "RecordB",
+    "type": "record"
+  },
+  {
+    "doc": "Record C which closes the cyclic dependency.",
+    "fields": [
+      {
+        "name": "label",
+        "type": "string"
+      },
+      {
+        "name": "next_a",
+        "type": [
+          "null",
+          "com.example.MyTest.RecordA"
+        ]
+      }
+    ],
+    "name": "RecordC",
+    "type": "record"
+  },
+  {
+    "doc": "An independent record.",
+    "fields": [
+      {
+        "name": "value",
+        "type": "double"
+      }
+    ],
+    "name": "RecordD",
+    "type": "record"
+  },
+  {
+    "doc": "Record Z contains other records, including a cyclic dependency.",
+    "fields": [
+      {
+        "name": "id",
+        "type": "long"
+      },
+      {
+        "name": "record_a",
+        "type": "com.example.MyTest.RecordA"
+      },
+      {
+        "name": "record_b",
+        "type": "com.example.MyTest.RecordB"
+      },
+      {
+        "name": "record_c",
+        "type": "com.example.MyTest.RecordC"
+      },
+      {
+        "name": "record_d",
+        "type": "com.example.MyTest.RecordD"
+      }
+    ],
+    "name": "RecordZ",
+    "namespace": "com.example.MyTest",
+    "type": "record"
+  }
+]
