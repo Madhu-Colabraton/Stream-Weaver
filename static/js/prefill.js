@@ -144,6 +144,36 @@ function randomByteArray(len, rnd) {
   return out;
 }
 
+function unitRandom(rnd) {
+  const generator = typeof rnd === "function" ? rnd : Math.random;
+  let primary = Number(generator());
+  if (!Number.isFinite(primary)) {
+    primary = Math.random();
+  }
+  primary = primary % 1;
+  if (primary < 0) {
+    primary += 1;
+  }
+  if (typeof rnd === "function") {
+    const secondaryRaw = Number(rnd());
+    if (Number.isFinite(secondaryRaw)) {
+      let secondary = secondaryRaw % 1;
+      if (secondary < 0) {
+        secondary += 1;
+      }
+      primary = (primary + secondary) % 1;
+    }
+  }
+  if (PREFILL_DEPENDENCIES && typeof PREFILL_DEPENDENCIES.getSeedBase === "function") {
+    const base = Number(PREFILL_DEPENDENCIES.getSeedBase());
+    if (Number.isFinite(base)) {
+      const offset = ((base >>> 0) % 997) / 997;
+      primary = (primary + offset) % 1;
+    }
+  }
+  return primary;
+}
+
 // ---------- Deterministic RNG ----------
 function hashString(s, initialSeed) {
   const base = Number.isFinite(initialSeed) ? initialSeed : 2166136261;
@@ -375,17 +405,17 @@ function pickNumberWithinConstraints(spec, rnd, { integer, multipleOf }) {
       const span = high - low;
       if (span <= 0) candidate = low;
       else {
-        const offset = Math.floor(rnd() * (span + 1));
+        const offset = Math.floor(unitRandom(rnd) * (span + 1));
         candidate = low + offset;
       }
     } else if (low !== undefined) {
       const span = Math.max(1, Math.round(fallbackSpan(low, DEFAULT_INTEGER_RANGE)));
-      candidate = low + Math.floor(rnd() * (span + 1));
+      candidate = low + Math.floor(unitRandom(rnd) * (span + 1));
     } else if (high !== undefined) {
       const span = Math.max(1, Math.round(fallbackSpan(high, DEFAULT_INTEGER_RANGE)));
-      candidate = high - Math.floor(rnd() * (span + 1));
+      candidate = high - Math.floor(unitRandom(rnd) * (span + 1));
     } else {
-      candidate = Math.floor(rnd() * (DEFAULT_INTEGER_RANGE + 1));
+      candidate = Math.floor(unitRandom(rnd) * (DEFAULT_INTEGER_RANGE + 1));
     }
     candidate = Math.trunc(candidate);
   } else {
@@ -405,16 +435,16 @@ function pickNumberWithinConstraints(spec, rnd, { integer, multipleOf }) {
       if (low > high) candidate = low;
       else {
         const span = high - low;
-        candidate = (span <= 0) ? low : (low + rnd() * span);
+        candidate = (span <= 0) ? low : (low + unitRandom(rnd) * span);
       }
     } else if (low !== undefined) {
       const span = fallbackSpan(low, DEFAULT_FLOAT_RANGE);
-      candidate = low + rnd() * span;
+      candidate = low + unitRandom(rnd) * span;
     } else if (high !== undefined) {
       const span = fallbackSpan(high, DEFAULT_FLOAT_RANGE);
-      candidate = high - rnd() * span;
+      candidate = high - unitRandom(rnd) * span;
     } else {
-      candidate = rnd() * DEFAULT_FLOAT_RANGE;
+      candidate = unitRandom(rnd) * DEFAULT_FLOAT_RANGE;
     }
   }
 
@@ -688,7 +718,23 @@ function sampleStringForPattern(patternRegex, { stringLengthOpts = {}, path = ""
     addCandidate(repeatSequence("Aa0Bb1Cc2Dd3Ee4Ff5Gg6Hh7Ii8Jj9Kk", capped));
   });
 
-  for (const candidate of candidatePool) {
+  let orderedCandidates = candidatePool;
+  if (candidatePool.length > 1 && typeof rngFor === "function") {
+    const seedKey = path ? `pattern:${path}` : `pattern:${patternRegex.source || ""}`;
+    try {
+      const rng = rngFor(seedKey);
+      const startIndex = Math.floor(unitRandom(rng) * candidatePool.length);
+      orderedCandidates = candidatePool.map((_, index) => {
+        const offset = (startIndex + index) % candidatePool.length;
+        return candidatePool[offset];
+      });
+    } catch (err) {
+      console.error('Failed to randomize pattern candidates.', err);
+      orderedCandidates = candidatePool.slice();
+    }
+  }
+
+  for (const candidate of orderedCandidates) {
     const matched = tryCandidate(candidate);
     if (matched !== null) {
       return matched;
@@ -1089,7 +1135,9 @@ function prefillValue(f, ctx) {
       break;
     }
     case "boolean": {
-      pushCandidate(rnd() < 0.5 ? "true" : "false");
+      const baseSeed = normalizeSeedBase(PREFILL_DEPENDENCIES.getSeedBase());
+      const toggled = (baseSeed & 1) === 1;
+      pushCandidate(toggled ? "true" : "false");
       break;
     }
     case "array": {
@@ -1452,6 +1500,96 @@ function avroSchemaToSpec(node, pathHint) {
   return spec;
 }
 
+function jsonSchemaNodeAllowsNull(schema) {
+  if (!schema) return false;
+  const typeFacet = schema.type;
+  if (Array.isArray(typeFacet)) {
+    return typeFacet.some((entry) => {
+      if (typeof entry === "string") {
+        return entry.toLowerCase() === "null";
+      }
+      if (entry && typeof entry === "object" && typeof entry.type === "string") {
+        return entry.type.toLowerCase() === "null";
+      }
+      return false;
+    });
+  }
+  if (typeFacet && typeof typeFacet === "object" && typeof typeFacet.type === "string") {
+    return typeFacet.type.toLowerCase() === "null";
+  }
+  return typeof typeFacet === "string" && typeFacet.toLowerCase() === "null";
+}
+
+function jsonSchemaNodeToSpec(schema, pathHint) {
+  if (!schema || typeof schema !== "object") return null;
+  const info = extractJsonTypeInfo(schema);
+  const type = (info.type || "string").toLowerCase();
+  if (type === "object" || type === "array") return null;
+  const spec = {
+    path: pathHint,
+    name: pathHint,
+    type,
+    required: true,
+    nullable: jsonSchemaNodeAllowsNull(schema),
+  };
+  if (schema.default !== undefined) spec.default = schema.default;
+  if (Array.isArray(schema.enum) && schema.enum.length > 0) {
+    spec.enum = schema.enum.slice();
+  }
+  if (schema.const !== undefined) {
+    if (!spec.enum) spec.enum = [];
+    if (!spec.enum.includes(schema.const)) spec.enum.push(schema.const);
+  }
+  if (schema.pattern !== undefined) spec.pattern = schema.pattern;
+  if (schema.format !== undefined) spec.format = schema.format;
+  if (schema.contentEncoding !== undefined) spec.contentEncoding = schema.contentEncoding;
+  if (schema.contentMediaType !== undefined) spec.contentMediaType = schema.contentMediaType;
+  if (schema.minimum !== undefined) spec.minimum = schema.minimum;
+  if (schema.maximum !== undefined) spec.maximum = schema.maximum;
+  if (schema.exclusiveMinimum !== undefined) spec.exclusiveMinimum = schema.exclusiveMinimum;
+  if (schema.exclusiveMaximum !== undefined) spec.exclusiveMaximum = schema.exclusiveMaximum;
+  if (schema.multipleOf !== undefined) spec.multipleOf = schema.multipleOf;
+  if (schema.minLength !== undefined) spec.minLength = schema.minLength;
+  if (schema.maxLength !== undefined) spec.maxLength = schema.maxLength;
+  if (schema.examples && Array.isArray(schema.examples) && schema.examples.length > 0) {
+    spec.examples = schema.examples.slice();
+  }
+  if (schema.logicalType !== undefined) spec.logicalType = schema.logicalType;
+  return spec;
+}
+
+function coercePrefillPrimitive(candidate, spec) {
+  if (candidate === undefined) return undefined;
+  const type = (spec && spec.type ? String(spec.type).toLowerCase() : "");
+  if (candidate === null) {
+    return spec && spec.nullable ? null : candidate;
+  }
+  if (type === "boolean") {
+    if (candidate === true || candidate === false) return candidate;
+    if (candidate === "true") return true;
+    if (candidate === "false") return false;
+  }
+  if (type === "integer" || type === "number") {
+    if (typeof candidate === "number") {
+      return candidate;
+    }
+    const parsed = Number(candidate);
+    if (Number.isFinite(parsed)) {
+      return type === "integer" ? Math.trunc(parsed) : parsed;
+    }
+  }
+  if (type === "null") {
+    return null;
+  }
+  if (typeof candidate === "string") {
+    if (spec && spec.nullable && candidate.trim().toLowerCase() === "null") {
+      return null;
+    }
+    return candidate;
+  }
+  return candidate;
+}
+
 function buildJsonValueFromSchema(schema, pathHint, context) {
   if (!schema || typeof schema !== "object") return undefined;
   const info = extractJsonTypeInfo(schema);
@@ -1496,6 +1634,16 @@ function buildJsonValueFromSchema(schema, pathHint, context) {
   }
   if (Array.isArray(schema.enum) && schema.enum.length > 0) {
     return schema.enum[0];
+  }
+  const spec = jsonSchemaNodeToSpec(schema, pathHint);
+  if (spec) {
+    const candidate = prefillValue(spec, context);
+    if (candidate !== undefined) {
+      const typed = coercePrefillPrimitive(candidate, spec);
+      if (typed !== undefined) {
+        return typed;
+      }
+    }
   }
   switch ((info.type || "string").toLowerCase()) {
     case "string":

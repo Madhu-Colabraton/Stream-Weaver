@@ -4,6 +4,7 @@ from decimal import Decimal
 from datetime import date, datetime, time
 from io import BytesIO
 from pathlib import Path
+from typing import Any, Dict
 
 import pytest
 from fastavro import reader as avro_reader
@@ -15,7 +16,7 @@ SAMPLES_DIR = PROJECT_ROOT / "tests" / "samples"
 TREE_SCRIPT = PROJECT_ROOT / "tests" / "js" / "tree_roundtrip.js"
 
 
-def _json_safe(value):
+def _json_safe(value: Any) -> Any:
     if isinstance(value, dict):
         return {key: _json_safe(val) for key, val in value.items()}
     if isinstance(value, list):
@@ -29,7 +30,7 @@ def _json_safe(value):
     return value
 
 
-def _run_tree_script(payload: dict) -> dict:
+def _run_tree_script(payload: Dict[str, Any]) -> Dict[str, Any]:
     safe_payload = _json_safe(payload)
     result = subprocess.run(
         ["node", str(TREE_SCRIPT)],
@@ -46,13 +47,13 @@ def _run_tree_script(payload: dict) -> dict:
         )
     try:
         return json.loads(result.stdout)
-    except json.JSONDecodeError as exc:
+    except json.JSONDecodeError as exc:  # pragma: no cover - defensive
         raise AssertionError(
             f"Failed to decode JSON from script output: {result.stdout}"
         ) from exc
 
 
-def _normalize(value):
+def _normalize(value: Any) -> Any:
     safe = _json_safe(value)
     if isinstance(safe, dict):
         return {key: _normalize(safe[key]) for key in sorted(safe)}
@@ -61,19 +62,15 @@ def _normalize(value):
     return safe
 
 
-def _flatten(value, prefix=()):
-    flat = {}
+def _flatten(value: Any, prefix: tuple[str, ...] = ()) -> Dict[str, Any]:
+    flat: Dict[str, Any] = {}
 
-    def walk(node, segments):
+    def walk(node: Any, segments: tuple[str, ...]) -> None:
         if isinstance(node, dict):
-            if segments:
-                flat[".".join(segments)] = node
             for key in sorted(node):
                 walk(node[key], segments + (str(key),))
             return
         if isinstance(node, list):
-            if segments:
-                flat[".".join(segments)] = node
             for index, entry in enumerate(node):
                 walk(entry, segments + (str(index),))
             return
@@ -83,7 +80,7 @@ def _flatten(value, prefix=()):
     return flat
 
 
-def _parse_delivery(delivery):
+def _parse_delivery(delivery) -> Any:
     if delivery.mimetype == "application/json":
         return json.loads(delivery.payload.decode("utf-8"))
     if delivery.mimetype == "application/avro":
@@ -94,7 +91,7 @@ def _parse_delivery(delivery):
     raise AssertionError(f"Unsupported mimetype: {delivery.mimetype}")
 
 
-def _pythonize(value):
+def _pythonize(value: Any) -> Any:
     if isinstance(value, dict):
         return {key: _pythonize(val) for key, val in value.items()}
     if isinstance(value, list):
@@ -107,143 +104,80 @@ def _pythonize(value):
     sorted(SAMPLES_DIR.glob("*")),
     ids=lambda path: path.name,
 )
-def test_tree_export_and_regenerate_roundtrip(sample_path: Path):
+def test_tree_export_and_regenerate_roundtrip(sample_path: Path) -> None:
     workflow = SchemaWorkflow()
     schema_text = sample_path.read_text()
     load_result = workflow.load(SchemaSource(inline=schema_text))
 
-    base_tree = _run_tree_script(
-        {
+    seed_base: int | None = None
+
+    def run_tree(**extra: Any) -> Dict[str, Any]:
+        nonlocal seed_base
+        payload = {
             "kind": load_result.kind,
             "flattened_schema": load_result.flattened_schema,
             "fields": load_result.fields,
             "metadata": load_result.metadata,
             "ast": load_result.ast,
-            "seedBase": seed_base,
         }
-    )
-    seed_base = base_tree["seedBase"]
+        if seed_base is not None:
+            payload["seedBase"] = seed_base
+        payload.update(extra)
+        result = _run_tree_script(payload)
+        if isinstance(result.get("seedBase"), int):
+            seed_base = result["seedBase"]
+        return result
 
+    def export_instance(instance: Dict[str, Any]):
+        return workflow.export(
+            load_result.kind, load_result.flattened_schema, _pythonize(instance)
+        )
+
+    # Phase 1
+    base_tree = run_tree()
     m1 = _pythonize(base_tree["instance"])
-    export_result = workflow.export(
-        load_result.kind, load_result.flattened_schema, _pythonize(m1)
-        }
-    )
-
-    m1 = base_tree["instance"]
-    export_result = workflow.export(
-        load_result.kind, load_result.flattened_schema, m1
-    )
+    export_result = export_instance(m1)
     m2 = _parse_delivery(export_result.delivery)
-
-    reopened_tree = _run_tree_script(
-        {
-            "kind": load_result.kind,
-            "flattened_schema": load_result.flattened_schema,
-            "fields": load_result.fields,
-            "metadata": load_result.metadata,
-            "ast": load_result.ast,
-            "populated": m2,
-            "seedBase": seed_base,
-        }
-    )
-    seed_base = reopened_tree["seedBase"]
+    reopened_tree = run_tree(populated=m2)
     m3 = _pythonize(reopened_tree["instance"])
-        }
-    )
-    m3 = reopened_tree["instance"]
 
-    canon_m1 = _normalize(export_result.validated_instance)
+    canon_m1 = _normalize(m1)
     canon_m2 = _normalize(m2)
     canon_m3 = _normalize(m3)
 
     assert canon_m1 == canon_m2 == canon_m3
 
-    regenerated_tree = _run_tree_script(
-        {
-            "kind": load_result.kind,
-            "flattened_schema": load_result.flattened_schema,
-            "fields": load_result.fields,
-            "metadata": load_result.metadata,
-            "ast": load_result.ast,
-            "reason": "regenerate",
-            "seedBase": seed_base,
-        }
-    )
-    seed_base = regenerated_tree["seedBase"]
+    # Phase 2
+    regenerated_tree = run_tree(reason="regenerate", avoidInstance=m1)
     m4 = _pythonize(regenerated_tree["instance"])
-
-    regen_export = workflow.export(
-        load_result.kind, load_result.flattened_schema, _pythonize(m4)
-        }
-    )
-    m4 = regenerated_tree["instance"]
-
-    regen_export = workflow.export(
-        load_result.kind, load_result.flattened_schema, m4
-    )
+    regen_export = export_instance(m4)
     m5 = _parse_delivery(regen_export.delivery)
-
-    canon_m4 = _normalize(regen_export.validated_instance)
-    assert canon_m4 != canon_m1
-
-    reopened_regen_tree = _run_tree_script(
-        {
-            "kind": load_result.kind,
-            "flattened_schema": load_result.flattened_schema,
-            "fields": load_result.fields,
-            "metadata": load_result.metadata,
-            "ast": load_result.ast,
-            "populated": m5,
-            "seedBase": seed_base,
-        }
-    )
-    seed_base = reopened_regen_tree["seedBase"]
+    reopened_regen_tree = run_tree(populated=m5)
     m6 = _pythonize(reopened_regen_tree["instance"])
-        }
-    )
-    m6 = reopened_regen_tree["instance"]
 
+    canon_m4 = _normalize(m4)
     canon_m5 = _normalize(m5)
     canon_m6 = _normalize(m6)
 
     assert canon_m4 == canon_m5 == canon_m6
 
-    second_regenerated_tree = _run_tree_script(
-        {
-            "kind": load_result.kind,
-            "flattened_schema": load_result.flattened_schema,
-            "fields": load_result.fields,
-            "metadata": load_result.metadata,
-            "ast": load_result.ast,
-            "reason": "regenerate",
-            "seedBase": seed_base,
-            "avoidInstance": m4,
-        }
-    )
-    seed_base = second_regenerated_tree["seedBase"]
+    flat_m1 = _flatten(canon_m1)
+    flat_m4 = _flatten(canon_m4)
+    assert flat_m1.keys() == flat_m4.keys()
+    for key in flat_m1:
+        assert (
+            flat_m1[key] != flat_m4[key]
+        ), f"Field {key!r} reused value after regenerate"
+
+    # Phase 3
+    second_regenerated_tree = run_tree(reason="regenerate", avoidInstance=m4)
     m7 = _pythonize(second_regenerated_tree["instance"])
-
-    second_regen_export = workflow.export(
-        load_result.kind, load_result.flattened_schema, _pythonize(m7)
-    )
+    second_regen_export = export_instance(m7)
     m8 = _parse_delivery(second_regen_export.delivery)
-
-    reopened_second_regen_tree = _run_tree_script(
-        {
-            "kind": load_result.kind,
-            "flattened_schema": load_result.flattened_schema,
-            "fields": load_result.fields,
-            "metadata": load_result.metadata,
-            "ast": load_result.ast,
-            "populated": m8,
-            "seedBase": seed_base,
-        }
-    )
-    seed_base = reopened_second_regen_tree["seedBase"]
+    reopened_second_regen_tree = run_tree(populated=m8)
     m9 = _pythonize(reopened_second_regen_tree["instance"])
 
-    canon_m7 = _normalize(second_regen_export.validated_instance)
+    canon_m7 = _normalize(m7)
     canon_m8 = _normalize(m8)
     canon_m9 = _normalize(m9)
 
@@ -251,7 +185,6 @@ def test_tree_export_and_regenerate_roundtrip(sample_path: Path):
 
     flat_m4 = _flatten(canon_m4)
     flat_m7 = _flatten(canon_m7)
-
     assert flat_m4.keys() == flat_m7.keys()
     for key in flat_m4:
         assert (

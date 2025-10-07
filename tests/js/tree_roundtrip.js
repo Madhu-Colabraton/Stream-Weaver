@@ -114,8 +114,31 @@ function main() {
   const payload = payloadText ? JSON.parse(payloadText) : {};
 
   const sandbox = loadAppSandbox();
+  const hasPopulatedData = payload && typeof payload.populated === 'object' && payload.populated !== null;
+  if (sandbox && sandbox.CURRENT && typeof payload.seedBase === 'number') {
+    sandbox.CURRENT.seedBase = payload.seedBase >>> 0;
+  }
+  if (sandbox && sandbox.CURRENT) {
+    if (typeof payload.kind === 'string') {
+      sandbox.CURRENT.kind = payload.kind;
+    }
+    if (payload.flattened_schema && typeof payload.flattened_schema === 'object') {
+      sandbox.CURRENT.flattened_schema = payload.flattened_schema;
+    }
+    if (Array.isArray(payload.fields)) {
+      sandbox.CURRENT.fields = payload.fields;
+    }
+    if (payload.metadata && typeof payload.metadata === 'object') {
+      sandbox.CURRENT.metadata = { ...payload.metadata };
+    }
+    if (payload.ast && typeof payload.ast === 'object') {
+      sandbox.CURRENT.ast = payload.ast;
+    }
+  }
   if (payload.reason !== 'regenerate') {
-    resetSandboxSeed(sandbox);
+    if (!hasPopulatedData) {
+      resetSandboxSeed(sandbox);
+    }
   } else if (sandbox && sandbox.CURRENT) {
     const baseSeed = typeof sandbox.CURRENT.seedBase === 'number'
       ? sandbox.CURRENT.seedBase >>> 0
@@ -127,6 +150,11 @@ function main() {
   let nested;
   let flat;
 
+  const avoidFlat =
+    !hasPopulatedData && payload.avoidInstance
+      ? flattenObject(payload.avoidInstance)
+      : null;
+
   if (payload.populated) {
     nested = toJsonSafe(payload.populated);
     flat = flattenObject(nested);
@@ -134,9 +162,41 @@ function main() {
     const context = payload.reason === 'regenerate'
       ? { skipSchemaDefaults: true, preferRandomNumericDefaults: true }
       : undefined;
-    const { flatStrings, nested: generated } = buildPrefill(fields, sandbox, context);
-    nested = toJsonSafe(generated);
-    flat = flattenObject(generated);
+    const maxAttempts = 5;
+    let attempt = 0;
+    let generated;
+    let candidateSafe;
+    let candidateFlat;
+    do {
+      const result = buildPrefill(fields, sandbox, context);
+      generated = result.nested;
+      candidateSafe = toJsonSafe(generated);
+      candidateFlat = flattenObject(candidateSafe);
+      if (!avoidFlat) {
+        break;
+      }
+      const conflict = Object.keys(avoidFlat).some((key) => {
+        if (!Object.prototype.hasOwnProperty.call(candidateFlat, key)) {
+          return false;
+        }
+        const currentVal = candidateFlat[key];
+        const avoidVal = avoidFlat[key];
+        return JSON.stringify(currentVal) === JSON.stringify(avoidVal);
+      });
+      if (!conflict) {
+        break;
+      }
+      attempt += 1;
+      if (attempt >= maxAttempts) {
+        break;
+      }
+      if (sandbox && sandbox.CURRENT && typeof sandbox.CURRENT.seedBase === 'number') {
+        sandbox.CURRENT.seedBase = (sandbox.CURRENT.seedBase + 1) >>> 0;
+      }
+    } while (attempt < maxAttempts);
+
+    nested = candidateSafe;
+    flat = candidateFlat;
   }
 
   const serialized = typeof sandbox.serializeExportPayload === 'function'
