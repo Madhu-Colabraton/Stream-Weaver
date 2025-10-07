@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 
 const { loadAppSandbox, resetSandboxSeed } = require('./helpers/load_app_sandbox');
+const { loadAppSandbox: loadDomAppSandbox } = require('./helpers/app_sandbox');
 
 const sandbox = loadAppSandbox();
 const {
@@ -15,6 +16,31 @@ const {
 
 function resetSeed() {
   resetSandboxSeed(sandbox);
+}
+
+function loadTreeSandbox() {
+  return loadDomAppSandbox({
+    initialElements: {
+      treePane: {
+        querySelectorAll(selector) {
+          if (!selector || typeof selector !== 'string') return [];
+          const trimmed = selector.trim();
+          const matches = [];
+          if (trimmed !== '[data-path]') return matches;
+          const walk = (node) => {
+            if (!node || typeof node !== 'object') return;
+            if (node.dataset && Object.prototype.hasOwnProperty.call(node.dataset, 'path')) {
+              matches.push(node);
+            }
+            const children = Array.isArray(node.children) ? node.children : [];
+            children.forEach(walk);
+          };
+          walk(this);
+          return matches;
+        },
+      },
+    },
+  });
 }
 
 test('prefillValue generates ISO 8601 durations for duration format', () => {
@@ -48,6 +74,34 @@ test('prefillValue prefers const over other defaults', () => {
   };
   const value = prefillValue(spec);
   assert.equal(value, 'locked', 'const literal should override other default-based prefills');
+});
+
+test('prefillValue surfaces literal null defaults for nullable schemas', () => {
+  resetSeed();
+  const spec = {
+    name: 'maybe',
+    path: 'maybe',
+    type: ['null', 'string'],
+    nullable: true,
+    default: null,
+  };
+  const value = prefillValue(spec);
+  assert.equal(value, 'null', 'initial prefill should emit the literal "null" string');
+});
+
+test('prefillValue skips literal null defaults when regenerating samples', () => {
+  resetSeed();
+  const spec = {
+    name: 'maybe',
+    path: 'maybe',
+    type: ['null', 'string'],
+    nullable: true,
+    default: null,
+  };
+  const regenerateContext = { skipSchemaDefaults: true, preferRandomNumericDefaults: true };
+  const regenerated = prefillValue(spec, regenerateContext);
+  assert.equal(typeof regenerated, 'string', 'regeneration should still produce a string sample');
+  assert.notEqual(regenerated, 'null', 'regeneration should avoid the literal null default');
 });
 
 test('prefillValue produces ULID samples for ulid format', () => {
@@ -440,6 +494,38 @@ test('prefillValue generates nested JSON for Avro compound fields', () => {
 
   vm.runInContext('CURRENT.kind = null;', sandbox);
   vm.runInContext('CURRENT.flattened_schema = null;', sandbox);
+});
+
+test('renderMergedFormTree displays literal null defaults on initial schema load', () => {
+  const treeSandbox = loadTreeSandbox();
+  const treePane = treeSandbox.document.getElementById('treePane');
+
+  vm.runInContext(
+    `
+      CURRENT.kind = 'json';
+      CURRENT.metadata = {};
+      CURRENT.flattened_schema = null;
+      CURRENT.fields = [{
+        name: 'maybe',
+        path: 'maybe',
+        type: ['null', 'string'],
+        nullable: true,
+        default: null,
+      }];
+      CURRENT.seedBase = 0;
+    `,
+    treeSandbox,
+  );
+
+  treeSandbox.renderMergedFormTree();
+
+  const controls = treePane
+    .querySelectorAll('[data-path]')
+    .filter((el) => el && el.dataset && el.dataset.path === 'maybe');
+
+  assert.equal(controls.length, 1, 'tree should render a single control for the nullable field');
+  const [control] = controls;
+  assert.equal(control.value, 'null', 'tree control should surface the literal null default on initial load');
 });
 
 test('serializeExportPayload stringifies bigint payload members', () => {
