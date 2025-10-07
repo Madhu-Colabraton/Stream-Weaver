@@ -20,3 +20,30 @@ test('formatValueForSpec keeps ISO output for non-integer timestamp fields', () 
   const formatted = formatValueForSpec(date, spec);
   assert.equal(formatted, date.toISOString(), 'string timestamp fields should remain ISO encoded');
 });
+
+test('formatValueForSpec renders decimal byte values as spaced hexadecimal', () => {
+  const spec = {
+    name: 'price',
+    path: 'price',
+    type: 'bytes',
+    logicalType: 'decimal',
+    precision: 12,
+    scale: 4,
+  };
+  const formatted = formatValueForSpec('123.45', spec);
+  assert.equal(formatted, '12 D6 44', 'decimal bytes should be converted to spaced hexadecimal');
+});
+
+test('formatValueForSpec pads fixed decimal bytes to the declared size', () => {
+  const spec = {
+    name: 'balance',
+    path: 'balance',
+    type: 'fixed',
+    logicalType: 'decimal',
+    precision: 9,
+    scale: 2,
+    size: 4,
+  };
+  const formatted = formatValueForSpec('123.45', spec);
+  assert.equal(formatted, '00 00 30 39', 'fixed decimal bytes should be padded to the declared size');
+});

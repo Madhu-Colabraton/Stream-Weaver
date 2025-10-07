@@ -9,6 +9,8 @@ from fastavro.schema import parse_schema
 from fastavro.validation import validate as avro_validate
 from fastavro._validate_common import ValidationError
 
+from stream_weaver.core.coercion import coerce_instance_by_fields
+
 from server.avro_schema import prepare_named_types_for_parsing
 from server.constants import SCHEMA_REFERENCE_RECURSION_LIMIT
 
@@ -44,9 +46,13 @@ def _validate_avro_instance(schema, instance):
         prepared = prepare_named_types_for_parsing(schema)
         parsed = parse_schema(prepared)
     except Exception:
-        raise ValueError(
-            "Avro validation error: parse_schema failed\n" + traceback.format_exc()
-        )
+        try:
+            coerced = coerce_instance_by_fields("avro", schema, instance)
+            return _normalize_avro_nulls(schema, coerced)
+        except Exception:
+            raise ValueError(
+                "Avro validation error: schema parsing failed, and fallback coercion also failed.\n" + traceback.format_exc()
+            )
 
     try:
         normalized = _normalize_avro_nulls(parsed, instance)

@@ -386,14 +386,14 @@ const CASES = [
   {
     label: 'logical decimal bytes',
     spec: { name: 'logicalDecimalBytes', type: 'bytes', logicalType: 'decimal', precision: 6, scale: 2 },
-    valid: ['00', '0A FF', 'FF 10 00'],
-    invalid: ['0.00', 'AA==', 'GG'],
+    valid: ['00', '0A FF', 'FF 10 00', '123.45', '-0.01'],
+    invalid: ['AA==', 'GG', '1e2'],
   },
   {
     label: 'logical decimal fixed',
     spec: { name: 'logicalDecimalFixed', type: 'fixed', size: 4, logicalType: 'decimal', precision: 6, scale: 2 },
-    valid: ['00 00 00 00', '01 02 03 04'],
-    invalid: ['0.00', '99.999', 'GG 00 00 00'],
+    valid: ['00 00 00 00', '01 02 03 04', '0.00', '123.45'],
+    invalid: ['99.999', 'GG 00 00 00', 'AA=='],
   },
   {
     label: 'logical duration bytes',
@@ -530,6 +530,31 @@ test('coerceBySpec decodes bytes values into numeric arrays', () => {
 test('coerceBySpec surfaces invalid hex for bytes fields', () => {
   const spec = { name: 'payload', type: 'bytes' };
   assert.throws(() => coerceBySpec('GG', spec), /hexadecimal/);
+});
+
+test('coerceBySpec accepts decimal literals for decimal byte fields', () => {
+  const spec = {
+    name: 'price',
+    type: 'bytes',
+    logicalType: 'decimal',
+    precision: 10,
+    scale: 4,
+  };
+  const coerced = coerceBySpec('123.45', spec);
+  assert.deepEqual(Array.from(coerced), [0x12, 0xD6, 0x44]);
+});
+
+test('coerceBySpec pads fixed decimal byte values to the declared size', () => {
+  const spec = {
+    name: 'balance',
+    type: 'fixed',
+    logicalType: 'decimal',
+    precision: 6,
+    scale: 2,
+    size: 4,
+  };
+  const coerced = coerceBySpec('123.45', spec);
+  assert.deepEqual(Array.from(coerced), [0x00, 0x00, 0x30, 0x39]);
 });
 
 test('coerceBySpec preserves JSON null placeholders but normalizes Avro nulls', () => {
