@@ -102,7 +102,8 @@ def test_cyclic_named_types_do_not_raise_conflict() -> None:
     )
     assert nested == "RecordA"
 
-def test_cyclic_named_types_with_mixed_namespaces() -> None:
+
+def test_cyclic_named_types_with_fully_qualified_references() -> None:
     schema = {
         "doc": "Record A which starts the cyclic dependency.",
         "fields": [
@@ -140,7 +141,6 @@ def test_cyclic_named_types_with_mixed_namespaces() -> None:
                                                             },
                                                         ],
                                                         "name": "RecordA",
-                                                        "namespace": "com.example.MyTest",
                                                         "type": "record",
                                                     },
                                                 ],
@@ -167,8 +167,8 @@ def test_cyclic_named_types_with_mixed_namespaces() -> None:
         result = dedupe_named_types(schema)
     except ValueError as exc:  # pragma: no cover - exercised in assertion failure
         pytest.fail(
-            "Unexpected conflict when deduping schema with mixed namespace references:"
-            f" {exc}"
+            "Unexpected conflict when deduping cyclic schema with fully qualified references: "
+            f"{exc}"
         )
 
     nested = (

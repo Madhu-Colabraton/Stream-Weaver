@@ -1,5 +1,6 @@
 import pathlib
 import sys
+from datetime import date, datetime, time, timezone
 
 import pytest
 
@@ -195,3 +196,78 @@ def test_avro_int_range_error_is_human_readable():
         "outside the valid range for Avro 'int' (-2147483648 to 2147483647)"
         in str(excinfo.value)
     )
+
+
+def test_avro_temporal_logical_types_coerce_native_values():
+    schema = {
+        "type": "record",
+        "name": "TemporalRecord",
+        "fields": [
+            {"name": "birth_date", "type": {"type": "int", "logicalType": "date"}},
+            {"name": "login_time_ms", "type": {"type": "int", "logicalType": "time-millis"}},
+            {"name": "login_time_us", "type": {"type": "long", "logicalType": "time-micros"}},
+            {"name": "created_at_ms", "type": {"type": "long", "logicalType": "timestamp-millis"}},
+            {"name": "created_at_us", "type": {"type": "long", "logicalType": "timestamp-micros"}},
+            {"name": "created_at_ns", "type": {"type": "long", "logicalType": "timestamp-nanos"}},
+            {
+                "name": "local_created_ms",
+                "type": {"type": "long", "logicalType": "local-timestamp-millis"},
+            },
+            {
+                "name": "local_created_us",
+                "type": {"type": "long", "logicalType": "local-timestamp-micros"},
+            },
+            {
+                "name": "local_created_ns",
+                "type": {"type": "long", "logicalType": "local-timestamp-nanos"},
+            },
+        ],
+    }
+
+    aware_dt = datetime(2025, 10, 1, 12, 30, 45, 468000, tzinfo=timezone.utc)
+    naive_dt = datetime(2025, 10, 1, 12, 30, 45, 468000)
+    clock = time(12, 30, 45, 468000)
+    expected_birth_date = (aware_dt.date() - date(1970, 1, 1)).days
+
+    delta_utc = aware_dt - datetime(1970, 1, 1, tzinfo=timezone.utc)
+    utc_seconds = delta_utc.days * 86400 + delta_utc.seconds
+    expected_created_ms = utc_seconds * 1_000 + delta_utc.microseconds // 1_000
+    expected_created_us = utc_seconds * 1_000_000 + delta_utc.microseconds
+    expected_created_ns = utc_seconds * 1_000_000_000 + delta_utc.microseconds * 1_000
+
+    delta_local = naive_dt - datetime(1970, 1, 1)
+    local_seconds = delta_local.days * 86400 + delta_local.seconds
+    expected_local_ms = local_seconds * 1_000 + delta_local.microseconds // 1_000
+    expected_local_us = local_seconds * 1_000_000 + delta_local.microseconds
+    expected_local_ns = local_seconds * 1_000_000_000 + delta_local.microseconds * 1_000
+
+    total_seconds = clock.hour * 3600 + clock.minute * 60 + clock.second
+    expected_time_ms = total_seconds * 1_000 + clock.microsecond // 1_000
+    expected_time_us = total_seconds * 1_000_000 + clock.microsecond
+
+    raw_instance = {
+        "birth_date": aware_dt.date(),
+        "login_time_ms": clock,
+        "login_time_us": clock,
+        "created_at_ms": aware_dt,
+        "created_at_us": aware_dt,
+        "created_at_ns": aware_dt,
+        "local_created_ms": naive_dt,
+        "local_created_us": naive_dt,
+        "local_created_ns": naive_dt,
+    }
+
+    coerced = coerce_instance_by_fields("avro", schema, dict(raw_instance))
+
+    assert coerced["birth_date"] == expected_birth_date
+    assert coerced["login_time_ms"] == expected_time_ms
+    assert coerced["login_time_us"] == expected_time_us
+    assert coerced["created_at_ms"] == expected_created_ms
+    assert coerced["created_at_us"] == expected_created_us
+    assert coerced["created_at_ns"] == expected_created_ns
+    assert coerced["local_created_ms"] == expected_local_ms
+    assert coerced["local_created_us"] == expected_local_us
+    assert coerced["local_created_ns"] == expected_local_ns
+
+    cleaned = validate_and_render_export("avro", schema, dict(coerced))
+    assert cleaned == coerced
