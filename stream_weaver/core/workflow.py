@@ -36,6 +36,7 @@ from .types import (
     WorkflowExportResult,
     WorkflowLoadResult,
 )
+from .utils import enum_value
 
 
 class SchemaWorkflow:
@@ -60,17 +61,19 @@ class SchemaWorkflow:
             detection_result = detect_messaging_file(data, filename=filename_hint)
             detection_payload: MessagingDetection | None = None
             if detection_result is not None:
+                standard_value = enum_value(detection_result.standard)
+                content_type_value = enum_value(detection_result.content_type)
                 detection_payload = MessagingDetection(
-                    standard=detection_result.standard,
-                    content_type=detection_result.content_type,
+                    standard=standard_value,
+                    content_type=content_type_value,
                     metadata=dict(detection_result.metadata),
                     supported=detection_result.supported,
                 )
 
                 if (
                     detection_result.supported
-                    and detection_result.standard == "avro"
-                    and detection_result.content_type == "schema+data"
+                    and standard_value == "avro"
+                    and content_type_value == "schema+data"
                 ):
                     container = self._extract_avro_container_preview(data)
                     return SchemaFetchResult(
@@ -83,9 +86,8 @@ class SchemaWorkflow:
                     if text_payload is None:
                         try:
                             text_payload = data.decode("utf-8", errors="strict")
-                        except UnicodeDecodeError as exc:  # pragma: no cover - defensive
-                            raise FetchError(f"Schema is not valid UTF-8: {exc}") from exc
-
+                        except UnicodeDecodeError:  # pragma: no cover - defensive
+                            text_payload = None
                     return SchemaFetchResult(
                         text=text_payload,
                         messaging_detection=detection_payload,

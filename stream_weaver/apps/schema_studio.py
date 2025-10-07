@@ -21,6 +21,7 @@ from stream_weaver.core import (
     SchemaWorkflow,
     WorkflowLoadResult,
 )
+from stream_weaver.core.utils import enum_value
 
 from server.schema_infer import infer_schema_from_payload
 from server.schema_ref import flatten_refs_or_fail
@@ -150,8 +151,8 @@ def _serialize_detection(
     metadata_override: Dict[str, Any] | None = None,
 ) -> Dict[str, Any]:
     payload: Dict[str, Any] = {
-        "standard": detection.standard,
-        "content_type": detection.content_type,
+        "standard": enum_value(detection.standard),
+        "content_type": enum_value(detection.content_type),
         "supported": detection.supported,
     }
     metadata = metadata_override if metadata_override is not None else detection.metadata
@@ -163,6 +164,8 @@ def _serialize_detection(
 
 
 def _detection_hint(detection: MessagingDetection) -> str:
+    standard_value = enum_value(detection.standard)
+    content_type_value = enum_value(detection.content_type)
     friendly_names = {
         "protobuf": "Protocol Buffers",
         "thrift": "Apache Thrift",
@@ -170,11 +173,11 @@ def _detection_hint(detection: MessagingDetection) -> str:
         "avro": "Avro",
     }
     label = friendly_names.get(
-        detection.standard, detection.standard.replace("_", " ").title()
+        standard_value, standard_value.replace("_", " ").title()
     )
     if detection.supported:
         return f"Detected {label} content."
-    if detection.content_type == "schema+data":
+    if content_type_value == "schema+data":
         return (
             f"Detected {label} schema+data payload. Stream-Weaver does not currently "
             "auto-load this format, but a structured preview is available."

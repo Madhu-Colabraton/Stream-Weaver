@@ -402,7 +402,8 @@ def test_json_safe_populated_handles_memoryview_and_bytearray():
 
     expected_raw = f"base64:{base64.b64encode(bytes(raw)).decode('ascii')}"
     expected_view = f"base64:{base64.b64encode(view.tobytes()).decode('ascii')}"
-    expected_nested = f"base64:{base64.b64encode(b'\x00\x01').decode('ascii')}"
+    nested_bytes = b"\x00\x01"
+    expected_nested = f"base64:{base64.b64encode(nested_bytes).decode('ascii')}"
 
     assert result["raw"] == expected_raw
     assert result["view"] == expected_view
