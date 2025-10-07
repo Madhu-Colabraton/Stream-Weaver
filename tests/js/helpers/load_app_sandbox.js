@@ -118,6 +118,14 @@ function loadAppSandbox() {
 
   vm.createContext(sandbox);
   vm.runInContext(APP_SOURCE, sandbox, { filename: 'static/app.js' });
+  try {
+    vm.runInContext(
+      'if (typeof CURRENT !== "undefined") { globalThis.CURRENT = CURRENT; }',
+      sandbox,
+    );
+  } catch (err) {
+    sandbox.console.error('Failed to expose CURRENT in sandbox.', err);
+  }
 
   loadAppSandbox.cache = sandbox;
   return sandbox;
