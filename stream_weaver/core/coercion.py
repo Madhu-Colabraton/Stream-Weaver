@@ -304,17 +304,12 @@ def _coerce_value(value: Any, spec: Dict[str, Any] | None) -> Any:
     if logical_type == "decimal" and t in {"bytes", "fixed"}:
         return _coerce_decimal_bytes(value, spec, t)
 
+    converted = _UNSET
     if logical_type == "date":
         converted = _coerce_date_logical(value)
-        if converted is not _UNSET:
-            value = converted
-
-    if logical_type in {"time-millis", "time-micros", "time-nanos"}:
+    elif logical_type in {"time-millis", "time-micros", "time-nanos"}:
         converted = _coerce_time_logical(value, logical_type)
-        if converted is not _UNSET:
-            value = converted
-
-    if logical_type in {
+    elif logical_type in {
         "timestamp-millis",
         "timestamp-micros",
         "timestamp-nanos",
@@ -323,8 +318,9 @@ def _coerce_value(value: Any, spec: Dict[str, Any] | None) -> Any:
         "local-timestamp-nanos",
     }:
         converted = _coerce_timestamp_logical(value, logical_type)
-        if converted is not _UNSET:
-            value = converted
+
+    if converted is not _UNSET:
+        value = converted
 
     if value is None:
         if allow_null:

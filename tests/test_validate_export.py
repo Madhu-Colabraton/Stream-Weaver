@@ -1,6 +1,6 @@
 import pathlib
 import sys
-from datetime import datetime, time, timezone
+from datetime import date, datetime, time, timezone
 
 import pytest
 
@@ -227,6 +227,7 @@ def test_avro_temporal_logical_types_coerce_native_values():
     aware_dt = datetime(2025, 10, 1, 12, 30, 45, 468000, tzinfo=timezone.utc)
     naive_dt = datetime(2025, 10, 1, 12, 30, 45, 468000)
     clock = time(12, 30, 45, 468000)
+    expected_birth_date = (aware_dt.date() - date(1970, 1, 1)).days
 
     delta_utc = aware_dt - datetime(1970, 1, 1, tzinfo=timezone.utc)
     utc_seconds = delta_utc.days * 86400 + delta_utc.seconds
@@ -258,7 +259,7 @@ def test_avro_temporal_logical_types_coerce_native_values():
 
     coerced = coerce_instance_by_fields("avro", schema, dict(raw_instance))
 
-    assert coerced["birth_date"] == (aware_dt.date() - datetime(1970, 1, 1).date()).days
+    assert coerced["birth_date"] == expected_birth_date
     assert coerced["login_time_ms"] == expected_time_ms
     assert coerced["login_time_us"] == expected_time_us
     assert coerced["created_at_ms"] == expected_created_ms
