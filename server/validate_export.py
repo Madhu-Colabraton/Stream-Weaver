@@ -201,10 +201,10 @@ def _normalize_preview_numeric(value, logical_type, avro_type):
 
 def _normalize_preview_bytes(value):
     if isinstance(value, (bytes, bytearray, memoryview)):
-        return bytes(value)
-    if isinstance(value, list):
         try:
             return bytes(int(v) & 0xFF for v in value)
+        except (ValueError, TypeError):  # pragma: no cover - defensive
+            return value
         except Exception:  # pragma: no cover - defensive
             return value
     return value
