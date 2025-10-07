@@ -181,11 +181,10 @@ def _normalize_preview_numeric(value, logical_type, avro_type):
 
     if avro_type in {"int", "long"}:
         if isinstance(value, bool):
-            return int(value)
-        if isinstance(value, (int, float)):
             try:
                 return int(value)
-            except Exception:  # pragma: no cover - defensive
+            except (ValueError, TypeError):  # pragma: no cover - defensive
+                return value
                 return value
         return value
 
