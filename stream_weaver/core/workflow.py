@@ -291,6 +291,9 @@ class SchemaWorkflow:
             try:
                 preview_ready = _normalize_avro_preview_types(schema, preview_ready)
             except Exception:
+                # Consider logging the exception to aid in debugging, e.g.:
+                # import logging
+                # logging.warning("Failed to normalize Avro preview", exc_info=True)
                 preview_ready = deepcopy(first_record)
 
             normalized_record = preview_ready
