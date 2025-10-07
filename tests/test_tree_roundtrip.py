@@ -190,3 +190,69 @@ def test_tree_export_and_regenerate_roundtrip(sample_path: Path) -> None:
         assert (
             flat_m4[key] != flat_m7[key]
         ), f"Field {key!r} reused value between regenerations"
+
+
+def test_json_safe_and_pythonize_handle_edge_cases() -> None:
+    payload = {
+        "bytes": b"\x00\x01",
+        "decimal": Decimal("1.25"),
+        "datetime": datetime(2024, 2, 3, 4, 5, 6),
+        "nested": [
+            {"when": date(2024, 2, 3)},
+            time(1, 2, 3),
+        ],
+    }
+    safe_payload = _json_safe(payload)
+    assert safe_payload["bytes"] == [0, 1]
+    assert safe_payload["decimal"] == "1.25"
+    assert safe_payload["datetime"] == "2024-02-03T04:05:06"
+    assert safe_payload["nested"][0]["when"] == "2024-02-03"
+    assert safe_payload["nested"][1] == "01:02:03"
+
+    pythonized = _pythonize(safe_payload)
+    assert pythonized["bytes"] == [0, 1]
+    assert pythonized["decimal"] == "1.25"
+
+
+def test_flatten_orders_nested_structures() -> None:
+    nested = {
+        "b": [
+            {"x": 1},
+            {"y": 2},
+        ],
+        "a": {"inner": 3},
+    }
+    flat = _flatten(nested)
+    assert flat == {
+        "a.inner": 3,
+        "b.0.x": 1,
+        "b.1.y": 2,
+    }
+
+
+def test_run_tree_script_reports_subprocess_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    class DummyCompleted:
+        def __init__(self) -> None:
+            self.returncode = 1
+            self.stdout = "oops"
+            self.stderr = "bad"
+
+    def fake_run(*args: Any, **kwargs: Any):
+        return DummyCompleted()
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    with pytest.raises(AssertionError) as excinfo:
+        _run_tree_script({"demo": "value"})
+
+    assert "tree_roundtrip.js exited" in str(excinfo.value)
+
+
+def test_parse_delivery_rejects_unknown_mimetype() -> None:
+    class DummyDelivery:
+        def __init__(self) -> None:
+            self.mimetype = "text/plain"
+            self.payload = b""
+
+    with pytest.raises(AssertionError, match="Unsupported mimetype"):
+        _parse_delivery(DummyDelivery())
