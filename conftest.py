@@ -33,5 +33,5 @@ except ModuleNotFoundError:
         warnings.warn(
             "pytest-cov is not installed; coverage options will be ignored.",
             RuntimeWarning,
-            stacklevel=0,
+            stacklevel=2,
         )
