@@ -171,10 +171,6 @@ def collect_subject_topics(
             else:
                 subject_candidates.pop(subject, None)
 
-    combined_topics: Set[str] = set(unique_topics)
-    combined_topics.update(filtered_partitions.keys())
-    combined_topics.difference_update(zero_partition_topics)
-
-    sorted_topics = sorted(combined_topics)
+    sorted_topics = sorted(filtered_partitions.keys())
 
     return sorted_topics, subject_topics, filtered_partitions, subject_candidates
