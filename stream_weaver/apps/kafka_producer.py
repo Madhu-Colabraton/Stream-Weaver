@@ -1,4 +1,5 @@
 """Stream-Weaver Kafka-Producer (App C)."""
+
 from __future__ import annotations
 
 import json
@@ -39,14 +40,18 @@ def _normalise_json_field(value: Any) -> Any:
 def _extract_session(payload: Dict[str, Any]) -> str:
     session_id = (payload.get("session") or request.args.get("session") or "").strip()
     if not session_id:
-        raise ValueError("Provide a Schema Registry session identifier using 'session'.")
+        raise ValueError(
+            "Provide a Schema Registry session identifier using 'session'."
+        )
     return session_id
 
 
 def _resolve_session_from_query() -> tuple[str, Any]:
     session_id = (request.args.get("session") or "").strip()
     if not session_id:
-        raise ValueError("Provide a Schema Registry session identifier using 'session'.")
+        raise ValueError(
+            "Provide a Schema Registry session identifier using 'session'."
+        )
     try:
         session = SESSION_STORE.get(session_id)
     except KeyError as exc:
@@ -134,7 +139,9 @@ def _normalise_app_properties_payload(
     elif format_hint == "json":
         selected_format = "json"
     else:
-        selected_format = "avro" if avro_info is not None and json_entries is None else "json"
+        selected_format = (
+            "avro" if avro_info is not None and json_entries is None else "json"
+        )
 
     if json_entries is not None:
         json_entries = dict(json_entries)
@@ -214,17 +221,16 @@ def list_topics():
             requested_subjects.append(candidate)
 
     try:
-        topics, subject_topics, topic_partitions, topic_candidates = collect_subject_topics(
-            session, subjects=requested_subjects if requested_subjects else None
+        topics, subject_topics, topic_partitions, topic_candidates = (
+            collect_subject_topics(
+                session, subjects=requested_subjects if requested_subjects else None
+            )
         )
     except SchemaRegistryError as exc:
         return jsonify(error=str(exc)), 502
 
     candidate_payload = {
-        subject: [
-            {"topic": topic, "strategy": strategy}
-            for topic, strategy in entries
-        ]
+        subject: [{"topic": topic, "strategy": strategy} for topic, strategy in entries]
         for subject, entries in (topic_candidates or {}).items()
     }
 
@@ -257,7 +263,9 @@ def api_app_properties():
 
         if is_avro:
             try:
-                json_payload, avro_payload = convert_app_properties_payload(avro_bytes=raw_bytes)
+                json_payload, avro_payload = convert_app_properties_payload(
+                    avro_bytes=raw_bytes
+                )
             except ValueError as exc:
                 return jsonify(error=str(exc)), 400
             source_format = "avro"
@@ -271,9 +279,13 @@ def api_app_properties():
             except json.JSONDecodeError as exc:
                 return jsonify(error=f"App-properties JSON is invalid: {exc}"), 400
             if not isinstance(parsed, dict):
-                return jsonify(error="App-properties JSON must contain an object of key/value pairs."), 400
+                return jsonify(
+                    error="App-properties JSON must contain an object of key/value pairs."
+                ), 400
             try:
-                json_payload, avro_payload = convert_app_properties_payload(json_source=parsed)
+                json_payload, avro_payload = convert_app_properties_payload(
+                    json_source=parsed
+                )
             except ValueError as exc:
                 return jsonify(error=str(exc)), 400
             source_format = "json"
@@ -283,12 +295,16 @@ def api_app_properties():
         except Exception:
             payload = None
         if not isinstance(payload, dict):
-            return jsonify(error="Provide a JSON body or file upload for app-properties."), 400
+            return jsonify(
+                error="Provide a JSON body or file upload for app-properties."
+            ), 400
         raw_json = payload.get("json")
         if not isinstance(raw_json, dict):
             return jsonify(error="JSON payload must include a 'json' object."), 400
         try:
-            json_payload, avro_payload = convert_app_properties_payload(json_source=raw_json)
+            json_payload, avro_payload = convert_app_properties_payload(
+                json_source=raw_json
+            )
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         source_format = payload.get("format") or "json"
@@ -331,7 +347,9 @@ def api_send():
     kafka_partition: Optional[int] = None
     kafka_key: Optional[str] = None
 
-    if schema_metadata_payload is not None and not isinstance(schema_metadata_payload, dict):
+    if schema_metadata_payload is not None and not isinstance(
+        schema_metadata_payload, dict
+    ):
         return jsonify(error="schema_metadata must be a JSON object."), 400
 
     schema_metadata: Optional[Dict[str, Any]] = None
@@ -355,9 +373,13 @@ def api_send():
             try:
                 kafka_partition_candidate = int(partition_value)
             except (TypeError, ValueError):
-                return jsonify(error="Kafka partition must be a non-negative integer."), 400
+                return jsonify(
+                    error="Kafka partition must be a non-negative integer."
+                ), 400
             if kafka_partition_candidate < 0:
-                return jsonify(error="Kafka partition must be a non-negative integer."), 400
+                return jsonify(
+                    error="Kafka partition must be a non-negative integer."
+                ), 400
             kafka_partition = kafka_partition_candidate
 
         key_value = kafka_payload.get("key")
