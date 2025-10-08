@@ -233,6 +233,20 @@ class KafkaTransport:
 
         return config
 
+    def _record_client_property_error(self, exc: Exception, *, context: str) -> str:
+        """Store and log configuration issues affecting Kafka access."""
+
+        details = str(exc).strip() or exc.__class__.__name__
+        message = f"Invalid Kafka client configuration: {details}"
+        self._load_error = message
+        LOGGER.info(
+            "Kafka %s skipped due to invalid client properties (%s)",
+            context,
+            exc.__class__.__name__,
+        )
+        LOGGER.debug("Kafka client properties error during %s", context, exc_info=True)
+        return message
+
     @staticmethod
     def _parse_jaas_credentials(text: str) -> Tuple[Optional[str], Optional[str]]:
         username: Optional[str] = None
@@ -634,7 +648,11 @@ class KafkaTransport:
         if not cleaned:
             return {}
 
-        config = self._build_producer_config(client_properties)
+        try:
+            config = self._build_producer_config(client_properties)
+        except (TypeError, ValueError, KeyError, AttributeError) as exc:
+            self._record_client_property_error(exc, context="topic metadata lookup")
+            return {}
         if not config:
             return {}
 
@@ -1052,7 +1070,6 @@ class KafkaTransport:
         payload: bytes | bytearray | memoryview | str | None = None,
         mimetype: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
-        config = self._build_producer_config(client_properties)
         resolved_topic = self._resolve_topic(topic, subject, client_properties)
         if topic is None:
             configured_topic = self._extract_configured_topic(
@@ -1066,6 +1083,13 @@ class KafkaTransport:
             base_ack["session"] = session_id
         if resolved_topic:
             base_ack["topic"] = resolved_topic
+
+        try:
+            config = self._build_producer_config(client_properties)
+        except (TypeError, ValueError, KeyError, AttributeError) as exc:
+            reason = self._record_client_property_error(exc, context="produce request")
+            base_ack.update({"status": "skipped", "reason": reason})
+            return base_ack
 
         if not config:
             if resolved_topic:
