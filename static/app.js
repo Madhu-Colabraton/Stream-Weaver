@@ -15855,4 +15855,3 @@ if (
 
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
-
