@@ -599,9 +599,7 @@ def test_kafka_producer_topics_handles_client_property_errors(client):
         client_properties={"bootstrap.servers": "localhost:9092"},
     )
     session.client_properties = "bootstrap.servers=localhost:9092"
-    session_id = SESSION_STORE.create(
-        session, session_id="topics-client-properties"
-    )
+    session_id = SESSION_STORE.create(session, session_id="topics-client-properties")
 
     from stream_weaver.apps import transports as transports_module
 
