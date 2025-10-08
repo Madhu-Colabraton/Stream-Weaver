@@ -6,10 +6,10 @@ from decimal import Decimal
 from uuid import UUID
 
 
-AVRO_INT_MIN = -(2 ** 31)
-AVRO_INT_MAX = (2 ** 31) - 1
-AVRO_LONG_MIN = -(2 ** 63)
-AVRO_LONG_MAX = (2 ** 63) - 1
+AVRO_INT_MIN = -(2**31)
+AVRO_INT_MAX = (2**31) - 1
+AVRO_LONG_MIN = -(2**63)
+AVRO_LONG_MAX = (2**63) - 1
 
 
 def _decode_hex_string(value):
@@ -55,12 +55,16 @@ def _json_field_value(value):
         return str(value)
 
     if isinstance(value, OrderedDict):
-        return OrderedDict((str(key), _json_field_value(child)) for key, child in value.items())
+        return OrderedDict(
+            (str(key), _json_field_value(child)) for key, child in value.items()
+        )
 
     if isinstance(value, Mapping):
         return {str(key): _json_field_value(child) for key, child in value.items()}
 
-    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray, memoryview)):
+    if isinstance(value, Sequence) and not isinstance(
+        value, (str, bytes, bytearray, memoryview)
+    ):
         return [_json_field_value(child) for child in value]
 
     if isinstance(value, (set, frozenset)):
@@ -181,6 +185,7 @@ def _format_decimal_unscaled(unscaled, scale):
         sign = ""
     return f"{sign}{value}"
 
+
 JSON_FACET_KEYS = (
     "minimum",
     "maximum",
@@ -197,6 +202,7 @@ JSON_UNION_KEYS = ("anyOf", "allOf", "oneOf")
 
 # ---------- JSON Schema field specs ----------
 
+
 def build_json_field_specs(schema: OrderedDict):
     """
     Produce an ordered, flattened list of field specs for the right-pane form and left-pane pretty tree.
@@ -208,16 +214,25 @@ def build_json_field_specs(schema: OrderedDict):
     _walk_json_properties(schema, prefix_display="", prefix_escaped="", out=out)
     return out
 
+
 def _walk_json_properties(node, prefix_display, prefix_escaped, out):
     if not isinstance(node, dict):
         return
-    if node.get("type") == "object" and isinstance(node.get("properties"), (dict, OrderedDict)):
+    if node.get("type") == "object" and isinstance(
+        node.get("properties"), (dict, OrderedDict)
+    ):
         props = node["properties"]
         req = set(node.get("required", []))
         for name, subschema in props.items():
-            path_display, path_escaped = _join_path(prefix_display, prefix_escaped, name)
+            path_display, path_escaped = _join_path(
+                prefix_display, prefix_escaped, name
+            )
             subschema_dict = subschema if isinstance(subschema, dict) else {}
-            if isinstance(subschema_dict, dict) and subschema_dict.get("type") == "object" and isinstance(subschema_dict.get("properties"), (dict, OrderedDict)):
+            if (
+                isinstance(subschema_dict, dict)
+                and subschema_dict.get("type") == "object"
+                and isinstance(subschema_dict.get("properties"), (dict, OrderedDict))
+            ):
                 _walk_json_properties(subschema_dict, path_display, path_escaped, out)
             else:
                 ftype, nullable = _extract_type_and_nullability(subschema_dict)
@@ -228,7 +243,7 @@ def _walk_json_properties(node, prefix_display, prefix_escaped, out):
                     "enum": _json_field_value(subschema_dict.get("enum")),
                     "pattern": subschema_dict.get("pattern"),
                     "required": name in req,
-                    "nullable": nullable
+                    "nullable": nullable,
                 }
                 if "default" in subschema_dict:
                     field["default"] = _json_field_value(subschema_dict.get("default"))
@@ -236,6 +251,7 @@ def _walk_json_properties(node, prefix_display, prefix_escaped, out):
                     field["const"] = _json_field_value(subschema_dict["const"])
                 field.update(_collect_json_facets(subschema_dict))
                 out.append(field)
+
 
 def _extract_type_and_nullability(subschema):
     if not isinstance(subschema, dict):
@@ -249,10 +265,12 @@ def _extract_type_and_nullability(subschema):
         return _json_type_label(t), False
     return (t, False)
 
+
 def _json_type_label(branch):
     if isinstance(branch, dict):
         return branch.get("type")
     return branch
+
 
 def _is_json_null(branch):
     if branch == "null":
@@ -260,6 +278,7 @@ def _is_json_null(branch):
     if isinstance(branch, dict):
         return branch.get("type") == "null"
     return False
+
 
 def _collect_json_facets(subschema):
     facets = {}
@@ -290,7 +309,9 @@ def _collect_json_facets(subschema):
 
     return facets
 
+
 # ---------- Avro field specs ----------
+
 
 def build_avro_field_specs(schema: OrderedDict):
     """
@@ -307,10 +328,27 @@ def build_avro_field_specs(schema: OrderedDict):
         _emit_or_recurse_avro_field(schema.get("type"), "", "", out, field_meta=schema)
         return out
 
-    _walk_avro(schema, prefix_display="", prefix_escaped="", out=out, required=True, nullable=False)
+    _walk_avro(
+        schema,
+        prefix_display="",
+        prefix_escaped="",
+        out=out,
+        required=True,
+        nullable=False,
+    )
     return out
 
-def _walk_avro(node, prefix_display, prefix_escaped, out, *, field_meta=None, required=True, nullable=False):
+
+def _walk_avro(
+    node,
+    prefix_display,
+    prefix_escaped,
+    out,
+    *,
+    field_meta=None,
+    required=True,
+    nullable=False,
+):
     if not isinstance(node, dict):
         return
     if node.get("type") == "record" and isinstance(node.get("fields"), list):
@@ -329,8 +367,12 @@ def _walk_avro(node, prefix_display, prefix_escaped, out, *, field_meta=None, re
         for f in node["fields"]:
             name = f.get("name")
             ftype = f.get("type")
-            path_display, path_escaped = _join_path(prefix_display, prefix_escaped, name)
-            _emit_or_recurse_avro_field(ftype, path_display, path_escaped, out, field_meta=f)
+            path_display, path_escaped = _join_path(
+                prefix_display, prefix_escaped, name
+            )
+            _emit_or_recurse_avro_field(
+                ftype, path_display, path_escaped, out, field_meta=f
+            )
     elif node.get("type") == "array":
         next_display = f"{prefix_display}[]" if prefix_display else "[]"
         next_escaped = f"{prefix_escaped}[]" if prefix_escaped else "[]"
@@ -339,6 +381,7 @@ def _walk_avro(node, prefix_display, prefix_escaped, out, *, field_meta=None, re
         next_display = f"{prefix_display}{{}}" if prefix_display else "{}"
         next_escaped = f"{prefix_escaped}{{}}" if prefix_escaped else "{}"
         _emit_or_recurse_avro_field(node.get("values"), next_display, next_escaped, out)
+
 
 def _prefer_non_null_default(branches, field_meta):
     if not isinstance(branches, list) or not branches:
@@ -353,13 +396,26 @@ def _prefer_non_null_default(branches, field_meta):
     return field_meta.get("default") is None
 
 
-def _emit_or_recurse_avro_field(ftype, path_display, path_escaped, out, *, field_meta=None):
+def _emit_or_recurse_avro_field(
+    ftype, path_display, path_escaped, out, *, field_meta=None
+):
     if isinstance(ftype, list):  # union
         nullable = any(_is_null_branch(branch) for branch in ftype)
-        primary = next((branch for branch in ftype if not _is_null_branch(branch)), ftype[0] if ftype else "null")
+        primary = next(
+            (branch for branch in ftype if not _is_null_branch(branch)),
+            ftype[0] if ftype else "null",
+        )
         prefer_non_null_default = _prefer_non_null_default(ftype, field_meta)
         if isinstance(primary, dict) and primary.get("type") == "record":
-            _walk_avro(primary, path_display, path_escaped, out, field_meta=field_meta, required=not nullable, nullable=nullable)
+            _walk_avro(
+                primary,
+                path_display,
+                path_escaped,
+                out,
+                field_meta=field_meta,
+                required=not nullable,
+                nullable=nullable,
+            )
         else:
             out.append(
                 _build_avro_leaf_spec(
@@ -375,7 +431,15 @@ def _emit_or_recurse_avro_field(ftype, path_display, path_escaped, out, *, field
         return
 
     if isinstance(ftype, dict) and ftype.get("type") == "record":
-        _walk_avro(ftype, path_display, path_escaped, out, field_meta=field_meta, required=True, nullable=False)
+        _walk_avro(
+            ftype,
+            path_display,
+            path_escaped,
+            out,
+            field_meta=field_meta,
+            required=True,
+            nullable=False,
+        )
         return
 
     out.append(
@@ -408,7 +472,7 @@ def _build_avro_leaf_spec(
         "enum": None,
         "pattern": None,
         "required": required,
-        "nullable": nullable
+        "nullable": nullable,
     }
 
     avro_type = None
@@ -521,6 +585,7 @@ def _is_null_branch(branch):
         return True
     return False
 
+
 def _avro_type_label(t):
     if isinstance(t, str):
         return t
@@ -528,10 +593,18 @@ def _avro_type_label(t):
         tt = t.get("type")
         if tt == "enum":
             return "enum"
-        if tt in ("array","map","fixed","record"):
+        if tt in ("array", "map", "fixed", "record"):
             return tt
-        if tt in ("string","bytes","int","long","float","double","boolean","null"):
+        if tt in (
+            "string",
+            "bytes",
+            "int",
+            "long",
+            "float",
+            "double",
+            "boolean",
+            "null",
+        ):
             return tt
         return str(tt)
     return "unknown"
-

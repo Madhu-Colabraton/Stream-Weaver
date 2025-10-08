@@ -46,7 +46,14 @@ JSON_KEYWORDS = {
     "const",
 }
 
-JSON_NESTED_MAP_KEYS = {"properties", "patternProperties", "definitions", "$defs", "dependencies", "dependentSchemas"}
+JSON_NESTED_MAP_KEYS = {
+    "properties",
+    "patternProperties",
+    "definitions",
+    "$defs",
+    "dependencies",
+    "dependentSchemas",
+}
 JSON_NESTED_SCHEMA_KEYS = {
     "items",
     "contains",
@@ -75,7 +82,16 @@ JSON_METADATA_ONLY_KEYS = {
     "$comment",
 }
 
-AVRO_PRIMITIVES = {"null", "boolean", "int", "long", "float", "double", "bytes", "string"}
+AVRO_PRIMITIVES = {
+    "null",
+    "boolean",
+    "int",
+    "long",
+    "float",
+    "double",
+    "bytes",
+    "string",
+}
 AVRO_COMPLEX_TYPES = {"record", "enum", "fixed", "array", "map"}
 
 
@@ -105,7 +121,9 @@ def detect_schema_kind_or_fail(data: OrderedDict) -> str:
         return "json"
 
     if isinstance(data, dict):
-        raise ValueError("Unrecognized schema: does not conform to JSON Schema or Avro.")
+        raise ValueError(
+            "Unrecognized schema: does not conform to JSON Schema or Avro."
+        )
 
     raise ValueError("Unrecognized schema: does not conform to JSON Schema or Avro.")
 
@@ -123,7 +141,11 @@ def _score_json_schema(node: Any) -> float:
     if isinstance(t, str) and t in JSON_TYPE_VALUES:
         score += 3.0
     elif isinstance(t, list):
-        score += sum(1.0 for branch in t if isinstance(branch, str) and branch in JSON_TYPE_VALUES)
+        score += sum(
+            1.0
+            for branch in t
+            if isinstance(branch, str) and branch in JSON_TYPE_VALUES
+        )
     elif isinstance(t, dict):
         score += 0.5 * _score_json_schema(t)
 
@@ -135,7 +157,16 @@ def _score_json_schema(node: Any) -> float:
         score += 1.0
     if "pattern" in node:
         score += 1.0
-    if any(k in node for k in ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf")):
+    if any(
+        k in node
+        for k in (
+            "minimum",
+            "maximum",
+            "exclusiveMinimum",
+            "exclusiveMaximum",
+            "multipleOf",
+        )
+    ):
         score += 1.5
     if any(k in node for k in ("minLength", "maxLength")):
         score += 1.0
@@ -245,4 +276,3 @@ def _score_avro_schema(node: Any) -> float:
             score += 1.0
 
     return score
-

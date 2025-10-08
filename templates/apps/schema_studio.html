@@ -1,37 +1,49 @@
 {%- from "partials/panes.html" import status_bar, tree_pane %}
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8"/>
-  <title>{{ app_title or "Stream-Weaver Schema-Studio" }}</title>
-  <meta name="viewport" content="width=device-width, initial-scale=1"/>
-  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
-</head>
-<body data-app="schema-studio" data-http-debug="{{ 'true' if http_debug_enabled else 'false' }}">
-  <header class="app-header">
-    <h1>{{ app_title or "Stream-Weaver Schema-Studio" }}</h1>
-  </header>
+  <head>
+    <meta charset="utf-8" />
+    <title>{{ app_title or "Stream-Weaver Schema-Studio" }}</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link
+      rel="stylesheet"
+      href="{{ url_for('static', filename='styles.css') }}"
+    />
+  </head>
+  <body
+    data-app="schema-studio"
+    data-http-debug="{{ 'true' if http_debug_enabled else 'false' }}"
+  >
+    <header class="app-header">
+      <h1>{{ app_title or "Stream-Weaver Schema-Studio" }}</h1>
+    </header>
 
-  <!-- Top controls -->
-  <section class="topbar">
-    <div class="leftcluster">
-      <span class="bar-label">Load Schema</span>
-      <input id="fileInput" type="file" accept=".json,.avsc,.avro,application/json"/>
-      <label for="schemaUrl" class="url-label">URL</label>
-      <input id="schemaUrl" type="url" placeholder="https://example.com/schema.json or .avsc" />
-      <button id="btnLoad" class="secondary" disabled>Load</button>
-    </div>
-  </section>
+    <!-- Top controls -->
+    <section class="topbar">
+      <div class="leftcluster">
+        <span class="bar-label">Load Schema</span>
+        <input
+          id="fileInput"
+          type="file"
+          accept=".json,.avsc,.avro,application/json"
+        />
+        <label for="schemaUrl" class="url-label">URL</label>
+        <input
+          id="schemaUrl"
+          type="url"
+          placeholder="https://example.com/schema.json or .avsc"
+        />
+        <button id="btnLoad" class="secondary" disabled>Load</button>
+      </div>
+    </section>
 
-  <!-- Main: single wide pane (merged) -->
-  <section class="main single">
-    {{ status_bar('btnExport', 'Export') }}
-    {{ tree_pane(hidden=True) }}
-  </section>
+    <!-- Main: single wide pane (merged) -->
+    <section class="main single">
+      {{ status_bar('btnExport', 'Export') }} {{ tree_pane(hidden=True) }}
+    </section>
 
-  {% include "partials/http_debug.html" %}
+    {% include "partials/http_debug.html" %}
 
-  <script src="{{ url_for('static', filename='app.js', v=18) }}"></script>
-</body>
+    <script src="{{ url_for('static', filename='app.js', v=18) }}"></script>
+  </body>
 </html>
-

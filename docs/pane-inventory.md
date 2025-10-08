@@ -4,17 +4,17 @@ This document summarizes the shared UI panes across the Stream-Weaver apps and r
 
 ## Pane availability by app
 
-| Pane | Schema Studio | Registry Viewer | Kafka Producer | Kafka Consumer | Notes |
-| --- | --- | --- | --- | --- | --- |
-| Load Schema | ✅ | — | — | — | File/URL inputs for loading schemas appear only in Schema Studio, which now also accepts Avro object container files (uploads or `.avro` URLs) and extracts the embedded schema + first record for the initial tree generation. |
-| Status Message | ✅ | ✅ | ✅ | ✅ | Shared status bar with Regenerate + primary action buttons in every app. |
-| Schema Tree | ✅ (hidden until schema) | ✅ (hidden until schema) | ✅ (hidden until data) | ✅ (hidden until data) | All apps hide the tree until schema or message data is available. Schema-only loads prefill the first render once. |
-| Client Properties | — | ✅ | ✅ | ✅ | Upload + Load/Connect buttons bootstrap registry connectivity. |
-| My App Properties | — | — | ✅ | ✅ | JSON or Avro upload with optional message/Kafka header toggles. |
-| Schema Registry | — | ✅ | ✅ | ✅ | Subject + schema selectors with metadata badges. |
-| Kafka Topics | — | — | ✅ | ✅ | Producer and consumer both use dropdowns; consumer retains offset mode controls. |
-| Message Preview | — | — | ✅ | ✅ | Shared preview layout with tooltip toggle. |
-| HTTP Debug | ✅ | ✅ | ✅ | ✅ | Included as a partial in every page when HTTP debug mode is enabled. |
+| Pane              | Schema Studio            | Registry Viewer          | Kafka Producer         | Kafka Consumer         | Notes                                                                                                                                                                                                                           |
+| ----------------- | ------------------------ | ------------------------ | ---------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Load Schema       | ✅                       | —                        | —                      | —                      | File/URL inputs for loading schemas appear only in Schema Studio, which now also accepts Avro object container files (uploads or `.avro` URLs) and extracts the embedded schema + first record for the initial tree generation. |
+| Status Message    | ✅                       | ✅                       | ✅                     | ✅                     | Shared status bar with Regenerate + primary action buttons in every app.                                                                                                                                                        |
+| Schema Tree       | ✅ (hidden until schema) | ✅ (hidden until schema) | ✅ (hidden until data) | ✅ (hidden until data) | All apps hide the tree until schema or message data is available. Schema-only loads prefill the first render once.                                                                                                              |
+| Client Properties | —                        | ✅                       | ✅                     | ✅                     | Upload + Load/Connect buttons bootstrap registry connectivity.                                                                                                                                                                  |
+| My App Properties | —                        | —                        | ✅                     | ✅                     | JSON or Avro upload with optional message/Kafka header toggles.                                                                                                                                                                 |
+| Schema Registry   | —                        | ✅                       | ✅                     | ✅                     | Subject + schema selectors with metadata badges.                                                                                                                                                                                |
+| Kafka Topics      | —                        | —                        | ✅                     | ✅                     | Producer and consumer both use dropdowns; consumer retains offset mode controls.                                                                                                                                                |
+| Message Preview   | —                        | —                        | ✅                     | ✅                     | Shared preview layout with tooltip toggle.                                                                                                                                                                                      |
+| HTTP Debug        | ✅                       | ✅                       | ✅                     | ✅                     | Included as a partial in every page when HTTP debug mode is enabled.                                                                                                                                                            |
 
 ## Control variations
 

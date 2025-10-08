@@ -1,8 +1,11 @@
 // Prefill RNG and sampling helpers extracted from app.js
 
-const PREFILL_GLOBAL_SCOPE = (typeof globalThis === "object" && globalThis !== null)
-  ? globalThis
-  : (typeof window !== "undefined" ? window : {});
+const PREFILL_GLOBAL_SCOPE =
+  typeof globalThis === "object" && globalThis !== null
+    ? globalThis
+    : typeof window !== "undefined"
+      ? window
+      : {};
 
 const PREFILL_DEPENDENCIES = {
   getSeedBase: () => 0,
@@ -14,18 +17,26 @@ function bytesToHexString(bytes) {
   if (!bytes) return "";
   const iterable = Array.isArray(bytes)
     ? bytes
-    : (typeof Buffer !== "undefined" && Buffer.isBuffer && Buffer.isBuffer(bytes))
+    : typeof Buffer !== "undefined" && Buffer.isBuffer && Buffer.isBuffer(bytes)
       ? Array.from(bytes.values())
-      : (bytes instanceof ArrayBuffer)
+      : bytes instanceof ArrayBuffer
         ? Array.from(new Uint8Array(bytes).values())
-        : (ArrayBuffer.isView && ArrayBuffer.isView(bytes))
-          ? Array.from(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength).values())
+        : ArrayBuffer.isView && ArrayBuffer.isView(bytes)
+          ? Array.from(
+              new Uint8Array(
+                bytes.buffer,
+                bytes.byteOffset,
+                bytes.byteLength,
+              ).values(),
+            )
           : Array.from(bytes);
   if (!iterable || iterable.length === 0) return "";
-  return iterable.map((b) => {
-    const n = Number(b) & 0xFF;
-    return n.toString(16).padStart(2, "0").toUpperCase();
-  }).join(" ");
+  return iterable
+    .map((b) => {
+      const n = Number(b) & 0xff;
+      return n.toString(16).padStart(2, "0").toUpperCase();
+    })
+    .join(" ");
 }
 
 function zeroFilledHexString(byteCount) {
@@ -47,10 +58,16 @@ function randomHexString(byteCount, rnd) {
 }
 
 function resolvePrefillValidator(name) {
-  if (PREFILL_DEPENDENCIES.validators && typeof PREFILL_DEPENDENCIES.validators[name] === "function") {
+  if (
+    PREFILL_DEPENDENCIES.validators &&
+    typeof PREFILL_DEPENDENCIES.validators[name] === "function"
+  ) {
     return PREFILL_DEPENDENCIES.validators[name];
   }
-  if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE[name] === "function") {
+  if (
+    PREFILL_GLOBAL_SCOPE &&
+    typeof PREFILL_GLOBAL_SCOPE[name] === "function"
+  ) {
     return PREFILL_GLOBAL_SCOPE[name];
   }
   return null;
@@ -69,8 +86,16 @@ function invokePrefillValidator(name, ...args) {
 }
 
 function validatePrefillCandidate(value, spec) {
-  const result = invokePrefillValidator("validateValueAgainstSpec", value, spec);
-  if (result && typeof result === "object" && Object.prototype.hasOwnProperty.call(result, "ok")) {
+  const result = invokePrefillValidator(
+    "validateValueAgainstSpec",
+    value,
+    spec,
+  );
+  if (
+    result &&
+    typeof result === "object" &&
+    Object.prototype.hasOwnProperty.call(result, "ok")
+  ) {
     return result;
   }
   if (result === true) {
@@ -83,7 +108,7 @@ function validatePrefillCandidate(value, spec) {
 }
 
 function initializePrefillModule(options) {
-  const opts = (options && typeof options === "object") ? options : {};
+  const opts = options && typeof options === "object" ? options : {};
   if (typeof opts.getSeedBase === "function") {
     PREFILL_DEPENDENCIES.getSeedBase = opts.getSeedBase;
   }
@@ -99,7 +124,9 @@ function initializePrefillModule(options) {
   }
   for (const [name, fn] of Object.entries(validatorSources)) {
     if (typeof fn === "function") {
-      if (!PREFILL_DEPENDENCIES.validators) PREFILL_DEPENDENCIES.validators = {};
+      if (!PREFILL_DEPENDENCIES.validators) {
+        PREFILL_DEPENDENCIES.validators = {};
+      }
       PREFILL_DEPENDENCIES.validators[name] = fn;
     }
   }
@@ -128,10 +155,10 @@ function sampleDurationHexString(rnd, byteLength) {
   if (size !== 12) {
     return zeroFilledHexString(size);
   }
-  const months = 6 + Math.floor(generator() * 48);   // 6–53 months
-  const days = 3 + Math.floor(generator() * 28);      // 3–30 days
-  const millisBase = 3600000;                         // one hour
-  const millisRange = 604800000;                      // up to seven days
+  const months = 6 + Math.floor(generator() * 48); // 6–53 months
+  const days = 3 + Math.floor(generator() * 28); // 3–30 days
+  const millisBase = 3600000; // one hour
+  const millisRange = 604800000; // up to seven days
   const millis = millisBase + Math.floor(generator() * millisRange);
   return encodeDurationToHex(months, days, millis);
 }
@@ -139,7 +166,7 @@ function sampleDurationHexString(rnd, byteLength) {
 function randomByteArray(len, rnd) {
   const out = new Array(Math.max(0, len));
   for (let i = 0; i < out.length; i += 1) {
-    out[i] = Math.floor(rnd() * 256) & 0xFF;
+    out[i] = Math.floor(rnd() * 256) & 0xff;
   }
   return out;
 }
@@ -164,7 +191,10 @@ function unitRandom(rnd) {
       primary = (primary + secondary) % 1;
     }
   }
-  if (PREFILL_DEPENDENCIES && typeof PREFILL_DEPENDENCIES.getSeedBase === "function") {
+  if (
+    PREFILL_DEPENDENCIES &&
+    typeof PREFILL_DEPENDENCIES.getSeedBase === "function"
+  ) {
     const base = Number(PREFILL_DEPENDENCIES.getSeedBase());
     if (Number.isFinite(base)) {
       const offset = ((base >>> 0) % 997) / 997;
@@ -178,7 +208,10 @@ function unitRandom(rnd) {
 function hashString(s, initialSeed) {
   const base = Number.isFinite(initialSeed) ? initialSeed : 2166136261;
   let h = base >>> 0;
-  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
   return h >>> 0;
 }
 
@@ -206,7 +239,12 @@ function normalizeSeedBase(value) {
 function rngFor(path) {
   const baseSeed = normalizeSeedBase(PREFILL_DEPENDENCIES.getSeedBase());
   let seed = (baseSeed ^ hashString(path)) >>> 0;
-  return () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return ((seed >>> 0) / 0xFFFFFFFF); };
+  return () => {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    return (seed >>> 0) / 0xffffffff;
+  };
 }
 
 // Parse possibly-string numbers; return undefined if not finite.
@@ -218,15 +256,17 @@ function num(v) {
 function logicalDurationByteLength(spec, logicalType) {
   const lt = (logicalType || "").toLowerCase();
   if (lt !== "duration") return undefined;
-  const candidate = (spec && Object.prototype.hasOwnProperty.call(spec, "logicalSize"))
-    ? num(spec.logicalSize)
-    : undefined;
+  const candidate =
+    spec && Object.prototype.hasOwnProperty.call(spec, "logicalSize")
+      ? num(spec.logicalSize)
+      : undefined;
   if (Number.isFinite(candidate) && candidate >= 0) {
     return Math.trunc(candidate);
   }
-  const sizeFacet = (spec && Object.prototype.hasOwnProperty.call(spec, "size"))
-    ? num(spec.size)
-    : undefined;
+  const sizeFacet =
+    spec && Object.prototype.hasOwnProperty.call(spec, "size")
+      ? num(spec.size)
+      : undefined;
   if (Number.isFinite(sizeFacet) && sizeFacet >= 0) {
     return Math.trunc(sizeFacet);
   }
@@ -240,7 +280,7 @@ function isNullLiteral(value) {
 function generateUUIDv4(rnd) {
   return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
     const r = Math.floor(rnd() * 16);
-    const v = c === "x" ? r : ((r & 0x3) | 0x8);
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
     return v.toString(16);
   });
 }
@@ -289,7 +329,7 @@ function decimalPlacesFromNumber(num) {
     return exponent + fraction;
   }
   const dot = str.indexOf(".");
-  return dot >= 0 ? (str.length - dot - 1) : 0;
+  return dot >= 0 ? str.length - dot - 1 : 0;
 }
 
 function alignNumberToMultiple(value, factor, integer) {
@@ -341,7 +381,10 @@ function findValidMultipleCandidate(constraints, multipleOf, integer) {
     if (!isFiniteNumber(base)) continue;
     let candidate = alignNumberToMultiple(base, multipleOf, integer);
     let attempts = 0;
-    while (!respectsNumericConstraints(candidate, constraints) && attempts < 12) {
+    while (
+      !respectsNumericConstraints(candidate, constraints) &&
+      attempts < 12
+    ) {
       if (
         (isFiniteNumber(minimum) && candidate < minimum) ||
         (isFiniteNumber(exclusiveMinimum) && candidate <= exclusiveMinimum)
@@ -409,10 +452,16 @@ function pickNumberWithinConstraints(spec, rnd, { integer, multipleOf }) {
         candidate = low + offset;
       }
     } else if (low !== undefined) {
-      const span = Math.max(1, Math.round(fallbackSpan(low, DEFAULT_INTEGER_RANGE)));
+      const span = Math.max(
+        1,
+        Math.round(fallbackSpan(low, DEFAULT_INTEGER_RANGE)),
+      );
       candidate = low + Math.floor(unitRandom(rnd) * (span + 1));
     } else if (high !== undefined) {
-      const span = Math.max(1, Math.round(fallbackSpan(high, DEFAULT_INTEGER_RANGE)));
+      const span = Math.max(
+        1,
+        Math.round(fallbackSpan(high, DEFAULT_INTEGER_RANGE)),
+      );
       candidate = high - Math.floor(unitRandom(rnd) * (span + 1));
     } else {
       candidate = Math.floor(unitRandom(rnd) * (DEFAULT_INTEGER_RANGE + 1));
@@ -422,20 +471,20 @@ function pickNumberWithinConstraints(spec, rnd, { integer, multipleOf }) {
     let low = minInc;
     if (minExc !== undefined) {
       const candidateMin = minExc + 1e-6;
-      low = (low !== undefined) ? Math.max(low, candidateMin) : candidateMin;
+      low = low !== undefined ? Math.max(low, candidateMin) : candidateMin;
     }
 
     let high = maxInc;
     if (maxExc !== undefined) {
       const candidateMax = maxExc - 1e-6;
-      high = (high !== undefined) ? Math.min(high, candidateMax) : candidateMax;
+      high = high !== undefined ? Math.min(high, candidateMax) : candidateMax;
     }
 
     if (low !== undefined && high !== undefined) {
       if (low > high) candidate = low;
       else {
         const span = high - low;
-        candidate = (span <= 0) ? low : (low + unitRandom(rnd) * span);
+        candidate = span <= 0 ? low : low + unitRandom(rnd) * span;
       }
     } else if (low !== undefined) {
       const span = fallbackSpan(low, DEFAULT_FLOAT_RANGE);
@@ -460,12 +509,19 @@ function pickNumberWithinConstraints(spec, rnd, { integer, multipleOf }) {
   return candidate;
 }
 
-function respectsNumericConstraints(value, { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf }) {
+function respectsNumericConstraints(
+  value,
+  { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf },
+) {
   if (typeof value !== "number" || Number.isNaN(value)) return false;
   if (typeof minimum === "number" && value < minimum) return false;
   if (typeof maximum === "number" && value > maximum) return false;
-  if (typeof exclusiveMinimum === "number" && value <= exclusiveMinimum) return false;
-  if (typeof exclusiveMaximum === "number" && value >= exclusiveMaximum) return false;
+  if (typeof exclusiveMinimum === "number" && value <= exclusiveMinimum) {
+    return false;
+  }
+  if (typeof exclusiveMaximum === "number" && value >= exclusiveMaximum) {
+    return false;
+  }
   if (typeof multipleOf === "number" && multipleOf !== 0) {
     if (!isMultipleWithinTolerance(value, multipleOf)) return false;
   }
@@ -479,7 +535,13 @@ function sampleDecimalString(meta) {
   return `0.${"0".repeat(scale)}`;
 }
 
-function sampleBase64String({ rnd, byteLength, minChars, maxChars, exactChars }) {
+function sampleBase64String({
+  rnd,
+  byteLength,
+  minChars,
+  maxChars,
+  exactChars,
+}) {
   if (typeof rnd !== "function") return "";
 
   if (typeof byteLength === "number" && byteLength >= 0) {
@@ -526,7 +588,9 @@ function sampleBase64String({ rnd, byteLength, minChars, maxChars, exactChars })
     const neededGroups = Math.ceil(minChars / 4);
     if (neededGroups > groups) {
       const grownByteCount = neededGroups * 3;
-      const grownValue = encodeBytesToBase64(randomByteArray(grownByteCount, rnd));
+      const grownValue = encodeBytesToBase64(
+        randomByteArray(grownByteCount, rnd),
+      );
       if (typeof maxChars === "number" && grownValue.length > maxChars) {
         return null;
       }
@@ -537,7 +601,9 @@ function sampleBase64String({ rnd, byteLength, minChars, maxChars, exactChars })
   if (typeof maxChars === "number" && value.length > maxChars) {
     const reducedGroups = Math.floor(maxChars / 4);
     if (reducedGroups <= 0) return null;
-    const reducedValue = encodeBytesToBase64(randomByteArray(reducedGroups * 3, rnd));
+    const reducedValue = encodeBytesToBase64(
+      randomByteArray(reducedGroups * 3, rnd),
+    );
     if (reducedValue.length > maxChars) return null;
     return reducedValue;
   }
@@ -545,7 +611,10 @@ function sampleBase64String({ rnd, byteLength, minChars, maxChars, exactChars })
   return value;
 }
 
-function sampleStringForPattern(patternRegex, { stringLengthOpts = {}, path = "" } = {}) {
+function sampleStringForPattern(
+  patternRegex,
+  { stringLengthOpts = {}, path = "" } = {},
+) {
   if (!patternRegex) return null;
   const { minL, maxL, exact } = stringLengthOpts || {};
   const matchesLength = (candidate) => {
@@ -554,8 +623,12 @@ function sampleStringForPattern(patternRegex, { stringLengthOpts = {}, path = ""
     if (typeof exact === "number" && exact >= 0) {
       if (str.length !== exact) return null;
     } else {
-      if (typeof minL === "number" && minL > 0 && str.length < minL) return null;
-      if (typeof maxL === "number" && maxL >= 0 && str.length > maxL) return null;
+      if (typeof minL === "number" && minL > 0 && str.length < minL) {
+        return null;
+      }
+      if (typeof maxL === "number" && maxL >= 0 && str.length > maxL) {
+        return null;
+      }
     }
     return str;
   };
@@ -582,7 +655,8 @@ function sampleStringForPattern(patternRegex, { stringLengthOpts = {}, path = ""
   const hasSpaceToken = /\s/.test(src) || src.includes("\\s");
   const allowsMinus = src.includes("-?") || src.includes("\\-?");
   const mentionsDateOrTime = /date|time/i.test(src);
-  const mentionsUuid = /uuid/i.test(src) || /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-/.test(src);
+  const mentionsUuid =
+    /uuid/i.test(src) || /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-/.test(src);
 
   const candidatePool = [];
   const seen = new Set();
@@ -605,14 +679,27 @@ function sampleStringForPattern(patternRegex, { stringLengthOpts = {}, path = ""
   }
 
   if (hasDigits) {
-    ["0", "1", "00", "01", "10", "11", "123", "007", "12345", "987654"].forEach(addCandidate);
+    ["0", "1", "00", "01", "10", "11", "123", "007", "12345", "987654"].forEach(
+      addCandidate,
+    );
     if (allowsMinus) {
       ["-1", "-12", "-123", "-1.23"].forEach(addCandidate);
     }
   }
 
   if (hasDigits && hasDot) {
-    ["0.0", "0.00", "000.00", "1.23", "-1.23", "123.45", "1234.56", "1.2.3", "1.0.0", "0.1.0"].forEach(addCandidate);
+    [
+      "0.0",
+      "0.00",
+      "000.00",
+      "1.23",
+      "-1.23",
+      "123.45",
+      "1234.56",
+      "1.2.3",
+      "1.0.0",
+      "0.1.0",
+    ].forEach(addCandidate);
   }
 
   if (hasHex) {
@@ -683,7 +770,17 @@ function sampleStringForPattern(patternRegex, { stringLengthOpts = {}, path = ""
     ["123e4567-e89b-12d3-a456-426614174000"].forEach(addCandidate);
   }
 
-  ["foo", "bar", "baz", "example", "sample", "test", "value", "alpha", "beta"].forEach(addCandidate);
+  [
+    "foo",
+    "bar",
+    "baz",
+    "example",
+    "sample",
+    "test",
+    "value",
+    "alpha",
+    "beta",
+  ].forEach(addCandidate);
   ["abc123", "ABC123", "A1B2C3", "AB1234", "ZZ9999"].forEach(addCandidate);
   ["CamelCase", "snake_case", "SCREAMING_SNAKE"].forEach(addCandidate);
   ["P1DT2H3M4S", "deadbeef", "dGVzdA==", "true", "false"].forEach(addCandidate);
@@ -720,7 +817,9 @@ function sampleStringForPattern(patternRegex, { stringLengthOpts = {}, path = ""
 
   let orderedCandidates = candidatePool;
   if (candidatePool.length > 1 && typeof rngFor === "function") {
-    const seedKey = path ? `pattern:${path}` : `pattern:${patternRegex.source || ""}`;
+    const seedKey = path
+      ? `pattern:${path}`
+      : `pattern:${patternRegex.source || ""}`;
     try {
       const rng = rngFor(seedKey);
       const startIndex = Math.floor(unitRandom(rng) * candidatePool.length);
@@ -729,7 +828,7 @@ function sampleStringForPattern(patternRegex, { stringLengthOpts = {}, path = ""
         return candidatePool[offset];
       });
     } catch (err) {
-      console.error('Failed to randomize pattern candidates.', err);
+      console.error("Failed to randomize pattern candidates.", err);
       orderedCandidates = candidatePool.slice();
     }
   }
@@ -741,7 +840,11 @@ function sampleStringForPattern(patternRegex, { stringLengthOpts = {}, path = ""
     }
   }
 
-  const fallbackSample = fallbackPatternSample({ patternRegex, source: src, matchesLength });
+  const fallbackSample = fallbackPatternSample({
+    patternRegex,
+    source: src,
+    matchesLength,
+  });
   if (fallbackSample !== null && fallbackSample !== undefined) {
     return fallbackSample;
   }
@@ -755,15 +858,25 @@ function sampleStringForPattern(patternRegex, { stringLengthOpts = {}, path = ""
 }
 
 function fallbackPatternSample({ patternRegex, source, matchesLength }) {
-  if (!patternRegex || !source || typeof matchesLength !== "function") return null;
+  if (!patternRegex || !source || typeof matchesLength !== "function") {
+    return null;
+  }
 
   const canonical = source.replace(/\\\\/g, "\\");
   const anchored = canonical.replace(/^\^/, "").replace(/\$$/, "");
 
-  const decimalSample = fallbackDecimalSample({ patternRegex, anchored, matchesLength });
+  const decimalSample = fallbackDecimalSample({
+    patternRegex,
+    anchored,
+    matchesLength,
+  });
   if (decimalSample !== null) return decimalSample;
 
-  const literalSample = fallbackLiteralAlternationSample({ patternRegex, anchored, matchesLength });
+  const literalSample = fallbackLiteralAlternationSample({
+    patternRegex,
+    anchored,
+    matchesLength,
+  });
   if (literalSample !== null) return literalSample;
 
   return null;
@@ -802,7 +915,11 @@ function fallbackDecimalSample({ patternRegex, anchored, matchesLength }) {
   return null;
 }
 
-function fallbackLiteralAlternationSample({ patternRegex, anchored, matchesLength }) {
+function fallbackLiteralAlternationSample({
+  patternRegex,
+  anchored,
+  matchesLength,
+}) {
   if (!anchored) return null;
 
   let body = anchored;
@@ -862,7 +979,7 @@ function fallbackLiteralAlternationSample({ patternRegex, anchored, matchesLengt
 
 // ---------- Prefill ----------
 function prefillValue(f, ctx) {
-  const context = (ctx && typeof ctx === "object") ? ctx : {};
+  const context = ctx && typeof ctx === "object" ? ctx : {};
   if (!context.visitedPrefill) context.visitedPrefill = new Set();
   const visitKey = (() => {
     if (!f) return null;
@@ -887,375 +1004,440 @@ function prefillValue(f, ctx) {
   }
 
   try {
-  const logicalType = (f && f.logicalType !== undefined && f.logicalType !== null)
-    ? String(f.logicalType).toLowerCase()
-    : "";
-  const preferRandomNumericDefaults = context.preferRandomNumericDefaults === true;
-  const skipSchemaDefaults = context.skipSchemaDefaults === true;
-  let deferredDefault = null;
-  const deferDefault = (value) => {
-    if (value === undefined || value === null) return;
-    if (deferredDefault === null) {
-      deferredDefault = value;
-    }
-  };
-  const avroNullDefault = Boolean(f && f.avroNullDefault);
-  if (f && Object.prototype.hasOwnProperty.call(f, "default")) {
-    const def = f.default;
-    if (def === null) {
-      if (skipSchemaDefaults) {
-        deferDefault("null");
-      } else {
-        return "null";
+    const logicalType =
+      f && f.logicalType !== undefined && f.logicalType !== null
+        ? String(f.logicalType).toLowerCase()
+        : "";
+    const preferRandomNumericDefaults =
+      context.preferRandomNumericDefaults === true;
+    const skipSchemaDefaults = context.skipSchemaDefaults === true;
+    let deferredDefault = null;
+    const deferDefault = (value) => {
+      if (value === undefined || value === null) return;
+      if (deferredDefault === null) {
+        deferredDefault = value;
       }
-    } else if (def === "") {
-      if (!f.required) {
-        const validation = validatePrefillCandidate("", f);
-        if (validation && validation.ok) {
-          if (skipSchemaDefaults) {
-            deferDefault("");
-          } else {
-            return "";
-          }
+    };
+    const avroNullDefault = Boolean(f && f.avroNullDefault);
+    if (f && Object.prototype.hasOwnProperty.call(f, "default")) {
+      const def = f.default;
+      if (def === null) {
+        if (skipSchemaDefaults) {
+          deferDefault("null");
+        } else {
+          return "null";
         }
-      }
-    } else if (def !== undefined) {
-      const formattedDefault = formatValueForSpec(def, f);
-      const candidateDefault = (() => {
-        if (formattedDefault !== undefined) {
-          return String(formattedDefault);
-        }
-        if (typeof def === "string" || typeof def === "number" || typeof def === "boolean") {
-          return String(def);
-        }
-        return null;
-      })();
-      if (candidateDefault !== null) {
-        const validation = validatePrefillCandidate(candidateDefault, f);
-        if (validation && validation.ok) {
-          const resolvedDefault = formattedDefault !== undefined ? formattedDefault : def;
-          const shouldDefer = skipSchemaDefaults
-            || logicalType === "duration"
-            || (preferRandomNumericDefaults && typeof def === "number" && Number.isFinite(def));
-          if (shouldDefer) {
-            deferDefault(resolvedDefault);
-          } else {
-            return resolvedDefault;
-          }
-        }
-      } else {
-        if (typeof def === "object") {
-          let resolvedDefault;
-          try {
-            resolvedDefault = JSON.stringify(def);
-          } catch {
-            resolvedDefault = String(def);
-          }
-          if (resolvedDefault !== undefined) {
+      } else if (def === "") {
+        if (!f.required) {
+          const validation = validatePrefillCandidate("", f);
+          if (validation && validation.ok) {
             if (skipSchemaDefaults) {
+              deferDefault("");
+            } else {
+              return "";
+            }
+          }
+        }
+      } else if (def !== undefined) {
+        const formattedDefault = formatValueForSpec(def, f);
+        const candidateDefault = (() => {
+          if (formattedDefault !== undefined) {
+            return String(formattedDefault);
+          }
+          if (
+            typeof def === "string" ||
+            typeof def === "number" ||
+            typeof def === "boolean"
+          ) {
+            return String(def);
+          }
+          return null;
+        })();
+        if (candidateDefault !== null) {
+          const validation = validatePrefillCandidate(candidateDefault, f);
+          if (validation && validation.ok) {
+            const resolvedDefault =
+              formattedDefault !== undefined ? formattedDefault : def;
+            const shouldDefer =
+              skipSchemaDefaults ||
+              logicalType === "duration" ||
+              (preferRandomNumericDefaults &&
+                typeof def === "number" &&
+                Number.isFinite(def));
+            if (shouldDefer) {
               deferDefault(resolvedDefault);
             } else {
               return resolvedDefault;
             }
           }
         } else {
-          if (skipSchemaDefaults) {
-            deferDefault(def);
+          if (typeof def === "object") {
+            let resolvedDefault;
+            try {
+              resolvedDefault = JSON.stringify(def);
+            } catch {
+              resolvedDefault = String(def);
+            }
+            if (resolvedDefault !== undefined) {
+              if (skipSchemaDefaults) {
+                deferDefault(resolvedDefault);
+              } else {
+                return resolvedDefault;
+              }
+            }
           } else {
-            return def;
+            if (skipSchemaDefaults) {
+              deferDefault(def);
+            } else {
+              return def;
+            }
           }
         }
       }
     }
-  }
 
-  if (avroNullDefault && !Object.prototype.hasOwnProperty.call(f || {}, "default")) {
-    if (skipSchemaDefaults) {
-      deferDefault("null");
-    } else {
-      return "null";
-    }
-  }
-
-  const path = f.path || f.name || "field";
-  const rnd = rngFor("seed:" + path);
-  const genStrBase = () => `${path.replace(/\W+/g, "_")}_${Math.floor(rnd() * 1e6)}`;
-
-  if (Array.isArray(f.enum) && f.enum.length > 0) return f.enum[0];
-
-  let rawType = f.type;
-  if (Array.isArray(rawType)) {
-    rawType = rawType.find((t) => t && String(t).toLowerCase() !== "null") ?? rawType[0];
-  }
-
-  let t = rawType ? String(rawType).toLowerCase() : "string";
-  if (t === "list") t = "array";
-  if (t === "dictionary" || t === "dict") t = "map";
-
-  const fmt = (f.format || "").toLowerCase();
-  const wantsUUID = (fmt === "uuid") || (logicalType === "uuid") || t === "uuid";
-  const originalType = t;
-  const decimalMeta = decimalMetadata(f);
-  const treatAsBinaryDecimal = originalType === "bytes" || originalType === "fixed";
-  if (decimalMeta && !treatAsBinaryDecimal) {
-    t = "decimal";
-  }
-
-  const minL = num(f.minLength);
-  const maxL = num(f.maxLength);
-  const exactLen = (minL !== undefined && maxL !== undefined && minL === maxL) ? minL : undefined;
-
-  const minimum = num(f.minimum ?? f.min);
-  const maximum = num(f.maximum ?? f.max);
-  const exclusiveMinimum = num(f.exclusiveMinimum);
-  const exclusiveMaximum = num(f.exclusiveMaximum);
-  const multipleOf = num(f.multipleOf);
-  const numericConstraints = { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf };
-
-  const avroFixedSize = (t === "fixed" && num(f.size));
-  const stringLengthOpts = { minL, maxL, exact: exactLen };
-
-  const combinedPatternInfo = resolveDefaultRegexInfo(f, t, fmt, logicalType);
-  const formatPatternInfo = fmt ? resolveDefaultRegexInfo(f, t, fmt, null) : null;
-  const logicalPatternInfo = logicalType ? resolveDefaultRegexInfo(f, t, null, logicalType) : null;
-  const patternRegex = safeCompileRegex(f.pattern);
-
-  const expectsBase64 = (
-    fmt === "byte" || fmt === "binary" ||
-    regexSourceEquals(patternRegex, RX_BASE64) ||
-    (combinedPatternInfo && regexSourceEquals(combinedPatternInfo.regex, RX_BASE64)) ||
-    (formatPatternInfo && regexSourceEquals(formatPatternInfo.regex, RX_BASE64)) ||
-    (logicalPatternInfo && regexSourceEquals(logicalPatternInfo.regex, RX_BASE64))
-  );
-
-  const expectsDurationString = (
-    fmt === "duration" || logicalType === "duration" ||
-    regexSourceEquals(patternRegex, RX_DURATION) ||
-    (combinedPatternInfo && regexSourceEquals(combinedPatternInfo.regex, RX_DURATION)) ||
-    (formatPatternInfo && regexSourceEquals(formatPatternInfo.regex, RX_DURATION)) ||
-    (logicalPatternInfo && regexSourceEquals(logicalPatternInfo.regex, RX_DURATION))
-  );
-
-  const logicalByteLengthHint = logicalDurationByteLength(f, logicalType);
-
-  const candidates = [];
-  const pushCandidate = (value) => {
-    if (value === undefined || value === null) return;
-    const str = String(value);
-    if (!candidates.includes(str)) candidates.push(str);
-  };
-
-  switch (t) {
-    case "null": {
-      pushCandidate("null");
-      break;
-    }
-    case "string": {
-      if (wantsUUID) {
-        const uuid = generateUUIDv4(rnd);
-        pushCandidate(fitLength(uuid, stringLengthOpts));
+    if (
+      avroNullDefault &&
+      !Object.prototype.hasOwnProperty.call(f || {}, "default")
+    ) {
+      if (skipSchemaDefaults) {
+        deferDefault("null");
+      } else {
+        return "null";
       }
+    }
 
-      if (fmt === "ulid") {
-        const ulid = generateULID(rnd);
-        pushCandidate(fitLength(ulid, stringLengthOpts));
+    const path = f.path || f.name || "field";
+    const rnd = rngFor("seed:" + path);
+    const genStrBase = () =>
+      `${path.replace(/\W+/g, "_")}_${Math.floor(rnd() * 1e6)}`;
+
+    if (Array.isArray(f.enum) && f.enum.length > 0) return f.enum[0];
+
+    let rawType = f.type;
+    if (Array.isArray(rawType)) {
+      rawType =
+        rawType.find((t) => t && String(t).toLowerCase() !== "null") ??
+        rawType[0];
+    }
+
+    let t = rawType ? String(rawType).toLowerCase() : "string";
+    if (t === "list") t = "array";
+    if (t === "dictionary" || t === "dict") t = "map";
+
+    const fmt = (f.format || "").toLowerCase();
+    const wantsUUID = fmt === "uuid" || logicalType === "uuid" || t === "uuid";
+    const originalType = t;
+    const decimalMeta = decimalMetadata(f);
+    const treatAsBinaryDecimal =
+      originalType === "bytes" || originalType === "fixed";
+    if (decimalMeta && !treatAsBinaryDecimal) {
+      t = "decimal";
+    }
+
+    const minL = num(f.minLength);
+    const maxL = num(f.maxLength);
+    const exactLen =
+      minL !== undefined && maxL !== undefined && minL === maxL
+        ? minL
+        : undefined;
+
+    const minimum = num(f.minimum ?? f.min);
+    const maximum = num(f.maximum ?? f.max);
+    const exclusiveMinimum = num(f.exclusiveMinimum);
+    const exclusiveMaximum = num(f.exclusiveMaximum);
+    const multipleOf = num(f.multipleOf);
+    const numericConstraints = {
+      minimum,
+      maximum,
+      exclusiveMinimum,
+      exclusiveMaximum,
+      multipleOf,
+    };
+
+    const avroFixedSize = t === "fixed" && num(f.size);
+    const stringLengthOpts = { minL, maxL, exact: exactLen };
+
+    const combinedPatternInfo = resolveDefaultRegexInfo(f, t, fmt, logicalType);
+    const formatPatternInfo = fmt
+      ? resolveDefaultRegexInfo(f, t, fmt, null)
+      : null;
+    const logicalPatternInfo = logicalType
+      ? resolveDefaultRegexInfo(f, t, null, logicalType)
+      : null;
+    const patternRegex = safeCompileRegex(f.pattern);
+
+    const expectsBase64 =
+      fmt === "byte" ||
+      fmt === "binary" ||
+      regexSourceEquals(patternRegex, RX_BASE64) ||
+      (combinedPatternInfo &&
+        regexSourceEquals(combinedPatternInfo.regex, RX_BASE64)) ||
+      (formatPatternInfo &&
+        regexSourceEquals(formatPatternInfo.regex, RX_BASE64)) ||
+      (logicalPatternInfo &&
+        regexSourceEquals(logicalPatternInfo.regex, RX_BASE64));
+
+    const expectsDurationString =
+      fmt === "duration" ||
+      logicalType === "duration" ||
+      regexSourceEquals(patternRegex, RX_DURATION) ||
+      (combinedPatternInfo &&
+        regexSourceEquals(combinedPatternInfo.regex, RX_DURATION)) ||
+      (formatPatternInfo &&
+        regexSourceEquals(formatPatternInfo.regex, RX_DURATION)) ||
+      (logicalPatternInfo &&
+        regexSourceEquals(logicalPatternInfo.regex, RX_DURATION));
+
+    const logicalByteLengthHint = logicalDurationByteLength(f, logicalType);
+
+    const candidates = [];
+    const pushCandidate = (value) => {
+      if (value === undefined || value === null) return;
+      const str = String(value);
+      if (!candidates.includes(str)) candidates.push(str);
+    };
+
+    switch (t) {
+      case "null": {
+        pushCandidate("null");
+        break;
       }
+      case "string": {
+        if (wantsUUID) {
+          const uuid = generateUUIDv4(rnd);
+          pushCandidate(fitLength(uuid, stringLengthOpts));
+        }
 
-      if (expectsBase64) {
-        const base64Value = sampleBase64String({
-          rnd,
-          byteLength: logicalByteLengthHint,
-          minChars: minL,
-          maxChars: maxL,
-          exactChars: exactLen,
+        if (fmt === "ulid") {
+          const ulid = generateULID(rnd);
+          pushCandidate(fitLength(ulid, stringLengthOpts));
+        }
+
+        if (expectsBase64) {
+          const base64Value = sampleBase64String({
+            rnd,
+            byteLength: logicalByteLengthHint,
+            minChars: minL,
+            maxChars: maxL,
+            exactChars: exactLen,
+          });
+          if (base64Value !== null && base64Value !== undefined) {
+            pushCandidate(base64Value);
+          }
+        }
+
+        const temporalLiteral = sampleTemporalStringLiteral(fmt, logicalType);
+        if (temporalLiteral !== null) {
+          pushCandidate(temporalLiteral);
+        }
+
+        if (expectsDurationString) {
+          pushCandidate("P1DT2H3M4S");
+        }
+
+        if (patternRegex && regexSourceEquals(patternRegex, RX_UPPER_SNAKE)) {
+          pushCandidate("DEFAULT_CODE");
+        }
+
+        if (patternRegex) {
+          const patternSample = sampleStringForPattern(patternRegex, {
+            stringLengthOpts,
+            path,
+          });
+          if (patternSample !== null && patternSample !== undefined) {
+            pushCandidate(patternSample);
+          }
+        }
+
+        if (!expectsBase64) {
+          let s = genStrBase();
+          if (fmt === "email") {
+            s = `user_${Math.floor(rnd() * 1e6)}@example.com`;
+          } else if (fmt === "uri" || fmt === "url") {
+            s = `https://example.com/${encodeURIComponent(path)}`;
+          } else if (
+            fmt &&
+            Object.prototype.hasOwnProperty.call(SAMPLE_FORMAT_VALUES, fmt)
+          ) {
+            s = SAMPLE_FORMAT_VALUES[fmt];
+          }
+          pushCandidate(fitLength(s, stringLengthOpts));
+        }
+
+        pushCandidate(fitLength(genStrBase(), stringLengthOpts));
+        break;
+      }
+      case "integer":
+      case "int":
+      case "long": {
+        const temporalNumber = sampleTemporalNumber(logicalType);
+        if (
+          typeof temporalNumber === "number" &&
+          respectsNumericConstraints(temporalNumber, numericConstraints)
+        ) {
+          pushCandidate(String(Math.trunc(temporalNumber)));
+        }
+
+        const value = pickNumberWithinConstraints(numericConstraints, rnd, {
+          integer: true,
+          multipleOf,
         });
-        if (base64Value !== null && base64Value !== undefined) {
-          pushCandidate(base64Value);
+        pushCandidate(
+          formatNumberForOutput(value, { integer: true, multipleOf }),
+        );
+        break;
+      }
+      case "number":
+      case "float":
+      case "double": {
+        const value = pickNumberWithinConstraints(numericConstraints, rnd, {
+          integer: false,
+          multipleOf,
+        });
+        pushCandidate(
+          formatNumberForOutput(value, { integer: false, multipleOf }),
+        );
+        break;
+      }
+      case "decimal": {
+        const sample = sampleDecimalString(decimalMeta) ?? "0";
+        pushCandidate(sample);
+        break;
+      }
+      case "boolean": {
+        let boolSample = typeof rnd === "function" ? rnd() >= 0.5 : null;
+        if (boolSample === null) {
+          const baseSeed = normalizeSeedBase(
+            PREFILL_DEPENDENCIES.getSeedBase(),
+          );
+          boolSample = (baseSeed & 1) === 1;
         }
-      }
-
-      const temporalLiteral = sampleTemporalStringLiteral(fmt, logicalType);
-      if (temporalLiteral !== null) {
-        pushCandidate(temporalLiteral);
-      }
-
-      if (expectsDurationString) {
-        pushCandidate("P1DT2H3M4S");
-      }
-
-      if (patternRegex && regexSourceEquals(patternRegex, RX_UPPER_SNAKE)) {
-        pushCandidate("DEFAULT_CODE");
-      }
-
-      if (patternRegex) {
-        const patternSample = sampleStringForPattern(patternRegex, { stringLengthOpts, path });
-        if (patternSample !== null && patternSample !== undefined) {
-          pushCandidate(patternSample);
+        const hasBooleanDefault =
+          Object.prototype.hasOwnProperty.call(f, "default") &&
+          typeof f.default === "boolean";
+        const stateKey =
+          context && (f?.path || f?.name) ? f.path || f.name : null;
+        let state;
+        if (stateKey) {
+          if (!context.booleanPrefillState) {
+            context.booleanPrefillState = new Map();
+          }
+          state = context.booleanPrefillState.get(stateKey) || {
+            last: undefined,
+            avoidedDefault: false,
+          };
         }
-      }
-
-      if (!expectsBase64) {
-        let s = genStrBase();
-        if (fmt === "email") {
-          s = `user_${Math.floor(rnd() * 1e6)}@example.com`;
-        } else if (fmt === "uri" || fmt === "url") {
-          s = `https://example.com/${encodeURIComponent(path)}`;
-        } else if (fmt && Object.prototype.hasOwnProperty.call(SAMPLE_FORMAT_VALUES, fmt)) {
-          s = SAMPLE_FORMAT_VALUES[fmt];
+        let avoidDefault = skipSchemaDefaults && hasBooleanDefault;
+        if (state && state.avoidedDefault) {
+          avoidDefault = false;
         }
-        pushCandidate(fitLength(s, stringLengthOpts));
-      }
-
-      pushCandidate(fitLength(genStrBase(), stringLengthOpts));
-      break;
-    }
-    case "integer":
-    case "int":
-    case "long": {
-      const temporalNumber = sampleTemporalNumber(logicalType);
-      if (typeof temporalNumber === "number" && respectsNumericConstraints(temporalNumber, numericConstraints)) {
-        pushCandidate(String(Math.trunc(temporalNumber)));
-      }
-
-      const value = pickNumberWithinConstraints(
-        numericConstraints,
-        rnd,
-        { integer: true, multipleOf }
-      );
-      pushCandidate(formatNumberForOutput(value, { integer: true, multipleOf }));
-      break;
-    }
-    case "number":
-    case "float":
-    case "double": {
-      const value = pickNumberWithinConstraints(
-        numericConstraints,
-        rnd,
-        { integer: false, multipleOf }
-      );
-      pushCandidate(formatNumberForOutput(value, { integer: false, multipleOf }));
-      break;
-    }
-    case "decimal": {
-      const sample = sampleDecimalString(decimalMeta) ?? "0";
-      pushCandidate(sample);
-      break;
-    }
-    case "boolean": {
-      let boolSample = typeof rnd === "function" ? rnd() >= 0.5 : null;
-      if (boolSample === null) {
-        const baseSeed = normalizeSeedBase(PREFILL_DEPENDENCIES.getSeedBase());
-        boolSample = (baseSeed & 1) === 1;
-      }
-      const hasBooleanDefault = Object.prototype.hasOwnProperty.call(f, "default")
-        && typeof f.default === "boolean";
-      const stateKey = context && (f?.path || f?.name) ? (f.path || f.name) : null;
-      let state;
-      if (stateKey) {
-        if (!context.booleanPrefillState) context.booleanPrefillState = new Map();
-        state = context.booleanPrefillState.get(stateKey) || { last: undefined, avoidedDefault: false };
-      }
-      let avoidDefault = skipSchemaDefaults && hasBooleanDefault;
-      if (state && state.avoidedDefault) {
-        avoidDefault = false;
-      }
-      if (avoidDefault) {
-        const defaultBool = Boolean(f.default);
-        if (boolSample === defaultBool) {
-          boolSample = !defaultBool;
+        if (avoidDefault) {
+          const defaultBool = Boolean(f.default);
+          if (boolSample === defaultBool) {
+            boolSample = !defaultBool;
+          }
         }
+        if (state && state.last === boolSample) {
+          boolSample = !boolSample;
+        }
+        if (stateKey) {
+          const defaultBool = hasBooleanDefault
+            ? Boolean(f.default)
+            : undefined;
+          const avoidedDefault =
+            state.avoidedDefault ||
+            (hasBooleanDefault && boolSample !== defaultBool);
+          context.booleanPrefillState.set(stateKey, {
+            last: boolSample,
+            avoidedDefault,
+          });
+        }
+        pushCandidate(boolSample ? "true" : "false");
+        break;
       }
-      if (state && state.last === boolSample) {
-        boolSample = !boolSample;
+      case "array": {
+        const sampleArrayJson = buildCompoundSampleString(f, "array", context);
+        if (sampleArrayJson) {
+          pushCandidate(sampleArrayJson);
+        }
+        pushCandidate("[]");
+        break;
       }
-      if (stateKey) {
-        const defaultBool = hasBooleanDefault ? Boolean(f.default) : undefined;
-        const avoidedDefault = state.avoidedDefault || (hasBooleanDefault && boolSample !== defaultBool);
-        context.booleanPrefillState.set(stateKey, { last: boolSample, avoidedDefault });
+      case "object":
+      case "map": {
+        const sampleObjectJson = buildCompoundSampleString(f, t, context);
+        if (sampleObjectJson) {
+          pushCandidate(sampleObjectJson);
+        }
+        pushCandidate("{}");
+        break;
       }
-      pushCandidate(boolSample ? "true" : "false");
-      break;
-    }
-    case "array": {
-      const sampleArrayJson = buildCompoundSampleString(f, "array", context);
-      if (sampleArrayJson) {
-        pushCandidate(sampleArrayJson);
-      }
-      pushCandidate("[]");
-      break;
-    }
-    case "object":
-    case "map": {
-      const sampleObjectJson = buildCompoundSampleString(f, t, context);
-      if (sampleObjectJson) {
-        pushCandidate(sampleObjectJson);
-      }
-      pushCandidate("{}");
-      break;
-    }
-    case "bytes": {
-      const byteCount = Number.isFinite(logicalByteLengthHint) ? Number(logicalByteLengthHint) : undefined;
-      if (logicalType === "duration") {
-        const durationHex = sampleDurationHexString(rnd, byteCount);
-        if (durationHex) pushCandidate(durationHex);
-      }
-      const zeroHex = zeroFilledHexString(byteCount);
-      if (zeroHex) pushCandidate(zeroHex);
-      if (logicalType !== "duration") {
-        const randomHex = randomHexString(byteCount ?? 4, rnd);
-        if (randomHex) pushCandidate(randomHex);
-      }
-      break;
-    }
-    case "uuid": {
-      pushCandidate(generateUUIDv4(rnd));
-      break;
-    }
-    case "fixed": {
-      const size = num(f.size);
-      if (Number.isFinite(size) && size > 0) {
+      case "bytes": {
+        const byteCount = Number.isFinite(logicalByteLengthHint)
+          ? Number(logicalByteLengthHint)
+          : undefined;
         if (logicalType === "duration") {
-          const durationHex = sampleDurationHexString(rnd, size);
+          const durationHex = sampleDurationHexString(rnd, byteCount);
           if (durationHex) pushCandidate(durationHex);
-          const zeroHex = zeroFilledHexString(size);
-          if (zeroHex) pushCandidate(zeroHex);
-        } else {
-          const zeroHex = zeroFilledHexString(size);
-          if (zeroHex) pushCandidate(zeroHex);
-          const randomHex = randomHexString(size, rnd);
+        }
+        const zeroHex = zeroFilledHexString(byteCount);
+        if (zeroHex) pushCandidate(zeroHex);
+        if (logicalType !== "duration") {
+          const randomHex = randomHexString(byteCount ?? 4, rnd);
           if (randomHex) pushCandidate(randomHex);
         }
-      } else {
-        pushCandidate(genStrBase());
+        break;
       }
-      break;
+      case "uuid": {
+        pushCandidate(generateUUIDv4(rnd));
+        break;
+      }
+      case "fixed": {
+        const size = num(f.size);
+        if (Number.isFinite(size) && size > 0) {
+          if (logicalType === "duration") {
+            const durationHex = sampleDurationHexString(rnd, size);
+            if (durationHex) pushCandidate(durationHex);
+            const zeroHex = zeroFilledHexString(size);
+            if (zeroHex) pushCandidate(zeroHex);
+          } else {
+            const zeroHex = zeroFilledHexString(size);
+            if (zeroHex) pushCandidate(zeroHex);
+            const randomHex = randomHexString(size, rnd);
+            if (randomHex) pushCandidate(randomHex);
+          }
+        } else {
+          pushCandidate(genStrBase());
+        }
+        break;
+      }
+      default: {
+        pushCandidate(fitLength(genStrBase(), stringLengthOpts));
+        break;
+      }
     }
-    default: {
-      pushCandidate(fitLength(genStrBase(), stringLengthOpts));
-      break;
+
+    if (deferredDefault !== null) {
+      pushCandidate(deferredDefault);
     }
-  }
 
-  if (deferredDefault !== null) {
-    pushCandidate(deferredDefault);
-  }
-
-  for (const candidate of candidates) {
-    const validation = validatePrefillCandidate(candidate, f);
-    if (validation && validation.ok) {
-      return candidate;
+    for (const candidate of candidates) {
+      const validation = validatePrefillCandidate(candidate, f);
+      if (validation && validation.ok) {
+        return candidate;
+      }
     }
-  }
 
-  if (f.nullable === true) {
-    const nullable = "null";
-    const validation = validatePrefillCandidate(nullable, f);
-    if (validation && validation.ok) {
-      return nullable;
+    if (f.nullable === true) {
+      const nullable = "null";
+      const validation = validatePrefillCandidate(nullable, f);
+      if (validation && validation.ok) {
+        return nullable;
+      }
     }
-  }
 
-  return undefined;
+    return undefined;
   } finally {
     if (visitKey) context.visitedPrefill.delete(visitKey);
   }
@@ -1269,12 +1451,22 @@ function buildCompoundSampleString(spec, type, context) {
     if (!Array.isArray(value) || value.length === 0) return null;
   } else if (type === "map") {
     value = buildMapSampleValue(spec, context);
-    if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length === 0) {
+    if (
+      !value ||
+      typeof value !== "object" ||
+      Array.isArray(value) ||
+      Object.keys(value).length === 0
+    ) {
       return null;
     }
   } else {
     value = buildObjectSampleValue(spec, context);
-    if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length === 0) {
+    if (
+      !value ||
+      typeof value !== "object" ||
+      Array.isArray(value) ||
+      Object.keys(value).length === 0
+    ) {
       return null;
     }
   }
@@ -1295,8 +1487,14 @@ function buildArraySampleValue(spec, context) {
   if (!resolved) return undefined;
   if (resolved.kind === "avro") {
     const base = selectAvroPrimaryType(resolved.schema);
-    if (!base || typeof base !== "object" || base.type !== "array") return undefined;
-    const itemResolved = { schema: base.items, kind: "avro", path: `${resolved.path}[]` };
+    if (!base || typeof base !== "object" || base.type !== "array") {
+      return undefined;
+    }
+    const itemResolved = {
+      schema: base.items,
+      kind: "avro",
+      path: `${resolved.path}[]`,
+    };
     const itemValue = buildSampleFromSchema(itemResolved, context);
     if (itemValue === undefined) return [];
     return [itemValue];
@@ -1307,7 +1505,11 @@ function buildArraySampleValue(spec, context) {
     let items = resolved.schema.items;
     if (Array.isArray(items)) items = items[0];
     if (!items || typeof items !== "object") return [];
-    const itemResolved = { schema: items, kind: "json", path: `${resolved.path}[]` };
+    const itemResolved = {
+      schema: items,
+      kind: "json",
+      path: `${resolved.path}[]`,
+    };
     const itemValue = buildSampleFromSchema(itemResolved, context);
     if (itemValue === undefined) return [];
     return [itemValue];
@@ -1320,15 +1522,30 @@ function buildMapSampleValue(spec, context) {
   if (!resolved) return undefined;
   if (resolved.kind === "avro") {
     const base = selectAvroPrimaryType(resolved.schema);
-    if (!base || typeof base !== "object" || base.type !== "map") return undefined;
-    const valueResolved = { schema: base.values, kind: "avro", path: `${resolved.path}{}` };
+    if (!base || typeof base !== "object" || base.type !== "map") {
+      return undefined;
+    }
+    const valueResolved = {
+      schema: base.values,
+      kind: "avro",
+      path: `${resolved.path}{}`,
+    };
     const valueSample = buildSampleFromSchema(valueResolved, context);
     if (valueSample === undefined) return {};
     return { sample_key: valueSample };
   }
   if (resolved.kind === "json") {
-    const sampleObject = buildJsonValueFromSchema(resolved.schema, resolved.path, context);
-    if (sampleObject && typeof sampleObject === "object" && !Array.isArray(sampleObject) && Object.keys(sampleObject).length > 0) {
+    const sampleObject = buildJsonValueFromSchema(
+      resolved.schema,
+      resolved.path,
+      context,
+    );
+    if (
+      sampleObject &&
+      typeof sampleObject === "object" &&
+      !Array.isArray(sampleObject) &&
+      Object.keys(sampleObject).length > 0
+    ) {
       return sampleObject;
     }
     return {};
@@ -1340,7 +1557,9 @@ function buildObjectSampleValue(spec, context) {
   const resolved = resolveSchemaForField(spec);
   if (!resolved) return undefined;
   const sample = buildSampleFromSchema(resolved, context);
-  if (!sample || typeof sample !== "object" || Array.isArray(sample)) return undefined;
+  if (!sample || typeof sample !== "object" || Array.isArray(sample)) {
+    return undefined;
+  }
   return sample;
 }
 
@@ -1364,12 +1583,19 @@ function resolveSchemaForField(spec) {
 }
 
 function resolveAvroSubschema(schema, segments) {
-  if (!schema || typeof schema !== "object" || !Array.isArray(segments)) return null;
+  if (!schema || typeof schema !== "object" || !Array.isArray(segments)) {
+    return null;
+  }
   let node = schema;
   if (segments.length === 0) return node;
   for (const segment of segments) {
     const base = selectAvroPrimaryType(node);
-    if (!base || typeof base !== "object" || base.type !== "record" || !Array.isArray(base.fields)) {
+    if (
+      !base ||
+      typeof base !== "object" ||
+      base.type !== "record" ||
+      !Array.isArray(base.fields)
+    ) {
       return null;
     }
     const field = base.fields.find((f) => f && f.name === segment);
@@ -1411,14 +1637,20 @@ function isAvroNullishType(node) {
 }
 
 function resolveJsonSubschema(schema, segments) {
-  if (!schema || typeof schema !== "object" || !Array.isArray(segments)) return null;
+  if (!schema || typeof schema !== "object" || !Array.isArray(segments)) {
+    return null;
+  }
   if (segments.length === 0) return schema;
   let node = schema;
   for (const segment of segments) {
     const info = extractJsonTypeInfo(node);
     if (info.type !== "object") return null;
     const props = node.properties;
-    if (!props || typeof props !== "object" || !Object.prototype.hasOwnProperty.call(props, segment)) {
+    if (
+      !props ||
+      typeof props !== "object" ||
+      !Object.prototype.hasOwnProperty.call(props, segment)
+    ) {
       return null;
     }
     node = props[segment];
@@ -1449,10 +1681,20 @@ function buildAvroValueFromSchema(schema, pathHint, context) {
   const base = selectAvroPrimaryType(schema);
   if (base === null || base === undefined) return undefined;
   if (typeof base === "string") {
-    const spec = { path: pathHint, name: pathHint, type: base, required: true, nullable: false };
+    const spec = {
+      path: pathHint,
+      name: pathHint,
+      type: base,
+      required: true,
+      nullable: false,
+    };
     const value = prefillValue(spec, context);
     if (value === undefined) return undefined;
-    try { return coerceBySpec(value, spec); } catch { return value; }
+    try {
+      return coerceBySpec(value, spec);
+    } catch {
+      return value;
+    }
   }
   if (Array.isArray(base)) {
     return buildAvroValueFromSchema(base, pathHint, context);
@@ -1476,27 +1718,46 @@ function buildAvroValueFromSchema(schema, pathHint, context) {
       return sample;
     }
     case "array": {
-      const itemValue = buildAvroValueFromSchema(base.items, `${pathHint}[]`, context);
+      const itemValue = buildAvroValueFromSchema(
+        base.items,
+        `${pathHint}[]`,
+        context,
+      );
       if (itemValue === undefined) return [];
       return [itemValue];
     }
     case "map": {
-      const valueSample = buildAvroValueFromSchema(base.values, `${pathHint}{}`, context);
+      const valueSample = buildAvroValueFromSchema(
+        base.values,
+        `${pathHint}{}`,
+        context,
+      );
       if (valueSample === undefined) return {};
       return { sample_key: valueSample };
     }
     case "enum": {
-      if (Array.isArray(base.symbols) && base.symbols.length > 0) return base.symbols[0];
-      const spec = { path: pathHint, name: pathHint, type: "enum", enum: Array.isArray(base.symbols) ? base.symbols.slice() : [] };
+      if (Array.isArray(base.symbols) && base.symbols.length > 0) {
+        return base.symbols[0];
+      }
+      const spec = {
+        path: pathHint,
+        name: pathHint,
+        type: "enum",
+        enum: Array.isArray(base.symbols) ? base.symbols.slice() : [],
+      };
       const value = prefillValue(spec, context);
-      return value !== undefined ? value : (spec.enum && spec.enum[0]);
+      return value !== undefined ? value : spec.enum && spec.enum[0];
     }
     default: {
       const spec = avroSchemaToSpec(base, pathHint);
       if (!spec) return undefined;
       const value = prefillValue(spec, context);
       if (value === undefined) return undefined;
-      try { return coerceBySpec(value, spec); } catch { return value; }
+      try {
+        return coerceBySpec(value, spec);
+      } catch {
+        return value;
+      }
     }
   }
 }
@@ -1504,7 +1765,13 @@ function buildAvroValueFromSchema(schema, pathHint, context) {
 function avroSchemaToSpec(node, pathHint) {
   if (node === null || node === undefined) return null;
   if (typeof node === "string") {
-    return { path: pathHint, name: pathHint, type: node, required: true, nullable: false };
+    return {
+      path: pathHint,
+      name: pathHint,
+      type: node,
+      required: true,
+      nullable: false,
+    };
   }
   if (Array.isArray(node)) {
     const primary = selectAvroPrimaryType(node);
@@ -1532,7 +1799,9 @@ function avroSchemaToSpec(node, pathHint) {
   if (node.minLength !== undefined) spec.minLength = node.minLength;
   if (node.maxLength !== undefined) spec.maxLength = node.maxLength;
   if (node.default !== undefined) spec.default = node.default;
-  if (node.type === "enum" && Array.isArray(node.symbols)) spec.enum = node.symbols.slice();
+  if (node.type === "enum" && Array.isArray(node.symbols)) {
+    spec.enum = node.symbols.slice();
+  }
   return spec;
 }
 
@@ -1544,13 +1813,21 @@ function jsonSchemaNodeAllowsNull(schema) {
       if (typeof entry === "string") {
         return entry.toLowerCase() === "null";
       }
-      if (entry && typeof entry === "object" && typeof entry.type === "string") {
+      if (
+        entry &&
+        typeof entry === "object" &&
+        typeof entry.type === "string"
+      ) {
         return entry.type.toLowerCase() === "null";
       }
       return false;
     });
   }
-  if (typeFacet && typeof typeFacet === "object" && typeof typeFacet.type === "string") {
+  if (
+    typeFacet &&
+    typeof typeFacet === "object" &&
+    typeof typeFacet.type === "string"
+  ) {
     return typeFacet.type.toLowerCase() === "null";
   }
   return typeof typeFacet === "string" && typeFacet.toLowerCase() === "null";
@@ -1578,16 +1855,28 @@ function jsonSchemaNodeToSpec(schema, pathHint) {
   }
   if (schema.pattern !== undefined) spec.pattern = schema.pattern;
   if (schema.format !== undefined) spec.format = schema.format;
-  if (schema.contentEncoding !== undefined) spec.contentEncoding = schema.contentEncoding;
-  if (schema.contentMediaType !== undefined) spec.contentMediaType = schema.contentMediaType;
+  if (schema.contentEncoding !== undefined) {
+    spec.contentEncoding = schema.contentEncoding;
+  }
+  if (schema.contentMediaType !== undefined) {
+    spec.contentMediaType = schema.contentMediaType;
+  }
   if (schema.minimum !== undefined) spec.minimum = schema.minimum;
   if (schema.maximum !== undefined) spec.maximum = schema.maximum;
-  if (schema.exclusiveMinimum !== undefined) spec.exclusiveMinimum = schema.exclusiveMinimum;
-  if (schema.exclusiveMaximum !== undefined) spec.exclusiveMaximum = schema.exclusiveMaximum;
+  if (schema.exclusiveMinimum !== undefined) {
+    spec.exclusiveMinimum = schema.exclusiveMinimum;
+  }
+  if (schema.exclusiveMaximum !== undefined) {
+    spec.exclusiveMaximum = schema.exclusiveMaximum;
+  }
   if (schema.multipleOf !== undefined) spec.multipleOf = schema.multipleOf;
   if (schema.minLength !== undefined) spec.minLength = schema.minLength;
   if (schema.maxLength !== undefined) spec.maxLength = schema.maxLength;
-  if (schema.examples && Array.isArray(schema.examples) && schema.examples.length > 0) {
+  if (
+    schema.examples &&
+    Array.isArray(schema.examples) &&
+    schema.examples.length > 0
+  ) {
     spec.examples = schema.examples.slice();
   }
   if (schema.logicalType !== undefined) spec.logicalType = schema.logicalType;
@@ -1596,7 +1885,7 @@ function jsonSchemaNodeToSpec(schema, pathHint) {
 
 function coercePrefillPrimitive(candidate, spec) {
   if (candidate === undefined) return undefined;
-  const type = (spec && spec.type ? String(spec.type).toLowerCase() : "");
+  const type = spec && spec.type ? String(spec.type).toLowerCase() : "";
   if (candidate === null) {
     return spec && spec.nullable ? null : candidate;
   }
@@ -1631,29 +1920,51 @@ function buildJsonValueFromSchema(schema, pathHint, context) {
   const info = extractJsonTypeInfo(schema);
   if (info.type === "object") {
     const obj = {};
-    const props = schema.properties && typeof schema.properties === "object"
-      ? Object.entries(schema.properties)
-      : [];
+    const props =
+      schema.properties && typeof schema.properties === "object"
+        ? Object.entries(schema.properties)
+        : [];
     for (const [key, childSchema] of props) {
       const childPath = pathHint ? `${pathHint}.${key}` : key;
-      const value = buildSampleFromSchema({ schema: childSchema, kind: "json", path: childPath }, context);
+      const value = buildSampleFromSchema(
+        { schema: childSchema, kind: "json", path: childPath },
+        context,
+      );
       if (value !== undefined) {
         obj[key] = value;
       }
     }
-    if (schema.patternProperties && typeof schema.patternProperties === "object") {
+    if (
+      schema.patternProperties &&
+      typeof schema.patternProperties === "object"
+    ) {
       const entries = Object.entries(schema.patternProperties);
       if (entries.length > 0) {
         const [pattern, patternSchema] = entries[0];
-        const childPath = pathHint ? `${pathHint}{${sanitizePatternKey(pattern)}}` : pattern;
-        const value = buildSampleFromSchema({ schema: patternSchema, kind: "json", path: childPath }, context);
+        const childPath = pathHint
+          ? `${pathHint}{${sanitizePatternKey(pattern)}}`
+          : pattern;
+        const value = buildSampleFromSchema(
+          { schema: patternSchema, kind: "json", path: childPath },
+          context,
+        );
         if (value !== undefined) {
           obj[pattern] = value;
         }
       }
     }
-    if (schema.additionalProperties && typeof schema.additionalProperties === "object") {
-      const value = buildSampleFromSchema({ schema: schema.additionalProperties, kind: "json", path: pathHint ? `${pathHint}.*` : "value" }, context);
+    if (
+      schema.additionalProperties &&
+      typeof schema.additionalProperties === "object"
+    ) {
+      const value = buildSampleFromSchema(
+        {
+          schema: schema.additionalProperties,
+          kind: "json",
+          path: pathHint ? `${pathHint}.*` : "value",
+        },
+        context,
+      );
       if (value !== undefined) {
         obj.additional = value;
       }
@@ -1664,7 +1975,10 @@ function buildJsonValueFromSchema(schema, pathHint, context) {
     let items = schema.items;
     if (Array.isArray(items)) items = items[0];
     if (!items || typeof items !== "object") return [];
-    const value = buildSampleFromSchema({ schema: items, kind: "json", path: `${pathHint}[]` }, context);
+    const value = buildSampleFromSchema(
+      { schema: items, kind: "json", path: `${pathHint}[]` },
+      context,
+    );
     if (value === undefined) return [];
     return [value];
   }
@@ -1701,12 +2015,22 @@ function extractJsonTypeInfo(schema) {
   if (Array.isArray(type)) {
     const flattened = type.map((branch) => {
       if (typeof branch === "string") return branch;
-      if (branch && typeof branch === "object" && typeof branch.type === "string") return branch.type;
+      if (
+        branch &&
+        typeof branch === "object" &&
+        typeof branch.type === "string"
+      ) {
+        return branch.type;
+      }
       return branch;
     });
     const nonNull = flattened.find((branch) => branch && branch !== "null");
     type = nonNull || flattened[0];
-  } else if (type && typeof type === "object" && typeof type.type === "string") {
+  } else if (
+    type &&
+    typeof type === "object" &&
+    typeof type.type === "string"
+  ) {
     type = type.type;
   }
   if (!type) type = "string";

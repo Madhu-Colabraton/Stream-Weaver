@@ -1,4 +1,5 @@
 """Lightweight messaging file detection helpers."""
+
 from __future__ import annotations
 
 import json
@@ -49,7 +50,9 @@ class MessagingDetectionResult:
 _Source = Union[str, Path, bytes, bytearray]
 
 
-def detect_messaging_file(source: _Source, *, filename: str | None = None) -> Optional[MessagingDetectionResult]:
+def detect_messaging_file(
+    source: _Source, *, filename: str | None = None
+) -> Optional[MessagingDetectionResult]:
     """Best-effort messaging file detector.
 
     Parameters
@@ -114,7 +117,9 @@ def detect_messaging_file(source: _Source, *, filename: str | None = None) -> Op
     return None
 
 
-def _coerce_source(source: _Source, filename: str | None) -> tuple[bytes, Optional[str]]:
+def _coerce_source(
+    source: _Source, filename: str | None
+) -> tuple[bytes, Optional[str]]:
     if isinstance(source, (str, Path)):
         path = Path(source)
         data = path.read_bytes()
@@ -135,7 +140,9 @@ def _detect_avro_binary(data: bytes) -> Optional[MessagingDetectionResult]:
     return None
 
 
-def _detect_json_payload(text: str, extension_hint: Optional[str]) -> Optional[MessagingDetectionResult]:
+def _detect_json_payload(
+    text: str, extension_hint: Optional[str]
+) -> Optional[MessagingDetectionResult]:
     try:
         parsed = json.loads(text)
     except json.JSONDecodeError:
@@ -205,7 +212,9 @@ def _format_json_schema_version(uri: str) -> str:
     return uri
 
 
-def _detect_asyncapi(text: str, extension_hint: Optional[str]) -> Optional[MessagingDetectionResult]:
+def _detect_asyncapi(
+    text: str, extension_hint: Optional[str]
+) -> Optional[MessagingDetectionResult]:
     if extension_hint not in {None, ".yaml", ".yml", ".json"}:
         return None
 
@@ -223,7 +232,9 @@ def _detect_asyncapi(text: str, extension_hint: Optional[str]) -> Optional[Messa
     )
 
 
-def _detect_openapi(text: str, extension_hint: Optional[str]) -> Optional[MessagingDetectionResult]:
+def _detect_openapi(
+    text: str, extension_hint: Optional[str]
+) -> Optional[MessagingDetectionResult]:
     if extension_hint not in {None, ".yaml", ".yml", ".json"}:
         return None
 
@@ -242,7 +253,9 @@ def _detect_openapi(text: str, extension_hint: Optional[str]) -> Optional[Messag
 
 
 def _count_openapi_paths(text: str) -> int:
-    paths_block = re.search(r"^\s*paths\s*:\s*(?:\n(?P<body>(?:\s{2,}.+\n?)+))", text, re.MULTILINE)
+    paths_block = re.search(
+        r"^\s*paths\s*:\s*(?:\n(?P<body>(?:\s{2,}.+\n?)+))", text, re.MULTILINE
+    )
     if not paths_block:
         return 0
 
@@ -254,11 +267,15 @@ def _count_openapi_paths(text: str) -> int:
     return count
 
 
-def _detect_proto(text: str, extension_hint: Optional[str]) -> Optional[MessagingDetectionResult]:
+def _detect_proto(
+    text: str, extension_hint: Optional[str]
+) -> Optional[MessagingDetectionResult]:
     if extension_hint not in {None, ".proto"}:
         return None
 
-    has_syntax = bool(re.search(r"^\s*syntax\s*=\s*\"proto[23]\"\s*;", text, re.MULTILINE))
+    has_syntax = bool(
+        re.search(r"^\s*syntax\s*=\s*\"proto[23]\"\s*;", text, re.MULTILINE)
+    )
     message_matches = re.findall(r"^\s*message\s+\w+", text, re.MULTILINE)
     service_matches = re.findall(r"^\s*service\s+\w+", text, re.MULTILINE)
 
@@ -286,7 +303,9 @@ def _detect_proto(text: str, extension_hint: Optional[str]) -> Optional[Messagin
     )
 
 
-def _detect_thrift(text: str, extension_hint: Optional[str]) -> Optional[MessagingDetectionResult]:
+def _detect_thrift(
+    text: str, extension_hint: Optional[str]
+) -> Optional[MessagingDetectionResult]:
     if extension_hint not in {None, ".thrift"}:
         return None
 
@@ -313,7 +332,9 @@ def _detect_thrift(text: str, extension_hint: Optional[str]) -> Optional[Messagi
     )
 
 
-def _detect_protobuf_binary(extension_hint: Optional[str]) -> Optional[MessagingDetectionResult]:
+def _detect_protobuf_binary(
+    extension_hint: Optional[str],
+) -> Optional[MessagingDetectionResult]:
     if extension_hint in {".pb", ".pbbin", ".pb.bin", ".bin", ".protobin", ".pb2"}:
         return MessagingDetectionResult(
             standard=MessagingStandard.PROTOBUF,
