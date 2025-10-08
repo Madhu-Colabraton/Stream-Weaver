@@ -145,4 +145,32 @@ def collect_subject_topics(
         unique_topics, client_properties=client_properties
     )
 
-    return unique_topics, subject_topics, topic_partitions, subject_candidates
+    zero_partition_topics = {
+        topic for topic, count in topic_partitions.items() if count == 0
+    }
+
+    filtered_partitions = {
+        topic: count for topic, count in topic_partitions.items() if count > 0
+    }
+
+    if zero_partition_topics:
+        subject_topics = {
+            subject: topic
+            for subject, topic in subject_topics.items()
+            if topic not in zero_partition_topics
+        }
+
+        for subject, candidates in list(subject_candidates.items()):
+            filtered_candidates = [
+                (topic, strategy)
+                for topic, strategy in candidates
+                if topic not in zero_partition_topics
+            ]
+            if filtered_candidates:
+                subject_candidates[subject] = filtered_candidates
+            else:
+                subject_candidates.pop(subject, None)
+
+    sorted_topics = sorted(filtered_partitions.keys())
+
+    return sorted_topics, subject_topics, filtered_partitions, subject_candidates

@@ -18,6 +18,7 @@ from typing import (
     Mapping,
     Optional,
     Sequence,
+    Set,
     Tuple,
 )
 
@@ -670,9 +671,17 @@ class KafkaTransport:
 
         partition_counts: Dict[str, int] = {}
 
+        # Fetch metadata using the admin client first so we have visibility of
+        # all topics, including those without Schema Registry subjects.
+        admin_counts = self._fetch_partitions_with_admin_client(config, None)
+        if admin_counts:
+            partition_counts.update(admin_counts)
+
+        remaining = [topic for topic in cleaned if topic not in partition_counts]
+
         partitions_for = getattr(producer, "partitions_for", None)
-        if callable(partitions_for):
-            for topic in cleaned:
+        if callable(partitions_for) and remaining:
+            for topic in list(remaining):
                 try:
                     partitions = partitions_for(topic)
                 except Exception:  # pragma: no cover - backend quirks
@@ -681,8 +690,7 @@ class KafkaTransport:
                 count = self._count_partitions(partitions)
                 if count is not None:
                     partition_counts[topic] = count
-
-        remaining = [topic for topic in cleaned if topic not in partition_counts]
+            remaining = [topic for topic in remaining if topic not in partition_counts]
 
         list_topics_fn = getattr(producer, "list_topics", None)
         if callable(list_topics_fn) and remaining:
@@ -860,7 +868,9 @@ class KafkaTransport:
         return kwargs
 
     def _fetch_partitions_with_admin_client(
-        self, config: Mapping[str, str], topics: Iterable[str]
+        self,
+        config: Mapping[str, str],
+        topics: Iterable[str] | None = None,
     ) -> Dict[str, int]:
         admin_client = self._get_admin_client(config)
         if admin_client is None:
@@ -877,15 +887,16 @@ class KafkaTransport:
             extracted = self._extract_partition_counts_from_metadata(metadata, topics)
             partition_counts.update(extracted)
 
-        remaining = [topic for topic in topics if topic not in partition_counts]
-        for topic in remaining:
-            topic_metadata = self._invoke_list_topics(list_topics_fn, topic=topic)
-            if topic_metadata is None:
-                continue
-            extracted = self._extract_partition_counts_from_metadata(
-                topic_metadata, [topic]
-            )
-            partition_counts.update(extracted)
+        if topics is not None:
+            remaining = [topic for topic in topics if topic not in partition_counts]
+            for topic in remaining:
+                topic_metadata = self._invoke_list_topics(list_topics_fn, topic=topic)
+                if topic_metadata is None:
+                    continue
+                extracted = self._extract_partition_counts_from_metadata(
+                    topic_metadata, [topic]
+                )
+                partition_counts.update(extracted)
 
         return partition_counts
 
@@ -923,23 +934,34 @@ class KafkaTransport:
     def _extract_partition_counts_from_metadata(
         self,
         metadata: Any,
-        topics: Iterable[str],
+        topics: Iterable[str] | None,
     ) -> Dict[str, int]:
         result: Dict[str, int] = {}
-        topic_set = {topic for topic in topics if isinstance(topic, str) and topic}
-        if not topic_set:
-            return result
+        topic_set: Optional[Set[str]]
+        if topics is None:
+            topic_set = None
+        else:
+            topic_set = {topic for topic in topics if isinstance(topic, str) and topic}
+            if not topic_set:
+                return result
 
         topic_map = self._normalise_metadata_topics(metadata)
         if topic_map:
-            for topic in list(topic_set):
-                topic_meta = topic_map.get(topic)
+            items: Iterable[Tuple[str, Any]]
+            if topic_set is None:
+                items = list(topic_map.items())
+            else:
+                items = [(topic, topic_map.get(topic)) for topic in topic_set]
+            for topic, topic_meta in items:
                 if topic_meta is None:
                     continue
                 partitions = self._extract_partitions(topic_meta)
                 count = self._count_partitions(partitions)
                 if count is not None:
                     result[topic] = count
+            return result
+
+        if topic_set is None:
             return result
 
         for topic in topic_set:
