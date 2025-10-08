@@ -1,3 +1,4 @@
+import builtins
 import importlib.util
 import logging
 import sys
@@ -403,3 +404,34 @@ def test_kafka_transport_send_uses_subject_specific_topic(
     assert config["bootstrap.servers"] == "kafka:19092"
 
     assert not caplog.records
+
+
+def test_kafka_python_syntax_error_is_handled(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    transport = KafkaTransport(env={})
+    transport._producer_factory = None
+    caplog.set_level(logging.INFO)
+
+    real_import = builtins.__import__
+
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "kafka":
+            raise SyntaxError("invalid syntax")
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+
+    caplog.clear()
+    factory = transport._load_default_factory()
+
+    assert factory is None
+    assert (
+        transport._load_error
+        == "Kafka python backend could not be loaded. Install confluent-kafka "
+        "or a kafka-python distribution compatible with this Python version."
+    )
+    assert any(
+        "Kafka transport disabled: no producer backend available" in record.getMessage()
+        for record in caplog.records
+    )

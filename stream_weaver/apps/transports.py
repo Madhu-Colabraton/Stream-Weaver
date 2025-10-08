@@ -734,7 +734,7 @@ class KafkaTransport:
 
             self._admin_client_factory = admin_factory
             return factory
-        except ImportError:  # pragma: no cover - optional dependency
+        except (ImportError, SyntaxError):  # pragma: no cover - optional dependency
             ConfluentProducer = None  # noqa: F841
             ConfluentAdminClient = None  # noqa: F841
 
@@ -748,9 +748,18 @@ class KafkaTransport:
 
             self._producer_factory = factory
             return factory
-        except ImportError:  # pragma: no cover - optional dependency
-            self._load_error = "No Kafka producer backend is available."
-            LOGGER.info("Kafka transport disabled: no producer backend available")
+        except (
+            ImportError,
+            SyntaxError,
+        ) as exc:  # pragma: no cover - optional dependency
+            self._load_error = (
+                "Kafka python backend could not be loaded. Install confluent-kafka "
+                "or a kafka-python distribution compatible with this Python version."
+            )
+            LOGGER.info(
+                "Kafka transport disabled: no producer backend available (%s)",
+                exc.__class__.__name__,
+            )
             return None
 
     def _load_admin_factory(self) -> Callable[[Mapping[str, Any]], Any] | None:
