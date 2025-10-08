@@ -621,3 +621,112 @@ def test_avro_container_preview_handles_named_logical_types(
     expected_base64 = base64.b64encode(expected_decimal_bytes).decode("ascii")
     assert safe_preview["first"]["event_amount"] == f"base64:{expected_base64}"
     assert safe_preview["second"]["event_amount"] == f"base64:{expected_base64}"
+
+
+def test_avro_container_preview_handles_named_logical_type_references(
+    workflow: SchemaWorkflow,
+) -> None:
+    from fastavro.schema import parse_schema
+    from stream_weaver.apps.schema_studio import _json_safe_populated
+    from stream_weaver.core.coercion import _coerce_decimal_bytes
+
+    event_schema = {
+        "type": "record",
+        "name": "Wrapper",
+        "fields": [
+            {
+                "name": "first",
+                "type": {
+                    "type": "record",
+                    "name": "EventRecord",
+                    "fields": [
+                        {"name": "event_date", "type": {"type": "int", "logicalType": "date"}},
+                        {
+                            "name": "event_time",
+                            "type": {"type": "long", "logicalType": "time-micros"},
+                        },
+                        {
+                            "name": "event_timestamp",
+                            "type": {"type": "long", "logicalType": "timestamp-millis"},
+                        },
+                        {
+                            "name": "event_amount",
+                            "type": {
+                                "type": "bytes",
+                                "logicalType": "decimal",
+                                "precision": 9,
+                                "scale": 2,
+                            },
+                        },
+                    ],
+                },
+            },
+            {"name": "second", "type": "EventRecord"},
+            {"name": "third", "type": ["null", "EventRecord"], "default": None},
+        ],
+    }
+
+    event_date = datetime.date(2024, 2, 29)
+    event_time = datetime.time(6, 7, 8, 901234)
+    event_timestamp = datetime.datetime(
+        2023, 11, 20, 15, 42, 5, 678000, tzinfo=datetime.timezone.utc
+    )
+    event_amount = Decimal("123.45")
+
+    payload = {
+        "event_date": event_date,
+        "event_time": event_time,
+        "event_timestamp": event_timestamp,
+        "event_amount": event_amount,
+    }
+
+    record = {
+        "first": dict(payload),
+        "second": dict(payload),
+        "third": dict(payload),
+    }
+
+    buffer = io.BytesIO()
+    avro_writer(buffer, parse_schema(event_schema), [record])
+
+    fetch_result = workflow.fetch_schema(
+        SchemaSource(file_bytes=buffer.getvalue())
+    )
+    container_preview = fetch_result.avro_container
+    assert container_preview is not None
+
+    preview = container_preview.first_record
+    assert isinstance(preview, dict)
+
+    epoch_date = datetime.date(1970, 1, 1)
+    expected_days = (event_date - epoch_date).days
+    total_seconds = event_time.hour * 3600 + event_time.minute * 60 + event_time.second
+    expected_micros = total_seconds * 1_000_000 + event_time.microsecond
+    epoch_timestamp = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+    delta = event_timestamp - epoch_timestamp
+    expected_millis = (
+        delta.days * 86400 * 1_000 + delta.seconds * 1_000 + delta.microseconds // 1_000
+    )
+
+    decimal_schema = event_schema["fields"][0]["type"]["fields"][3]["type"]
+    expected_decimal_bytes = bytes(
+        _coerce_decimal_bytes(event_amount, decimal_schema, "bytes")
+    )
+
+    for branch_name in ("first", "second", "third"):
+        branch = preview.get(branch_name)
+        assert isinstance(branch, dict)
+        assert branch["event_date"] == expected_days
+        assert branch["event_time"] == expected_micros
+        assert branch["event_timestamp"] == expected_millis
+        amount_value = branch["event_amount"]
+        assert isinstance(amount_value, (bytes, bytearray, memoryview))
+        assert bytes(amount_value) == expected_decimal_bytes
+
+    safe_preview = _json_safe_populated(preview)
+    expected_base64 = base64.b64encode(expected_decimal_bytes).decode("ascii")
+    for branch_name in ("first", "second", "third"):
+        assert (
+            safe_preview[branch_name]["event_amount"]
+            == f"base64:{expected_base64}"
+        )
