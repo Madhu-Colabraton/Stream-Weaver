@@ -458,7 +458,8 @@ def test_kafka_transport_supports_confluent_admin_submodule(
         def __init__(self, config: Mapping[str, Any]):
             self.config = dict(config)
 
-    fake_admin_module.AdminClient = FakeAdminClient  # type: ignore[attr-defined]
+    # type: ignore[attr-defined]
+    fake_admin_module.AdminClient = FakeAdminClient
 
     monkeypatch.setitem(sys.modules, "confluent_kafka", fake_confluent)
     monkeypatch.setitem(sys.modules, "confluent_kafka.admin", fake_admin_module)
@@ -471,7 +472,9 @@ def test_kafka_transport_supports_confluent_admin_submodule(
     producer = factory({"bootstrap.servers": "example:9092"})
     assert isinstance(producer, FakeProducer)
 
-    admin_client = transport._admin_client_factory({"bootstrap.servers": "example:9092"})
+    admin_client = transport._admin_client_factory(
+        {"bootstrap.servers": "example:9092"}
+    )
     assert isinstance(admin_client, FakeAdminClient)
 
 
