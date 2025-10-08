@@ -4,6 +4,7 @@ import json
 import pathlib
 import sys
 from datetime import date, datetime, time, timezone
+from decimal import Decimal
 from io import BytesIO
 from typing import Any
 
@@ -368,6 +369,36 @@ def test_schema_studio_serializes_avro_bytes_record(client):
     assert payload["populated"]["values"] == expected_values
 
 
+def test_schema_studio_serializes_avro_decimal_record(client):
+    schema = {
+        "type": "record",
+        "name": "Invoice",
+        "fields": [
+            {
+                "name": "amount",
+                "type": {
+                    "type": "bytes",
+                    "logicalType": "decimal",
+                    "precision": 9,
+                    "scale": 2,
+                },
+            }
+        ],
+    }
+    record = {"amount": Decimal("123.45")}
+    buffer = BytesIO()
+    avro_writer(buffer, schema, [record])
+
+    data = {"file": (BytesIO(buffer.getvalue()), "invoice.avro")}
+
+    response = client.post("/api/load", data=data, content_type="multipart/form-data")
+    assert response.status_code == 200
+    payload = response.get_json()
+
+    expected_amount = base64.b64encode(b"09").decode("ascii")
+    assert payload["populated"]["amount"] == f"base64:{expected_amount}"
+
+
 def test_schema_studio_serializes_avro_time_record(client):
     schema = {
         "type": "record",
@@ -604,6 +635,58 @@ def test_kafka_producer_send_serialises_ack_bytes(
     assert payload["status"] == "queued"
     assert payload["ack"] == {"kafka": {"opaque": "✓", "sequence": ["\u0000", "mv"]}}
     assert payload["transport"] == {"topic": "demo.topic", "key": "binary-key"}
+
+
+def test_kafka_producer_send_returns_decimal_base64(
+    client, monkeypatch, registry_session_id
+):
+    decimal_schema = {
+        "type": "record",
+        "name": "Invoice",
+        "fields": [
+            {
+                "name": "amount",
+                "type": {
+                    "type": "bytes",
+                    "logicalType": "decimal",
+                    "precision": 9,
+                    "scale": 2,
+                },
+            }
+        ],
+    }
+
+    captured: dict[str, Any] = {}
+
+    def fake_deliver(kind, schema, instance, **kwargs):
+        captured["instance"] = instance
+        return DeliveryResult(
+            payload=json.dumps({"status": "queued", "ack": {}}).encode("utf-8"),
+            mimetype="application/json",
+            filename=None,
+            inline=True,
+            metadata={"status": "queued"},
+        )
+
+    monkeypatch.setattr(kafka_producer_module.workflow, "deliver", fake_deliver)
+
+    response = client.post(
+        "/kafka-producer/api/send",
+        json={
+            "subject": "stream-weaver.decimal-value",
+            "session": registry_session_id,
+            "kind": "avro",
+            "flattened_schema": decimal_schema,
+            "instance": {"amount": "123.45"},
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["validated_instance"] == {
+        "amount": base64.b64encode(b"09").decode("ascii")
+    }
+    assert captured["instance"]["amount"] == b"09"
 
 
 def test_kafka_producer_send_normalises_app_properties(
@@ -1424,3 +1507,38 @@ def test_kafka_consumer_consume_sanitizes_bytes_fields(client):
     validated = data["validated_instance"]
     assert validated["payload"] == payload_base64
     assert isinstance(validated["payload"], str)
+
+
+def test_kafka_consumer_consume_sanitizes_decimal_bytes(client):
+    subject = "stream-weaver.decimal-value"
+    decimal_schema = {
+        "type": "record",
+        "name": "Invoice",
+        "fields": [
+            {
+                "name": "amount",
+                "type": {
+                    "type": "bytes",
+                    "logicalType": "decimal",
+                    "precision": 9,
+                    "scale": 2,
+                },
+            }
+        ],
+    }
+    session = InMemorySchemaRegistrySession({subject: [json.dumps(decimal_schema)]})
+    session_id = SESSION_STORE.create(session, session_id="decimal-session")
+
+    response = client.post(
+        "/kafka-consumer/api/consume",
+        json={
+            "subject": subject,
+            "session": session_id,
+            "instance": {"amount": "123.45"},
+        },
+    )
+    assert response.status_code == 200
+    data = response.get_json()
+    validated = data["validated_instance"]
+    assert validated["amount"] == base64.b64encode(b"09").decode("ascii")
+    assert isinstance(validated["amount"], str)

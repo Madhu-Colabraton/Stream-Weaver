@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Optional, Set
 
+from copy import deepcopy
+
 from flask import Blueprint, jsonify, render_template, request, url_for
 
 from stream_weaver.core import FieldValidationError, SchemaProcessingError
@@ -12,6 +14,9 @@ from .registry import SESSION_STORE, SchemaRegistryError
 from .topics import collect_subject_topics
 from .workflows import ProducerWorkflow
 from .utils import convert_app_properties_payload
+from .json_utils import json_safe_data
+
+from server.validate_export import _normalize_avro_preview_types
 
 kafka_producer = Blueprint("kafka_producer", __name__, url_prefix="/kafka-producer")
 workflow = ProducerWorkflow(session_store=SESSION_STORE)
@@ -359,6 +364,7 @@ def api_send():
     kind = (payload.get("kind") or "").strip()
     if not kind:
         return jsonify(error="Provide the schema kind from the tree pane."), 400
+    kind_value = kind.lower()
 
     flattened_schema = payload.get("flattened_schema")
     if not isinstance(flattened_schema, dict):
@@ -368,13 +374,24 @@ def api_send():
         return jsonify(error="Instance must be a JSON object."), 400
 
     try:
-        validated = workflow.prepare_instance(kind, flattened_schema, instance)
+        validated = workflow.prepare_instance(kind_value, flattened_schema, instance)
     except FieldValidationError as exc:
         return jsonify(error=str(exc)), 400
 
+    preview_validated = validated
+    if kind_value == "avro":
+        try:
+            preview_validated = _normalize_avro_preview_types(
+                flattened_schema,
+                deepcopy(validated),
+            )
+        except Exception:  # pragma: no cover - defensive
+            preview_validated = deepcopy(validated)
+    safe_validated = json_safe_data(preview_validated)
+
     try:
         delivery = workflow.deliver(
-            kind,
+            kind_value,
             flattened_schema,
             validated,
             app_properties=normalised_app_properties,
@@ -401,7 +418,7 @@ def api_send():
     return jsonify(
         status=metadata.get("status", "queued"),
         ack=ack_payload,
-        validated_instance=validated,
-        kind=kind,
+        validated_instance=safe_validated,
+        kind=kind_value,
         transport=transport_payload,
     )

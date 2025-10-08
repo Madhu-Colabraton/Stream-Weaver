@@ -4,10 +4,13 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+from copy import deepcopy
 from typing import Any, Dict, Optional
 
 from stream_weaver.core import DeliveryResult, FetchError, SchemaSource, SchemaWorkflow
 from stream_weaver.core.types import WorkflowLoadResult
+
+from server.validate_export import _normalize_avro_preview_types
 
 from .registry import (
     SESSION_STORE,
@@ -381,6 +384,15 @@ class ConsumerWorkflow(ProducerWorkflow):
 
         load_result = self.load(SchemaSource(metadata=metadata))
         validated = self.prepare_instance(load_result.kind, load_result.flattened_schema, record)
+        preview_instance = validated
+        if load_result.kind == "avro":
+            try:
+                preview_instance = _normalize_avro_preview_types(
+                    load_result.flattened_schema,
+                    deepcopy(validated),
+                )
+            except Exception:  # pragma: no cover - defensive
+                preview_instance = deepcopy(validated)
         transport_options = {
             "session_id": session,
             "subject": subject,
@@ -396,6 +408,6 @@ class ConsumerWorkflow(ProducerWorkflow):
             "kind": load_result.kind,
             "ast": load_result.ast,
             "fields": load_result.fields,
-            "validated_instance": validated,
+            "validated_instance": preview_instance,
             "transport_ack": ack,
         }
