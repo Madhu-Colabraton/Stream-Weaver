@@ -80,6 +80,7 @@ const CURRENT = {
   flattened_schema: null,
   fields: null,
   seedBase: 0,
+  regenerateHits: 0,
   metadata: {},
   appProperties: null,
   collapsedPaths: new Set(),
@@ -327,6 +328,7 @@ function clearConsumerRenderedMessage({
   CURRENT.ast = null;
   CURRENT.flattened_schema = null;
   CURRENT.seedBase = 0;
+  CURRENT.regenerateHits = 0;
   if (!preserveMetadata) {
     CURRENT.metadata = {};
   }
@@ -1862,6 +1864,7 @@ function renderKafkaConsumerRecord(entry) {
   CURRENT.ast = ast;
   if (flattened && typeof flattened === "object") {
     CURRENT.flattened_schema = flattened;
+    CURRENT.regenerateHits = 0;
   }
   CURRENT.fields = Array.isArray(fields) ? fields : CURRENT.fields;
   const payloadGroupId = (() => {
@@ -7443,13 +7446,30 @@ function renderMergedFormTree(options = {}) {
     prefillMode = disablePrefillOption ? "disabled" : "auto";
   }
   const disablePrefill = prefillMode === "skip" || prefillMode === "disabled";
-  const renderReason =
-    options && typeof options === "object" && options.reason
-      ? String(options.reason)
-      : "";
-  const preferRandomNumericDefaults = renderReason === "regenerate";
-  const skipSchemaDefaults = renderReason === "regenerate";
-  const prefillContext = { preferRandomNumericDefaults, skipSchemaDefaults };
+  const renderReason = (() => {
+    if (!options || typeof options !== "object" || !options.reason) {
+      return "";
+    }
+    try {
+      return String(options.reason).trim().toLowerCase();
+    } catch {
+      return "";
+    }
+  })();
+  const isRegenerate = renderReason === "regenerate";
+  const preferRandomNumericDefaults = isRegenerate;
+  const skipSchemaDefaults = isRegenerate;
+  const regenerateHitCount = isRegenerate
+    ? Number.isFinite(CURRENT?.regenerateHits)
+      ? CURRENT.regenerateHits >>> 0
+      : 0
+    : 0;
+  const prefillContext = {
+    preferRandomNumericDefaults,
+    skipSchemaDefaults,
+    renderReason,
+    regenerateHitCount,
+  };
   const tree = buildFieldTree(specMap);
   const list = document.createElement("ul");
   list.className = "merged-list merged-root";
@@ -9678,7 +9698,17 @@ if (btnRegenerate) {
       return;
     }
 
-    CURRENT.seedBase = (CURRENT.seedBase + 1) >>> 0;
+    CURRENT.regenerateHits = (CURRENT.regenerateHits + 1) >>> 0;
+    try {
+      CURRENT.seedBase = prefillComputeDynamicSeedBase({
+        schema: CURRENT.flattened_schema,
+        hits: CURRENT.regenerateHits,
+        timestamp: Date.now(),
+      });
+      CURRENT.seedBase = CURRENT.seedBase >>> 0;
+    } catch {
+      CURRENT.seedBase = (CURRENT.seedBase + 1) >>> 0;
+    }
     renderMergedFormTree({ reason: "regenerate" });
 
     if (usesKafkaWorkflow) {
