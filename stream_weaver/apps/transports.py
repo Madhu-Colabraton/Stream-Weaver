@@ -35,6 +35,12 @@ _RECORD_NAME_PATTERN = re.compile(
 )
 
 
+_KAFKA_PYTHON_UNAVAILABLE_MESSAGE = (
+    "Kafka python backend could not be loaded. Install confluent-kafka "
+    "or a kafka-python distribution compatible with this Python version."
+)
+
+
 def _infer_topic_from_record_name(subject: str) -> Optional[str]:
     pivot = subject.rfind("-")
     while pivot > 0:
@@ -614,7 +620,15 @@ class KafkaTransport:
         if not config:
             return {}
 
-        producer = self._get_producer(config)
+        try:
+            producer = self._get_producer(config)
+        except SyntaxError as exc:  # pragma: no cover - defensive against buggy deps
+            self._load_error = _KAFKA_PYTHON_UNAVAILABLE_MESSAGE
+            LOGGER.info(
+                "Kafka transport disabled: no producer backend available (%s)",
+                exc.__class__.__name__,
+            )
+            return {}
         if producer is None:
             return {}
 
@@ -752,10 +766,7 @@ class KafkaTransport:
             ImportError,
             SyntaxError,
         ) as exc:  # pragma: no cover - optional dependency
-            self._load_error = (
-                "Kafka python backend could not be loaded. Install confluent-kafka "
-                "or a kafka-python distribution compatible with this Python version."
-            )
+            self._load_error = _KAFKA_PYTHON_UNAVAILABLE_MESSAGE
             LOGGER.info(
                 "Kafka transport disabled: no producer backend available (%s)",
                 exc.__class__.__name__,
