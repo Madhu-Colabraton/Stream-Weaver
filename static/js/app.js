@@ -484,13 +484,12 @@ function buildPayloadForTransport(previewPayload) {
     payload.kind = CURRENT.kind;
   }
   if (
-    CURRENT &&
-    CURRENT.flattened_schema &&
+    CURRENT?.flattened_schema &&
     typeof CURRENT.flattened_schema === "object"
   ) {
     payload.flattened_schema = CURRENT.flattened_schema;
   }
-  if (CURRENT && CURRENT.metadata && typeof CURRENT.metadata === "object") {
+  if (CURRENT?.metadata && typeof CURRENT.metadata === "object") {
     const clonedMetadata = { ...CURRENT.metadata };
     if (Object.keys(clonedMetadata).length > 0) {
       payload.schema_metadata = clonedMetadata;
@@ -547,7 +546,7 @@ function scheduleConsumerNextAutoPollTimer(options = {}) {
   if (!isKafkaConsumer) {
     return;
   }
-  const force = Boolean(options && options.force);
+  const force = Boolean(options?.force);
   const explicitDelay =
     options && Number.isFinite(options.delayMs)
       ? Math.max(0, options.delayMs)
@@ -972,7 +971,7 @@ function collectConsumerDispatchDetail(overrides = {}) {
     detail.partition = partitionText;
     if (Object.prototype.hasOwnProperty.call(overrides, "partition")) {
       detail.partitionProvided = true;
-    } else if (consumerState && consumerState.partitionManuallySelected) {
+    } else if (consumerState?.partitionManuallySelected) {
       detail.partitionProvided = true;
     }
   }
@@ -1080,12 +1079,12 @@ function resolveConsumerMessageContext(detail, payload) {
 
   pushSource(detail);
   pushSource(payload);
-  pushSource(detail && detail.payload);
-  pushSource(payload && payload.payload);
-  pushSource(detail && detail.metadata);
-  pushSource(payload && payload.metadata);
-  pushSource(detail && detail.transport);
-  pushSource(payload && payload.transport);
+  pushSource(detail?.payload);
+  pushSource(payload?.payload);
+  pushSource(detail?.metadata);
+  pushSource(payload?.metadata);
+  pushSource(detail?.transport);
+  pushSource(payload?.transport);
 
   sources.forEach((source) => {
     if (!source || typeof source !== "object") {
@@ -1651,7 +1650,7 @@ function renderKafkaConsumerRecord(entry) {
     eventDetail.version ??
     metadata.schema_version ??
     metadata.schemaVersion ??
-    (schemaMetadata && schemaMetadata.version);
+    schemaMetadata?.version;
   const kindValue = (() => {
     if (typeof payload.kind === "string") {
       return payload.kind;
@@ -2222,8 +2221,7 @@ function resolveConsumerRequestDetail(rawDetail) {
 
   if (!normalized.groupId) {
     const props =
-      registryState &&
-      registryState.clientProperties &&
+      registryState?.clientProperties &&
       typeof registryState.clientProperties === "object"
         ? registryState.clientProperties
         : null;
@@ -2515,7 +2513,7 @@ function resolveHttpDebugUrl(input, request) {
 }
 
 function resolveRequestContentType(request, init) {
-  const fromInit = normalizeHeaderValue(init && init.headers, "content-type");
+  const fromInit = normalizeHeaderValue(init?.headers, "content-type");
   if (fromInit) {
     return fromInit;
   }
@@ -2553,7 +2551,7 @@ async function readHttpDebugRequestBody(request, init, method) {
     return null;
   }
 
-  const bodyFromInit = init && init.body;
+  const bodyFromInit = init?.body;
   if (typeof bodyFromInit === "string") {
     return bodyFromInit;
   }
@@ -2967,7 +2965,7 @@ async function postConsumerEndpoint(endpoint, payload, actionLabel) {
       }
     } else {
       const text = await response.text();
-      responseBody = text && text.trim() ? text : null;
+      responseBody = text?.trim() ? text : null;
     }
 
     const statusCode =
@@ -3231,9 +3229,7 @@ async function handleConsumerNextEvent(event) {
     return;
   }
 
-  const isAutoRequest = Boolean(
-    event && event.detail && event.detail.auto === true,
-  );
+  const isAutoRequest = Boolean(event?.detail && event.detail.auto === true);
   clearConsumerNextAutoPollTimer();
   consumerState.pendingRequest = true;
   consumerState.isAdvancing = true;
@@ -3397,7 +3393,7 @@ const kafkaPartitionPlaceholderText = (() => {
   return "Partition (any)";
 })();
 const appRoot = document.body || document.documentElement;
-const dataset = appRoot && appRoot.dataset ? appRoot.dataset : {};
+const dataset = appRoot?.dataset ? appRoot.dataset : {};
 const httpDebugEnabledFlag =
   String(dataset.httpDebug || dataset.httpdebug || "").toLowerCase() === "true";
 httpDebugState.enabled = Boolean(httpDebugEnabledFlag && httpDebugTableBody);
@@ -3522,7 +3518,7 @@ function setButtonAvailability(button, enabled) {
 }
 
 function syncTreeDependentActionAvailability(treeReady) {
-  const schemaLoaded = Boolean(CURRENT && CURRENT.kind);
+  const schemaLoaded = Boolean(CURRENT?.kind);
   const enableActions = Boolean(schemaLoaded && treeReady);
 
   if (btnRegenerate) {
@@ -3615,7 +3611,7 @@ function inferRegistrySubjectForTopic(topic) {
     registryState && registryState.subjectByTopic instanceof Map
       ? registryState.subjectByTopic
       : null;
-  if (inverse && inverse.has(topicKey)) {
+  if (inverse?.has(topicKey)) {
     const entry = inverse.get(topicKey);
     if (entry instanceof Set) {
       const iterator = entry.values();
@@ -3656,7 +3652,7 @@ function inferRegistrySubjectForTopic(topic) {
           typeof opt.value === "string" &&
           opt.value.trim().toLowerCase() === candidate.toLowerCase(),
       );
-      if (match && match.value.trim()) {
+      if (match?.value.trim()) {
         return match.value.trim();
       }
     }
@@ -3914,8 +3910,7 @@ function refreshKafkaPartitionForTopicInput(options = {}) {
       : "");
   const topicValue = getSelectedKafkaTopic();
   const allowAutoSelect =
-    !isKafkaConsumer ||
-    !(consumerState && consumerState.partitionManuallySelected);
+    !isKafkaConsumer || !consumerState?.partitionManuallySelected;
   populateKafkaPartitionOptionsForTopic(topicValue, {
     subject: resolvedSubject,
     autoSelect: allowAutoSelect,
@@ -5356,11 +5351,7 @@ function showReadyStatus() {
 // ---------- Enable Load only if file OR URL present ----------
 function toggleLoadEnabled() {
   if (!btnLoad) return;
-  const hasFile = !!(
-    fileInput &&
-    fileInput.files &&
-    fileInput.files.length > 0
-  );
+  const hasFile = !!(fileInput?.files && fileInput.files.length > 0);
   const hasURL = schemaUrl ? schemaUrl.value.trim().length > 0 : false;
   btnLoad.disabled = !(hasFile || hasURL);
 }
@@ -5434,7 +5425,7 @@ if (schemaUrl) {
 }
 
 async function doLoad() {
-  const file = fileInput && fileInput.files && fileInput.files[0];
+  const file = fileInput?.files && fileInput.files[0];
   const url = schemaUrl ? schemaUrl.value.trim() : "";
 
   try {
@@ -6420,7 +6411,7 @@ function setControlGroupValue(controls, value, spec) {
 
   const normalizedValue =
     value === undefined || value === null ? "" : String(value);
-  const path = first && first.dataset ? first.dataset.path : null;
+  const path = first?.dataset ? first.dataset.path : null;
 
   if (first.tagName === "SELECT") {
     const options = Array.from(first.options || []);
@@ -6429,9 +6420,7 @@ function setControlGroupValue(controls, value, spec) {
         select.value = normalizedValue;
       });
       controls.forEach((select) => {
-        select.classList &&
-          select.classList.remove &&
-          select.classList.remove("invalid");
+        select.classList?.remove && select.classList.remove("invalid");
       });
       if (path) {
         refreshRecordSnapshotsForPath(path);
@@ -6581,10 +6570,7 @@ function populateFieldsFromProvided(raw, options = {}) {
 
   valueMap.forEach((entry, path) => {
     const spec = specByPath[path];
-    const label =
-      entry.displayPath ||
-      (entry.originalKeys && entry.originalKeys[0]) ||
-      path;
+    const label = entry.displayPath || entry.originalKeys?.[0] || path;
     applyCandidate(path, entry.value, spec, label, {
       force: false,
       count: true,
@@ -6655,7 +6641,7 @@ function buildFieldKeyCandidates(field, path) {
       candidates.add(segments[segments.length - 1]);
     }
   }
-  if (field && field.name) {
+  if (field?.name) {
     candidates.add(field.name);
   }
   return Array.from(candidates);
@@ -6876,8 +6862,7 @@ function releaseAppPropsMessageHeaderLocks({ silent = false } = {}) {
     }
     controls.forEach((ctrl, index) => {
       if (!ctrl) return;
-      const state =
-        record && record.controlStates ? record.controlStates[index] : null;
+      const state = record?.controlStates ? record.controlStates[index] : null;
       if (ctrl.dataset && ctrl.dataset.nullGuard === "true") {
         ctrl.disabled = true;
       } else if (
@@ -6961,7 +6946,7 @@ function applyAppPropsMessageHeader({ silent = false } = {}) {
 
     const previousValue = valueFromControlGroup(controls);
     const controlStates = controls.map((ctrl) => ({
-      disabled: Boolean(ctrl && ctrl.disabled),
+      disabled: Boolean(ctrl?.disabled),
     }));
 
     const ok = setControlGroupValue(controls, formatted, field);
@@ -7146,9 +7131,7 @@ function updateAppPropsUseButtonState({ isLoading = false } = {}) {
     return;
   }
   const hasFileSelected = Boolean(
-    appPropsFileInput &&
-      appPropsFileInput.files &&
-      appPropsFileInput.files.length > 0,
+    appPropsFileInput?.files && appPropsFileInput.files.length > 0,
   );
   const disableButton = !hasFileSelected || Boolean(isLoading);
   btnAppPropsUse.disabled = disableButton;
@@ -7186,7 +7169,7 @@ async function handleAppPropsUseClick() {
   updateAppPropsUseButtonState({ isLoading: true });
 
   const file = appPropsFileInput.files[0];
-  const label = file && file.name ? file.name : "app-properties.json";
+  const label = file?.name ? file.name : "app-properties.json";
   const extension = label.includes(".")
     ? label.split(".").pop().toLowerCase()
     : "";
@@ -7255,8 +7238,9 @@ async function handleAppPropsUseClick() {
   } catch (err) {
     console.error("Failed to process app-properties file:", err);
     clearAppPropertiesState();
-    const message =
-      err && err.message ? err.message : "Failed to read app-properties file.";
+    const message = err?.message
+      ? err.message
+      : "Failed to read app-properties file.";
     setStatus(message, "err");
   } finally {
     updateAppPropsUseButtonState();
@@ -7264,7 +7248,7 @@ async function handleAppPropsUseClick() {
 }
 
 function handleAppPropsMessageHeaderChange(event) {
-  const checked = Boolean(event && event.target && event.target.checked);
+  const checked = Boolean(event?.target && event.target.checked);
   if (!checked) {
     releaseAppPropsMessageHeaderLocks({ silent: false });
     return;
@@ -7283,7 +7267,7 @@ function handleAppPropsMessageHeaderChange(event) {
 }
 
 function handleAppPropsKafkaHeaderChange(event) {
-  const checked = Boolean(event && event.target && event.target.checked);
+  const checked = Boolean(event?.target && event.target.checked);
   if (
     checked &&
     (!(appPropsState.index instanceof Map) || appPropsState.index.size === 0)
@@ -7387,7 +7371,7 @@ function hasAppPropertiesContent(candidate) {
 // ---------- Single-line merged renderer (with tooltips) ----------
 function renderMergedFormTree(options = {}) {
   if (!treePane) return;
-  const hasSchemaLoaded = Boolean(CURRENT && CURRENT.kind);
+  const hasSchemaLoaded = Boolean(CURRENT?.kind);
 
   if (!hasSchemaLoaded) {
     treePane.innerHTML = "";
@@ -7399,7 +7383,7 @@ function renderMergedFormTree(options = {}) {
   removeAttributeIfPossible(treePane, "hidden");
 
   const schemaName =
-    CURRENT && CURRENT.metadata && typeof CURRENT.metadata.name === "string"
+    CURRENT?.metadata && typeof CURRENT.metadata.name === "string"
       ? CURRENT.metadata.name.trim()
       : "";
   const headingSuffix = schemaName ? ` [${escapeHtml(schemaName)}]` : "";
@@ -8110,11 +8094,7 @@ function createSpecRow(node, astNode, renderContext) {
     if (!spec.pattern || !patternRegex) return null;
     const sources = [combinedInfo, formatInfo, logicalInfo];
     for (const info of sources) {
-      if (
-        info &&
-        info.description &&
-        regexSourceEquals(patternRegex, info.regex)
-      ) {
+      if (info?.description && regexSourceEquals(patternRegex, info.regex)) {
         return info.description;
       }
     }
@@ -8866,7 +8846,7 @@ function valueFromControlGroup(controls) {
     }
     return "";
   }
-  if (first && first.dataset && first.dataset.byteField === "true") {
+  if (first?.dataset && first.dataset.byteField === "true") {
     const normalized = normalizeHexInput(first.value);
     if (first.value !== normalized) first.value = normalized;
     return normalized;
@@ -9246,7 +9226,7 @@ function enforceFormValidity() {
       : [];
 
   controls.forEach((ctrl) => {
-    if (ctrl && ctrl.classList) {
+    if (ctrl?.classList) {
       ctrl.classList.add("invalid");
     }
   });
@@ -9292,11 +9272,10 @@ function buildInstanceFromForm() {
     try {
       flatCoerced[path] = coerceBySpec(raw, spec);
     } catch (err) {
-      const info = err && err.coercion;
+      const info = err?.coercion;
       coercionErrors.push({
-        path: (info && info.path) || path,
-        message:
-          (info && info.message) || (err && err.message) || "Invalid value.",
+        path: info?.path || path,
+        message: info?.message || err?.message || "Invalid value.",
       });
     }
   });
@@ -9312,7 +9291,7 @@ function buildInstanceFromForm() {
 }
 
 function coerceBySpec(raw, spec) {
-  let t = spec && spec.type ? String(spec.type).toLowerCase() : "";
+  let t = spec?.type ? String(spec.type).toLowerCase() : "";
   if (Array.isArray(spec?.enum) && spec.enum.length > 0) return String(raw);
 
   if (spec && Object.prototype.hasOwnProperty.call(spec, "const")) {
@@ -10183,7 +10162,7 @@ if (
   typeof window.addEventListener === "function"
 ) {
   window.addEventListener("pageshow", (event) => {
-    if (event && event.persisted) {
+    if (event?.persisted) {
       resetAppForFreshNavigation({ preserveSchemaSources: false });
     }
   });
