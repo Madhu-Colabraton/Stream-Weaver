@@ -316,7 +316,8 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
 
         return response
 
-    def _extract_error_message(self, response: Response) -> Optional[str]:
+    @staticmethod
+    def _extract_error_message(response: Response) -> Optional[str]:
         try:
             payload = response.json()
         except ValueError:

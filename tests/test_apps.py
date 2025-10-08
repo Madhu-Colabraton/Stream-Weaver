@@ -473,7 +473,8 @@ def test_registry_session_upload(client, monkeypatch):
             self.base_url = settings.url
             self.client_properties = dict(client_properties or {})
 
-        def list_subjects(self):
+        @staticmethod
+        def list_subjects():
             return ["stream-weaver.customer-value", "stream-weaver.order-json"]
 
     import importlib

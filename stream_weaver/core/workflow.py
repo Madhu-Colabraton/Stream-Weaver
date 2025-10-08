@@ -211,7 +211,8 @@ class SchemaWorkflow:
 
         return "".join(chars)
 
-    def build_view_model(self, kind: str, flattened_schema: Dict[str, Any]) -> WorkflowLoadResult:
+    @staticmethod
+    def build_view_model(kind: str, flattened_schema: Dict[str, Any]) -> WorkflowLoadResult:
         ast = normalize_to_ordered_ast(flattened_schema, kind)
         if kind == "json":
             fields = build_json_field_specs(flattened_schema)
@@ -229,7 +230,8 @@ class SchemaWorkflow:
         return result
 
     # --------- A5 ---------
-    def prepare_instance(self, kind: str, schema: Dict[str, Any], instance: Dict[str, Any]) -> Dict[str, Any]:
+    @staticmethod
+    def prepare_instance(kind: str, schema: Dict[str, Any], instance: Dict[str, Any]) -> Dict[str, Any]:
         try:
             coerced = coerce_instance_by_fields(kind, schema, instance)
             validated = validate_and_render_export(kind, schema, coerced)
@@ -240,7 +242,8 @@ class SchemaWorkflow:
         return validated
 
     # --------- A6 ---------
-    def deliver(self, kind: str, schema: Dict[str, Any], instance: Dict[str, Any]) -> DeliveryResult:
+    @staticmethod
+    def deliver(kind: str, schema: Dict[str, Any], instance: Dict[str, Any]) -> DeliveryResult:
         if kind == "json":
             payload = json.dumps(instance, indent=2, ensure_ascii=False).encode("utf-8")
             return DeliveryResult(payload=payload, mimetype="application/json", filename="export.json")
@@ -263,7 +266,8 @@ class SchemaWorkflow:
     def _is_avro_object_container(data: bytes) -> bool:
         return len(data) >= 4 and data[:4] == b"Obj\x01"
 
-    def _extract_avro_container_preview(self, data: bytes) -> AvroContainerPreview:
+    @staticmethod
+    def _extract_avro_container_preview(data: bytes) -> AvroContainerPreview:
         try:
             reader = avro_reader(BytesIO(data))
         except Exception as exc:  # pragma: no cover - defensive
@@ -382,8 +386,8 @@ class SchemaWorkflow:
             )
         return WorkflowExportResult(validated_instance=validated, delivery=delivery)
 
+    @staticmethod
     def _build_debug_delivery(
-        self,
         kind: str,
         schema: Dict[str, Any],
         instance: Dict[str, Any],

@@ -423,7 +423,8 @@ class KafkaTransport:
 
         return final_candidate, role
 
-    def _looks_like_topic_record_suffix(self, candidate: str) -> bool:
+    @staticmethod
+    def _looks_like_topic_record_suffix(candidate: str) -> bool:
         pivot = candidate.rfind("-")
         while pivot > 0:
             record_name = candidate[pivot + 1 :]
@@ -1058,7 +1059,8 @@ class KafkaTransport:
             return payload.encode("utf-8")
         return self._serialise(record)
 
-    def _serialise(self, record: Mapping[str, Any]) -> bytes:
+    @staticmethod
+    def _serialise(record: Mapping[str, Any]) -> bytes:
         if isinstance(record, Mapping):
             existing = record.get("payload")
             if isinstance(existing, (bytes, bytearray, memoryview)):
@@ -1073,7 +1075,8 @@ class KafkaTransport:
 
         return json.dumps(record, default=_default, ensure_ascii=False).encode("utf-8")
 
-    def _normalise_headers(self, record: Mapping[str, Any]) -> List[Tuple[str, Optional[bytes]]]:
+    @staticmethod
+    def _normalise_headers(record: Mapping[str, Any]) -> List[Tuple[str, Optional[bytes]]]:
         headers_container = record.get("headers") if isinstance(record, Mapping) else None
         kafka_headers: Mapping[str, Any] = {}
         if isinstance(headers_container, Mapping):

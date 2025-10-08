@@ -14,7 +14,8 @@ class _MessageStub:
         self._partition = partition
         self._offset = offset
 
-    def error(self):  # pragma: no cover - compat shim
+    @staticmethod
+    def error():  # pragma: no cover - compat shim
         return None
 
     def topic(self) -> str:
