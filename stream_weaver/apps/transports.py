@@ -148,7 +148,10 @@ class KafkaTransport:
     # Configuration helpers
     # ------------------------------------------------------------------
     def _build_producer_config(
-        self, client_properties: Mapping[str, str] | None
+        self,
+        client_properties: Mapping[str, str] | None,
+        *,
+        include_consumer_tuning: bool = False,
     ) -> Optional[Dict[str, str]]:
         properties = dict(client_properties or {})
         config: Dict[str, str] = {}
@@ -193,18 +196,19 @@ class KafkaTransport:
             elif alias_value is not None and primary_value is None:
                 config[primary] = alias_value
 
-        passthrough_keys = (
-            "session.timeout.ms",
-            "heartbeat.interval.ms",
-            "max.poll.interval.ms",
-            "max.poll.records",
-        )
-        for key in passthrough_keys:
-            if key in properties and properties[key] is not None:
-                value_str = str(properties[key]).strip()
-                if value_str:
-                    config[key] = value_str
-                    property_overrides.add(key)
+        if include_consumer_tuning:
+            passthrough_keys = (
+                "session.timeout.ms",
+                "heartbeat.interval.ms",
+                "max.poll.interval.ms",
+                "max.poll.records",
+            )
+            for key in passthrough_keys:
+                if key in properties and properties[key] is not None:
+                    value_str = str(properties[key]).strip()
+                    if value_str:
+                        config[key] = value_str
+                        property_overrides.add(key)
 
         protocol_raw = config.get("security.protocol")
         protocol = str(protocol_raw).strip().upper() if protocol_raw is not None else ""
