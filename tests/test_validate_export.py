@@ -1,3 +1,5 @@
+from stream_weaver.core.coercion import coerce_instance_by_fields
+from server.validate_export import validate_and_render_export
 import pathlib
 import sys
 from datetime import date, datetime, time, timezone
@@ -8,10 +10,6 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-
-
-from server.validate_export import validate_and_render_export
-from stream_weaver.core.coercion import coerce_instance_by_fields
 
 
 def test_avro_null_field_allows_nullish_string():
@@ -131,7 +129,11 @@ def test_avro_named_type_deduplication_before_validation():
                     "type": "record",
                     "name": "text",
                     "fields": [
-                        {"name": "content", "type": ["null", "string"], "default": None},
+                        {
+                            "name": "content",
+                            "type": ["null", "string"],
+                            "default": None,
+                        },
                     ],
                 },
             },
@@ -141,7 +143,11 @@ def test_avro_named_type_deduplication_before_validation():
                     "type": "record",
                     "name": "text",
                     "fields": [
-                        {"name": "content", "type": ["null", "string"], "default": None},
+                        {
+                            "name": "content",
+                            "type": ["null", "string"],
+                            "default": None,
+                        },
                     ],
                 },
             },
@@ -192,9 +198,8 @@ def test_avro_int_range_error_is_human_readable():
     with pytest.raises(ValueError) as excinfo:
         validate_and_render_export("avro", schema, {"my_field1": 3_123_123_123})
 
-    assert (
-        "outside the valid range for Avro 'int' (-2147483648 to 2147483647)"
-        in str(excinfo.value)
+    assert "outside the valid range for Avro 'int' (-2147483648 to 2147483647)" in str(
+        excinfo.value
     )
 
 
@@ -204,11 +209,26 @@ def test_avro_temporal_logical_types_coerce_native_values():
         "name": "TemporalRecord",
         "fields": [
             {"name": "birth_date", "type": {"type": "int", "logicalType": "date"}},
-            {"name": "login_time_ms", "type": {"type": "int", "logicalType": "time-millis"}},
-            {"name": "login_time_us", "type": {"type": "long", "logicalType": "time-micros"}},
-            {"name": "created_at_ms", "type": {"type": "long", "logicalType": "timestamp-millis"}},
-            {"name": "created_at_us", "type": {"type": "long", "logicalType": "timestamp-micros"}},
-            {"name": "created_at_ns", "type": {"type": "long", "logicalType": "timestamp-nanos"}},
+            {
+                "name": "login_time_ms",
+                "type": {"type": "int", "logicalType": "time-millis"},
+            },
+            {
+                "name": "login_time_us",
+                "type": {"type": "long", "logicalType": "time-micros"},
+            },
+            {
+                "name": "created_at_ms",
+                "type": {"type": "long", "logicalType": "timestamp-millis"},
+            },
+            {
+                "name": "created_at_us",
+                "type": {"type": "long", "logicalType": "timestamp-micros"},
+            },
+            {
+                "name": "created_at_ns",
+                "type": {"type": "long", "logicalType": "timestamp-nanos"},
+            },
             {
                 "name": "local_created_ms",
                 "type": {"type": "long", "logicalType": "local-timestamp-millis"},

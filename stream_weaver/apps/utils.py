@@ -1,4 +1,5 @@
 """Utilities shared by app blueprints."""
+
 from __future__ import annotations
 
 import base64
@@ -63,13 +64,18 @@ def _deserialise_app_property_value(value: Any) -> Any:
         except json.JSONDecodeError:
             return value
     if isinstance(value, Mapping):
-        return {str(key): _deserialise_app_property_value(item) for key, item in value.items()}
+        return {
+            str(key): _deserialise_app_property_value(item)
+            for key, item in value.items()
+        }
     if isinstance(value, Iterable) and not isinstance(value, (bytes, bytearray)):
         return [_deserialise_app_property_value(item) for item in value]
     return value
 
 
-def encode_app_properties_to_avro(properties: Mapping[str, Any]) -> Tuple[bytes, Dict[str, Any]]:
+def encode_app_properties_to_avro(
+    properties: Mapping[str, Any],
+) -> Tuple[bytes, Dict[str, Any]]:
     serialisable: Dict[str, Any] = {}
     for key, raw in properties.items():
         if key is None:
@@ -89,19 +95,29 @@ def decode_app_properties_avro(data: bytes) -> Dict[str, Any]:
     try:
         reader = avro_reader(buffer)
     except Exception as exc:  # pragma: no cover - defensive against malformed files
-        raise ValueError("App-properties file is not a valid Avro object container.") from exc
+        raise ValueError(
+            "App-properties file is not a valid Avro object container."
+        ) from exc
 
     try:
         record = next(reader)
     except StopIteration as exc:
-        raise ValueError("App-properties Avro file did not contain any records.") from exc
+        raise ValueError(
+            "App-properties Avro file did not contain any records."
+        ) from exc
 
-    if isinstance(record, Mapping) and "entries" in record and isinstance(record["entries"], Mapping):
+    if (
+        isinstance(record, Mapping)
+        and "entries" in record
+        and isinstance(record["entries"], Mapping)
+    ):
         source = record["entries"]
     elif isinstance(record, Mapping):
         source = record
     else:
-        raise ValueError("App-properties Avro record must be a map or record with an 'entries' map.")
+        raise ValueError(
+            "App-properties Avro record must be a map or record with an 'entries' map."
+        )
 
     result: Dict[str, Any] = {}
     for key, value in source.items():
@@ -145,7 +161,9 @@ def convert_app_properties_payload(
 
 def send_delivery(delivery: DeliveryResult) -> Response:
     if delivery.inline or not delivery.filename:
-        response = current_app.response_class(delivery.payload, mimetype=delivery.mimetype)
+        response = current_app.response_class(
+            delivery.payload, mimetype=delivery.mimetype
+        )
     else:
         buffer = BytesIO(delivery.payload)
         response = send_file(

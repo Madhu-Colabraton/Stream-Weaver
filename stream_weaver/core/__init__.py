@@ -1,4 +1,5 @@
 """Shared workflow core for Stream-Weaver applications."""
+
 from .workflow import SchemaWorkflow
 from .types import (
     AvroContainerPreview,

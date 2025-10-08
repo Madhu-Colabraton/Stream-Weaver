@@ -3,16 +3,18 @@
 
 // --- static/js/kafkaPreview.js ---
 (function registerKafkaPreviewModule(globalObject) {
-  const globalTarget = (typeof globalObject === "object" && globalObject !== null)
-    ? globalObject
-    : (typeof globalThis === "object" && globalThis !== null)
-      ? globalThis
-      : (typeof window === "object" && window !== null)
-        ? window
-        : {};
+  const globalTarget =
+    typeof globalObject === "object" && globalObject !== null
+      ? globalObject
+      : typeof globalThis === "object" && globalThis !== null
+        ? globalThis
+        : typeof window === "object" && window !== null
+          ? window
+          : {};
 
   const NAMESPACE = "StreamWeaverKafkaPreview";
-  const KAFKA_PREVIEW_PLACEHOLDER = "// Kafka payload preview will appear here.";
+  const KAFKA_PREVIEW_PLACEHOLDER =
+    "// Kafka payload preview will appear here.";
   const KAFKA_PREVIEW_ERROR_TEXT = "Unable to render payload preview.";
 
   const noop = () => {};
@@ -30,9 +32,10 @@
     } = options;
 
     const helpers = {
-      removeAttributeIfPossible: typeof removeAttributeIfPossible === "function"
-        ? removeAttributeIfPossible
-        : noop,
+      removeAttributeIfPossible:
+        typeof removeAttributeIfPossible === "function"
+          ? removeAttributeIfPossible
+          : noop,
     };
 
     const shared = {
@@ -87,7 +90,11 @@
 
       const normalizedId = normaliseMessageIdValue(messageId);
 
-      if (normalizedId === null || normalizedId === undefined || normalizedId === "") {
+      if (
+        normalizedId === null ||
+        normalizedId === undefined ||
+        normalizedId === ""
+      ) {
         label.textContent = "";
         if ("hidden" in label) {
           label.hidden = true;
@@ -97,9 +104,10 @@
         return;
       }
 
-      const labelText = typeof normalizedId === "bigint"
-        ? `Message ID: ${normalizedId.toString()}`
-        : `Message ID: ${String(normalizedId)}`;
+      const labelText =
+        typeof normalizedId === "bigint"
+          ? `Message ID: ${normalizedId.toString()}`
+          : `Message ID: ${String(normalizedId)}`;
       label.textContent = labelText;
       if ("hidden" in label) {
         label.hidden = false;
@@ -122,10 +130,10 @@
         kafkaPreviewToggleHoverActive = false;
         kafkaPreviewTooltipHoverActive = false;
         if (
-          typeof document !== "undefined"
-          && document.activeElement === tooltip
-          && shared.kafkaMessagePreview
-          && typeof shared.kafkaMessagePreview.focus === "function"
+          typeof document !== "undefined" &&
+          document.activeElement === tooltip &&
+          shared.kafkaMessagePreview &&
+          typeof shared.kafkaMessagePreview.focus === "function"
         ) {
           shared.kafkaMessagePreview.focus();
         }
@@ -146,7 +154,10 @@
           delete preview.dataset.tip;
         }
         helpers.removeAttributeIfPossible(preview, "data-tip");
-        if (preview.classList && typeof preview.classList.remove === "function") {
+        if (
+          preview.classList &&
+          typeof preview.classList.remove === "function"
+        ) {
           preview.classList.remove("has-tip");
         }
       }
@@ -163,11 +174,11 @@
 
       const tipText = tooltip.textContent || "";
       const hasContent = tipText.trim().length > 0;
-      const shouldShow = hasContent && (
-        kafkaPreviewPinnedActive
-        || kafkaPreviewToggleHoverActive
-        || kafkaPreviewTooltipHoverActive
-      );
+      const shouldShow =
+        hasContent &&
+        (kafkaPreviewPinnedActive ||
+          kafkaPreviewToggleHoverActive ||
+          kafkaPreviewTooltipHoverActive);
 
       const toggle = shared.kafkaPreviewToggle;
       if (toggle) {
@@ -247,7 +258,11 @@
           return copy;
         }
 
-        if (hasArrayBuffer && typeof ArrayBuffer.isView === "function" && ArrayBuffer.isView(input)) {
+        if (
+          hasArrayBuffer &&
+          typeof ArrayBuffer.isView === "function" &&
+          ArrayBuffer.isView(input)
+        ) {
           const Ctor = input.constructor;
           try {
             const copy = new Ctor(input);
@@ -266,7 +281,11 @@
           }
         }
 
-        if (hasArrayBuffer && input instanceof ArrayBuffer && typeof input.slice === "function") {
+        if (
+          hasArrayBuffer &&
+          input instanceof ArrayBuffer &&
+          typeof input.slice === "function"
+        ) {
           const copy = input.slice(0);
           memo.set(input, copy);
           return copy;
@@ -276,7 +295,8 @@
           const mapClone = new Map();
           memo.set(input, mapClone);
           input.forEach((mapValue, mapKey) => {
-            const clonedKey = (mapKey && typeof mapKey === "object") ? cloneDeep(mapKey) : mapKey;
+            const clonedKey =
+              mapKey && typeof mapKey === "object" ? cloneDeep(mapKey) : mapKey;
             mapClone.set(clonedKey, cloneDeep(mapValue));
           });
           return mapClone;
@@ -293,9 +313,10 @@
 
         const proto = Object.getPrototypeOf(input);
         const objectTag = Object.prototype.toString.call(input);
-        const isPlainObject = proto === Object.prototype
-          || proto === null
-          || objectTag === "[object Object]";
+        const isPlainObject =
+          proto === Object.prototype ||
+          proto === null ||
+          objectTag === "[object Object]";
         if (isPlainObject) {
           const obj = {};
           memo.set(input, obj);
@@ -340,17 +361,21 @@
       };
 
       try {
-        return JSON.stringify(value, function stringifyPreviewReplacer(key, nestedValue) {
-          if (typeof nestedValue === "bigint") {
-            return nestedValue.toString();
-          }
-          if (nestedValue && typeof nestedValue === "object") {
-            if (register(nestedValue)) {
-              return "[Circular]";
+        return JSON.stringify(
+          value,
+          function stringifyPreviewReplacer(key, nestedValue) {
+            if (typeof nestedValue === "bigint") {
+              return nestedValue.toString();
             }
-          }
-          return nestedValue;
-        }, space);
+            if (nestedValue && typeof nestedValue === "object") {
+              if (register(nestedValue)) {
+                return "[Circular]";
+              }
+            }
+            return nestedValue;
+          },
+          space,
+        );
       } catch {
         return null;
       }
@@ -374,19 +399,23 @@
         return { ok: false, reason: "no-message" };
       }
 
-      const previewText = typeof consumer.renderedPreviewText === "string"
-        ? consumer.renderedPreviewText
-        : "";
+      const previewText =
+        typeof consumer.renderedPreviewText === "string"
+          ? consumer.renderedPreviewText
+          : "";
       applyKafkaPreviewText(previewText);
 
-      const tipText = typeof consumer.renderedPreviewTip === "string"
-        ? consumer.renderedPreviewTip
-        : "";
+      const tipText =
+        typeof consumer.renderedPreviewTip === "string"
+          ? consumer.renderedPreviewTip
+          : "";
       setKafkaPreviewTip(tipText);
 
       updateKafkaMessageIdLabel(consumer.renderedMessageId);
 
-      const payloadClone = cloneConsumerPreviewValue(consumer.renderedMessageValue);
+      const payloadClone = cloneConsumerPreviewValue(
+        consumer.renderedMessageValue,
+      );
 
       return {
         ok: true,
@@ -396,17 +425,23 @@
     }
 
     if (shared.kafkaMessagePreview) {
-      const initialPreview = (shared.kafkaMessagePreview.textContent || "").trim();
+      const initialPreview = (
+        shared.kafkaMessagePreview.textContent || ""
+      ).trim();
       if (
-        !initialPreview
-        || initialPreview === KAFKA_PREVIEW_PLACEHOLDER
-        || initialPreview === KAFKA_PREVIEW_ERROR_TEXT
+        !initialPreview ||
+        initialPreview === KAFKA_PREVIEW_PLACEHOLDER ||
+        initialPreview === KAFKA_PREVIEW_ERROR_TEXT
       ) {
         setKafkaPreviewTip("");
       }
     }
 
-    if (shared.kafkaPreviewToggle && shared.kafkaPreviewTooltip && shared.kafkaPreviewSection) {
+    if (
+      shared.kafkaPreviewToggle &&
+      shared.kafkaPreviewTooltip &&
+      shared.kafkaPreviewSection
+    ) {
       const handleToggleEnter = () => {
         if (shared.kafkaPreviewToggle.disabled) {
           return;
@@ -432,13 +467,25 @@
         updateKafkaPreviewTooltipVisibility();
       };
 
-      shared.kafkaPreviewToggle.addEventListener("mouseenter", handleToggleEnter);
-      shared.kafkaPreviewToggle.addEventListener("mouseleave", handleToggleLeave);
+      shared.kafkaPreviewToggle.addEventListener(
+        "mouseenter",
+        handleToggleEnter,
+      );
+      shared.kafkaPreviewToggle.addEventListener(
+        "mouseleave",
+        handleToggleLeave,
+      );
       shared.kafkaPreviewToggle.addEventListener("focus", handleToggleEnter);
       shared.kafkaPreviewToggle.addEventListener("blur", handleToggleLeave);
 
-      shared.kafkaPreviewTooltip.addEventListener("mouseenter", handleTooltipEnter);
-      shared.kafkaPreviewTooltip.addEventListener("mouseleave", handleTooltipLeave);
+      shared.kafkaPreviewTooltip.addEventListener(
+        "mouseenter",
+        handleTooltipEnter,
+      );
+      shared.kafkaPreviewTooltip.addEventListener(
+        "mouseleave",
+        handleTooltipLeave,
+      );
       shared.kafkaPreviewTooltip.addEventListener("focus", handleTooltipEnter);
       shared.kafkaPreviewTooltip.addEventListener("blur", handleTooltipLeave);
     }
@@ -449,8 +496,14 @@
           kafkaPreviewTooltipHoverActive = false;
           kafkaPreviewToggleHoverActive = false;
           setKafkaPreviewPinned(false);
-          if (shared.kafkaMessagePreview && typeof shared.kafkaMessagePreview.focus === "function") {
-            if (shared.kafkaPreviewToggle && typeof shared.kafkaPreviewToggle.focus === "function") {
+          if (
+            shared.kafkaMessagePreview &&
+            typeof shared.kafkaMessagePreview.focus === "function"
+          ) {
+            if (
+              shared.kafkaPreviewToggle &&
+              typeof shared.kafkaPreviewToggle.focus === "function"
+            ) {
               shared.kafkaPreviewToggle.focus();
             } else {
               shared.kafkaMessagePreview.focus();
@@ -476,7 +529,11 @@
         if (next && typeof shared.kafkaPreviewTooltip.focus === "function") {
           shared.kafkaPreviewTooltip.focus();
         }
-        if (!next && shared.kafkaMessagePreview && typeof shared.kafkaMessagePreview.focus === "function") {
+        if (
+          !next &&
+          shared.kafkaMessagePreview &&
+          typeof shared.kafkaMessagePreview.focus === "function"
+        ) {
           shared.kafkaMessagePreview.focus();
         }
       });
@@ -508,10 +565,10 @@
   };
 
   if (
-    typeof module === "object"
-    && module !== null
-    && typeof module.exports === "object"
-    && module.exports !== null
+    typeof module === "object" &&
+    module !== null &&
+    typeof module.exports === "object" &&
+    module.exports !== null
   ) {
     module.exports = moduleExports;
   }
@@ -522,9 +579,12 @@
 // --- static/js/prefill.js ---
 // Prefill RNG and sampling helpers extracted from app.js
 
-const PREFILL_GLOBAL_SCOPE = (typeof globalThis === "object" && globalThis !== null)
-  ? globalThis
-  : (typeof window !== "undefined" ? window : {});
+const PREFILL_GLOBAL_SCOPE =
+  typeof globalThis === "object" && globalThis !== null
+    ? globalThis
+    : typeof window !== "undefined"
+      ? window
+      : {};
 
 const PREFILL_DEPENDENCIES = {
   getSeedBase: () => 0,
@@ -536,18 +596,26 @@ function bytesToHexString(bytes) {
   if (!bytes) return "";
   const iterable = Array.isArray(bytes)
     ? bytes
-    : (typeof Buffer !== "undefined" && Buffer.isBuffer && Buffer.isBuffer(bytes))
+    : typeof Buffer !== "undefined" && Buffer.isBuffer && Buffer.isBuffer(bytes)
       ? Array.from(bytes.values())
-      : (bytes instanceof ArrayBuffer)
+      : bytes instanceof ArrayBuffer
         ? Array.from(new Uint8Array(bytes).values())
-        : (ArrayBuffer.isView && ArrayBuffer.isView(bytes))
-          ? Array.from(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength).values())
+        : ArrayBuffer.isView && ArrayBuffer.isView(bytes)
+          ? Array.from(
+              new Uint8Array(
+                bytes.buffer,
+                bytes.byteOffset,
+                bytes.byteLength,
+              ).values(),
+            )
           : Array.from(bytes);
   if (!iterable || iterable.length === 0) return "";
-  return iterable.map((b) => {
-    const n = Number(b) & 0xFF;
-    return n.toString(16).padStart(2, "0").toUpperCase();
-  }).join(" ");
+  return iterable
+    .map((b) => {
+      const n = Number(b) & 0xff;
+      return n.toString(16).padStart(2, "0").toUpperCase();
+    })
+    .join(" ");
 }
 
 function zeroFilledHexString(byteCount) {
@@ -569,10 +637,16 @@ function randomHexString(byteCount, rnd) {
 }
 
 function resolvePrefillValidator(name) {
-  if (PREFILL_DEPENDENCIES.validators && typeof PREFILL_DEPENDENCIES.validators[name] === "function") {
+  if (
+    PREFILL_DEPENDENCIES.validators &&
+    typeof PREFILL_DEPENDENCIES.validators[name] === "function"
+  ) {
     return PREFILL_DEPENDENCIES.validators[name];
   }
-  if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE[name] === "function") {
+  if (
+    PREFILL_GLOBAL_SCOPE &&
+    typeof PREFILL_GLOBAL_SCOPE[name] === "function"
+  ) {
     return PREFILL_GLOBAL_SCOPE[name];
   }
   return null;
@@ -591,8 +665,16 @@ function invokePrefillValidator(name, ...args) {
 }
 
 function validatePrefillCandidate(value, spec) {
-  const result = invokePrefillValidator("validateValueAgainstSpec", value, spec);
-  if (result && typeof result === "object" && Object.prototype.hasOwnProperty.call(result, "ok")) {
+  const result = invokePrefillValidator(
+    "validateValueAgainstSpec",
+    value,
+    spec,
+  );
+  if (
+    result &&
+    typeof result === "object" &&
+    Object.prototype.hasOwnProperty.call(result, "ok")
+  ) {
     return result;
   }
   if (result === true) {
@@ -605,7 +687,7 @@ function validatePrefillCandidate(value, spec) {
 }
 
 function initializePrefillModule(options) {
-  const opts = (options && typeof options === "object") ? options : {};
+  const opts = options && typeof options === "object" ? options : {};
   if (typeof opts.getSeedBase === "function") {
     PREFILL_DEPENDENCIES.getSeedBase = opts.getSeedBase;
   }
@@ -621,7 +703,8 @@ function initializePrefillModule(options) {
   }
   for (const [name, fn] of Object.entries(validatorSources)) {
     if (typeof fn === "function") {
-      if (!PREFILL_DEPENDENCIES.validators) PREFILL_DEPENDENCIES.validators = {};
+      if (!PREFILL_DEPENDENCIES.validators)
+        PREFILL_DEPENDENCIES.validators = {};
       PREFILL_DEPENDENCIES.validators[name] = fn;
     }
   }
@@ -650,10 +733,10 @@ function sampleDurationHexString(rnd, byteLength) {
   if (size !== 12) {
     return zeroFilledHexString(size);
   }
-  const months = 6 + Math.floor(generator() * 48);   // 6–53 months
-  const days = 3 + Math.floor(generator() * 28);      // 3–30 days
-  const millisBase = 3600000;                         // one hour
-  const millisRange = 604800000;                      // up to seven days
+  const months = 6 + Math.floor(generator() * 48); // 6–53 months
+  const days = 3 + Math.floor(generator() * 28); // 3–30 days
+  const millisBase = 3600000; // one hour
+  const millisRange = 604800000; // up to seven days
   const millis = millisBase + Math.floor(generator() * millisRange);
   return encodeDurationToHex(months, days, millis);
 }
@@ -661,7 +744,7 @@ function sampleDurationHexString(rnd, byteLength) {
 function randomByteArray(len, rnd) {
   const out = new Array(Math.max(0, len));
   for (let i = 0; i < out.length; i += 1) {
-    out[i] = Math.floor(rnd() * 256) & 0xFF;
+    out[i] = Math.floor(rnd() * 256) & 0xff;
   }
   return out;
 }
@@ -686,7 +769,10 @@ function unitRandom(rnd) {
       primary = (primary + secondary) % 1;
     }
   }
-  if (PREFILL_DEPENDENCIES && typeof PREFILL_DEPENDENCIES.getSeedBase === "function") {
+  if (
+    PREFILL_DEPENDENCIES &&
+    typeof PREFILL_DEPENDENCIES.getSeedBase === "function"
+  ) {
     const base = Number(PREFILL_DEPENDENCIES.getSeedBase());
     if (Number.isFinite(base)) {
       const offset = ((base >>> 0) % 997) / 997;
@@ -700,7 +786,10 @@ function unitRandom(rnd) {
 function hashString(s, initialSeed) {
   const base = Number.isFinite(initialSeed) ? initialSeed : 2166136261;
   let h = base >>> 0;
-  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
   return h >>> 0;
 }
 
@@ -728,7 +817,12 @@ function normalizeSeedBase(value) {
 function rngFor(path) {
   const baseSeed = normalizeSeedBase(PREFILL_DEPENDENCIES.getSeedBase());
   let seed = (baseSeed ^ hashString(path)) >>> 0;
-  return () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return ((seed >>> 0) / 0xFFFFFFFF); };
+  return () => {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    return (seed >>> 0) / 0xffffffff;
+  };
 }
 
 // Parse possibly-string numbers; return undefined if not finite.
@@ -740,15 +834,17 @@ function num(v) {
 function logicalDurationByteLength(spec, logicalType) {
   const lt = (logicalType || "").toLowerCase();
   if (lt !== "duration") return undefined;
-  const candidate = (spec && Object.prototype.hasOwnProperty.call(spec, "logicalSize"))
-    ? num(spec.logicalSize)
-    : undefined;
+  const candidate =
+    spec && Object.prototype.hasOwnProperty.call(spec, "logicalSize")
+      ? num(spec.logicalSize)
+      : undefined;
   if (Number.isFinite(candidate) && candidate >= 0) {
     return Math.trunc(candidate);
   }
-  const sizeFacet = (spec && Object.prototype.hasOwnProperty.call(spec, "size"))
-    ? num(spec.size)
-    : undefined;
+  const sizeFacet =
+    spec && Object.prototype.hasOwnProperty.call(spec, "size")
+      ? num(spec.size)
+      : undefined;
   if (Number.isFinite(sizeFacet) && sizeFacet >= 0) {
     return Math.trunc(sizeFacet);
   }
@@ -762,7 +858,7 @@ function isNullLiteral(value) {
 function generateUUIDv4(rnd) {
   return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
     const r = Math.floor(rnd() * 16);
-    const v = c === "x" ? r : ((r & 0x3) | 0x8);
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
     return v.toString(16);
   });
 }
@@ -811,7 +907,7 @@ function decimalPlacesFromNumber(num) {
     return exponent + fraction;
   }
   const dot = str.indexOf(".");
-  return dot >= 0 ? (str.length - dot - 1) : 0;
+  return dot >= 0 ? str.length - dot - 1 : 0;
 }
 
 function alignNumberToMultiple(value, factor, integer) {
@@ -863,7 +959,10 @@ function findValidMultipleCandidate(constraints, multipleOf, integer) {
     if (!isFiniteNumber(base)) continue;
     let candidate = alignNumberToMultiple(base, multipleOf, integer);
     let attempts = 0;
-    while (!respectsNumericConstraints(candidate, constraints) && attempts < 12) {
+    while (
+      !respectsNumericConstraints(candidate, constraints) &&
+      attempts < 12
+    ) {
       if (
         (isFiniteNumber(minimum) && candidate < minimum) ||
         (isFiniteNumber(exclusiveMinimum) && candidate <= exclusiveMinimum)
@@ -931,10 +1030,16 @@ function pickNumberWithinConstraints(spec, rnd, { integer, multipleOf }) {
         candidate = low + offset;
       }
     } else if (low !== undefined) {
-      const span = Math.max(1, Math.round(fallbackSpan(low, DEFAULT_INTEGER_RANGE)));
+      const span = Math.max(
+        1,
+        Math.round(fallbackSpan(low, DEFAULT_INTEGER_RANGE)),
+      );
       candidate = low + Math.floor(unitRandom(rnd) * (span + 1));
     } else if (high !== undefined) {
-      const span = Math.max(1, Math.round(fallbackSpan(high, DEFAULT_INTEGER_RANGE)));
+      const span = Math.max(
+        1,
+        Math.round(fallbackSpan(high, DEFAULT_INTEGER_RANGE)),
+      );
       candidate = high - Math.floor(unitRandom(rnd) * (span + 1));
     } else {
       candidate = Math.floor(unitRandom(rnd) * (DEFAULT_INTEGER_RANGE + 1));
@@ -944,20 +1049,20 @@ function pickNumberWithinConstraints(spec, rnd, { integer, multipleOf }) {
     let low = minInc;
     if (minExc !== undefined) {
       const candidateMin = minExc + 1e-6;
-      low = (low !== undefined) ? Math.max(low, candidateMin) : candidateMin;
+      low = low !== undefined ? Math.max(low, candidateMin) : candidateMin;
     }
 
     let high = maxInc;
     if (maxExc !== undefined) {
       const candidateMax = maxExc - 1e-6;
-      high = (high !== undefined) ? Math.min(high, candidateMax) : candidateMax;
+      high = high !== undefined ? Math.min(high, candidateMax) : candidateMax;
     }
 
     if (low !== undefined && high !== undefined) {
       if (low > high) candidate = low;
       else {
         const span = high - low;
-        candidate = (span <= 0) ? low : (low + unitRandom(rnd) * span);
+        candidate = span <= 0 ? low : low + unitRandom(rnd) * span;
       }
     } else if (low !== undefined) {
       const span = fallbackSpan(low, DEFAULT_FLOAT_RANGE);
@@ -982,12 +1087,17 @@ function pickNumberWithinConstraints(spec, rnd, { integer, multipleOf }) {
   return candidate;
 }
 
-function respectsNumericConstraints(value, { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf }) {
+function respectsNumericConstraints(
+  value,
+  { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf },
+) {
   if (typeof value !== "number" || Number.isNaN(value)) return false;
   if (typeof minimum === "number" && value < minimum) return false;
   if (typeof maximum === "number" && value > maximum) return false;
-  if (typeof exclusiveMinimum === "number" && value <= exclusiveMinimum) return false;
-  if (typeof exclusiveMaximum === "number" && value >= exclusiveMaximum) return false;
+  if (typeof exclusiveMinimum === "number" && value <= exclusiveMinimum)
+    return false;
+  if (typeof exclusiveMaximum === "number" && value >= exclusiveMaximum)
+    return false;
   if (typeof multipleOf === "number" && multipleOf !== 0) {
     if (!isMultipleWithinTolerance(value, multipleOf)) return false;
   }
@@ -1001,7 +1111,13 @@ function sampleDecimalString(meta) {
   return `0.${"0".repeat(scale)}`;
 }
 
-function sampleBase64String({ rnd, byteLength, minChars, maxChars, exactChars }) {
+function sampleBase64String({
+  rnd,
+  byteLength,
+  minChars,
+  maxChars,
+  exactChars,
+}) {
   if (typeof rnd !== "function") return "";
 
   if (typeof byteLength === "number" && byteLength >= 0) {
@@ -1048,7 +1164,9 @@ function sampleBase64String({ rnd, byteLength, minChars, maxChars, exactChars })
     const neededGroups = Math.ceil(minChars / 4);
     if (neededGroups > groups) {
       const grownByteCount = neededGroups * 3;
-      const grownValue = encodeBytesToBase64(randomByteArray(grownByteCount, rnd));
+      const grownValue = encodeBytesToBase64(
+        randomByteArray(grownByteCount, rnd),
+      );
       if (typeof maxChars === "number" && grownValue.length > maxChars) {
         return null;
       }
@@ -1059,7 +1177,9 @@ function sampleBase64String({ rnd, byteLength, minChars, maxChars, exactChars })
   if (typeof maxChars === "number" && value.length > maxChars) {
     const reducedGroups = Math.floor(maxChars / 4);
     if (reducedGroups <= 0) return null;
-    const reducedValue = encodeBytesToBase64(randomByteArray(reducedGroups * 3, rnd));
+    const reducedValue = encodeBytesToBase64(
+      randomByteArray(reducedGroups * 3, rnd),
+    );
     if (reducedValue.length > maxChars) return null;
     return reducedValue;
   }
@@ -1067,7 +1187,10 @@ function sampleBase64String({ rnd, byteLength, minChars, maxChars, exactChars })
   return value;
 }
 
-function sampleStringForPattern(patternRegex, { stringLengthOpts = {}, path = "" } = {}) {
+function sampleStringForPattern(
+  patternRegex,
+  { stringLengthOpts = {}, path = "" } = {},
+) {
   if (!patternRegex) return null;
   const { minL, maxL, exact } = stringLengthOpts || {};
   const matchesLength = (candidate) => {
@@ -1076,8 +1199,10 @@ function sampleStringForPattern(patternRegex, { stringLengthOpts = {}, path = ""
     if (typeof exact === "number" && exact >= 0) {
       if (str.length !== exact) return null;
     } else {
-      if (typeof minL === "number" && minL > 0 && str.length < minL) return null;
-      if (typeof maxL === "number" && maxL >= 0 && str.length > maxL) return null;
+      if (typeof minL === "number" && minL > 0 && str.length < minL)
+        return null;
+      if (typeof maxL === "number" && maxL >= 0 && str.length > maxL)
+        return null;
     }
     return str;
   };
@@ -1104,7 +1229,8 @@ function sampleStringForPattern(patternRegex, { stringLengthOpts = {}, path = ""
   const hasSpaceToken = /\s/.test(src) || src.includes("\\s");
   const allowsMinus = src.includes("-?") || src.includes("\\-?");
   const mentionsDateOrTime = /date|time/i.test(src);
-  const mentionsUuid = /uuid/i.test(src) || /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-/.test(src);
+  const mentionsUuid =
+    /uuid/i.test(src) || /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-/.test(src);
 
   const candidatePool = [];
   const seen = new Set();
@@ -1127,14 +1253,27 @@ function sampleStringForPattern(patternRegex, { stringLengthOpts = {}, path = ""
   }
 
   if (hasDigits) {
-    ["0", "1", "00", "01", "10", "11", "123", "007", "12345", "987654"].forEach(addCandidate);
+    ["0", "1", "00", "01", "10", "11", "123", "007", "12345", "987654"].forEach(
+      addCandidate,
+    );
     if (allowsMinus) {
       ["-1", "-12", "-123", "-1.23"].forEach(addCandidate);
     }
   }
 
   if (hasDigits && hasDot) {
-    ["0.0", "0.00", "000.00", "1.23", "-1.23", "123.45", "1234.56", "1.2.3", "1.0.0", "0.1.0"].forEach(addCandidate);
+    [
+      "0.0",
+      "0.00",
+      "000.00",
+      "1.23",
+      "-1.23",
+      "123.45",
+      "1234.56",
+      "1.2.3",
+      "1.0.0",
+      "0.1.0",
+    ].forEach(addCandidate);
   }
 
   if (hasHex) {
@@ -1205,7 +1344,17 @@ function sampleStringForPattern(patternRegex, { stringLengthOpts = {}, path = ""
     ["123e4567-e89b-12d3-a456-426614174000"].forEach(addCandidate);
   }
 
-  ["foo", "bar", "baz", "example", "sample", "test", "value", "alpha", "beta"].forEach(addCandidate);
+  [
+    "foo",
+    "bar",
+    "baz",
+    "example",
+    "sample",
+    "test",
+    "value",
+    "alpha",
+    "beta",
+  ].forEach(addCandidate);
   ["abc123", "ABC123", "A1B2C3", "AB1234", "ZZ9999"].forEach(addCandidate);
   ["CamelCase", "snake_case", "SCREAMING_SNAKE"].forEach(addCandidate);
   ["P1DT2H3M4S", "deadbeef", "dGVzdA==", "true", "false"].forEach(addCandidate);
@@ -1242,7 +1391,9 @@ function sampleStringForPattern(patternRegex, { stringLengthOpts = {}, path = ""
 
   let orderedCandidates = candidatePool;
   if (candidatePool.length > 1 && typeof rngFor === "function") {
-    const seedKey = path ? `pattern:${path}` : `pattern:${patternRegex.source || ""}`;
+    const seedKey = path
+      ? `pattern:${path}`
+      : `pattern:${patternRegex.source || ""}`;
     try {
       const rng = rngFor(seedKey);
       const startIndex = Math.floor(unitRandom(rng) * candidatePool.length);
@@ -1251,7 +1402,7 @@ function sampleStringForPattern(patternRegex, { stringLengthOpts = {}, path = ""
         return candidatePool[offset];
       });
     } catch (err) {
-      console.error('Failed to randomize pattern candidates.', err);
+      console.error("Failed to randomize pattern candidates.", err);
       orderedCandidates = candidatePool.slice();
     }
   }
@@ -1263,7 +1414,11 @@ function sampleStringForPattern(patternRegex, { stringLengthOpts = {}, path = ""
     }
   }
 
-  const fallbackSample = fallbackPatternSample({ patternRegex, source: src, matchesLength });
+  const fallbackSample = fallbackPatternSample({
+    patternRegex,
+    source: src,
+    matchesLength,
+  });
   if (fallbackSample !== null && fallbackSample !== undefined) {
     return fallbackSample;
   }
@@ -1277,15 +1432,24 @@ function sampleStringForPattern(patternRegex, { stringLengthOpts = {}, path = ""
 }
 
 function fallbackPatternSample({ patternRegex, source, matchesLength }) {
-  if (!patternRegex || !source || typeof matchesLength !== "function") return null;
+  if (!patternRegex || !source || typeof matchesLength !== "function")
+    return null;
 
   const canonical = source.replace(/\\\\/g, "\\");
   const anchored = canonical.replace(/^\^/, "").replace(/\$$/, "");
 
-  const decimalSample = fallbackDecimalSample({ patternRegex, anchored, matchesLength });
+  const decimalSample = fallbackDecimalSample({
+    patternRegex,
+    anchored,
+    matchesLength,
+  });
   if (decimalSample !== null) return decimalSample;
 
-  const literalSample = fallbackLiteralAlternationSample({ patternRegex, anchored, matchesLength });
+  const literalSample = fallbackLiteralAlternationSample({
+    patternRegex,
+    anchored,
+    matchesLength,
+  });
   if (literalSample !== null) return literalSample;
 
   return null;
@@ -1324,7 +1488,11 @@ function fallbackDecimalSample({ patternRegex, anchored, matchesLength }) {
   return null;
 }
 
-function fallbackLiteralAlternationSample({ patternRegex, anchored, matchesLength }) {
+function fallbackLiteralAlternationSample({
+  patternRegex,
+  anchored,
+  matchesLength,
+}) {
   if (!anchored) return null;
 
   let body = anchored;
@@ -1384,7 +1552,7 @@ function fallbackLiteralAlternationSample({ patternRegex, anchored, matchesLengt
 
 // ---------- Prefill ----------
 function prefillValue(f, ctx) {
-  const context = (ctx && typeof ctx === "object") ? ctx : {};
+  const context = ctx && typeof ctx === "object" ? ctx : {};
   if (!context.visitedPrefill) context.visitedPrefill = new Set();
   const visitKey = (() => {
     if (!f) return null;
@@ -1409,375 +1577,439 @@ function prefillValue(f, ctx) {
   }
 
   try {
-  const logicalType = (f && f.logicalType !== undefined && f.logicalType !== null)
-    ? String(f.logicalType).toLowerCase()
-    : "";
-  const preferRandomNumericDefaults = context.preferRandomNumericDefaults === true;
-  const skipSchemaDefaults = context.skipSchemaDefaults === true;
-  let deferredDefault = null;
-  const deferDefault = (value) => {
-    if (value === undefined || value === null) return;
-    if (deferredDefault === null) {
-      deferredDefault = value;
-    }
-  };
-  const avroNullDefault = Boolean(f && f.avroNullDefault);
-  if (f && Object.prototype.hasOwnProperty.call(f, "default")) {
-    const def = f.default;
-    if (def === null) {
-      if (skipSchemaDefaults) {
-        deferDefault("null");
-      } else {
-        return "null";
+    const logicalType =
+      f && f.logicalType !== undefined && f.logicalType !== null
+        ? String(f.logicalType).toLowerCase()
+        : "";
+    const preferRandomNumericDefaults =
+      context.preferRandomNumericDefaults === true;
+    const skipSchemaDefaults = context.skipSchemaDefaults === true;
+    let deferredDefault = null;
+    const deferDefault = (value) => {
+      if (value === undefined || value === null) return;
+      if (deferredDefault === null) {
+        deferredDefault = value;
       }
-    } else if (def === "") {
-      if (!f.required) {
-        const validation = validatePrefillCandidate("", f);
-        if (validation && validation.ok) {
-          if (skipSchemaDefaults) {
-            deferDefault("");
-          } else {
-            return "";
-          }
+    };
+    const avroNullDefault = Boolean(f && f.avroNullDefault);
+    if (f && Object.prototype.hasOwnProperty.call(f, "default")) {
+      const def = f.default;
+      if (def === null) {
+        if (skipSchemaDefaults) {
+          deferDefault("null");
+        } else {
+          return "null";
         }
-      }
-    } else if (def !== undefined) {
-      const formattedDefault = formatValueForSpec(def, f);
-      const candidateDefault = (() => {
-        if (formattedDefault !== undefined) {
-          return String(formattedDefault);
-        }
-        if (typeof def === "string" || typeof def === "number" || typeof def === "boolean") {
-          return String(def);
-        }
-        return null;
-      })();
-      if (candidateDefault !== null) {
-        const validation = validatePrefillCandidate(candidateDefault, f);
-        if (validation && validation.ok) {
-          const resolvedDefault = formattedDefault !== undefined ? formattedDefault : def;
-          const shouldDefer = skipSchemaDefaults
-            || logicalType === "duration"
-            || (preferRandomNumericDefaults && typeof def === "number" && Number.isFinite(def));
-          if (shouldDefer) {
-            deferDefault(resolvedDefault);
-          } else {
-            return resolvedDefault;
-          }
-        }
-      } else {
-        if (typeof def === "object") {
-          let resolvedDefault;
-          try {
-            resolvedDefault = JSON.stringify(def);
-          } catch {
-            resolvedDefault = String(def);
-          }
-          if (resolvedDefault !== undefined) {
+      } else if (def === "") {
+        if (!f.required) {
+          const validation = validatePrefillCandidate("", f);
+          if (validation && validation.ok) {
             if (skipSchemaDefaults) {
+              deferDefault("");
+            } else {
+              return "";
+            }
+          }
+        }
+      } else if (def !== undefined) {
+        const formattedDefault = formatValueForSpec(def, f);
+        const candidateDefault = (() => {
+          if (formattedDefault !== undefined) {
+            return String(formattedDefault);
+          }
+          if (
+            typeof def === "string" ||
+            typeof def === "number" ||
+            typeof def === "boolean"
+          ) {
+            return String(def);
+          }
+          return null;
+        })();
+        if (candidateDefault !== null) {
+          const validation = validatePrefillCandidate(candidateDefault, f);
+          if (validation && validation.ok) {
+            const resolvedDefault =
+              formattedDefault !== undefined ? formattedDefault : def;
+            const shouldDefer =
+              skipSchemaDefaults ||
+              logicalType === "duration" ||
+              (preferRandomNumericDefaults &&
+                typeof def === "number" &&
+                Number.isFinite(def));
+            if (shouldDefer) {
               deferDefault(resolvedDefault);
             } else {
               return resolvedDefault;
             }
           }
         } else {
-          if (skipSchemaDefaults) {
-            deferDefault(def);
+          if (typeof def === "object") {
+            let resolvedDefault;
+            try {
+              resolvedDefault = JSON.stringify(def);
+            } catch {
+              resolvedDefault = String(def);
+            }
+            if (resolvedDefault !== undefined) {
+              if (skipSchemaDefaults) {
+                deferDefault(resolvedDefault);
+              } else {
+                return resolvedDefault;
+              }
+            }
           } else {
-            return def;
+            if (skipSchemaDefaults) {
+              deferDefault(def);
+            } else {
+              return def;
+            }
           }
         }
       }
     }
-  }
 
-  if (avroNullDefault && !Object.prototype.hasOwnProperty.call(f || {}, "default")) {
-    if (skipSchemaDefaults) {
-      deferDefault("null");
-    } else {
-      return "null";
-    }
-  }
-
-  const path = f.path || f.name || "field";
-  const rnd = rngFor("seed:" + path);
-  const genStrBase = () => `${path.replace(/\W+/g, "_")}_${Math.floor(rnd() * 1e6)}`;
-
-  if (Array.isArray(f.enum) && f.enum.length > 0) return f.enum[0];
-
-  let rawType = f.type;
-  if (Array.isArray(rawType)) {
-    rawType = rawType.find((t) => t && String(t).toLowerCase() !== "null") ?? rawType[0];
-  }
-
-  let t = rawType ? String(rawType).toLowerCase() : "string";
-  if (t === "list") t = "array";
-  if (t === "dictionary" || t === "dict") t = "map";
-
-  const fmt = (f.format || "").toLowerCase();
-  const wantsUUID = (fmt === "uuid") || (logicalType === "uuid") || t === "uuid";
-  const originalType = t;
-  const decimalMeta = decimalMetadata(f);
-  const treatAsBinaryDecimal = originalType === "bytes" || originalType === "fixed";
-  if (decimalMeta && !treatAsBinaryDecimal) {
-    t = "decimal";
-  }
-
-  const minL = num(f.minLength);
-  const maxL = num(f.maxLength);
-  const exactLen = (minL !== undefined && maxL !== undefined && minL === maxL) ? minL : undefined;
-
-  const minimum = num(f.minimum ?? f.min);
-  const maximum = num(f.maximum ?? f.max);
-  const exclusiveMinimum = num(f.exclusiveMinimum);
-  const exclusiveMaximum = num(f.exclusiveMaximum);
-  const multipleOf = num(f.multipleOf);
-  const numericConstraints = { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf };
-
-  const avroFixedSize = (t === "fixed" && num(f.size));
-  const stringLengthOpts = { minL, maxL, exact: exactLen };
-
-  const combinedPatternInfo = resolveDefaultRegexInfo(f, t, fmt, logicalType);
-  const formatPatternInfo = fmt ? resolveDefaultRegexInfo(f, t, fmt, null) : null;
-  const logicalPatternInfo = logicalType ? resolveDefaultRegexInfo(f, t, null, logicalType) : null;
-  const patternRegex = safeCompileRegex(f.pattern);
-
-  const expectsBase64 = (
-    fmt === "byte" || fmt === "binary" ||
-    regexSourceEquals(patternRegex, RX_BASE64) ||
-    (combinedPatternInfo && regexSourceEquals(combinedPatternInfo.regex, RX_BASE64)) ||
-    (formatPatternInfo && regexSourceEquals(formatPatternInfo.regex, RX_BASE64)) ||
-    (logicalPatternInfo && regexSourceEquals(logicalPatternInfo.regex, RX_BASE64))
-  );
-
-  const expectsDurationString = (
-    fmt === "duration" || logicalType === "duration" ||
-    regexSourceEquals(patternRegex, RX_DURATION) ||
-    (combinedPatternInfo && regexSourceEquals(combinedPatternInfo.regex, RX_DURATION)) ||
-    (formatPatternInfo && regexSourceEquals(formatPatternInfo.regex, RX_DURATION)) ||
-    (logicalPatternInfo && regexSourceEquals(logicalPatternInfo.regex, RX_DURATION))
-  );
-
-  const logicalByteLengthHint = logicalDurationByteLength(f, logicalType);
-
-  const candidates = [];
-  const pushCandidate = (value) => {
-    if (value === undefined || value === null) return;
-    const str = String(value);
-    if (!candidates.includes(str)) candidates.push(str);
-  };
-
-  switch (t) {
-    case "null": {
-      pushCandidate("null");
-      break;
-    }
-    case "string": {
-      if (wantsUUID) {
-        const uuid = generateUUIDv4(rnd);
-        pushCandidate(fitLength(uuid, stringLengthOpts));
+    if (
+      avroNullDefault &&
+      !Object.prototype.hasOwnProperty.call(f || {}, "default")
+    ) {
+      if (skipSchemaDefaults) {
+        deferDefault("null");
+      } else {
+        return "null";
       }
+    }
 
-      if (fmt === "ulid") {
-        const ulid = generateULID(rnd);
-        pushCandidate(fitLength(ulid, stringLengthOpts));
+    const path = f.path || f.name || "field";
+    const rnd = rngFor("seed:" + path);
+    const genStrBase = () =>
+      `${path.replace(/\W+/g, "_")}_${Math.floor(rnd() * 1e6)}`;
+
+    if (Array.isArray(f.enum) && f.enum.length > 0) return f.enum[0];
+
+    let rawType = f.type;
+    if (Array.isArray(rawType)) {
+      rawType =
+        rawType.find((t) => t && String(t).toLowerCase() !== "null") ??
+        rawType[0];
+    }
+
+    let t = rawType ? String(rawType).toLowerCase() : "string";
+    if (t === "list") t = "array";
+    if (t === "dictionary" || t === "dict") t = "map";
+
+    const fmt = (f.format || "").toLowerCase();
+    const wantsUUID = fmt === "uuid" || logicalType === "uuid" || t === "uuid";
+    const originalType = t;
+    const decimalMeta = decimalMetadata(f);
+    const treatAsBinaryDecimal =
+      originalType === "bytes" || originalType === "fixed";
+    if (decimalMeta && !treatAsBinaryDecimal) {
+      t = "decimal";
+    }
+
+    const minL = num(f.minLength);
+    const maxL = num(f.maxLength);
+    const exactLen =
+      minL !== undefined && maxL !== undefined && minL === maxL
+        ? minL
+        : undefined;
+
+    const minimum = num(f.minimum ?? f.min);
+    const maximum = num(f.maximum ?? f.max);
+    const exclusiveMinimum = num(f.exclusiveMinimum);
+    const exclusiveMaximum = num(f.exclusiveMaximum);
+    const multipleOf = num(f.multipleOf);
+    const numericConstraints = {
+      minimum,
+      maximum,
+      exclusiveMinimum,
+      exclusiveMaximum,
+      multipleOf,
+    };
+
+    const avroFixedSize = t === "fixed" && num(f.size);
+    const stringLengthOpts = { minL, maxL, exact: exactLen };
+
+    const combinedPatternInfo = resolveDefaultRegexInfo(f, t, fmt, logicalType);
+    const formatPatternInfo = fmt
+      ? resolveDefaultRegexInfo(f, t, fmt, null)
+      : null;
+    const logicalPatternInfo = logicalType
+      ? resolveDefaultRegexInfo(f, t, null, logicalType)
+      : null;
+    const patternRegex = safeCompileRegex(f.pattern);
+
+    const expectsBase64 =
+      fmt === "byte" ||
+      fmt === "binary" ||
+      regexSourceEquals(patternRegex, RX_BASE64) ||
+      (combinedPatternInfo &&
+        regexSourceEquals(combinedPatternInfo.regex, RX_BASE64)) ||
+      (formatPatternInfo &&
+        regexSourceEquals(formatPatternInfo.regex, RX_BASE64)) ||
+      (logicalPatternInfo &&
+        regexSourceEquals(logicalPatternInfo.regex, RX_BASE64));
+
+    const expectsDurationString =
+      fmt === "duration" ||
+      logicalType === "duration" ||
+      regexSourceEquals(patternRegex, RX_DURATION) ||
+      (combinedPatternInfo &&
+        regexSourceEquals(combinedPatternInfo.regex, RX_DURATION)) ||
+      (formatPatternInfo &&
+        regexSourceEquals(formatPatternInfo.regex, RX_DURATION)) ||
+      (logicalPatternInfo &&
+        regexSourceEquals(logicalPatternInfo.regex, RX_DURATION));
+
+    const logicalByteLengthHint = logicalDurationByteLength(f, logicalType);
+
+    const candidates = [];
+    const pushCandidate = (value) => {
+      if (value === undefined || value === null) return;
+      const str = String(value);
+      if (!candidates.includes(str)) candidates.push(str);
+    };
+
+    switch (t) {
+      case "null": {
+        pushCandidate("null");
+        break;
       }
+      case "string": {
+        if (wantsUUID) {
+          const uuid = generateUUIDv4(rnd);
+          pushCandidate(fitLength(uuid, stringLengthOpts));
+        }
 
-      if (expectsBase64) {
-        const base64Value = sampleBase64String({
-          rnd,
-          byteLength: logicalByteLengthHint,
-          minChars: minL,
-          maxChars: maxL,
-          exactChars: exactLen,
+        if (fmt === "ulid") {
+          const ulid = generateULID(rnd);
+          pushCandidate(fitLength(ulid, stringLengthOpts));
+        }
+
+        if (expectsBase64) {
+          const base64Value = sampleBase64String({
+            rnd,
+            byteLength: logicalByteLengthHint,
+            minChars: minL,
+            maxChars: maxL,
+            exactChars: exactLen,
+          });
+          if (base64Value !== null && base64Value !== undefined) {
+            pushCandidate(base64Value);
+          }
+        }
+
+        const temporalLiteral = sampleTemporalStringLiteral(fmt, logicalType);
+        if (temporalLiteral !== null) {
+          pushCandidate(temporalLiteral);
+        }
+
+        if (expectsDurationString) {
+          pushCandidate("P1DT2H3M4S");
+        }
+
+        if (patternRegex && regexSourceEquals(patternRegex, RX_UPPER_SNAKE)) {
+          pushCandidate("DEFAULT_CODE");
+        }
+
+        if (patternRegex) {
+          const patternSample = sampleStringForPattern(patternRegex, {
+            stringLengthOpts,
+            path,
+          });
+          if (patternSample !== null && patternSample !== undefined) {
+            pushCandidate(patternSample);
+          }
+        }
+
+        if (!expectsBase64) {
+          let s = genStrBase();
+          if (fmt === "email") {
+            s = `user_${Math.floor(rnd() * 1e6)}@example.com`;
+          } else if (fmt === "uri" || fmt === "url") {
+            s = `https://example.com/${encodeURIComponent(path)}`;
+          } else if (
+            fmt &&
+            Object.prototype.hasOwnProperty.call(SAMPLE_FORMAT_VALUES, fmt)
+          ) {
+            s = SAMPLE_FORMAT_VALUES[fmt];
+          }
+          pushCandidate(fitLength(s, stringLengthOpts));
+        }
+
+        pushCandidate(fitLength(genStrBase(), stringLengthOpts));
+        break;
+      }
+      case "integer":
+      case "int":
+      case "long": {
+        const temporalNumber = sampleTemporalNumber(logicalType);
+        if (
+          typeof temporalNumber === "number" &&
+          respectsNumericConstraints(temporalNumber, numericConstraints)
+        ) {
+          pushCandidate(String(Math.trunc(temporalNumber)));
+        }
+
+        const value = pickNumberWithinConstraints(numericConstraints, rnd, {
+          integer: true,
+          multipleOf,
         });
-        if (base64Value !== null && base64Value !== undefined) {
-          pushCandidate(base64Value);
+        pushCandidate(
+          formatNumberForOutput(value, { integer: true, multipleOf }),
+        );
+        break;
+      }
+      case "number":
+      case "float":
+      case "double": {
+        const value = pickNumberWithinConstraints(numericConstraints, rnd, {
+          integer: false,
+          multipleOf,
+        });
+        pushCandidate(
+          formatNumberForOutput(value, { integer: false, multipleOf }),
+        );
+        break;
+      }
+      case "decimal": {
+        const sample = sampleDecimalString(decimalMeta) ?? "0";
+        pushCandidate(sample);
+        break;
+      }
+      case "boolean": {
+        let boolSample = typeof rnd === "function" ? rnd() >= 0.5 : null;
+        if (boolSample === null) {
+          const baseSeed = normalizeSeedBase(
+            PREFILL_DEPENDENCIES.getSeedBase(),
+          );
+          boolSample = (baseSeed & 1) === 1;
         }
-      }
-
-      const temporalLiteral = sampleTemporalStringLiteral(fmt, logicalType);
-      if (temporalLiteral !== null) {
-        pushCandidate(temporalLiteral);
-      }
-
-      if (expectsDurationString) {
-        pushCandidate("P1DT2H3M4S");
-      }
-
-      if (patternRegex && regexSourceEquals(patternRegex, RX_UPPER_SNAKE)) {
-        pushCandidate("DEFAULT_CODE");
-      }
-
-      if (patternRegex) {
-        const patternSample = sampleStringForPattern(patternRegex, { stringLengthOpts, path });
-        if (patternSample !== null && patternSample !== undefined) {
-          pushCandidate(patternSample);
+        const hasBooleanDefault =
+          Object.prototype.hasOwnProperty.call(f, "default") &&
+          typeof f.default === "boolean";
+        const stateKey =
+          context && (f?.path || f?.name) ? f.path || f.name : null;
+        let state;
+        if (stateKey) {
+          if (!context.booleanPrefillState)
+            context.booleanPrefillState = new Map();
+          state = context.booleanPrefillState.get(stateKey) || {
+            last: undefined,
+            avoidedDefault: false,
+          };
         }
-      }
-
-      if (!expectsBase64) {
-        let s = genStrBase();
-        if (fmt === "email") {
-          s = `user_${Math.floor(rnd() * 1e6)}@example.com`;
-        } else if (fmt === "uri" || fmt === "url") {
-          s = `https://example.com/${encodeURIComponent(path)}`;
-        } else if (fmt && Object.prototype.hasOwnProperty.call(SAMPLE_FORMAT_VALUES, fmt)) {
-          s = SAMPLE_FORMAT_VALUES[fmt];
+        let avoidDefault = skipSchemaDefaults && hasBooleanDefault;
+        if (state && state.avoidedDefault) {
+          avoidDefault = false;
         }
-        pushCandidate(fitLength(s, stringLengthOpts));
-      }
-
-      pushCandidate(fitLength(genStrBase(), stringLengthOpts));
-      break;
-    }
-    case "integer":
-    case "int":
-    case "long": {
-      const temporalNumber = sampleTemporalNumber(logicalType);
-      if (typeof temporalNumber === "number" && respectsNumericConstraints(temporalNumber, numericConstraints)) {
-        pushCandidate(String(Math.trunc(temporalNumber)));
-      }
-
-      const value = pickNumberWithinConstraints(
-        numericConstraints,
-        rnd,
-        { integer: true, multipleOf }
-      );
-      pushCandidate(formatNumberForOutput(value, { integer: true, multipleOf }));
-      break;
-    }
-    case "number":
-    case "float":
-    case "double": {
-      const value = pickNumberWithinConstraints(
-        numericConstraints,
-        rnd,
-        { integer: false, multipleOf }
-      );
-      pushCandidate(formatNumberForOutput(value, { integer: false, multipleOf }));
-      break;
-    }
-    case "decimal": {
-      const sample = sampleDecimalString(decimalMeta) ?? "0";
-      pushCandidate(sample);
-      break;
-    }
-    case "boolean": {
-      let boolSample = typeof rnd === "function" ? rnd() >= 0.5 : null;
-      if (boolSample === null) {
-        const baseSeed = normalizeSeedBase(PREFILL_DEPENDENCIES.getSeedBase());
-        boolSample = (baseSeed & 1) === 1;
-      }
-      const hasBooleanDefault = Object.prototype.hasOwnProperty.call(f, "default")
-        && typeof f.default === "boolean";
-      const stateKey = context && (f?.path || f?.name) ? (f.path || f.name) : null;
-      let state;
-      if (stateKey) {
-        if (!context.booleanPrefillState) context.booleanPrefillState = new Map();
-        state = context.booleanPrefillState.get(stateKey) || { last: undefined, avoidedDefault: false };
-      }
-      let avoidDefault = skipSchemaDefaults && hasBooleanDefault;
-      if (state && state.avoidedDefault) {
-        avoidDefault = false;
-      }
-      if (avoidDefault) {
-        const defaultBool = Boolean(f.default);
-        if (boolSample === defaultBool) {
-          boolSample = !defaultBool;
+        if (avoidDefault) {
+          const defaultBool = Boolean(f.default);
+          if (boolSample === defaultBool) {
+            boolSample = !defaultBool;
+          }
         }
+        if (state && state.last === boolSample) {
+          boolSample = !boolSample;
+        }
+        if (stateKey) {
+          const defaultBool = hasBooleanDefault
+            ? Boolean(f.default)
+            : undefined;
+          const avoidedDefault =
+            state.avoidedDefault ||
+            (hasBooleanDefault && boolSample !== defaultBool);
+          context.booleanPrefillState.set(stateKey, {
+            last: boolSample,
+            avoidedDefault,
+          });
+        }
+        pushCandidate(boolSample ? "true" : "false");
+        break;
       }
-      if (state && state.last === boolSample) {
-        boolSample = !boolSample;
+      case "array": {
+        const sampleArrayJson = buildCompoundSampleString(f, "array", context);
+        if (sampleArrayJson) {
+          pushCandidate(sampleArrayJson);
+        }
+        pushCandidate("[]");
+        break;
       }
-      if (stateKey) {
-        const defaultBool = hasBooleanDefault ? Boolean(f.default) : undefined;
-        const avoidedDefault = state.avoidedDefault || (hasBooleanDefault && boolSample !== defaultBool);
-        context.booleanPrefillState.set(stateKey, { last: boolSample, avoidedDefault });
+      case "object":
+      case "map": {
+        const sampleObjectJson = buildCompoundSampleString(f, t, context);
+        if (sampleObjectJson) {
+          pushCandidate(sampleObjectJson);
+        }
+        pushCandidate("{}");
+        break;
       }
-      pushCandidate(boolSample ? "true" : "false");
-      break;
-    }
-    case "array": {
-      const sampleArrayJson = buildCompoundSampleString(f, "array", context);
-      if (sampleArrayJson) {
-        pushCandidate(sampleArrayJson);
-      }
-      pushCandidate("[]");
-      break;
-    }
-    case "object":
-    case "map": {
-      const sampleObjectJson = buildCompoundSampleString(f, t, context);
-      if (sampleObjectJson) {
-        pushCandidate(sampleObjectJson);
-      }
-      pushCandidate("{}");
-      break;
-    }
-    case "bytes": {
-      const byteCount = Number.isFinite(logicalByteLengthHint) ? Number(logicalByteLengthHint) : undefined;
-      if (logicalType === "duration") {
-        const durationHex = sampleDurationHexString(rnd, byteCount);
-        if (durationHex) pushCandidate(durationHex);
-      }
-      const zeroHex = zeroFilledHexString(byteCount);
-      if (zeroHex) pushCandidate(zeroHex);
-      if (logicalType !== "duration") {
-        const randomHex = randomHexString(byteCount ?? 4, rnd);
-        if (randomHex) pushCandidate(randomHex);
-      }
-      break;
-    }
-    case "uuid": {
-      pushCandidate(generateUUIDv4(rnd));
-      break;
-    }
-    case "fixed": {
-      const size = num(f.size);
-      if (Number.isFinite(size) && size > 0) {
+      case "bytes": {
+        const byteCount = Number.isFinite(logicalByteLengthHint)
+          ? Number(logicalByteLengthHint)
+          : undefined;
         if (logicalType === "duration") {
-          const durationHex = sampleDurationHexString(rnd, size);
+          const durationHex = sampleDurationHexString(rnd, byteCount);
           if (durationHex) pushCandidate(durationHex);
-          const zeroHex = zeroFilledHexString(size);
-          if (zeroHex) pushCandidate(zeroHex);
-        } else {
-          const zeroHex = zeroFilledHexString(size);
-          if (zeroHex) pushCandidate(zeroHex);
-          const randomHex = randomHexString(size, rnd);
+        }
+        const zeroHex = zeroFilledHexString(byteCount);
+        if (zeroHex) pushCandidate(zeroHex);
+        if (logicalType !== "duration") {
+          const randomHex = randomHexString(byteCount ?? 4, rnd);
           if (randomHex) pushCandidate(randomHex);
         }
-      } else {
-        pushCandidate(genStrBase());
+        break;
       }
-      break;
+      case "uuid": {
+        pushCandidate(generateUUIDv4(rnd));
+        break;
+      }
+      case "fixed": {
+        const size = num(f.size);
+        if (Number.isFinite(size) && size > 0) {
+          if (logicalType === "duration") {
+            const durationHex = sampleDurationHexString(rnd, size);
+            if (durationHex) pushCandidate(durationHex);
+            const zeroHex = zeroFilledHexString(size);
+            if (zeroHex) pushCandidate(zeroHex);
+          } else {
+            const zeroHex = zeroFilledHexString(size);
+            if (zeroHex) pushCandidate(zeroHex);
+            const randomHex = randomHexString(size, rnd);
+            if (randomHex) pushCandidate(randomHex);
+          }
+        } else {
+          pushCandidate(genStrBase());
+        }
+        break;
+      }
+      default: {
+        pushCandidate(fitLength(genStrBase(), stringLengthOpts));
+        break;
+      }
     }
-    default: {
-      pushCandidate(fitLength(genStrBase(), stringLengthOpts));
-      break;
+
+    if (deferredDefault !== null) {
+      pushCandidate(deferredDefault);
     }
-  }
 
-  if (deferredDefault !== null) {
-    pushCandidate(deferredDefault);
-  }
-
-  for (const candidate of candidates) {
-    const validation = validatePrefillCandidate(candidate, f);
-    if (validation && validation.ok) {
-      return candidate;
+    for (const candidate of candidates) {
+      const validation = validatePrefillCandidate(candidate, f);
+      if (validation && validation.ok) {
+        return candidate;
+      }
     }
-  }
 
-  if (f.nullable === true) {
-    const nullable = "null";
-    const validation = validatePrefillCandidate(nullable, f);
-    if (validation && validation.ok) {
-      return nullable;
+    if (f.nullable === true) {
+      const nullable = "null";
+      const validation = validatePrefillCandidate(nullable, f);
+      if (validation && validation.ok) {
+        return nullable;
+      }
     }
-  }
 
-  return undefined;
+    return undefined;
   } finally {
     if (visitKey) context.visitedPrefill.delete(visitKey);
   }
@@ -1791,12 +2023,22 @@ function buildCompoundSampleString(spec, type, context) {
     if (!Array.isArray(value) || value.length === 0) return null;
   } else if (type === "map") {
     value = buildMapSampleValue(spec, context);
-    if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length === 0) {
+    if (
+      !value ||
+      typeof value !== "object" ||
+      Array.isArray(value) ||
+      Object.keys(value).length === 0
+    ) {
       return null;
     }
   } else {
     value = buildObjectSampleValue(spec, context);
-    if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length === 0) {
+    if (
+      !value ||
+      typeof value !== "object" ||
+      Array.isArray(value) ||
+      Object.keys(value).length === 0
+    ) {
       return null;
     }
   }
@@ -1817,8 +2059,13 @@ function buildArraySampleValue(spec, context) {
   if (!resolved) return undefined;
   if (resolved.kind === "avro") {
     const base = selectAvroPrimaryType(resolved.schema);
-    if (!base || typeof base !== "object" || base.type !== "array") return undefined;
-    const itemResolved = { schema: base.items, kind: "avro", path: `${resolved.path}[]` };
+    if (!base || typeof base !== "object" || base.type !== "array")
+      return undefined;
+    const itemResolved = {
+      schema: base.items,
+      kind: "avro",
+      path: `${resolved.path}[]`,
+    };
     const itemValue = buildSampleFromSchema(itemResolved, context);
     if (itemValue === undefined) return [];
     return [itemValue];
@@ -1829,7 +2076,11 @@ function buildArraySampleValue(spec, context) {
     let items = resolved.schema.items;
     if (Array.isArray(items)) items = items[0];
     if (!items || typeof items !== "object") return [];
-    const itemResolved = { schema: items, kind: "json", path: `${resolved.path}[]` };
+    const itemResolved = {
+      schema: items,
+      kind: "json",
+      path: `${resolved.path}[]`,
+    };
     const itemValue = buildSampleFromSchema(itemResolved, context);
     if (itemValue === undefined) return [];
     return [itemValue];
@@ -1842,15 +2093,29 @@ function buildMapSampleValue(spec, context) {
   if (!resolved) return undefined;
   if (resolved.kind === "avro") {
     const base = selectAvroPrimaryType(resolved.schema);
-    if (!base || typeof base !== "object" || base.type !== "map") return undefined;
-    const valueResolved = { schema: base.values, kind: "avro", path: `${resolved.path}{}` };
+    if (!base || typeof base !== "object" || base.type !== "map")
+      return undefined;
+    const valueResolved = {
+      schema: base.values,
+      kind: "avro",
+      path: `${resolved.path}{}`,
+    };
     const valueSample = buildSampleFromSchema(valueResolved, context);
     if (valueSample === undefined) return {};
     return { sample_key: valueSample };
   }
   if (resolved.kind === "json") {
-    const sampleObject = buildJsonValueFromSchema(resolved.schema, resolved.path, context);
-    if (sampleObject && typeof sampleObject === "object" && !Array.isArray(sampleObject) && Object.keys(sampleObject).length > 0) {
+    const sampleObject = buildJsonValueFromSchema(
+      resolved.schema,
+      resolved.path,
+      context,
+    );
+    if (
+      sampleObject &&
+      typeof sampleObject === "object" &&
+      !Array.isArray(sampleObject) &&
+      Object.keys(sampleObject).length > 0
+    ) {
       return sampleObject;
     }
     return {};
@@ -1862,7 +2127,8 @@ function buildObjectSampleValue(spec, context) {
   const resolved = resolveSchemaForField(spec);
   if (!resolved) return undefined;
   const sample = buildSampleFromSchema(resolved, context);
-  if (!sample || typeof sample !== "object" || Array.isArray(sample)) return undefined;
+  if (!sample || typeof sample !== "object" || Array.isArray(sample))
+    return undefined;
   return sample;
 }
 
@@ -1886,12 +2152,18 @@ function resolveSchemaForField(spec) {
 }
 
 function resolveAvroSubschema(schema, segments) {
-  if (!schema || typeof schema !== "object" || !Array.isArray(segments)) return null;
+  if (!schema || typeof schema !== "object" || !Array.isArray(segments))
+    return null;
   let node = schema;
   if (segments.length === 0) return node;
   for (const segment of segments) {
     const base = selectAvroPrimaryType(node);
-    if (!base || typeof base !== "object" || base.type !== "record" || !Array.isArray(base.fields)) {
+    if (
+      !base ||
+      typeof base !== "object" ||
+      base.type !== "record" ||
+      !Array.isArray(base.fields)
+    ) {
       return null;
     }
     const field = base.fields.find((f) => f && f.name === segment);
@@ -1933,14 +2205,19 @@ function isAvroNullishType(node) {
 }
 
 function resolveJsonSubschema(schema, segments) {
-  if (!schema || typeof schema !== "object" || !Array.isArray(segments)) return null;
+  if (!schema || typeof schema !== "object" || !Array.isArray(segments))
+    return null;
   if (segments.length === 0) return schema;
   let node = schema;
   for (const segment of segments) {
     const info = extractJsonTypeInfo(node);
     if (info.type !== "object") return null;
     const props = node.properties;
-    if (!props || typeof props !== "object" || !Object.prototype.hasOwnProperty.call(props, segment)) {
+    if (
+      !props ||
+      typeof props !== "object" ||
+      !Object.prototype.hasOwnProperty.call(props, segment)
+    ) {
       return null;
     }
     node = props[segment];
@@ -1971,10 +2248,20 @@ function buildAvroValueFromSchema(schema, pathHint, context) {
   const base = selectAvroPrimaryType(schema);
   if (base === null || base === undefined) return undefined;
   if (typeof base === "string") {
-    const spec = { path: pathHint, name: pathHint, type: base, required: true, nullable: false };
+    const spec = {
+      path: pathHint,
+      name: pathHint,
+      type: base,
+      required: true,
+      nullable: false,
+    };
     const value = prefillValue(spec, context);
     if (value === undefined) return undefined;
-    try { return coerceBySpec(value, spec); } catch { return value; }
+    try {
+      return coerceBySpec(value, spec);
+    } catch {
+      return value;
+    }
   }
   if (Array.isArray(base)) {
     return buildAvroValueFromSchema(base, pathHint, context);
@@ -1998,27 +2285,45 @@ function buildAvroValueFromSchema(schema, pathHint, context) {
       return sample;
     }
     case "array": {
-      const itemValue = buildAvroValueFromSchema(base.items, `${pathHint}[]`, context);
+      const itemValue = buildAvroValueFromSchema(
+        base.items,
+        `${pathHint}[]`,
+        context,
+      );
       if (itemValue === undefined) return [];
       return [itemValue];
     }
     case "map": {
-      const valueSample = buildAvroValueFromSchema(base.values, `${pathHint}{}`, context);
+      const valueSample = buildAvroValueFromSchema(
+        base.values,
+        `${pathHint}{}`,
+        context,
+      );
       if (valueSample === undefined) return {};
       return { sample_key: valueSample };
     }
     case "enum": {
-      if (Array.isArray(base.symbols) && base.symbols.length > 0) return base.symbols[0];
-      const spec = { path: pathHint, name: pathHint, type: "enum", enum: Array.isArray(base.symbols) ? base.symbols.slice() : [] };
+      if (Array.isArray(base.symbols) && base.symbols.length > 0)
+        return base.symbols[0];
+      const spec = {
+        path: pathHint,
+        name: pathHint,
+        type: "enum",
+        enum: Array.isArray(base.symbols) ? base.symbols.slice() : [],
+      };
       const value = prefillValue(spec, context);
-      return value !== undefined ? value : (spec.enum && spec.enum[0]);
+      return value !== undefined ? value : spec.enum && spec.enum[0];
     }
     default: {
       const spec = avroSchemaToSpec(base, pathHint);
       if (!spec) return undefined;
       const value = prefillValue(spec, context);
       if (value === undefined) return undefined;
-      try { return coerceBySpec(value, spec); } catch { return value; }
+      try {
+        return coerceBySpec(value, spec);
+      } catch {
+        return value;
+      }
     }
   }
 }
@@ -2026,7 +2331,13 @@ function buildAvroValueFromSchema(schema, pathHint, context) {
 function avroSchemaToSpec(node, pathHint) {
   if (node === null || node === undefined) return null;
   if (typeof node === "string") {
-    return { path: pathHint, name: pathHint, type: node, required: true, nullable: false };
+    return {
+      path: pathHint,
+      name: pathHint,
+      type: node,
+      required: true,
+      nullable: false,
+    };
   }
   if (Array.isArray(node)) {
     const primary = selectAvroPrimaryType(node);
@@ -2054,7 +2365,8 @@ function avroSchemaToSpec(node, pathHint) {
   if (node.minLength !== undefined) spec.minLength = node.minLength;
   if (node.maxLength !== undefined) spec.maxLength = node.maxLength;
   if (node.default !== undefined) spec.default = node.default;
-  if (node.type === "enum" && Array.isArray(node.symbols)) spec.enum = node.symbols.slice();
+  if (node.type === "enum" && Array.isArray(node.symbols))
+    spec.enum = node.symbols.slice();
   return spec;
 }
 
@@ -2066,13 +2378,21 @@ function jsonSchemaNodeAllowsNull(schema) {
       if (typeof entry === "string") {
         return entry.toLowerCase() === "null";
       }
-      if (entry && typeof entry === "object" && typeof entry.type === "string") {
+      if (
+        entry &&
+        typeof entry === "object" &&
+        typeof entry.type === "string"
+      ) {
         return entry.type.toLowerCase() === "null";
       }
       return false;
     });
   }
-  if (typeFacet && typeof typeFacet === "object" && typeof typeFacet.type === "string") {
+  if (
+    typeFacet &&
+    typeof typeFacet === "object" &&
+    typeof typeFacet.type === "string"
+  ) {
     return typeFacet.type.toLowerCase() === "null";
   }
   return typeof typeFacet === "string" && typeFacet.toLowerCase() === "null";
@@ -2100,16 +2420,24 @@ function jsonSchemaNodeToSpec(schema, pathHint) {
   }
   if (schema.pattern !== undefined) spec.pattern = schema.pattern;
   if (schema.format !== undefined) spec.format = schema.format;
-  if (schema.contentEncoding !== undefined) spec.contentEncoding = schema.contentEncoding;
-  if (schema.contentMediaType !== undefined) spec.contentMediaType = schema.contentMediaType;
+  if (schema.contentEncoding !== undefined)
+    spec.contentEncoding = schema.contentEncoding;
+  if (schema.contentMediaType !== undefined)
+    spec.contentMediaType = schema.contentMediaType;
   if (schema.minimum !== undefined) spec.minimum = schema.minimum;
   if (schema.maximum !== undefined) spec.maximum = schema.maximum;
-  if (schema.exclusiveMinimum !== undefined) spec.exclusiveMinimum = schema.exclusiveMinimum;
-  if (schema.exclusiveMaximum !== undefined) spec.exclusiveMaximum = schema.exclusiveMaximum;
+  if (schema.exclusiveMinimum !== undefined)
+    spec.exclusiveMinimum = schema.exclusiveMinimum;
+  if (schema.exclusiveMaximum !== undefined)
+    spec.exclusiveMaximum = schema.exclusiveMaximum;
   if (schema.multipleOf !== undefined) spec.multipleOf = schema.multipleOf;
   if (schema.minLength !== undefined) spec.minLength = schema.minLength;
   if (schema.maxLength !== undefined) spec.maxLength = schema.maxLength;
-  if (schema.examples && Array.isArray(schema.examples) && schema.examples.length > 0) {
+  if (
+    schema.examples &&
+    Array.isArray(schema.examples) &&
+    schema.examples.length > 0
+  ) {
     spec.examples = schema.examples.slice();
   }
   if (schema.logicalType !== undefined) spec.logicalType = schema.logicalType;
@@ -2118,7 +2446,7 @@ function jsonSchemaNodeToSpec(schema, pathHint) {
 
 function coercePrefillPrimitive(candidate, spec) {
   if (candidate === undefined) return undefined;
-  const type = (spec && spec.type ? String(spec.type).toLowerCase() : "");
+  const type = spec && spec.type ? String(spec.type).toLowerCase() : "";
   if (candidate === null) {
     return spec && spec.nullable ? null : candidate;
   }
@@ -2153,29 +2481,51 @@ function buildJsonValueFromSchema(schema, pathHint, context) {
   const info = extractJsonTypeInfo(schema);
   if (info.type === "object") {
     const obj = {};
-    const props = schema.properties && typeof schema.properties === "object"
-      ? Object.entries(schema.properties)
-      : [];
+    const props =
+      schema.properties && typeof schema.properties === "object"
+        ? Object.entries(schema.properties)
+        : [];
     for (const [key, childSchema] of props) {
       const childPath = pathHint ? `${pathHint}.${key}` : key;
-      const value = buildSampleFromSchema({ schema: childSchema, kind: "json", path: childPath }, context);
+      const value = buildSampleFromSchema(
+        { schema: childSchema, kind: "json", path: childPath },
+        context,
+      );
       if (value !== undefined) {
         obj[key] = value;
       }
     }
-    if (schema.patternProperties && typeof schema.patternProperties === "object") {
+    if (
+      schema.patternProperties &&
+      typeof schema.patternProperties === "object"
+    ) {
       const entries = Object.entries(schema.patternProperties);
       if (entries.length > 0) {
         const [pattern, patternSchema] = entries[0];
-        const childPath = pathHint ? `${pathHint}{${sanitizePatternKey(pattern)}}` : pattern;
-        const value = buildSampleFromSchema({ schema: patternSchema, kind: "json", path: childPath }, context);
+        const childPath = pathHint
+          ? `${pathHint}{${sanitizePatternKey(pattern)}}`
+          : pattern;
+        const value = buildSampleFromSchema(
+          { schema: patternSchema, kind: "json", path: childPath },
+          context,
+        );
         if (value !== undefined) {
           obj[pattern] = value;
         }
       }
     }
-    if (schema.additionalProperties && typeof schema.additionalProperties === "object") {
-      const value = buildSampleFromSchema({ schema: schema.additionalProperties, kind: "json", path: pathHint ? `${pathHint}.*` : "value" }, context);
+    if (
+      schema.additionalProperties &&
+      typeof schema.additionalProperties === "object"
+    ) {
+      const value = buildSampleFromSchema(
+        {
+          schema: schema.additionalProperties,
+          kind: "json",
+          path: pathHint ? `${pathHint}.*` : "value",
+        },
+        context,
+      );
       if (value !== undefined) {
         obj.additional = value;
       }
@@ -2186,7 +2536,10 @@ function buildJsonValueFromSchema(schema, pathHint, context) {
     let items = schema.items;
     if (Array.isArray(items)) items = items[0];
     if (!items || typeof items !== "object") return [];
-    const value = buildSampleFromSchema({ schema: items, kind: "json", path: `${pathHint}[]` }, context);
+    const value = buildSampleFromSchema(
+      { schema: items, kind: "json", path: `${pathHint}[]` },
+      context,
+    );
     if (value === undefined) return [];
     return [value];
   }
@@ -2223,12 +2576,21 @@ function extractJsonTypeInfo(schema) {
   if (Array.isArray(type)) {
     const flattened = type.map((branch) => {
       if (typeof branch === "string") return branch;
-      if (branch && typeof branch === "object" && typeof branch.type === "string") return branch.type;
+      if (
+        branch &&
+        typeof branch === "object" &&
+        typeof branch.type === "string"
+      )
+        return branch.type;
       return branch;
     });
     const nonNull = flattened.find((branch) => branch && branch !== "null");
     type = nonNull || flattened[0];
-  } else if (type && typeof type === "object" && typeof type.type === "string") {
+  } else if (
+    type &&
+    typeof type === "object" &&
+    typeof type.type === "string"
+  ) {
     type = type.type;
   }
   if (!type) type = "string";
@@ -2259,13 +2621,14 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
 // --- static/js/registryIntegration.js ---
 (function registerRegistryIntegrationModule(globalObject) {
-  const globalTarget = (typeof globalObject === "object" && globalObject !== null)
-    ? globalObject
-    : (typeof globalThis === "object" && globalThis !== null)
-      ? globalThis
-      : (typeof window === "object" && window !== null)
-        ? window
-        : {};
+  const globalTarget =
+    typeof globalObject === "object" && globalObject !== null
+      ? globalObject
+      : typeof globalThis === "object" && globalThis !== null
+        ? globalThis
+        : typeof window === "object" && window !== null
+          ? window
+          : {};
 
   const NAMESPACE = "StreamWeaverRegistryIntegration";
 
@@ -2322,27 +2685,26 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       escapeHtml = (value) => String(value ?? ""),
     } = helpers;
 
-    const {
-      CONSUMER_NEXT_AUTO_POLL_DELAY_MS = 60000,
-    } = constants;
+    const { CONSUMER_NEXT_AUTO_POLL_DELAY_MS = 60000 } = constants;
 
-    const safeRegistryState = registryState && typeof registryState === "object"
-      ? registryState
-      : {};
+    const safeRegistryState =
+      registryState && typeof registryState === "object" ? registryState : {};
 
     function updateSchemaMetadataDisplay(metadata) {
       if (!registrySchemaMeta) return;
       const meta = metadata && typeof metadata === "object" ? metadata : null;
       const rawId = meta && (meta.schema_id ?? meta.schemaId ?? meta.id);
-      const rawVersion = meta && (meta.version ?? meta.schema_version ?? meta.schemaVersion);
+      const rawVersion =
+        meta && (meta.version ?? meta.schema_version ?? meta.schemaVersion);
       const hasId = rawId !== undefined && rawId !== null && rawId !== "";
-      const hasVersion = rawVersion !== undefined && rawVersion !== null && rawVersion !== "";
+      const hasVersion =
+        rawVersion !== undefined && rawVersion !== null && rawVersion !== "";
       const idLabel = hasId ? rawId : "Not available";
       const versionLabel = hasVersion ? rawVersion : "Not available";
       const supportsClassList = Boolean(
-        registrySchemaMeta.classList
-        && typeof registrySchemaMeta.classList.add === "function"
-        && typeof registrySchemaMeta.classList.remove === "function",
+        registrySchemaMeta.classList &&
+          typeof registrySchemaMeta.classList.add === "function" &&
+          typeof registrySchemaMeta.classList.remove === "function",
       );
 
       const idHtml = `<span class="schema-meta-id">ID: ${escapeHtml(String(idLabel))}</span>`;
@@ -2353,7 +2715,10 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         try {
           registrySchemaMeta.dataset.metadata = JSON.stringify(meta);
         } catch (err) {
-          console.warn("Failed to serialize schema metadata for dataset attribute:", err);
+          console.warn(
+            "Failed to serialize schema metadata for dataset attribute:",
+            err,
+          );
           registrySchemaMeta.dataset.metadata = "";
         }
       } else {
@@ -2398,9 +2763,10 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       const seen = new Set();
       raw.forEach((value) => {
         if (value === null || value === undefined) return;
-        const num = typeof value === "number" && Number.isFinite(value)
-          ? Math.trunc(value)
-          : parseInt(String(value), 10);
+        const num =
+          typeof value === "number" && Number.isFinite(value)
+            ? Math.trunc(value)
+            : parseInt(String(value), 10);
         if (!Number.isNaN(num) && !seen.has(num)) {
           seen.add(num);
           results.push(num);
@@ -2412,8 +2778,13 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
     function normalizeVersionDetailEntry(detail) {
       if (!detail || typeof detail !== "object") return null;
-      const rawVersion = detail.version ?? detail.schema_version ?? detail.schemaVersion ?? detail.id;
-      if (rawVersion === undefined || rawVersion === null || rawVersion === "") return null;
+      const rawVersion =
+        detail.version ??
+        detail.schema_version ??
+        detail.schemaVersion ??
+        detail.id;
+      if (rawVersion === undefined || rawVersion === null || rawVersion === "")
+        return null;
       const versionNumber = parseInt(String(rawVersion), 10);
       if (Number.isNaN(versionNumber)) return null;
 
@@ -2425,7 +2796,11 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       };
 
       const idCandidate = detail.schemaId ?? detail.schema_id ?? detail.id;
-      if (idCandidate !== undefined && idCandidate !== null && idCandidate !== "") {
+      if (
+        idCandidate !== undefined &&
+        idCandidate !== null &&
+        idCandidate !== ""
+      ) {
         normalized.schemaId = idCandidate;
       }
 
@@ -2434,7 +2809,8 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         normalized.schemaType = typeCandidate;
       }
 
-      const nameCandidate = detail.schemaName ?? detail.schema_name ?? detail.name;
+      const nameCandidate =
+        detail.schemaName ?? detail.schema_name ?? detail.name;
       if (typeof nameCandidate === "string" && nameCandidate.trim()) {
         normalized.name = nameCandidate.trim();
       }
@@ -2495,19 +2871,29 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       const normalized = normalizeRegistryVersions(versions);
       safeRegistryState.availableVersions = normalized.slice();
 
-      const incomingDetails = normalizeRegistryVersionDetails(details, normalized);
-      const merged = mergeRegistryVersionDetails(safeRegistryState.versionDetails, incomingDetails);
-      const fallbackDetails = normalized.map((versionNumber) => ({ version: versionNumber }));
-      const finalDetails = mergeRegistryVersionDetails(merged, fallbackDetails).filter((detail) => (
-        normalized.includes(detail.version)
-      ));
+      const incomingDetails = normalizeRegistryVersionDetails(
+        details,
+        normalized,
+      );
+      const merged = mergeRegistryVersionDetails(
+        safeRegistryState.versionDetails,
+        incomingDetails,
+      );
+      const fallbackDetails = normalized.map((versionNumber) => ({
+        version: versionNumber,
+      }));
+      const finalDetails = mergeRegistryVersionDetails(
+        merged,
+        fallbackDetails,
+      ).filter((detail) => normalized.includes(detail.version));
       safeRegistryState.versionDetails = finalDetails;
 
       registrySchemaSelect.innerHTML = "";
       const placeholder = document.createElement("option");
       placeholder.value = "";
       placeholder.disabled = true;
-      placeholder.textContent = normalized.length > 0 ? "Select schema…" : "No schemas available";
+      placeholder.textContent =
+        normalized.length > 0 ? "Select schema…" : "No schemas available";
       placeholder.selected = true;
       registrySchemaSelect.appendChild(placeholder);
 
@@ -2524,15 +2910,20 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
       const latestVersion = normalized[normalized.length - 1];
       const latestDetail = detailMap.get(String(latestVersion));
-      const latestLabel = latestDetail && latestDetail.name
-        ? `Latest – ${latestDetail.name} (v${latestVersion})`
-        : `Latest (v${latestVersion})`;
+      const latestLabel =
+        latestDetail && latestDetail.name
+          ? `Latest – ${latestDetail.name} (v${latestVersion})`
+          : `Latest (v${latestVersion})`;
       const latestOption = document.createElement("option");
       latestOption.value = "latest";
       latestOption.textContent = latestLabel;
       if (latestDetail) {
-        if (latestDetail.name) latestOption.dataset.schemaName = latestDetail.name;
-        if (latestDetail.schemaId !== undefined && latestDetail.schemaId !== null) {
+        if (latestDetail.name)
+          latestOption.dataset.schemaName = latestDetail.name;
+        if (
+          latestDetail.schemaId !== undefined &&
+          latestDetail.schemaId !== null
+        ) {
           latestOption.dataset.schemaId = String(latestDetail.schemaId);
         }
         if (latestDetail.schemaType) {
@@ -2547,9 +2938,15 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         const opt = document.createElement("option");
         opt.value = key;
         const schemaName = detail && detail.name ? detail.name : "";
-        opt.textContent = schemaName ? `${schemaName} (v${versionNumber})` : `v${versionNumber}`;
+        opt.textContent = schemaName
+          ? `${schemaName} (v${versionNumber})`
+          : `v${versionNumber}`;
         if (schemaName) opt.dataset.schemaName = schemaName;
-        if (detail && detail.schemaId !== undefined && detail.schemaId !== null) {
+        if (
+          detail &&
+          detail.schemaId !== undefined &&
+          detail.schemaId !== null
+        ) {
           opt.dataset.schemaId = String(detail.schemaId);
         }
         if (detail && detail.schemaType) {
@@ -2576,7 +2973,12 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         return defaultToLatest ? "latest" : "";
       })();
 
-      if (desired && Array.from(registrySchemaSelect.options).some((opt) => opt.value === desired)) {
+      if (
+        desired &&
+        Array.from(registrySchemaSelect.options).some(
+          (opt) => opt.value === desired,
+        )
+      ) {
         placeholder.selected = false;
         registrySchemaSelect.value = desired;
         safeRegistryState.selectedVersion = desired;
@@ -2587,7 +2989,8 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
     function setRegistrySchemaSelectValue(value) {
       if (!registrySchemaSelect) return;
-      const desired = value === undefined || value === null ? "" : String(value);
+      const desired =
+        value === undefined || value === null ? "" : String(value);
       const options = Array.from(registrySchemaSelect.options || []);
       if (desired && options.some((opt) => opt.value === desired)) {
         options.forEach((opt) => {
@@ -2600,7 +3003,12 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
     async function fetchRegistrySubjectVersions(subject) {
       if (!subject) {
-        return { ok: false, versions: [], details: [], error: "Select a subject to list versions." };
+        return {
+          ok: false,
+          versions: [],
+          details: [],
+          error: "Select a subject to list versions.",
+        };
       }
       if (!hasRegistrySession()) {
         return {
@@ -2612,11 +3020,20 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       }
       const endpointBase = buildSubjectVersionsEndpoint(subject);
       if (!endpointBase) {
-        return { ok: false, versions: [], details: [], error: "Schema versions endpoint is unavailable." };
+        return {
+          ok: false,
+          versions: [],
+          details: [],
+          error: "Schema versions endpoint is unavailable.",
+        };
       }
-      const endpoint = buildUrlWithParams(endpointBase, { session: safeRegistryState.sessionId });
+      const endpoint = buildUrlWithParams(endpointBase, {
+        session: safeRegistryState.sessionId,
+      });
       try {
-        const res = await fetch(endpoint, { headers: { "Accept": "application/json" } });
+        const res = await fetch(endpoint, {
+          headers: { Accept: "application/json" },
+        });
         let data = null;
         try {
           data = await res.json();
@@ -2627,21 +3044,22 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         }
 
         if (!res.ok) {
-          const message = data && typeof data === "object" && data.error
-            ? data.error
-            : `Failed to list schema metadata for “${subject}”.`;
+          const message =
+            data && typeof data === "object" && data.error
+              ? data.error
+              : `Failed to list schema metadata for “${subject}”.`;
           setStatus(message, "err");
           return { ok: false, versions: [], details: [], error: message };
         }
 
         const versions = normalizeRegistryVersions(data && data.versions);
-        const detailSource = data && (
-          data.version_details
-          ?? data.versionDetails
-          ?? data.version_metadata
-          ?? data.versionMetadata
-          ?? data.schemas
-        );
+        const detailSource =
+          data &&
+          (data.version_details ??
+            data.versionDetails ??
+            data.version_metadata ??
+            data.versionMetadata ??
+            data.schemas);
         const details = normalizeRegistryVersionDetails(detailSource, versions);
         if (versions.length === 0) {
           setStatus(`No schemas available for “${subject}”.`, "info");
@@ -2649,7 +3067,10 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         return { ok: true, versions, details };
       } catch (err) {
         console.error("Failed to fetch schema versions:", err);
-        setStatus(`Network error while fetching schema metadata for “${subject}”.`, "err");
+        setStatus(
+          `Network error while fetching schema metadata for “${subject}”.`,
+          "err",
+        );
         return { ok: false, versions: [], details: [], error: err };
       }
     }
@@ -2659,8 +3080,9 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       safeRegistryState.availableVersions = [];
       safeRegistryState.selectedVersion = "";
       safeRegistryState.versionDetails = [];
-      const resolvedPlaceholder = placeholderText
-        || (hasRegistrySession() ? "Select schema…" : "Connect to load schema…");
+      const resolvedPlaceholder =
+        placeholderText ||
+        (hasRegistrySession() ? "Select schema…" : "Connect to load schema…");
       registrySchemaSelect.innerHTML = "";
       const option = document.createElement("option");
       option.value = "";
@@ -2675,7 +3097,11 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
     function updateClientLoadButtonState() {
       if (!btnClientLoad) return;
-      const hasFile = !!(clientPropsInput && clientPropsInput.files && clientPropsInput.files.length > 0);
+      const hasFile = !!(
+        clientPropsInput &&
+        clientPropsInput.files &&
+        clientPropsInput.files.length > 0
+      );
       btnClientLoad.disabled = !hasFile;
     }
 
@@ -2711,7 +3137,9 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
           }
         };
         reader.onerror = () => {
-          reject(reader.error || new Error("Failed to read client properties file."));
+          reject(
+            reader.error || new Error("Failed to read client properties file."),
+          );
         };
         reader.readAsText(file);
       });
@@ -2785,9 +3213,10 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
     function storeRegistryTopicsFromResponse(payload) {
       if (!usesKafkaWorkflow) return;
-      const mappingSource = payload && typeof payload === "object"
-        ? (payload.subject_topics || payload.subjectTopics)
-        : null;
+      const mappingSource =
+        payload && typeof payload === "object"
+          ? payload.subject_topics || payload.subjectTopics
+          : null;
       const topicMap = new Map();
       const topicSubjectsMap = new Map();
       const topicCandidateMap = new Map();
@@ -2796,9 +3225,10 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
           if (typeof subject !== "string") return;
           const subjectKey = subject.trim();
           if (!subjectKey) return;
-          const topicValue = typeof topic === "string"
-            ? topic.trim()
-            : String(topic || "").trim();
+          const topicValue =
+            typeof topic === "string"
+              ? topic.trim()
+              : String(topic || "").trim();
           if (!topicValue) return;
           topicMap.set(subjectKey, topicValue);
           if (!topicSubjectsMap.has(topicValue)) {
@@ -2811,12 +3241,13 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       safeRegistryState.topicBySubject = topicMap;
       safeRegistryState.subjectByTopic = topicSubjectsMap;
 
-      const candidateSource = payload && typeof payload === "object"
-        ? (payload.subject_topic_candidates
-          || payload.subjectTopicCandidates
-          || payload.topic_candidates
-          || payload.topicCandidates)
-        : null;
+      const candidateSource =
+        payload && typeof payload === "object"
+          ? payload.subject_topic_candidates ||
+            payload.subjectTopicCandidates ||
+            payload.topic_candidates ||
+            payload.topicCandidates
+          : null;
 
       if (candidateSource && typeof candidateSource === "object") {
         Object.entries(candidateSource).forEach(([subject, entries]) => {
@@ -2825,20 +3256,22 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
           if (!subjectKey) return;
           const normalized = Array.isArray(entries)
             ? entries
-              .map((entry) => {
-                if (!entry || typeof entry !== "object") return null;
-                const topicValue = typeof entry.topic === "string"
-                  ? entry.topic.trim()
-                  : typeof entry.topic === "number"
-                    ? String(entry.topic)
-                    : "";
-                if (!topicValue) return null;
-                const strategyValue = typeof entry.strategy === "string"
-                  ? entry.strategy.trim()
-                  : "";
-                return { topic: topicValue, strategy: strategyValue };
-              })
-              .filter((entry) => entry && entry.topic)
+                .map((entry) => {
+                  if (!entry || typeof entry !== "object") return null;
+                  const topicValue =
+                    typeof entry.topic === "string"
+                      ? entry.topic.trim()
+                      : typeof entry.topic === "number"
+                        ? String(entry.topic)
+                        : "";
+                  if (!topicValue) return null;
+                  const strategyValue =
+                    typeof entry.strategy === "string"
+                      ? entry.strategy.trim()
+                      : "";
+                  return { topic: topicValue, strategy: strategyValue };
+                })
+                .filter((entry) => entry && entry.topic)
             : [];
           if (normalized.length > 0) {
             topicCandidateMap.set(subjectKey, normalized);
@@ -2848,9 +3281,10 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
       safeRegistryState.topicCandidatesBySubject = topicCandidateMap;
 
-      const partitionsSource = payload && typeof payload === "object"
-        ? (payload.topic_partitions || payload.topicPartitions)
-        : null;
+      const partitionsSource =
+        payload && typeof payload === "object"
+          ? payload.topic_partitions || payload.topicPartitions
+          : null;
       const partitionsMap = new Map();
       if (partitionsSource && typeof partitionsSource === "object") {
         Object.entries(partitionsSource).forEach(([topic, count]) => {
@@ -2875,9 +3309,10 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         uniqueTopics.push(topicValue);
       };
 
-      const topicsList = payload && typeof payload === "object"
-        ? (payload.topics || payload.topic_list || payload.topicList)
-        : null;
+      const topicsList =
+        payload && typeof payload === "object"
+          ? payload.topics || payload.topic_list || payload.topicList
+          : null;
 
       if (Array.isArray(topicsList)) {
         topicsList.forEach((entry) => addTopicCandidate(entry));
@@ -2928,7 +3363,9 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       }
 
       try {
-        const res = await fetch(endpoint, { headers: { "Accept": "application/json" } });
+        const res = await fetch(endpoint, {
+          headers: { Accept: "application/json" },
+        });
         let data = null;
         try {
           data = await res.json();
@@ -2938,9 +3375,10 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         }
 
         if (!res.ok) {
-          const message = data && typeof data === "object" && data.error
-            ? data.error
-            : "Failed to list Kafka topics.";
+          const message =
+            data && typeof data === "object" && data.error
+              ? data.error
+              : "Failed to list Kafka topics.";
           console.error(message);
           return;
         }
@@ -2963,18 +3401,29 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         btnConnect.disabled = true;
       }
 
-      const file = clientPropsInput && clientPropsInput.files && clientPropsInput.files[0];
+      const file =
+        clientPropsInput && clientPropsInput.files && clientPropsInput.files[0];
       if (!file) {
-        setStatus("Upload Schema Registry client properties to get started.", "info");
+        setStatus(
+          "Upload Schema Registry client properties to get started.",
+          "info",
+        );
         return;
       }
 
       safeRegistryState.lastLoadedFileName = file.name || "";
-      setStatus(`Ready to load ${safeRegistryState.lastLoadedFileName}. Click Load.`, "info");
+      setStatus(
+        `Ready to load ${safeRegistryState.lastLoadedFileName}. Click Load.`,
+        "info",
+      );
     }
 
     async function handleClientPropsLoadClick() {
-      if (!clientPropsInput || !clientPropsInput.files || clientPropsInput.files.length === 0) {
+      if (
+        !clientPropsInput ||
+        !clientPropsInput.files ||
+        clientPropsInput.files.length === 0
+      ) {
         setStatus("Pick a client properties file before clicking Load.", "err");
         return;
       }
@@ -3008,7 +3457,10 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         safeRegistryState.sessionId = null;
         safeRegistryState.sessionMeta = null;
         if (btnConnect) btnConnect.disabled = false;
-        setStatus(`Loaded client properties from ${safeRegistryState.lastLoadedFileName}. Click Connect to continue.`, "info");
+        setStatus(
+          `Loaded client properties from ${safeRegistryState.lastLoadedFileName}. Click Connect to continue.`,
+          "info",
+        );
       } catch (err) {
         console.error("Failed to read client properties file:", err);
         safeRegistryState.propertiesText = null;
@@ -3053,45 +3505,68 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
           payload = await response.json();
         } catch (err) {
           console.error("Failed to parse session response JSON:", err);
-          setStatus("Invalid response from Schema Registry session endpoint.", "err");
+          setStatus(
+            "Invalid response from Schema Registry session endpoint.",
+            "err",
+          );
           return;
         }
 
         if (!response.ok) {
-          const message = payload && typeof payload === "object" && payload.error
-            ? payload.error
-            : "Failed to create Schema Registry session.";
+          const message =
+            payload && typeof payload === "object" && payload.error
+              ? payload.error
+              : "Failed to create Schema Registry session.";
           setStatus(message, "err");
           return;
         }
 
-        const session = payload && typeof payload === "object" ? payload.session : null;
-        const subjects = payload && Array.isArray(payload.subjects) ? payload.subjects : [];
-        safeRegistryState.sessionId = session && typeof session.id === "string" ? session.id : null;
+        const session =
+          payload && typeof payload === "object" ? payload.session : null;
+        const subjects =
+          payload && Array.isArray(payload.subjects) ? payload.subjects : [];
+        safeRegistryState.sessionId =
+          session && typeof session.id === "string" ? session.id : null;
         safeRegistryState.sessionMeta = session || null;
 
         populateRegistrySubjects(subjects);
         resetRegistrySchemaSelect();
 
         if (safeRegistryState.sessionId) {
-          const label = (session && session.url) ? session.url : "Schema Registry";
+          const label =
+            session && session.url ? session.url : "Schema Registry";
           const clientLabel = (() => {
-            const raw = session && typeof session.client_id === "string" ? session.client_id.trim() : "";
+            const raw =
+              session && typeof session.client_id === "string"
+                ? session.client_id.trim()
+                : "";
             return raw ? ` (client: ${raw})` : "";
           })();
           if (isKafkaConsumer) {
-            setStatus(`Connected to ${label}${clientLabel}. Select a topic to subscribe when ready.`, "ok");
+            setStatus(
+              `Connected to ${label}${clientLabel}. Select a topic to subscribe when ready.`,
+              "ok",
+            );
           } else {
-            setStatus(`Connected to ${label}${clientLabel}. Select a subject to load its schema.`, "ok");
+            setStatus(
+              `Connected to ${label}${clientLabel}. Select a subject to load its schema.`,
+              "ok",
+            );
           }
         } else {
-          setStatus(isKafkaConsumer
-            ? "Connected. Select a topic to subscribe when ready."
-            : "Connected. Select a subject to load its schema.", "ok");
+          setStatus(
+            isKafkaConsumer
+              ? "Connected. Select a topic to subscribe when ready."
+              : "Connected. Select a subject to load its schema.",
+            "ok",
+          );
         }
       } catch (err) {
         console.error("Failed to create Schema Registry session:", err);
-        setStatus("Network error while creating Schema Registry session.", "err");
+        setStatus(
+          "Network error while creating Schema Registry session.",
+          "err",
+        );
       } finally {
         if (btnConnect) {
           btnConnect.disabled = false;
@@ -3103,10 +3578,14 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       if (!registrySubjectSelect) return;
       const previous = registrySubjectSelect.value;
       const candidates = Array.isArray(subjects) ? subjects : [];
-      const unique = Array.from(new Set(candidates
-        .filter((s) => typeof s === "string")
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0)));
+      const unique = Array.from(
+        new Set(
+          candidates
+            .filter((s) => typeof s === "string")
+            .map((s) => s.trim())
+            .filter((s) => s.length > 0),
+        ),
+      );
       unique.sort((a, b) => a.localeCompare(b));
 
       const sessionActive = hasRegistrySession();
@@ -3144,7 +3623,8 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       }
 
       const allowManualSelection = !isKafkaConsumer;
-      const canSelect = sessionActive && unique.length > 0 && allowManualSelection;
+      const canSelect =
+        sessionActive && unique.length > 0 && allowManualSelection;
       registrySubjectSelect.disabled = !canSelect;
       if (registrySubjectSelect.disabled) {
         registrySubjectSelect.setAttribute("aria-disabled", "true");
@@ -3173,7 +3653,9 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
           }
         } else {
           if (isKafkaProducer) {
-            applyKafkaTopicSuggestionForSubject(safeRegistryState.selectedSubject);
+            applyKafkaTopicSuggestionForSubject(
+              safeRegistryState.selectedSubject,
+            );
           }
           refreshKafkaTopics(unique).catch((err) => {
             console.error("Failed to refresh Kafka topics:", err);
@@ -3183,10 +3665,19 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
     }
 
     async function refreshRegistrySubjects() {
-      if (!usesRegistryIntegration || !apiEndpoints.subjects || !hasRegistrySession()) return;
+      if (
+        !usesRegistryIntegration ||
+        !apiEndpoints.subjects ||
+        !hasRegistrySession()
+      )
+        return;
       try {
-        const endpoint = buildUrlWithParams(apiEndpoints.subjects, { session: safeRegistryState.sessionId });
-        const res = await fetch(endpoint, { headers: { "Accept": "application/json" } });
+        const endpoint = buildUrlWithParams(apiEndpoints.subjects, {
+          session: safeRegistryState.sessionId,
+        });
+        const res = await fetch(endpoint, {
+          headers: { Accept: "application/json" },
+        });
         let data = null;
         try {
           data = await res.json();
@@ -3197,9 +3688,10 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         }
 
         if (!res.ok) {
-          const message = data && typeof data === "object" && data.error
-            ? data.error
-            : "Failed to list registry subjects.";
+          const message =
+            data && typeof data === "object" && data.error
+              ? data.error
+              : "Failed to list registry subjects.";
           setStatus(message, "err");
           return;
         }
@@ -3217,15 +3709,22 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
     function buildVersionDetailFromMetadata(metadata) {
       if (!metadata || typeof metadata !== "object") return null;
-      const rawVersion = metadata.version ?? metadata.schema_version ?? metadata.schemaVersion;
-      if (rawVersion === undefined || rawVersion === null || rawVersion === "") return null;
+      const rawVersion =
+        metadata.version ?? metadata.schema_version ?? metadata.schemaVersion;
+      if (rawVersion === undefined || rawVersion === null || rawVersion === "")
+        return null;
       const versionNumber = parseInt(String(rawVersion), 10);
       if (Number.isNaN(versionNumber)) return null;
 
       const detail = { version: versionNumber };
 
-      const idCandidate = metadata.schema_id ?? metadata.schemaId ?? metadata.id;
-      if (idCandidate !== undefined && idCandidate !== null && idCandidate !== "") {
+      const idCandidate =
+        metadata.schema_id ?? metadata.schemaId ?? metadata.id;
+      if (
+        idCandidate !== undefined &&
+        idCandidate !== null &&
+        idCandidate !== ""
+      ) {
         detail.schemaId = idCandidate;
       }
 
@@ -3244,14 +3743,22 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
     function updateRegistrySchemaSelect(loadData, requestedVersion) {
       if (!registrySchemaSelect) return;
-      const metadata = loadData && typeof loadData.metadata === "object" ? loadData.metadata : {};
+      const metadata =
+        loadData && typeof loadData.metadata === "object"
+          ? loadData.metadata
+          : {};
       updateSchemaMetadataDisplay(metadata);
 
-      const resolvedRaw = metadata && metadata.version !== undefined ? metadata.version
-        : (metadata && metadata.schema_version !== undefined ? metadata.schema_version : null);
-      const resolvedVersion = (resolvedRaw !== undefined && resolvedRaw !== null && resolvedRaw !== "")
-        ? String(resolvedRaw)
-        : "";
+      const resolvedRaw =
+        metadata && metadata.version !== undefined
+          ? metadata.version
+          : metadata && metadata.schema_version !== undefined
+            ? metadata.schema_version
+            : null;
+      const resolvedVersion =
+        resolvedRaw !== undefined && resolvedRaw !== null && resolvedRaw !== ""
+          ? String(resolvedRaw)
+          : "";
 
       const detailFromMetadata = buildVersionDetailFromMetadata(metadata);
 
@@ -3262,11 +3769,17 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         if (!Number.isNaN(asNumber) && !current.includes(asNumber)) {
           current.push(asNumber);
           current.sort((a, b) => a - b);
-          populateRegistrySchemaSelectWithVersions(current, { selected: resolvedVersion, details: detailUpdates });
+          populateRegistrySchemaSelectWithVersions(current, {
+            selected: resolvedVersion,
+            details: detailUpdates,
+          });
           return;
         }
         if (detailUpdates.length > 0) {
-          populateRegistrySchemaSelectWithVersions(current, { selected: resolvedVersion, details: detailUpdates });
+          populateRegistrySchemaSelectWithVersions(current, {
+            selected: resolvedVersion,
+            details: detailUpdates,
+          });
           return;
         }
         setRegistrySchemaSelectValue(resolvedVersion);
@@ -3282,11 +3795,19 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
           );
           return;
         }
-        if (desired && Array.from(registrySchemaSelect.options).some((opt) => opt.value === desired)) {
+        if (
+          desired &&
+          Array.from(registrySchemaSelect.options).some(
+            (opt) => opt.value === desired,
+          )
+        ) {
           setRegistrySchemaSelectValue(desired);
           return;
         }
-        if (desired === "latest" && safeRegistryState.availableVersions.length > 0) {
+        if (
+          desired === "latest" &&
+          safeRegistryState.availableVersions.length > 0
+        ) {
           setRegistrySchemaSelectValue("latest");
         }
         return;
@@ -3312,14 +3833,18 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       }
 
       if (!hasRegistrySession()) {
-        setStatus("Connect to the Schema Registry before selecting a subject.", "err");
+        setStatus(
+          "Connect to the Schema Registry before selecting a subject.",
+          "err",
+        );
         resetRegistrySchemaSelect();
         return { ok: false };
       }
 
-      const requestedVersion = version !== undefined && version !== null
-        ? String(version)
-        : (safeRegistryState.selectedVersion || "");
+      const requestedVersion =
+        version !== undefined && version !== null
+          ? String(version)
+          : safeRegistryState.selectedVersion || "";
       if (requestedVersion) {
         safeRegistryState.selectedVersion = requestedVersion;
       }
@@ -3329,7 +3854,9 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         registrySchemaSelect.disabled = true;
       }
       const versionLabel = requestedVersion
-        ? (requestedVersion === "latest" ? " (latest version)" : ` (version ${requestedVersion})`)
+        ? requestedVersion === "latest"
+          ? " (latest version)"
+          : ` (version ${requestedVersion})`
         : "";
       setStatus(`Loading schema for “${subject}”${versionLabel}…`, "info");
       try {
@@ -3343,7 +3870,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         const res = await fetch(apiEndpoints.load, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload)
+          body: JSON.stringify(payload),
         });
         const outcome = await handleLoadResponse(res);
         if (!outcome || !outcome.ok) {
@@ -3380,7 +3907,10 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       updateClientLoadButtonState();
 
       if (clientPropsInput) {
-        clientPropsInput.addEventListener("change", handleClientPropsFileChange);
+        clientPropsInput.addEventListener(
+          "change",
+          handleClientPropsFileChange,
+        );
       }
       if (btnClientLoad) {
         btnClientLoad.addEventListener("click", handleClientPropsLoadClick);
@@ -3389,12 +3919,17 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         btnConnect.addEventListener("click", handleRegistryConnectClick);
       }
 
-      if (registrySubjectSelect && (isKafkaProducer || isRegistryViewer || isKafkaConsumer)) {
+      if (
+        registrySubjectSelect &&
+        (isKafkaProducer || isRegistryViewer || isKafkaConsumer)
+      ) {
         registrySubjectSelect.addEventListener("change", async (event) => {
-          const previousSubject = typeof safeRegistryState.selectedSubject === "string"
-            ? safeRegistryState.selectedSubject.trim()
-            : "";
-          const subject = event.target && event.target.value ? event.target.value.trim() : "";
+          const previousSubject =
+            typeof safeRegistryState.selectedSubject === "string"
+              ? safeRegistryState.selectedSubject.trim()
+              : "";
+          const subject =
+            event.target && event.target.value ? event.target.value.trim() : "";
           safeRegistryState.selectedSubject = subject;
           safeRegistryState.selectedVersion = "";
           safeRegistryState.subjectManuallySelected = Boolean(subject);
@@ -3446,7 +3981,9 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
             return;
           }
 
-          const selectedVersion = registrySchemaSelect.value || (result.versions.length > 0 ? "latest" : "");
+          const selectedVersion =
+            registrySchemaSelect.value ||
+            (result.versions.length > 0 ? "latest" : "");
           if (!selectedVersion) {
             return;
           }
@@ -3458,7 +3995,8 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
       if (registrySchemaSelect && (isKafkaProducer || isRegistryViewer)) {
         registrySchemaSelect.addEventListener("change", async (event) => {
-          const versionValue = event.target && event.target.value ? event.target.value : "";
+          const versionValue =
+            event.target && event.target.value ? event.target.value : "";
           if (!versionValue) {
             return;
           }
@@ -3466,19 +4004,29 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
             setStatus("Select a subject to load its schema.", "err");
             return;
           }
-          if (versionValue === safeRegistryState.selectedVersion && CURRENT?.metadata && CURRENT.metadata.version !== undefined) {
+          if (
+            versionValue === safeRegistryState.selectedVersion &&
+            CURRENT?.metadata &&
+            CURRENT.metadata.version !== undefined
+          ) {
             const currentVersion = String(CURRENT.metadata.version);
             if (currentVersion === versionValue) {
               return;
             }
           }
           safeRegistryState.selectedVersion = versionValue;
-          await loadRegistrySubject(safeRegistryState.selectedSubject, versionValue);
+          await loadRegistrySubject(
+            safeRegistryState.selectedSubject,
+            versionValue,
+          );
         });
       }
 
       if (!CURRENT?.kind) {
-        setStatus("Upload Schema Registry client properties to get started.", "info");
+        setStatus(
+          "Upload Schema Registry client properties to get started.",
+          "info",
+        );
       }
     }
 
@@ -3501,13 +4049,14 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
 // --- static/js/validation.js ---
 (function registerValidationModule(globalObject) {
-  const globalTarget = (typeof globalObject === "object" && globalObject !== null)
-    ? globalObject
-    : (typeof globalThis === "object" && globalThis !== null)
-      ? globalThis
-      : (typeof window === "object" && window !== null)
-        ? window
-        : {};
+  const globalTarget =
+    typeof globalObject === "object" && globalObject !== null
+      ? globalObject
+      : typeof globalThis === "object" && globalThis !== null
+        ? globalThis
+        : typeof window === "object" && window !== null
+          ? window
+          : {};
   const NAMESPACE = "StreamWeaverValidation";
 
   const noop = () => {};
@@ -3539,7 +4088,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
   }
 
   function initializeValidationModule(options = {}) {
-    const opts = (options && typeof options === "object") ? options : {};
+    const opts = options && typeof options === "object" ? options : {};
 
     if (typeof opts.queryAllTreePane === "function") {
       STATE.queryAllTreePane = opts.queryAllTreePane;
@@ -3548,7 +4097,8 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       STATE.groupControlsByPath = opts.groupControlsByPath;
     }
 
-    const statusOpts = (opts.status && typeof opts.status === "object") ? opts.status : {};
+    const statusOpts =
+      opts.status && typeof opts.status === "object" ? opts.status : {};
     if (typeof statusOpts.setStatus === "function") {
       STATE.setStatus = statusOpts.setStatus;
     } else if (typeof opts.setStatus === "function") {
@@ -3567,48 +4117,63 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       STATE.statusElement = opts.statusElement || null;
     }
 
-    const fieldsSource =
-      Array.isArray(opts.fields) ? opts.fields
-        : Array.isArray(opts.currentFields) ? opts.currentFields
-          : (opts.CURRENT && Array.isArray(opts.CURRENT.fields)) ? opts.CURRENT.fields
-            : [];
+    const fieldsSource = Array.isArray(opts.fields)
+      ? opts.fields
+      : Array.isArray(opts.currentFields)
+        ? opts.currentFields
+        : opts.CURRENT && Array.isArray(opts.CURRENT.fields)
+          ? opts.CURRENT.fields
+          : [];
 
     STATE.fields = normalizeFields(fieldsSource);
 
-  const helpers = (opts.helpers && typeof opts.helpers === "object") ? opts.helpers : {};
+    const helpers =
+      opts.helpers && typeof opts.helpers === "object" ? opts.helpers : {};
 
-  const hasNullAncestor = helpers.hasNullAncestor || opts.hasNullAncestor;
-  STATE.hasNullAncestor = typeof hasNullAncestor === "function" ? hasNullAncestor : noopFalse;
+    const hasNullAncestor = helpers.hasNullAncestor || opts.hasNullAncestor;
+    STATE.hasNullAncestor =
+      typeof hasNullAncestor === "function" ? hasNullAncestor : noopFalse;
 
-    const valueFromControlGroup = helpers.valueFromControlGroup || opts.valueFromControlGroup;
-    STATE.valueFromControlGroup = typeof valueFromControlGroup === "function" ? valueFromControlGroup : noopString;
+    const valueFromControlGroup =
+      helpers.valueFromControlGroup || opts.valueFromControlGroup;
+    STATE.valueFromControlGroup =
+      typeof valueFromControlGroup === "function"
+        ? valueFromControlGroup
+        : noopString;
 
-    const refreshSnapshots = helpers.refreshRecordSnapshotsForPath || opts.refreshRecordSnapshotsForPath;
-    STATE.refreshRecordSnapshotsForPath = typeof refreshSnapshots === "function" ? refreshSnapshots : noop;
+    const refreshSnapshots =
+      helpers.refreshRecordSnapshotsForPath ||
+      opts.refreshRecordSnapshotsForPath;
+    STATE.refreshRecordSnapshotsForPath =
+      typeof refreshSnapshots === "function" ? refreshSnapshots : noop;
 
-    const refreshKafka = helpers.refreshKafkaPreview || opts.refreshKafkaPreview;
-    STATE.refreshKafkaPreview = typeof refreshKafka === "function" ? refreshKafka : noop;
+    const refreshKafka =
+      helpers.refreshKafkaPreview || opts.refreshKafkaPreview;
+    STATE.refreshKafkaPreview =
+      typeof refreshKafka === "function" ? refreshKafka : noop;
 
-  if (Object.prototype.hasOwnProperty.call(helpers, "primaryActionButton")) {
-    STATE.primaryActionButton = helpers.primaryActionButton || null;
-  } else if (Object.prototype.hasOwnProperty.call(opts, "primaryActionButton")) {
-    STATE.primaryActionButton = opts.primaryActionButton || null;
+    if (Object.prototype.hasOwnProperty.call(helpers, "primaryActionButton")) {
+      STATE.primaryActionButton = helpers.primaryActionButton || null;
+    } else if (
+      Object.prototype.hasOwnProperty.call(opts, "primaryActionButton")
+    ) {
+      STATE.primaryActionButton = opts.primaryActionButton || null;
+    }
+
+    if (typeof opts.fieldsAccessor === "function") {
+      STATE.getCurrentFields = opts.fieldsAccessor;
+    } else if (typeof opts.getFields === "function") {
+      STATE.getCurrentFields = opts.getFields;
+    }
+
+    return {
+      attachPerFieldValidation,
+      validateValueAgainstSpec,
+      parseIntegerLiteral,
+      parseIntegerLikeToBigInt,
+      buildAvroRangeMessage,
+    };
   }
-
-  if (typeof opts.fieldsAccessor === "function") {
-    STATE.getCurrentFields = opts.fieldsAccessor;
-  } else if (typeof opts.getFields === "function") {
-    STATE.getCurrentFields = opts.getFields;
-  }
-
-  return {
-    attachPerFieldValidation,
-    validateValueAgainstSpec,
-    parseIntegerLiteral,
-    parseIntegerLikeToBigInt,
-    buildAvroRangeMessage,
-  };
-}
 
   function setCurrentFieldsAccessor(accessor) {
     if (typeof accessor === "function") {
@@ -3619,59 +4184,83 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
   }
 
   function attachPerFieldValidation() {
-    const queryAll = (
-      typeof STATE.queryAllTreePane === "function" && STATE.queryAllTreePane !== defaultQueryAll
-    ) ? STATE.queryAllTreePane
-      : (typeof globalTarget.queryAllTreePane === "function" ? globalTarget.queryAllTreePane : defaultQueryAll);
+    const queryAll =
+      typeof STATE.queryAllTreePane === "function" &&
+      STATE.queryAllTreePane !== defaultQueryAll
+        ? STATE.queryAllTreePane
+        : typeof globalTarget.queryAllTreePane === "function"
+          ? globalTarget.queryAllTreePane
+          : defaultQueryAll;
 
-    const groupControls = (
-      typeof STATE.groupControlsByPath === "function" && STATE.groupControlsByPath !== defaultGroupControls
-    ) ? STATE.groupControlsByPath
-      : (typeof globalTarget.groupControlsByPath === "function" ? globalTarget.groupControlsByPath : defaultGroupControls);
+    const groupControls =
+      typeof STATE.groupControlsByPath === "function" &&
+      STATE.groupControlsByPath !== defaultGroupControls
+        ? STATE.groupControlsByPath
+        : typeof globalTarget.groupControlsByPath === "function"
+          ? globalTarget.groupControlsByPath
+          : defaultGroupControls;
 
-    const setStatus = (
+    const setStatus =
       typeof STATE.setStatus === "function" && STATE.setStatus !== noop
-    ) ? STATE.setStatus
-      : (typeof globalTarget.setStatus === "function" ? globalTarget.setStatus : noop);
+        ? STATE.setStatus
+        : typeof globalTarget.setStatus === "function"
+          ? globalTarget.setStatus
+          : noop;
 
-    const showReadyStatus = (
-      typeof STATE.showReadyStatus === "function" && STATE.showReadyStatus !== noop
-    ) ? STATE.showReadyStatus
-      : (typeof globalTarget.showReadyStatus === "function" ? globalTarget.showReadyStatus : noop);
+    const showReadyStatus =
+      typeof STATE.showReadyStatus === "function" &&
+      STATE.showReadyStatus !== noop
+        ? STATE.showReadyStatus
+        : typeof globalTarget.showReadyStatus === "function"
+          ? globalTarget.showReadyStatus
+          : noop;
 
-    const hasNullAncestor = (
-      typeof STATE.hasNullAncestor === "function" && STATE.hasNullAncestor !== noopFalse
-    ) ? STATE.hasNullAncestor
-      : (typeof globalTarget.hasNullAncestor === "function" ? globalTarget.hasNullAncestor : noopFalse);
+    const hasNullAncestor =
+      typeof STATE.hasNullAncestor === "function" &&
+      STATE.hasNullAncestor !== noopFalse
+        ? STATE.hasNullAncestor
+        : typeof globalTarget.hasNullAncestor === "function"
+          ? globalTarget.hasNullAncestor
+          : noopFalse;
 
-    const valueFromControlGroup = (
-      typeof STATE.valueFromControlGroup === "function" && STATE.valueFromControlGroup !== noopString
-    ) ? STATE.valueFromControlGroup
-      : (typeof globalTarget.valueFromControlGroup === "function" ? globalTarget.valueFromControlGroup : noopString);
+    const valueFromControlGroup =
+      typeof STATE.valueFromControlGroup === "function" &&
+      STATE.valueFromControlGroup !== noopString
+        ? STATE.valueFromControlGroup
+        : typeof globalTarget.valueFromControlGroup === "function"
+          ? globalTarget.valueFromControlGroup
+          : noopString;
 
-    const refreshRecordSnapshotsForPath = (
-      typeof STATE.refreshRecordSnapshotsForPath === "function" && STATE.refreshRecordSnapshotsForPath !== noop
-    ) ? STATE.refreshRecordSnapshotsForPath
-      : (typeof globalTarget.refreshRecordSnapshotsForPath === "function"
-        ? globalTarget.refreshRecordSnapshotsForPath
-        : noop);
+    const refreshRecordSnapshotsForPath =
+      typeof STATE.refreshRecordSnapshotsForPath === "function" &&
+      STATE.refreshRecordSnapshotsForPath !== noop
+        ? STATE.refreshRecordSnapshotsForPath
+        : typeof globalTarget.refreshRecordSnapshotsForPath === "function"
+          ? globalTarget.refreshRecordSnapshotsForPath
+          : noop;
 
-    const refreshKafkaPreview = (
-      typeof STATE.refreshKafkaPreview === "function" && STATE.refreshKafkaPreview !== noop
-    ) ? STATE.refreshKafkaPreview
-      : (typeof globalTarget.refreshKafkaPreview === "function" ? globalTarget.refreshKafkaPreview : noop);
+    const refreshKafkaPreview =
+      typeof STATE.refreshKafkaPreview === "function" &&
+      STATE.refreshKafkaPreview !== noop
+        ? STATE.refreshKafkaPreview
+        : typeof globalTarget.refreshKafkaPreview === "function"
+          ? globalTarget.refreshKafkaPreview
+          : noop;
 
-    const statusElement = STATE.statusElement
-      || (typeof globalTarget.statusMsg === "object" && globalTarget.statusMsg)
-      || (globalTarget.document && typeof globalTarget.document.getElementById === "function"
+    const statusElement =
+      STATE.statusElement ||
+      (typeof globalTarget.statusMsg === "object" && globalTarget.statusMsg) ||
+      (globalTarget.document &&
+      typeof globalTarget.document.getElementById === "function"
         ? globalTarget.document.getElementById("statusMsg")
         : null);
 
     const inputs = queryAll("[data-path]");
     const specByPath = {};
-    const accessorFieldsRaw = typeof STATE.getCurrentFields === "function"
-      ? STATE.getCurrentFields()
-      : null;
+    const accessorFieldsRaw =
+      typeof STATE.getCurrentFields === "function"
+        ? STATE.getCurrentFields()
+        : null;
     const accessorFields = normalizeFields(accessorFieldsRaw);
     const stateFields = normalizeFields(STATE.fields);
     const fieldSpecs = accessorFields.length > 0 ? accessorFields : stateFields;
@@ -3687,12 +4276,13 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
     const invalidControls = () => queryAll("[data-path].invalid");
 
-    const hasStatusError = () => Boolean(
-      statusElement
-      && statusElement.classList
-      && typeof statusElement.classList.contains === "function"
-      && statusElement.classList.contains("err")
-    );
+    const hasStatusError = () =>
+      Boolean(
+        statusElement &&
+          statusElement.classList &&
+          typeof statusElement.classList.contains === "function" &&
+          statusElement.classList.contains("err"),
+      );
 
     const refreshStatus = (preferredPath) => {
       const invalid = invalidControls();
@@ -3703,7 +4293,11 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         }
         for (const el of invalid) {
           const path = el && el.dataset ? el.dataset.path : undefined;
-          if (path && lastErrorByPath.has(path) && !priorityPaths.includes(path)) {
+          if (
+            path &&
+            lastErrorByPath.has(path) &&
+            !priorityPaths.includes(path)
+          ) {
             priorityPaths.push(path);
           }
         }
@@ -3756,13 +4350,18 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       }
       const path = el.dataset.path;
       const spec = specByPath[path];
-      const controls = (controlsByPath && typeof controlsByPath.get === "function")
-        ? (controlsByPath.get(path) || [el])
-        : [el];
+      const controls =
+        controlsByPath && typeof controlsByPath.get === "function"
+          ? controlsByPath.get(path) || [el]
+          : [el];
 
       if (hasNullAncestor(path)) {
         controls.forEach((ctrl) => {
-          if (ctrl && ctrl.classList && typeof ctrl.classList.remove === "function") {
+          if (
+            ctrl &&
+            ctrl.classList &&
+            typeof ctrl.classList.remove === "function"
+          ) {
             ctrl.classList.remove("invalid");
           }
         });
@@ -3776,13 +4375,18 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       const message = validation.msg;
 
       controls.forEach((ctrl) => {
-        if (ctrl && ctrl.classList && typeof ctrl.classList.toggle === "function") {
+        if (
+          ctrl &&
+          ctrl.classList &&
+          typeof ctrl.classList.toggle === "function"
+        ) {
           ctrl.classList.toggle("invalid", !ok);
         }
       });
 
       if (!ok) {
-        const errorMessage = message || `“${spec?.name ?? path ?? "field"}” is invalid.`;
+        const errorMessage =
+          message || `“${spec?.name ?? path ?? "field"}” is invalid.`;
         lastErrorByPath.set(path, errorMessage);
         setStatus(errorMessage, "err");
         setTimeout(() => {
@@ -3827,25 +4431,29 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
     const button = STATE.primaryActionButton;
     if (button && typeof button.addEventListener === "function") {
-      button.addEventListener("click", (event) => {
-        const allInputs = queryAll("[data-path]");
-        let allOk = true;
-        for (const input of allInputs) {
-          const ok = validateAndReport(input);
-          if (!ok) {
-            allOk = false;
-            break;
+      button.addEventListener(
+        "click",
+        (event) => {
+          const allInputs = queryAll("[data-path]");
+          let allOk = true;
+          for (const input of allInputs) {
+            const ok = validateAndReport(input);
+            if (!ok) {
+              allOk = false;
+              break;
+            }
           }
-        }
-        if (!allOk && event) {
-          if (typeof event.preventDefault === "function") {
-            event.preventDefault();
+          if (!allOk && event) {
+            if (typeof event.preventDefault === "function") {
+              event.preventDefault();
+            }
+            if (typeof event.stopImmediatePropagation === "function") {
+              event.stopImmediatePropagation();
+            }
           }
-          if (typeof event.stopImmediatePropagation === "function") {
-            event.stopImmediatePropagation();
-          }
-        }
-      }, { capture: true });
+        },
+        { capture: true },
+      );
     }
   }
 
@@ -3862,7 +4470,8 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
     }
     try {
       const bigIntValue = BigInt(literal);
-      const fitsInNumber = bigIntValue >= BIGINT_MIN_SAFE && bigIntValue <= BIGINT_MAX_SAFE;
+      const fitsInNumber =
+        bigIntValue >= BIGINT_MIN_SAFE && bigIntValue <= BIGINT_MAX_SAFE;
       return {
         bigIntValue,
         fitsInNumber,
@@ -3923,14 +4532,14 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
   function validateValueAgainstSpec(raw, spec) {
     // Normalize aliases early
-    let t = (spec?.type ? String(spec.type).toLowerCase() : "");
+    let t = spec?.type ? String(spec.type).toLowerCase() : "";
     if (t === "list") t = "array";
     if (t === "dictionary" || t === "dict") t = "map";
 
     const name = spec?.name ?? "field";
     let s = (raw ?? "").toString();
     let trimmed = s.trim();
-    const allowNull = (spec?.nullable === true) || t === "null";
+    const allowNull = spec?.nullable === true || t === "null";
     const isNull = isNullLiteral(s);
     const fmt = (spec?.format || "").toLowerCase();
     const logicalType = (spec?.logicalType || "").toLowerCase();
@@ -3942,10 +4551,13 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       t = "decimal";
     }
     const logicalDurationHint = logicalDurationByteLength(spec, logicalType);
-    const defaultPatternInfo = (!spec?.pattern) ? resolveDefaultRegexInfo(spec, t, fmt, logicalType) : null;
-    const hexLikePattern = defaultPatternInfo
-      && (regexSourceEquals(defaultPatternInfo.regex, RX_HEX_SPACED)
-        || regexSourceEquals(defaultPatternInfo.regex, RX_DECIMAL_OR_HEX));
+    const defaultPatternInfo = !spec?.pattern
+      ? resolveDefaultRegexInfo(spec, t, fmt, logicalType)
+      : null;
+    const hexLikePattern =
+      defaultPatternInfo &&
+      (regexSourceEquals(defaultPatternInfo.regex, RX_HEX_SPACED) ||
+        regexSourceEquals(defaultPatternInfo.regex, RX_DECIMAL_OR_HEX));
     if (hexLikePattern) {
       const normalized = normalizeHexInput(s);
       if (normalized && RX_HEX_SPACED.test(normalized) && normalized !== s) {
@@ -3965,9 +4577,12 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
     if (spec && Object.prototype.hasOwnProperty.call(spec, "const")) {
       const constValue = spec.const;
       const formattedConst = formatValueForSpec(constValue, spec);
-      const expectedString = formattedConst !== undefined
-        ? String(formattedConst)
-        : (constValue === null ? "" : String(constValue));
+      const expectedString =
+        formattedConst !== undefined
+          ? String(formattedConst)
+          : constValue === null
+            ? ""
+            : String(constValue);
 
       if (constValue === null) {
         if (trimmed === "" || isNullLiteral(s)) {
@@ -3981,7 +4596,10 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         if (normalizedInput === String(constValue)) {
           return { ok: true };
         }
-        return { ok: false, msg: `“${name}” must equal “${String(constValue)}”.` };
+        return {
+          ok: false,
+          msg: `“${name}” must equal “${String(constValue)}”.`,
+        };
       }
 
       if (typeof constValue === "object") {
@@ -4002,7 +4620,8 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         return { ok: true };
       }
 
-      const expectation = expectedString === "" ? "be empty" : `equal “${expectedString}”`;
+      const expectation =
+        expectedString === "" ? "be empty" : `equal “${expectedString}”`;
       return { ok: false, msg: `“${name}” must ${expectation}.` };
     }
 
@@ -4023,14 +4642,26 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
     // JSON Schema exact length if minLength == maxLength
     const minL = num(spec?.minLength);
     const maxL = num(spec?.maxLength);
-    if (minL !== undefined && maxL !== undefined && minL === maxL && t === "string") {
-      if (s.length !== minL) return { ok: false, msg: `“${name}” must be exactly ${minL} characters.` };
+    if (
+      minL !== undefined &&
+      maxL !== undefined &&
+      minL === maxL &&
+      t === "string"
+    ) {
+      if (s.length !== minL)
+        return {
+          ok: false,
+          msg: `“${name}” must be exactly ${minL} characters.`,
+        };
     }
 
     // Enum
     if (Array.isArray(spec?.enum) && spec.enum.length > 0) {
       if (!spec.enum.includes(s)) {
-        return { ok: false, msg: `“${name}” must be one of: ${spec.enum.join(", ")}.` };
+        return {
+          ok: false,
+          msg: `“${name}” must be one of: ${spec.enum.join(", ")}.`,
+        };
       }
       return { ok: true };
     }
@@ -4041,12 +4672,21 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         if (trimmed === "") {
           return { ok: true };
         }
-        const parsedDecimalBytes = parseDecimalByteInputFromString(s, decimalBytesDetails);
+        const parsedDecimalBytes = parseDecimalByteInputFromString(
+          s,
+          decimalBytesDetails,
+        );
         if (!parsedDecimalBytes) {
-          return { ok: false, msg: `“${name}” must be ${decimalBytesExpectation(decimalBytesDetails)}.` };
+          return {
+            ok: false,
+            msg: `“${name}” must be ${decimalBytesExpectation(decimalBytesDetails)}.`,
+          };
         }
         if (parsedDecimalBytes.bytes.length !== need) {
-          return { ok: false, msg: `“${name}” must contain exactly ${need} bytes.` };
+          return {
+            ok: false,
+            msg: `“${name}” must contain exactly ${need} bytes.`,
+          };
         }
         s = parsedDecimalBytes.hex || trimmed;
         trimmed = String(s).trim();
@@ -4054,25 +4694,36 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         const normalized = normalizeHexInput(s);
         const byteLen = hexStringByteLength(normalized);
         if (trimmed === "" || byteLen === null || byteLen !== need) {
-          const desc = defaultPatternInfo.description || "a spaced hexadecimal string";
-          return { ok: false, msg: `“${name}” must be ${desc} representing exactly ${need} bytes.` };
+          const desc =
+            defaultPatternInfo.description || "a spaced hexadecimal string";
+          return {
+            ok: false,
+            msg: `“${name}” must be ${desc} representing exactly ${need} bytes.`,
+          };
         }
         s = normalized;
         trimmed = normalized.trim();
       } else if (regexSourceEquals(defaultPatternInfo?.regex, RX_BASE64)) {
         const decodedLen = base64DecodedLength(trimmed);
         if (trimmed === "" || decodedLen === null || decodedLen !== need) {
-          const desc = defaultPatternInfo.description || "a base64-encoded string";
-          return { ok: false, msg: `“${name}” must be ${desc} representing exactly ${need} bytes.` };
+          const desc =
+            defaultPatternInfo.description || "a base64-encoded string";
+          return {
+            ok: false,
+            msg: `“${name}” must be ${desc} representing exactly ${need} bytes.`,
+          };
         }
       } else if (s.length !== need) {
-        return { ok: false, msg: `“${name}” must be exactly ${need} characters (Avro fixed).` };
+        return {
+          ok: false,
+          msg: `“${name}” must be exactly ${need} characters (Avro fixed).`,
+        };
       }
     }
 
     // Numeric bounds (support JSON min/max and shorthand)
-    const minNum = (spec?.minimum ?? spec?.min);
-    const maxNum = (spec?.maximum ?? spec?.max);
+    const minNum = spec?.minimum ?? spec?.min;
+    const maxNum = spec?.maximum ?? spec?.max;
     const exclusiveMin = spec?.exclusiveMinimum;
     const exclusiveMax = spec?.exclusiveMaximum;
 
@@ -4080,12 +4731,15 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       case "integer":
       case "int":
       case "long": {
-        const avroType = (spec?.avroType ? String(spec.avroType).toLowerCase() : "");
-        const fallbackExpected = avroType === "int"
-          ? "an Avro int"
-          : avroType === "long"
-            ? "an Avro long"
-            : "an integer";
+        const avroType = spec?.avroType
+          ? String(spec.avroType).toLowerCase()
+          : "";
+        const fallbackExpected =
+          avroType === "int"
+            ? "an Avro int"
+            : avroType === "long"
+              ? "an Avro long"
+              : "an integer";
         const expected = defaultPatternInfo?.description || fallbackExpected;
         const avroRangeMessageText = () => {
           if (avroType === "int" || avroType === "long") {
@@ -4113,7 +4767,9 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
         const { bigIntValue, fitsInNumber } = parsedInteger;
         const useBigInt = avroType === "long" || !fitsInNumber;
-        const numberValue = fitsInNumber ? Number(bigIntValue) : Number.parseFloat(trimmed);
+        const numberValue = fitsInNumber
+          ? Number(bigIntValue)
+          : Number.parseFloat(trimmed);
 
         if (!useBigInt) {
           if (!Number.isFinite(numberValue) || !Number.isInteger(numberValue)) {
@@ -4126,15 +4782,27 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
             const multipleBig = parseIntegerLikeToBigInt(multipleOf);
             if (multipleBig && multipleBig !== 0n) {
               if (bigIntValue % multipleBig !== 0n) {
-                return { ok: false, msg: `“${name}” must be a multiple of ${multipleOf}.` };
+                return {
+                  ok: false,
+                  msg: `“${name}” must be a multiple of ${multipleOf}.`,
+                };
               }
             } else {
-              if (!Number.isFinite(numberValue) || !isMultipleWithinTolerance(numberValue, multipleOf)) {
-                return { ok: false, msg: `“${name}” must be a multiple of ${multipleOf}.` };
+              if (
+                !Number.isFinite(numberValue) ||
+                !isMultipleWithinTolerance(numberValue, multipleOf)
+              ) {
+                return {
+                  ok: false,
+                  msg: `“${name}” must be a multiple of ${multipleOf}.`,
+                };
               }
             }
           } else if (!isMultipleWithinTolerance(numberValue, multipleOf)) {
-            return { ok: false, msg: `“${name}” must be a multiple of ${multipleOf}.` };
+            return {
+              ok: false,
+              msg: `“${name}” must be a multiple of ${multipleOf}.`,
+            };
           }
         }
 
@@ -4143,25 +4811,37 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
             const minValue = Number(minNum);
             if (Number.isFinite(minValue) && numberValue < minValue) {
               const rangeMsg = avroRangeMessageText();
-              return { ok: false, msg: rangeMsg || `“${name}” must be ≥ ${minNum}.` };
+              return {
+                ok: false,
+                msg: rangeMsg || `“${name}” must be ≥ ${minNum}.`,
+              };
             }
           }
           if (maxNum !== undefined) {
             const maxValue = Number(maxNum);
             if (Number.isFinite(maxValue) && numberValue > maxValue) {
               const rangeMsg = avroRangeMessageText();
-              return { ok: false, msg: rangeMsg || `“${name}” must be ≤ ${maxNum}.` };
+              return {
+                ok: false,
+                msg: rangeMsg || `“${name}” must be ≤ ${maxNum}.`,
+              };
             }
           }
           if (exclusiveMin !== undefined) {
             const exclusiveMinValue = Number(exclusiveMin);
-            if (Number.isFinite(exclusiveMinValue) && numberValue <= exclusiveMinValue) {
+            if (
+              Number.isFinite(exclusiveMinValue) &&
+              numberValue <= exclusiveMinValue
+            ) {
               return { ok: false, msg: `“${name}” must be > ${exclusiveMin}.` };
             }
           }
           if (exclusiveMax !== undefined) {
             const exclusiveMaxValue = Number(exclusiveMax);
-            if (Number.isFinite(exclusiveMaxValue) && numberValue >= exclusiveMaxValue) {
+            if (
+              Number.isFinite(exclusiveMaxValue) &&
+              numberValue >= exclusiveMaxValue
+            ) {
               return { ok: false, msg: `“${name}” must be < ${exclusiveMax}.` };
             }
           }
@@ -4170,14 +4850,20 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
             const minBig = parseIntegerLikeToBigInt(minNum);
             if (minBig !== null && bigIntValue < minBig) {
               const rangeMsg = avroRangeMessageText();
-              return { ok: false, msg: rangeMsg || `“${name}” must be ≥ ${minNum}.` };
+              return {
+                ok: false,
+                msg: rangeMsg || `“${name}” must be ≥ ${minNum}.`,
+              };
             }
           }
           if (maxNum !== undefined) {
             const maxBig = parseIntegerLikeToBigInt(maxNum);
             if (maxBig !== null && bigIntValue > maxBig) {
               const rangeMsg = avroRangeMessageText();
-              return { ok: false, msg: rangeMsg || `“${name}” must be ≤ ${maxNum}.` };
+              return {
+                ok: false,
+                msg: rangeMsg || `“${name}” must be ≤ ${maxNum}.`,
+              };
             }
           }
           if (exclusiveMin !== undefined) {
@@ -4199,11 +4885,17 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
           const avroMax = spec?.avroMax ?? null;
           const avroMinBig = parseIntegerLikeToBigInt(avroMin);
           if (avroMinBig !== null && bigIntValue < avroMinBig) {
-            return { ok: false, msg: buildAvroRangeMessage(name, avroType, avroMin, avroMax) };
+            return {
+              ok: false,
+              msg: buildAvroRangeMessage(name, avroType, avroMin, avroMax),
+            };
           }
           const avroMaxBig = parseIntegerLikeToBigInt(avroMax);
           if (avroMaxBig !== null && bigIntValue > avroMaxBig) {
-            return { ok: false, msg: buildAvroRangeMessage(name, avroType, avroMin, avroMax) };
+            return {
+              ok: false,
+              msg: buildAvroRangeMessage(name, avroType, avroMin, avroMax),
+            };
           }
         }
 
@@ -4232,13 +4924,20 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         }
         if (multipleOf !== undefined && multipleOf !== null) {
           if (!isMultipleWithinTolerance(n, multipleOf)) {
-            return { ok: false, msg: `“${name}” must be a multiple of ${multipleOf}.` };
+            return {
+              ok: false,
+              msg: `“${name}” must be a multiple of ${multipleOf}.`,
+            };
           }
         }
-        if (minNum !== undefined && n < Number(minNum)) return { ok: false, msg: `“${name}” must be ≥ ${minNum}.` };
-        if (maxNum !== undefined && n > Number(maxNum)) return { ok: false, msg: `“${name}” must be ≤ ${maxNum}.` };
-        if (exclusiveMin !== undefined && n <= Number(exclusiveMin)) return { ok: false, msg: `“${name}” must be > ${exclusiveMin}.` };
-        if (exclusiveMax !== undefined && n >= Number(exclusiveMax)) return { ok: false, msg: `“${name}” must be < ${exclusiveMax}.` };
+        if (minNum !== undefined && n < Number(minNum))
+          return { ok: false, msg: `“${name}” must be ≥ ${minNum}.` };
+        if (maxNum !== undefined && n > Number(maxNum))
+          return { ok: false, msg: `“${name}” must be ≤ ${maxNum}.` };
+        if (exclusiveMin !== undefined && n <= Number(exclusiveMin))
+          return { ok: false, msg: `“${name}” must be > ${exclusiveMin}.` };
+        if (exclusiveMax !== undefined && n >= Number(exclusiveMax))
+          return { ok: false, msg: `“${name}” must be < ${exclusiveMax}.` };
         return { ok: true };
       }
       case "decimal": {
@@ -4261,13 +4960,20 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         }
         if (multipleOf !== undefined && multipleOf !== null) {
           if (!isMultipleWithinTolerance(n, multipleOf)) {
-            return { ok: false, msg: `“${name}” must be a multiple of ${multipleOf}.` };
+            return {
+              ok: false,
+              msg: `“${name}” must be a multiple of ${multipleOf}.`,
+            };
           }
         }
-        if (minNum !== undefined && n < Number(minNum)) return { ok: false, msg: `“${name}” must be ≥ ${minNum}.` };
-        if (maxNum !== undefined && n > Number(maxNum)) return { ok: false, msg: `“${name}” must be ≤ ${maxNum}.` };
-        if (exclusiveMin !== undefined && n <= Number(exclusiveMin)) return { ok: false, msg: `“${name}” must be > ${exclusiveMin}.` };
-        if (exclusiveMax !== undefined && n >= Number(exclusiveMax)) return { ok: false, msg: `“${name}” must be < ${exclusiveMax}.` };
+        if (minNum !== undefined && n < Number(minNum))
+          return { ok: false, msg: `“${name}” must be ≥ ${minNum}.` };
+        if (maxNum !== undefined && n > Number(maxNum))
+          return { ok: false, msg: `“${name}” must be ≤ ${maxNum}.` };
+        if (exclusiveMin !== undefined && n <= Number(exclusiveMin))
+          return { ok: false, msg: `“${name}” must be > ${exclusiveMin}.` };
+        if (exclusiveMax !== undefined && n >= Number(exclusiveMax))
+          return { ok: false, msg: `“${name}” must be < ${exclusiveMax}.` };
         return { ok: true };
       }
       case "bytes": {
@@ -4275,25 +4981,38 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
           if (trimmed === "") {
             return { ok: true };
           }
-          const parsedDecimalBytes = parseDecimalByteInputFromString(s, decimalBytesDetails);
+          const parsedDecimalBytes = parseDecimalByteInputFromString(
+            s,
+            decimalBytesDetails,
+          );
           if (!parsedDecimalBytes) {
-            return { ok: false, msg: `“${name}” must be ${decimalBytesExpectation(decimalBytesDetails)}.` };
+            return {
+              ok: false,
+              msg: `“${name}” must be ${decimalBytesExpectation(decimalBytesDetails)}.`,
+            };
           }
           const byteLength = parsedDecimalBytes.bytes.length;
           const minBytes = num(spec?.minLength);
           const maxBytes = num(spec?.maxLength);
           if (minBytes !== undefined && byteLength < Number(minBytes)) {
-            return { ok: false, msg: `“${name}” must contain at least ${minBytes} bytes.` };
+            return {
+              ok: false,
+              msg: `“${name}” must contain at least ${minBytes} bytes.`,
+            };
           }
           if (maxBytes !== undefined && byteLength > Number(maxBytes)) {
-            return { ok: false, msg: `“${name}” must contain at most ${maxBytes} bytes.` };
+            return {
+              ok: false,
+              msg: `“${name}” must contain at most ${maxBytes} bytes.`,
+            };
           }
           return { ok: true };
         }
         if (trimmed === "") {
           return { ok: true };
         }
-        const expected = defaultPatternInfo?.description || "a spaced hexadecimal string";
+        const expected =
+          defaultPatternInfo?.description || "a spaced hexadecimal string";
         const normalized = normalizeHexInput(s);
         const byteLen = hexStringByteLength(normalized);
         if (byteLen === null || normalized === "") {
@@ -4304,13 +5023,25 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         const minBytes = num(spec?.minLength);
         const maxBytes = num(spec?.maxLength);
         if (minBytes !== undefined && byteLen < Number(minBytes)) {
-          return { ok: false, msg: `“${name}” must contain at least ${minBytes} bytes.` };
+          return {
+            ok: false,
+            msg: `“${name}” must contain at least ${minBytes} bytes.`,
+          };
         }
         if (maxBytes !== undefined && byteLen > Number(maxBytes)) {
-          return { ok: false, msg: `“${name}” must contain at most ${maxBytes} bytes.` };
+          return {
+            ok: false,
+            msg: `“${name}” must contain at most ${maxBytes} bytes.`,
+          };
         }
-        if (Number.isFinite(logicalDurationHint) && byteLen !== Number(logicalDurationHint)) {
-          return { ok: false, msg: `“${name}” must contain exactly ${logicalDurationHint} bytes.` };
+        if (
+          Number.isFinite(logicalDurationHint) &&
+          byteLen !== Number(logicalDurationHint)
+        ) {
+          return {
+            ok: false,
+            msg: `“${name}” must contain exactly ${logicalDurationHint} bytes.`,
+          };
         }
         return { ok: true };
       }
@@ -4325,14 +5056,19 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
           }
         } else {
           const v = trimmed.toLowerCase();
-          if (!["true", "false"].includes(v)) return { ok: false, msg: `“${name}” must be true or false.` };
+          if (!["true", "false"].includes(v))
+            return { ok: false, msg: `“${name}” must be true or false.` };
         }
         return { ok: true };
       }
       case "array": {
-        if (s === "") return { ok: true };  // allow empty unless required
-        try { const arr = JSON.parse(s); if (!Array.isArray(arr)) throw 0; }
-        catch { return { ok: false, msg: `“${name}” must be a JSON array, e.g. []` }; }
+        if (s === "") return { ok: true }; // allow empty unless required
+        try {
+          const arr = JSON.parse(s);
+          if (!Array.isArray(arr)) throw 0;
+        } catch {
+          return { ok: false, msg: `“${name}” must be a JSON array, e.g. []` };
+        }
         return { ok: true };
       }
       case "map":
@@ -4340,50 +5076,79 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         if (s === "") return { ok: true };
         try {
           const obj = JSON.parse(s);
-          if (obj === null || Array.isArray(obj) || typeof obj !== "object") throw 0;
-        } catch { return { ok: false, msg: `“${name}” must be a JSON object, e.g. {}` }; }
+          if (obj === null || Array.isArray(obj) || typeof obj !== "object")
+            throw 0;
+        } catch {
+          return { ok: false, msg: `“${name}” must be a JSON object, e.g. {}` };
+        }
         return { ok: true };
       }
       default: {
         // string-like with length/format/pattern checks
         const minL = spec?.minLength;
         const maxL = spec?.maxLength;
-        if (minL !== undefined && s.length < Number(minL)) return { ok: false, msg: `“${name}” length must be ≥ ${minL}.` };
-        if (maxL !== undefined && s.length > Number(maxL)) return { ok: false, msg: `“${name}” length must be ≤ ${maxL}.` };
+        if (minL !== undefined && s.length < Number(minL))
+          return { ok: false, msg: `“${name}” length must be ≥ ${minL}.` };
+        if (maxL !== undefined && s.length > Number(maxL))
+          return { ok: false, msg: `“${name}” length must be ≤ ${maxL}.` };
 
         if (spec?.pattern) {
           try {
             const re = new RegExp(spec.pattern);
-            if (!re.test(s)) return { ok: false, msg: `“${name}” does not match pattern ${spec.pattern}.` };
+            if (!re.test(s))
+              return {
+                ok: false,
+                msg: `“${name}” does not match pattern ${spec.pattern}.`,
+              };
           } catch {
             console.warn("Unusable regex pattern for", name, spec.pattern);
           }
         } else if (defaultPatternInfo) {
-          if (trimmed === "" || !matchesDefaultPattern(defaultPatternInfo, s, trimmed)) {
-            return { ok: false, msg: `“${name}” must be ${defaultPatternInfo.description}.` };
+          if (
+            trimmed === "" ||
+            !matchesDefaultPattern(defaultPatternInfo, s, trimmed)
+          ) {
+            return {
+              ok: false,
+              msg: `“${name}” must be ${defaultPatternInfo.description}.`,
+            };
           }
         }
 
         if (fmt === "email") {
           const ok = RX_EMAIL.test(trimmed);
-          if (!ok) return { ok: false, msg: `“${name}” must be a valid email address.` };
+          if (!ok)
+            return {
+              ok: false,
+              msg: `“${name}” must be a valid email address.`,
+            };
         }
         if (fmt === "uri" || fmt === "url") {
-          try { new URL(trimmed); } catch { return { ok: false, msg: `“${name}” must be a valid URL.` }; }
+          try {
+            new URL(trimmed);
+          } catch {
+            return { ok: false, msg: `“${name}” must be a valid URL.` };
+          }
         }
-        const needsTemporalValidation = (
-          fmt === "date" || fmt === "date-time" || fmt === "datetime" ||
-          logicalType === "timestamp-millis" || logicalType === "timestamp-micros" ||
-          logicalType === "timestamp-nanos" || logicalType === "local-timestamp-millis" ||
-          logicalType === "local-timestamp-micros" || logicalType === "local-timestamp-nanos"
-        );
+        const needsTemporalValidation =
+          fmt === "date" ||
+          fmt === "date-time" ||
+          fmt === "datetime" ||
+          logicalType === "timestamp-millis" ||
+          logicalType === "timestamp-micros" ||
+          logicalType === "timestamp-nanos" ||
+          logicalType === "local-timestamp-millis" ||
+          logicalType === "local-timestamp-micros" ||
+          logicalType === "local-timestamp-nanos";
         if (!defaultPatternInfo && needsTemporalValidation) {
           const d = Date.parse(trimmed);
-          if (Number.isNaN(d)) return { ok: false, msg: `“${name}” must be a valid date/time.` };
+          if (Number.isNaN(d))
+            return { ok: false, msg: `“${name}” must be a valid date/time.` };
         }
 
         if (t === "uuid" || fmt === "uuid" || logicalType === "uuid") {
-          if (!RX_UUID.test(trimmed)) return { ok: false, msg: `“${name}” must be a valid UUID.` };
+          if (!RX_UUID.test(trimmed))
+            return { ok: false, msg: `“${name}” must be a valid UUID.` };
         }
 
         return { ok: true };
@@ -4417,14 +5182,14 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
   }
 })(typeof globalThis === "object" && globalThis !== null ? globalThis : this);
 
-
 // --- static/js/app.js ---
 /* app.js loaded */
 console.log("app.js loaded v18 (http debug)");
 
-const kafkaPreviewModule = (typeof globalThis === "object" && globalThis !== null)
-  ? globalThis.StreamWeaverKafkaPreview || null
-  : null;
+const kafkaPreviewModule =
+  typeof globalThis === "object" && globalThis !== null
+    ? globalThis.StreamWeaverKafkaPreview || null
+    : null;
 
 const kafkaPreviewFallback = {
   KAFKA_PREVIEW_PLACEHOLDER: "// Kafka payload preview will appear here.",
@@ -4474,9 +5239,10 @@ let {
   refreshKafkaConsumerPreview,
 } = kafkaPreviewFallback;
 
-const registryIntegrationModule = (typeof globalThis === "object" && globalThis !== null)
-  ? globalThis.StreamWeaverRegistryIntegration || null
-  : null;
+const registryIntegrationModule =
+  typeof globalThis === "object" && globalThis !== null
+    ? globalThis.StreamWeaverRegistryIntegration || null
+    : null;
 
 const registryIntegrationFallback = {
   createRegistryIntegration: () => ({
@@ -4489,7 +5255,8 @@ const registryIntegrationFallback = {
   }),
 };
 
-const { createRegistryIntegration } = registryIntegrationModule || registryIntegrationFallback;
+const { createRegistryIntegration } =
+  registryIntegrationModule || registryIntegrationFallback;
 
 // ---------- State ----------
 let CURRENT = {
@@ -4503,9 +5270,10 @@ let CURRENT = {
   collapsedPaths: new Set(),
 };
 
-const prefillModule = (typeof globalThis === "object" && globalThis !== null)
-  ? globalThis.StreamWeaverPrefill || null
-  : null;
+const prefillModule =
+  typeof globalThis === "object" && globalThis !== null
+    ? globalThis.StreamWeaverPrefill || null
+    : null;
 
 function fallbackHashString(s, initialSeed) {
   const base = Number.isFinite(initialSeed) ? initialSeed : 2166136261;
@@ -4545,18 +5313,26 @@ function fallbackBytesToHexString(bytes) {
   if (!bytes) return "";
   const iterable = Array.isArray(bytes)
     ? bytes
-    : (typeof Buffer !== "undefined" && Buffer.isBuffer && Buffer.isBuffer(bytes))
+    : typeof Buffer !== "undefined" && Buffer.isBuffer && Buffer.isBuffer(bytes)
       ? Array.from(bytes.values())
-      : (bytes instanceof ArrayBuffer)
+      : bytes instanceof ArrayBuffer
         ? Array.from(new Uint8Array(bytes).values())
-        : (ArrayBuffer.isView && ArrayBuffer.isView(bytes))
-          ? Array.from(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength).values())
+        : ArrayBuffer.isView && ArrayBuffer.isView(bytes)
+          ? Array.from(
+              new Uint8Array(
+                bytes.buffer,
+                bytes.byteOffset,
+                bytes.byteLength,
+              ).values(),
+            )
           : Array.from(bytes);
   if (!iterable || iterable.length === 0) return "";
-  return iterable.map((b) => {
-    const n = Number(b) & 0xFF;
-    return n.toString(16).padStart(2, "0").toUpperCase();
-  }).join(" ");
+  return iterable
+    .map((b) => {
+      const n = Number(b) & 0xff;
+      return n.toString(16).padStart(2, "0").toUpperCase();
+    })
+    .join(" ");
 }
 
 const prefillFallback = {
@@ -4567,9 +5343,10 @@ const prefillFallback = {
   bytesToHexString: fallbackBytesToHexString,
 };
 
-const prefillExports = (prefillModule && typeof prefillModule === "object")
-  ? { ...prefillFallback, ...prefillModule }
-  : prefillFallback;
+const prefillExports =
+  prefillModule && typeof prefillModule === "object"
+    ? { ...prefillFallback, ...prefillModule }
+    : prefillFallback;
 
 const {
   initializePrefillModule: initializePrefill,
@@ -4579,25 +5356,30 @@ const {
   bytesToHexString: bytesToHexStringFromModule,
 } = prefillExports;
 
-const prefillComputeDynamicSeedBase = typeof computeDynamicSeedBaseFromModule === "function"
-  ? computeDynamicSeedBaseFromModule
-  : fallbackComputeDynamicSeedBase;
+const prefillComputeDynamicSeedBase =
+  typeof computeDynamicSeedBaseFromModule === "function"
+    ? computeDynamicSeedBaseFromModule
+    : fallbackComputeDynamicSeedBase;
 
-const prefillZeroFilledHexString = typeof zeroFilledHexStringFromModule === "function"
-  ? zeroFilledHexStringFromModule
-  : fallbackZeroFilledHexString;
+const prefillZeroFilledHexString =
+  typeof zeroFilledHexStringFromModule === "function"
+    ? zeroFilledHexStringFromModule
+    : fallbackZeroFilledHexString;
 
-const prefillBytesToHexString = typeof bytesToHexStringFromModule === "function"
-  ? bytesToHexStringFromModule
-  : fallbackBytesToHexString;
+const prefillBytesToHexString =
+  typeof bytesToHexStringFromModule === "function"
+    ? bytesToHexStringFromModule
+    : fallbackBytesToHexString;
 
-const prefillValueFn = typeof prefillValueFromModule === "function"
-  ? prefillValueFromModule
-  : prefillFallback.prefillValue;
+const prefillValueFn =
+  typeof prefillValueFromModule === "function"
+    ? prefillValueFromModule
+    : prefillFallback.prefillValue;
 
-const validationModule = (typeof globalThis === "object" && globalThis !== null)
-  ? globalThis.StreamWeaverValidation || null
-  : null;
+const validationModule =
+  typeof globalThis === "object" && globalThis !== null
+    ? globalThis.StreamWeaverValidation || null
+    : null;
 
 const validationFallback = {
   initializeValidationModule: () => ({
@@ -4612,15 +5394,17 @@ const validationFallback = {
   setCurrentFieldsAccessor: () => {},
 };
 
-const validationExports = (validationModule && typeof validationModule === "object")
-  ? { ...validationFallback, ...validationModule }
-  : validationFallback;
+const validationExports =
+  validationModule && typeof validationModule === "object"
+    ? { ...validationFallback, ...validationModule }
+    : validationFallback;
 
 const { initializeValidationModule: initializeValidation } = validationExports;
 
-const setCurrentFieldsAccessor = typeof validationExports.setCurrentFieldsAccessor === "function"
-  ? validationExports.setCurrentFieldsAccessor
-  : () => {};
+const setCurrentFieldsAccessor =
+  typeof validationExports.setCurrentFieldsAccessor === "function"
+    ? validationExports.setCurrentFieldsAccessor
+    : () => {};
 
 let attachPerFieldValidation = validationExports.attachPerFieldValidation;
 let validateValueAgainstSpec = validationExports.validateValueAgainstSpec;
@@ -4628,7 +5412,9 @@ const parseIntegerLiteral = validationExports.parseIntegerLiteral;
 const parseIntegerLikeToBigInt = validationExports.parseIntegerLikeToBigInt;
 const buildAvroRangeMessage = validationExports.buildAvroRangeMessage;
 
-setCurrentFieldsAccessor(() => Array.isArray(CURRENT?.fields) ? CURRENT.fields : []);
+setCurrentFieldsAccessor(() =>
+  Array.isArray(CURRENT?.fields) ? CURRENT.fields : [],
+);
 
 if (typeof globalThis === "object" && globalThis !== null) {
   if (typeof attachPerFieldValidation === "function") {
@@ -4652,9 +5438,9 @@ function serializeExportPayload(payload) {
   }
 
   try {
-    return JSON.stringify(payload, (key, value) => (
-      typeof value === "bigint" ? value.toString() : value
-    ));
+    return JSON.stringify(payload, (key, value) =>
+      typeof value === "bigint" ? value.toString() : value,
+    );
   } catch {
     return null;
   }
@@ -4665,21 +5451,22 @@ if (typeof globalThis === "object" && globalThis !== null) {
 }
 
 // ---------- DOM ----------
-const fileInput        = document.getElementById("fileInput");
-const schemaUrl        = document.getElementById("schemaUrl");
-const btnLoad          = document.getElementById("btnLoad");
-const btnRegenerate    = document.getElementById("btnRegenerate");
-const btnExport        = document.getElementById("btnExport");
-const btnSend          = document.getElementById("btnSend");
-const statusMsg        = document.getElementById("statusMsg");
-const treePane         = document.getElementById("treePane");
+const fileInput = document.getElementById("fileInput");
+const schemaUrl = document.getElementById("schemaUrl");
+const btnLoad = document.getElementById("btnLoad");
+const btnRegenerate = document.getElementById("btnRegenerate");
+const btnExport = document.getElementById("btnExport");
+const btnSend = document.getElementById("btnSend");
+const statusMsg = document.getElementById("statusMsg");
+const treePane = document.getElementById("treePane");
 const kafkaMessagePreview = document.getElementById("kafkaMessagePreview");
 const kafkaPreviewTooltip = document.getElementById("kafkaPreviewTooltip");
 const kafkaMessageIdLabel = document.getElementById("kafkaMessageIdLabel");
-const kafkaPreviewSection = (typeof document !== "undefined"
-  && typeof document.querySelector === "function")
-  ? document.querySelector(".preview-section")
-  : null;
+const kafkaPreviewSection =
+  typeof document !== "undefined" &&
+  typeof document.querySelector === "function"
+    ? document.querySelector(".preview-section")
+    : null;
 const kafkaPreviewToggle = document.getElementById("kafkaPreviewToggle");
 const kafkaOffsetModeInput = document.getElementById("kafkaOffsetMode");
 let consumerState;
@@ -4711,7 +5498,10 @@ function removeAttributeIfPossible(element, attribute) {
   }
 }
 
-function clearConsumerRenderedMessage({ preserveMetadata = true, clearBuffer = false } = {}) {
+function clearConsumerRenderedMessage({
+  preserveMetadata = true,
+  clearBuffer = false,
+} = {}) {
   resetMergedFormState();
   if (treePane) {
     treePane.innerHTML = "";
@@ -4755,19 +5545,23 @@ function refreshKafkaPreview() {
     return { ok: false, reason: "missing-schema" };
   }
 
-  const subjectSource = CURRENT.metadata?.subject || registryState.selectedSubject || "";
-  const subject = typeof subjectSource === "string"
-    ? subjectSource.trim()
-    : String(subjectSource || "").trim();
+  const subjectSource =
+    CURRENT.metadata?.subject || registryState.selectedSubject || "";
+  const subject =
+    typeof subjectSource === "string"
+      ? subjectSource.trim()
+      : String(subjectSource || "").trim();
   if (!subject) {
     clearKafkaPreview();
     return { ok: false, reason: "missing-subject" };
   }
 
-  const sessionSource = CURRENT.metadata?.session || registryState.sessionId || "";
-  const sessionId = typeof sessionSource === "string"
-    ? sessionSource.trim()
-    : String(sessionSource || "").trim();
+  const sessionSource =
+    CURRENT.metadata?.session || registryState.sessionId || "";
+  const sessionId =
+    typeof sessionSource === "string"
+      ? sessionSource.trim()
+      : String(sessionSource || "").trim();
   if (!sessionId) {
     clearKafkaPreview();
     return { ok: false, reason: "missing-session" };
@@ -4777,9 +5571,12 @@ function refreshKafkaPreview() {
   try {
     instance = buildInstanceFromForm();
   } catch (err) {
-    const coercionErrors = Array.isArray(err?.coercionErrors) ? err.coercionErrors : [];
+    const coercionErrors = Array.isArray(err?.coercionErrors)
+      ? err.coercionErrors
+      : [];
     const primaryError = coercionErrors.length > 0 ? coercionErrors[0] : null;
-    const message = primaryError?.message || "Failed to prepare message payload.";
+    const message =
+      primaryError?.message || "Failed to prepare message payload.";
     applyKafkaPreviewText(KAFKA_PREVIEW_ERROR_TEXT);
     setKafkaPreviewTip(message || "");
     if (coercionErrors.length > 0) {
@@ -4795,22 +5592,29 @@ function refreshKafkaPreview() {
     session: sessionId,
   };
 
-  const versionSource = CURRENT.metadata?.version ?? registryState.selectedVersion;
-  if (versionSource !== undefined && versionSource !== null && versionSource !== "") {
+  const versionSource =
+    CURRENT.metadata?.version ?? registryState.selectedVersion;
+  if (
+    versionSource !== undefined &&
+    versionSource !== null &&
+    versionSource !== ""
+  ) {
     payload.version = versionSource;
   }
 
   const kafkaOptions = {};
-  const topicValue = kafkaTopicInput && typeof kafkaTopicInput.value === "string"
-    ? kafkaTopicInput.value.trim()
-    : "";
+  const topicValue =
+    kafkaTopicInput && typeof kafkaTopicInput.value === "string"
+      ? kafkaTopicInput.value.trim()
+      : "";
   if (topicValue) {
     kafkaOptions.topic = topicValue;
   }
 
-  const partitionValueRaw = kafkaPartitionInput && typeof kafkaPartitionInput.value === "string"
-    ? kafkaPartitionInput.value.trim()
-    : "";
+  const partitionValueRaw =
+    kafkaPartitionInput && typeof kafkaPartitionInput.value === "string"
+      ? kafkaPartitionInput.value.trim()
+      : "";
   if (partitionValueRaw !== "") {
     const parsedPartition = normalisePartitionCount(partitionValueRaw);
     if (parsedPartition === null) {
@@ -4822,9 +5626,10 @@ function refreshKafkaPreview() {
     kafkaOptions.partition = parsedPartition;
   }
 
-  const keyValue = kafkaKeyInput && typeof kafkaKeyInput.value === "string"
-    ? kafkaKeyInput.value.trim()
-    : "";
+  const keyValue =
+    kafkaKeyInput && typeof kafkaKeyInput.value === "string"
+      ? kafkaKeyInput.value.trim()
+      : "";
   if (keyValue) {
     kafkaOptions.key = keyValue;
   }
@@ -4836,7 +5641,10 @@ function refreshKafkaPreview() {
   try {
     const compactPayload = stringifyJsonValue(payload);
     const prettyPayload = stringifyJsonValue(payload, 2);
-    if (typeof compactPayload !== "string" || typeof prettyPayload !== "string") {
+    if (
+      typeof compactPayload !== "string" ||
+      typeof prettyPayload !== "string"
+    ) {
       throw new Error("Unable to serialize payload for preview");
     }
     applyKafkaPreviewText(compactPayload);
@@ -4860,7 +5668,11 @@ function buildPayloadForTransport(previewPayload) {
   if (CURRENT && typeof CURRENT.kind === "string" && CURRENT.kind) {
     payload.kind = CURRENT.kind;
   }
-  if (CURRENT && CURRENT.flattened_schema && typeof CURRENT.flattened_schema === "object") {
+  if (
+    CURRENT &&
+    CURRENT.flattened_schema &&
+    typeof CURRENT.flattened_schema === "object"
+  ) {
     payload.flattened_schema = CURRENT.flattened_schema;
   }
   if (CURRENT && CURRENT.metadata && typeof CURRENT.metadata === "object") {
@@ -4885,7 +5697,10 @@ function dispatchConsumerEvent(eventName, detail = {}) {
   if (!isKafkaConsumer) {
     return;
   }
-  if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") {
+  if (
+    typeof window === "undefined" ||
+    typeof window.dispatchEvent !== "function"
+  ) {
     return;
   }
   try {
@@ -4904,7 +5719,10 @@ function clearConsumerNextAutoPollTimer() {
   if (timerId === null) {
     return;
   }
-  if (typeof window !== "undefined" && typeof window.clearTimeout === "function") {
+  if (
+    typeof window !== "undefined" &&
+    typeof window.clearTimeout === "function"
+  ) {
     window.clearTimeout(timerId);
   }
   consumerState.awaitingNextTimerId = null;
@@ -4915,17 +5733,24 @@ function scheduleConsumerNextAutoPollTimer(options = {}) {
     return;
   }
   const force = Boolean(options && options.force);
-  const explicitDelay = (options && Number.isFinite(options.delayMs))
-    ? Math.max(0, options.delayMs)
-    : null;
+  const explicitDelay =
+    options && Number.isFinite(options.delayMs)
+      ? Math.max(0, options.delayMs)
+      : null;
   clearConsumerNextAutoPollTimer();
-  if (typeof window === "undefined" || typeof window.setTimeout !== "function") {
+  if (
+    typeof window === "undefined" ||
+    typeof window.setTimeout !== "function"
+  ) {
     return;
   }
   if (!consumerState.subscribed) {
     return;
   }
-  if (!force && (!consumerState.awaitingNextRecord || !consumerState.msgNotifiedToJS)) {
+  if (
+    !force &&
+    (!consumerState.awaitingNextRecord || !consumerState.msgNotifiedToJS)
+  ) {
     return;
   }
   if (consumerState.pendingRequest) {
@@ -4934,17 +5759,21 @@ function scheduleConsumerNextAutoPollTimer(options = {}) {
   if (!API_ENDPOINTS.next) {
     return;
   }
-  const derivedDelay = explicitDelay !== null
-    ? explicitDelay
-    : (Number.isFinite(consumerState.awaitingNextPollMs)
-      ? Math.max(0, consumerState.awaitingNextPollMs)
-      : CONSUMER_NEXT_AUTO_POLL_DELAY_MS);
+  const derivedDelay =
+    explicitDelay !== null
+      ? explicitDelay
+      : Number.isFinite(consumerState.awaitingNextPollMs)
+        ? Math.max(0, consumerState.awaitingNextPollMs)
+        : CONSUMER_NEXT_AUTO_POLL_DELAY_MS;
   consumerState.awaitingNextTimerId = window.setTimeout(() => {
     consumerState.awaitingNextTimerId = null;
     if (!consumerState.subscribed) {
       return;
     }
-    if (!force && (!consumerState.awaitingNextRecord || !consumerState.msgNotifiedToJS)) {
+    if (
+      !force &&
+      (!consumerState.awaitingNextRecord || !consumerState.msgNotifiedToJS)
+    ) {
       return;
     }
     if (consumerState.pendingRequest) {
@@ -4952,7 +5781,8 @@ function scheduleConsumerNextAutoPollTimer(options = {}) {
       return;
     }
     const overrides = {};
-    const topicCandidate = consumerState.subscribedTopic || getSelectedKafkaTopic();
+    const topicCandidate =
+      consumerState.subscribedTopic || getSelectedKafkaTopic();
     if (topicCandidate) {
       overrides.topic = topicCandidate;
     }
@@ -4971,9 +5801,10 @@ function handleConsumerNextErrorResponse(result) {
   }
 
   const statusCode = typeof result?.status === "number" ? result.status : null;
-  const message = typeof result?.error === "string"
-    ? result.error
-    : extractConsumerErrorMessage(result?.body) || "";
+  const message =
+    typeof result?.error === "string"
+      ? result.error
+      : extractConsumerErrorMessage(result?.body) || "";
   const normalized = typeof message === "string" ? message.toLowerCase() : "";
 
   if (statusCode === 404 && normalized.includes("no active subscription")) {
@@ -4985,7 +5816,10 @@ function handleConsumerNextErrorResponse(result) {
     consumerState.awaitingNextRecord = false;
     consumerState.msgNotifiedToJS = false;
     consumerState.isAdvancing = false;
-    clearConsumerRenderedMessage({ preserveMetadata: false, clearBuffer: true });
+    clearConsumerRenderedMessage({
+      preserveMetadata: false,
+      clearBuffer: true,
+    });
     syncConsumerControls();
   }
 }
@@ -5087,10 +5921,19 @@ function normalizeKafkaOffsetMode(value) {
   if (!raw) {
     return "latest";
   }
-  if (raw === "beginning" || raw === "earliest" || raw === "from_beginning" || raw === "from-beginning") {
+  if (
+    raw === "beginning" ||
+    raw === "earliest" ||
+    raw === "from_beginning" ||
+    raw === "from-beginning"
+  ) {
     return "beginning";
   }
-  if (raw === "resume" || raw === "last_committed" || raw === "last-committed") {
+  if (
+    raw === "resume" ||
+    raw === "last_committed" ||
+    raw === "last-committed"
+  ) {
     return "resume";
   }
   return "latest";
@@ -5124,7 +5967,11 @@ function normalisePartitionCount(value) {
     return null;
   }
   const parsed = Number.parseInt(text, 10);
-  if (!Number.isFinite(parsed) || parsed < 0 || parsed > Number.MAX_SAFE_INTEGER) {
+  if (
+    !Number.isFinite(parsed) ||
+    parsed < 0 ||
+    parsed > Number.MAX_SAFE_INTEGER
+  ) {
     return null;
   }
   return parsed;
@@ -5161,17 +6008,17 @@ function syncConsumerControls() {
   consumerState.selectedTopic = topicValue;
   const partitionValue = getSelectedKafkaPartition();
   consumerState.selectedPartition = partitionValue;
-  const hasTopics = Array.isArray(registryState.availableTopics)
-    && registryState.availableTopics.length > 0;
+  const hasTopics =
+    Array.isArray(registryState.availableTopics) &&
+    registryState.availableTopics.length > 0;
 
   if (kafkaTopicInput) {
-    const disableTopic = (
-      !sessionReady
-      || consumerState.fetchingTopics
-      || consumerState.subscribed
-      || consumerState.pendingRequest
-      || !hasTopics
-    );
+    const disableTopic =
+      !sessionReady ||
+      consumerState.fetchingTopics ||
+      consumerState.subscribed ||
+      consumerState.pendingRequest ||
+      !hasTopics;
     kafkaTopicInput.disabled = disableTopic;
     if (disableTopic) {
       kafkaTopicInput.setAttribute("aria-disabled", "true");
@@ -5181,13 +6028,12 @@ function syncConsumerControls() {
   }
 
   if (kafkaPartitionInput) {
-    const disablePartition = (
-      !sessionReady
-      || consumerState.fetchingTopics
-      || !topicValue
-      || consumerState.subscribed
-      || consumerState.pendingRequest
-    );
+    const disablePartition =
+      !sessionReady ||
+      consumerState.fetchingTopics ||
+      !topicValue ||
+      consumerState.subscribed ||
+      consumerState.pendingRequest;
     kafkaPartitionInput.disabled = disablePartition;
     if (disablePartition) {
       kafkaPartitionInput.setAttribute("aria-disabled", "true");
@@ -5207,39 +6053,42 @@ function syncConsumerControls() {
   }
 
   if (btnSubscribe) {
-    const disableSubscribe = (
-      !sessionReady
-      || consumerState.fetchingTopics
-      || !topicValue
-      || consumerState.pendingRequest
-    );
+    const disableSubscribe =
+      !sessionReady ||
+      consumerState.fetchingTopics ||
+      !topicValue ||
+      consumerState.pendingRequest;
     btnSubscribe.disabled = disableSubscribe;
-    btnSubscribe.setAttribute("aria-pressed", consumerState.subscribed ? "true" : "false");
+    btnSubscribe.setAttribute(
+      "aria-pressed",
+      consumerState.subscribed ? "true" : "false",
+    );
     const label = consumerState.subscribed ? "Unsubscribe" : "Subscribe";
     btnSubscribe.textContent = label;
     btnSubscribe.setAttribute(
       "aria-label",
-      consumerState.subscribed ? "Unsubscribe from selected topic" : "Subscribe to selected topic",
+      consumerState.subscribed
+        ? "Unsubscribe from selected topic"
+        : "Subscribe to selected topic",
     );
   }
 
   if (btnNext) {
-    const disableNext = (
-      !sessionReady
-      || !consumerState.subscribed
-      || consumerState.isAdvancing
-      || consumerState.pendingRequest
-      || consumerState.awaitingNextRecord
-      || !consumerState.canRequestNext
-    );
+    const disableNext =
+      !sessionReady ||
+      !consumerState.subscribed ||
+      consumerState.isAdvancing ||
+      consumerState.pendingRequest ||
+      consumerState.awaitingNextRecord ||
+      !consumerState.canRequestNext;
     btnNext.disabled = disableNext;
     if (disableNext) {
       btnNext.setAttribute("aria-disabled", "true");
     } else {
       removeAttributeIfPossible(btnNext, "aria-disabled");
     }
-    const hasQueuedMessages = hasBufferedConsumerMessages()
-      || Boolean(consumerState.msgNotifiedToJS);
+    const hasQueuedMessages =
+      hasBufferedConsumerMessages() || Boolean(consumerState.msgNotifiedToJS);
     if (btnNext.classList) {
       if (hasQueuedMessages) {
         btnNext.classList.add("has-queued-messages");
@@ -5251,26 +6100,41 @@ function syncConsumerControls() {
 }
 
 function collectConsumerDispatchDetail(overrides = {}) {
-  const topicSource = overrides.topic !== undefined ? overrides.topic : getSelectedKafkaTopic();
-  const partitionSource = overrides.partition !== undefined ? overrides.partition : getSelectedKafkaPartition();
-  const sessionSource = overrides.session !== undefined
-    ? overrides.session
-    : (registryState.sessionId
-      || (CURRENT.metadata && typeof CURRENT.metadata.session === "string" ? CURRENT.metadata.session : ""));
-  const subjectSource = overrides.subject !== undefined
-    ? overrides.subject
-    : (registryState.selectedSubject
-      || (CURRENT.metadata && typeof CURRENT.metadata.subject === "string" ? CURRENT.metadata.subject : ""));
-  const offsetModeSource = overrides.offsetMode !== undefined
-    ? overrides.offsetMode
-    : getSelectedKafkaOffsetMode();
-  const groupIdSource = overrides.groupId !== undefined
-    ? overrides.groupId
-    : ((typeof consumerState?.groupId === "string" && consumerState.groupId)
-      || (CURRENT.metadata && typeof CURRENT.metadata.group_id === "string" ? CURRENT.metadata.group_id : ""));
-  const keyValue = kafkaKeyInput && typeof kafkaKeyInput.value === "string"
-    ? kafkaKeyInput.value.trim()
-    : "";
+  const topicSource =
+    overrides.topic !== undefined ? overrides.topic : getSelectedKafkaTopic();
+  const partitionSource =
+    overrides.partition !== undefined
+      ? overrides.partition
+      : getSelectedKafkaPartition();
+  const sessionSource =
+    overrides.session !== undefined
+      ? overrides.session
+      : registryState.sessionId ||
+        (CURRENT.metadata && typeof CURRENT.metadata.session === "string"
+          ? CURRENT.metadata.session
+          : "");
+  const subjectSource =
+    overrides.subject !== undefined
+      ? overrides.subject
+      : registryState.selectedSubject ||
+        (CURRENT.metadata && typeof CURRENT.metadata.subject === "string"
+          ? CURRENT.metadata.subject
+          : "");
+  const offsetModeSource =
+    overrides.offsetMode !== undefined
+      ? overrides.offsetMode
+      : getSelectedKafkaOffsetMode();
+  const groupIdSource =
+    overrides.groupId !== undefined
+      ? overrides.groupId
+      : (typeof consumerState?.groupId === "string" && consumerState.groupId) ||
+        (CURRENT.metadata && typeof CURRENT.metadata.group_id === "string"
+          ? CURRENT.metadata.group_id
+          : "");
+  const keyValue =
+    kafkaKeyInput && typeof kafkaKeyInput.value === "string"
+      ? kafkaKeyInput.value.trim()
+      : "";
 
   const detail = {
     topic: typeof topicSource === "string" ? topicSource.trim() : "",
@@ -5279,11 +6143,16 @@ function collectConsumerDispatchDetail(overrides = {}) {
     offsetMode: normalizeKafkaOffsetMode(offsetModeSource),
     groupId: typeof groupIdSource === "string" ? groupIdSource.trim() : "",
     subjectProvided: Object.prototype.hasOwnProperty.call(overrides, "subject")
-      ? Boolean(typeof subjectSource === "string" ? subjectSource.trim() : subjectSource)
+      ? Boolean(
+          typeof subjectSource === "string"
+            ? subjectSource.trim()
+            : subjectSource,
+        )
       : false,
     partitionProvided: false,
   };
-  const partitionText = typeof partitionSource === "string" ? partitionSource.trim() : "";
+  const partitionText =
+    typeof partitionSource === "string" ? partitionSource.trim() : "";
   if (partitionText) {
     detail.partition = partitionText;
     if (Object.prototype.hasOwnProperty.call(overrides, "partition")) {
@@ -5330,7 +6199,10 @@ async function handleConsumerSubscribeClick(event) {
   consumerState.selectedPartition = getSelectedKafkaPartition();
   consumerState.isAdvancing = false;
   const overrides = { topic: topicValue };
-  if (consumerState.partitionManuallySelected && consumerState.selectedPartition) {
+  if (
+    consumerState.partitionManuallySelected &&
+    consumerState.selectedPartition
+  ) {
     overrides.partition = consumerState.selectedPartition;
   }
   const detail = collectConsumerDispatchDetail(overrides);
@@ -5358,7 +6230,10 @@ async function handleConsumerNextClick(event) {
     }
   }
   const overrides = { topic: consumerState.subscribedTopic };
-  if (consumerState.partitionManuallySelected && consumerState.selectedPartition) {
+  if (
+    consumerState.partitionManuallySelected &&
+    consumerState.selectedPartition
+  ) {
     overrides.partition = consumerState.selectedPartition;
   }
   const detail = collectConsumerDispatchDetail(overrides);
@@ -5419,7 +6294,10 @@ function consumerMessageMatchesActiveSubscription(detail, payload) {
   const context = resolveConsumerMessageContext(detail, payload);
 
   const activeSession = (() => {
-    if (typeof registryState.sessionId === "string" && registryState.sessionId.trim()) {
+    if (
+      typeof registryState.sessionId === "string" &&
+      registryState.sessionId.trim()
+    ) {
       return registryState.sessionId.trim();
     }
     if (CURRENT.metadata && typeof CURRENT.metadata.session === "string") {
@@ -5432,10 +6310,16 @@ function consumerMessageMatchesActiveSubscription(detail, payload) {
   }
 
   const activeTopic = (() => {
-    if (typeof consumerState.subscribedTopic === "string" && consumerState.subscribedTopic.trim()) {
+    if (
+      typeof consumerState.subscribedTopic === "string" &&
+      consumerState.subscribedTopic.trim()
+    ) {
       return consumerState.subscribedTopic.trim();
     }
-    if (typeof consumerState.selectedTopic === "string" && consumerState.selectedTopic.trim()) {
+    if (
+      typeof consumerState.selectedTopic === "string" &&
+      consumerState.selectedTopic.trim()
+    ) {
       return consumerState.selectedTopic.trim();
     }
     const selected = getSelectedKafkaTopic();
@@ -5452,7 +6336,10 @@ function consumerMessageMatchesActiveSubscription(detail, payload) {
   }
 
   const activeSubject = (() => {
-    if (typeof registryState.selectedSubject === "string" && registryState.selectedSubject.trim()) {
+    if (
+      typeof registryState.selectedSubject === "string" &&
+      registryState.selectedSubject.trim()
+    ) {
       return registryState.selectedSubject.trim();
     }
     if (CURRENT.metadata && typeof CURRENT.metadata.subject === "string") {
@@ -5478,14 +6365,16 @@ function handleConsumerMessageEvent(event) {
   if (!isKafkaConsumer) {
     return;
   }
-  const messageDetail = event && typeof event.detail === "object" ? event.detail : null;
+  const messageDetail =
+    event && typeof event.detail === "object" ? event.detail : null;
   if (!messageDetail) {
     return;
   }
 
-  const payload = messageDetail.payload && typeof messageDetail.payload === "object"
-    ? messageDetail.payload
-    : messageDetail;
+  const payload =
+    messageDetail.payload && typeof messageDetail.payload === "object"
+      ? messageDetail.payload
+      : messageDetail;
   if (!payload || typeof payload !== "object") {
     return;
   }
@@ -5493,9 +6382,9 @@ function handleConsumerMessageEvent(event) {
   const responseSequence = normalizeConsumerSequence(
     Object.prototype.hasOwnProperty.call(messageDetail, "requestSequence")
       ? messageDetail.requestSequence
-      : (Object.prototype.hasOwnProperty.call(payload, "requestSequence")
+      : Object.prototype.hasOwnProperty.call(payload, "requestSequence")
         ? payload.requestSequence
-        : null),
+        : null,
   );
 
   const statusRaw = (() => {
@@ -5557,7 +6446,10 @@ function handleConsumerMessageEvent(event) {
       if (typeof payload.topic === "string" && payload.topic.trim()) {
         return payload.topic.trim();
       }
-      if (typeof consumerState.subscribedTopic === "string" && consumerState.subscribedTopic.trim()) {
+      if (
+        typeof consumerState.subscribedTopic === "string" &&
+        consumerState.subscribedTopic.trim()
+      ) {
         return consumerState.subscribedTopic.trim();
       }
       return "";
@@ -5569,7 +6461,10 @@ function handleConsumerMessageEvent(event) {
     markConsumerSequenceHandled(responseSequence);
     syncConsumerControls();
     if (consumerState.subscribed && consumerState.canRequestNext) {
-      scheduleConsumerNextAutoPollTimer({ force: true, delayMs: consumerState.awaitingNextPollMs });
+      scheduleConsumerNextAutoPollTimer({
+        force: true,
+        delayMs: consumerState.awaitingNextPollMs,
+      });
     }
     return;
   }
@@ -5598,7 +6493,10 @@ function handleConsumerMessageEvent(event) {
     ? 0
     : CONSUMER_NEXT_AUTO_POLL_DELAY_MS;
 
-  const rendered = renderKafkaConsumerRecord({ detail: messageDetail, payload });
+  const rendered = renderKafkaConsumerRecord({
+    detail: messageDetail,
+    payload,
+  });
   if (!rendered) {
     clearConsumerRenderedMessage({ preserveMetadata: false });
   }
@@ -5606,9 +6504,14 @@ function handleConsumerMessageEvent(event) {
   syncConsumerControls();
   if (consumerState.subscribed && consumerState.canRequestNext) {
     if (hasBufferedNotification) {
-      scheduleConsumerNextAutoPollTimer({ delayMs: consumerState.awaitingNextPollMs });
+      scheduleConsumerNextAutoPollTimer({
+        delayMs: consumerState.awaitingNextPollMs,
+      });
     } else {
-      scheduleConsumerNextAutoPollTimer({ force: true, delayMs: consumerState.awaitingNextPollMs });
+      scheduleConsumerNextAutoPollTimer({
+        force: true,
+        delayMs: consumerState.awaitingNextPollMs,
+      });
     }
   }
 }
@@ -5635,7 +6538,10 @@ function extractConsumerMessageValueFromSource(source) {
     }
   }
 
-  if (Object.prototype.hasOwnProperty.call(source, "payload") && source.payload !== source) {
+  if (
+    Object.prototype.hasOwnProperty.call(source, "payload") &&
+    source.payload !== source
+  ) {
     return source.payload;
   }
 
@@ -5655,7 +6561,8 @@ function deriveConsumerPreviewValue(payload, eventDetail) {
     return directPayloadValue;
   }
 
-  const payloadBody = payload && typeof payload === "object" ? payload.payload : undefined;
+  const payloadBody =
+    payload && typeof payload === "object" ? payload.payload : undefined;
   const bodyValue = extractConsumerMessageValueFromSource(payloadBody);
   if (bodyValue !== undefined) {
     return bodyValue;
@@ -5666,7 +6573,10 @@ function deriveConsumerPreviewValue(payload, eventDetail) {
     return detailValue;
   }
 
-  const detailBody = eventDetail && typeof eventDetail === "object" ? eventDetail.payload : undefined;
+  const detailBody =
+    eventDetail && typeof eventDetail === "object"
+      ? eventDetail.payload
+      : undefined;
   const bodyDetailValue = extractConsumerMessageValueFromSource(detailBody);
   if (bodyDetailValue !== undefined) {
     return bodyDetailValue;
@@ -5693,7 +6603,11 @@ function formatConsumerPreviewValue(rawValue) {
     const text = rawValue;
     let tip = rawValue;
     const trimmed = rawValue.trim();
-    if (trimmed.startsWith("{") || trimmed.startsWith("[") || trimmed.startsWith("\"")) {
+    if (
+      trimmed.startsWith("{") ||
+      trimmed.startsWith("[") ||
+      trimmed.startsWith('"')
+    ) {
       try {
         const parsed = JSON.parse(rawValue);
         if (parsed !== undefined) {
@@ -5723,25 +6637,32 @@ function formatConsumerPreviewValue(rawValue) {
     const pretty = stringifyConsumerPreviewValue(rawValue, 2);
     if (typeof compact === "string" && compact.length > 0) {
       const text = compact;
-      const tip = typeof pretty === "string" && pretty.length > 0 ? pretty : text;
+      const tip =
+        typeof pretty === "string" && pretty.length > 0 ? pretty : text;
       return { text, tip, value: cloneConsumerPreviewValue(rawValue) };
     }
 
     try {
       const compactJson = JSON.stringify(rawValue);
       const prettyJson = JSON.stringify(rawValue, null, 2);
-      const text = typeof compactJson === "string" ? compactJson : String(rawValue);
+      const text =
+        typeof compactJson === "string" ? compactJson : String(rawValue);
       const tip = typeof prettyJson === "string" ? prettyJson : text;
-      const cloned = typeof compactJson === "string"
-        ? JSON.parse(compactJson)
-        : cloneConsumerPreviewValue(rawValue);
+      const cloned =
+        typeof compactJson === "string"
+          ? JSON.parse(compactJson)
+          : cloneConsumerPreviewValue(rawValue);
       return { text, tip, value: cloned };
     } catch {
       // fall back to generic string conversion below
     }
 
     const fallback = String(rawValue);
-    return { text: fallback, tip: fallback, value: cloneConsumerPreviewValue(rawValue) };
+    return {
+      text: fallback,
+      tip: fallback,
+      value: cloneConsumerPreviewValue(rawValue),
+    };
   }
 
   const fallback = String(rawValue);
@@ -5752,7 +6673,11 @@ function resolveConsumerMessageId(payload, eventDetail) {
   const attempt = (...candidates) => {
     for (const candidate of candidates) {
       const normalized = normaliseMessageIdValue(candidate);
-      if (normalized !== null && normalized !== undefined && normalized !== "") {
+      if (
+        normalized !== null &&
+        normalized !== undefined &&
+        normalized !== ""
+      ) {
         return normalized;
       }
     }
@@ -5765,19 +6690,26 @@ function resolveConsumerMessageId(payload, eventDetail) {
       return direct;
     }
 
-    const payloadBody = payload.payload && typeof payload.payload === "object"
-      ? payload.payload
-      : null;
+    const payloadBody =
+      payload.payload && typeof payload.payload === "object"
+        ? payload.payload
+        : null;
     if (payloadBody) {
-      const bodyId = attempt(payloadBody.message_id, payloadBody.messageId, payloadBody.id, payloadBody.offset);
+      const bodyId = attempt(
+        payloadBody.message_id,
+        payloadBody.messageId,
+        payloadBody.id,
+        payloadBody.offset,
+      );
       if (bodyId !== null) {
         return bodyId;
       }
     }
 
-    const meta = payload.metadata && typeof payload.metadata === "object"
-      ? payload.metadata
-      : null;
+    const meta =
+      payload.metadata && typeof payload.metadata === "object"
+        ? payload.metadata
+        : null;
     if (meta) {
       const metaId = attempt(meta.message_id, meta.messageId, meta.offset);
       if (metaId !== null) {
@@ -5792,11 +6724,17 @@ function resolveConsumerMessageId(payload, eventDetail) {
       return detailDirect;
     }
 
-    const detailBody = eventDetail.payload && typeof eventDetail.payload === "object"
-      ? eventDetail.payload
-      : null;
+    const detailBody =
+      eventDetail.payload && typeof eventDetail.payload === "object"
+        ? eventDetail.payload
+        : null;
     if (detailBody) {
-      const detailBodyId = attempt(detailBody.message_id, detailBody.messageId, detailBody.id, detailBody.offset);
+      const detailBodyId = attempt(
+        detailBody.message_id,
+        detailBody.messageId,
+        detailBody.id,
+        detailBody.offset,
+      );
       if (detailBodyId !== null) {
         return detailBodyId;
       }
@@ -5814,16 +6752,18 @@ function renderKafkaConsumerRecord(entry) {
     return false;
   }
 
-  const payload = entry.payload && typeof entry.payload === "object"
-    ? entry.payload
-    : entry;
+  const payload =
+    entry.payload && typeof entry.payload === "object" ? entry.payload : entry;
   if (!payload || typeof payload !== "object") {
     return false;
   }
 
-  const eventDetail = entry.detail && typeof entry.detail === "object"
-    ? entry.detail
-    : (typeof entry === "object" ? entry : {});
+  const eventDetail =
+    entry.detail && typeof entry.detail === "object"
+      ? entry.detail
+      : typeof entry === "object"
+        ? entry
+        : {};
 
   const schemaPayload = (() => {
     if (payload && typeof payload.schema === "object") {
@@ -5834,9 +6774,10 @@ function renderKafkaConsumerRecord(entry) {
     }
     return null;
   })();
-  const schemaMetadata = schemaPayload && typeof schemaPayload.metadata === "object"
-    ? schemaPayload.metadata
-    : null;
+  const schemaMetadata =
+    schemaPayload && typeof schemaPayload.metadata === "object"
+      ? schemaPayload.metadata
+      : null;
   const metadata = {};
   if (schemaMetadata) {
     Object.assign(metadata, schemaMetadata);
@@ -5860,37 +6801,42 @@ function renderKafkaConsumerRecord(entry) {
     return "";
   })();
   const sessionId = (() => {
-    const detailSession = typeof eventDetail.session === "string"
-      ? eventDetail.session.trim()
-      : "";
+    const detailSession =
+      typeof eventDetail.session === "string" ? eventDetail.session.trim() : "";
     if (detailSession) {
       return detailSession;
     }
 
-    const payloadSession = typeof payload.session === "string"
-      ? payload.session.trim()
-      : "";
-    const metadataSession = typeof metadata.session === "string"
-      ? metadata.session.trim()
-      : "";
-    const activeSession = typeof registryState.sessionId === "string"
-      ? registryState.sessionId.trim()
-      : "";
+    const payloadSession =
+      typeof payload.session === "string" ? payload.session.trim() : "";
+    const metadataSession =
+      typeof metadata.session === "string" ? metadata.session.trim() : "";
+    const activeSession =
+      typeof registryState.sessionId === "string"
+        ? registryState.sessionId.trim()
+        : "";
 
-    if (payloadSession && (!activeSession || payloadSession === activeSession)) {
+    if (
+      payloadSession &&
+      (!activeSession || payloadSession === activeSession)
+    ) {
       return payloadSession;
     }
-    if (metadataSession && (!activeSession || metadataSession === activeSession)) {
+    if (
+      metadataSession &&
+      (!activeSession || metadataSession === activeSession)
+    ) {
       return metadataSession;
     }
     return activeSession;
   })();
-  const versionValue = metadata.version
-    ?? payload.version
-    ?? eventDetail.version
-    ?? metadata.schema_version
-    ?? metadata.schemaVersion
-    ?? (schemaMetadata && schemaMetadata.version);
+  const versionValue =
+    metadata.version ??
+    payload.version ??
+    eventDetail.version ??
+    metadata.schema_version ??
+    metadata.schemaVersion ??
+    (schemaMetadata && schemaMetadata.version);
   const kindValue = (() => {
     if (typeof payload.kind === "string") {
       return payload.kind;
@@ -5903,12 +6849,15 @@ function renderKafkaConsumerRecord(entry) {
     }
     return CURRENT.kind;
   })();
-  const flattened = payload.flattened_schema
-    || payload.flattenedSchema
-    || eventDetail.flattened_schema
-    || eventDetail.flattenedSchema
-    || (schemaPayload ? (schemaPayload.flattened_schema || schemaPayload.flattenedSchema) : null)
-    || CURRENT.flattened_schema;
+  const flattened =
+    payload.flattened_schema ||
+    payload.flattenedSchema ||
+    eventDetail.flattened_schema ||
+    eventDetail.flattenedSchema ||
+    (schemaPayload
+      ? schemaPayload.flattened_schema || schemaPayload.flattenedSchema
+      : null) ||
+    CURRENT.flattened_schema;
   const fields = (() => {
     if (Array.isArray(payload.fields)) {
       return payload.fields;
@@ -5928,51 +6877,87 @@ function renderKafkaConsumerRecord(entry) {
     if (eventDetail.ast !== undefined) {
       return eventDetail.ast;
     }
-    if (schemaPayload && Object.prototype.hasOwnProperty.call(schemaPayload, "ast")) {
+    if (
+      schemaPayload &&
+      Object.prototype.hasOwnProperty.call(schemaPayload, "ast")
+    ) {
       return schemaPayload.ast;
     }
     return CURRENT.ast;
   })();
-  const instance = payload.validated_instance
-    ?? payload.instance
-    ?? payload.message
-    ?? eventDetail.validated_instance
-    ?? eventDetail.instance
-    ?? eventDetail.message
-    ?? null;
+  const instance =
+    payload.validated_instance ??
+    payload.instance ??
+    payload.message ??
+    eventDetail.validated_instance ??
+    eventDetail.instance ??
+    eventDetail.message ??
+    null;
   const previewInstance = cloneConsumerPreviewValue(instance);
   const previewValueSource = cloneConsumerPreviewValue(
     deriveConsumerPreviewValue(payload, eventDetail),
   );
-  const transportAck = payload.transport_ack
-    || payload.transportAck
-    || eventDetail.transport_ack
-    || eventDetail.transportAck
-    || null;
+  const transportAck =
+    payload.transport_ack ||
+    payload.transportAck ||
+    eventDetail.transport_ack ||
+    eventDetail.transportAck ||
+    null;
   const topicCandidate = (() => {
     if (typeof payload.topic === "string") return payload.topic.trim();
     if (typeof eventDetail.topic === "string") return eventDetail.topic.trim();
-    const transportInfo = payload.transport && typeof payload.transport === "object" ? payload.transport : null;
-    if (transportInfo && typeof transportInfo.topic === "string") return transportInfo.topic.trim();
-    const ackTransport = transportAck && typeof transportAck === "object" ? transportAck.transport : null;
-    if (ackTransport && typeof ackTransport === "object" && typeof ackTransport.topic === "string") {
+    const transportInfo =
+      payload.transport && typeof payload.transport === "object"
+        ? payload.transport
+        : null;
+    if (transportInfo && typeof transportInfo.topic === "string")
+      return transportInfo.topic.trim();
+    const ackTransport =
+      transportAck && typeof transportAck === "object"
+        ? transportAck.transport
+        : null;
+    if (
+      ackTransport &&
+      typeof ackTransport === "object" &&
+      typeof ackTransport.topic === "string"
+    ) {
       return ackTransport.topic.trim();
     }
     return "";
   })();
   const partitionCandidate = (() => {
-    if (typeof payload.partition === "string" || typeof payload.partition === "number") {
+    if (
+      typeof payload.partition === "string" ||
+      typeof payload.partition === "number"
+    ) {
       return String(payload.partition).trim();
     }
-    if (typeof eventDetail.partition === "string" || typeof eventDetail.partition === "number") {
+    if (
+      typeof eventDetail.partition === "string" ||
+      typeof eventDetail.partition === "number"
+    ) {
       return String(eventDetail.partition).trim();
     }
-    const transportInfo = payload.transport && typeof payload.transport === "object" ? payload.transport : null;
-    if (transportInfo && transportInfo.partition !== undefined && transportInfo.partition !== null) {
+    const transportInfo =
+      payload.transport && typeof payload.transport === "object"
+        ? payload.transport
+        : null;
+    if (
+      transportInfo &&
+      transportInfo.partition !== undefined &&
+      transportInfo.partition !== null
+    ) {
       return String(transportInfo.partition).trim();
     }
-    const ackTransport = transportAck && typeof transportAck === "object" ? transportAck.transport : null;
-    if (ackTransport && ackTransport.partition !== undefined && ackTransport.partition !== null) {
+    const ackTransport =
+      transportAck && typeof transportAck === "object"
+        ? transportAck.transport
+        : null;
+    if (
+      ackTransport &&
+      ackTransport.partition !== undefined &&
+      ackTransport.partition !== null
+    ) {
       return String(ackTransport.partition).trim();
     }
     return "";
@@ -6003,7 +6988,8 @@ function renderKafkaConsumerRecord(entry) {
   }
 
   if (kafkaOffsetModeInput) {
-    const selectValue = normalizedOffsetMode === "beginning" ? "earliest" : normalizedOffsetMode;
+    const selectValue =
+      normalizedOffsetMode === "beginning" ? "earliest" : normalizedOffsetMode;
     if (selectValue && kafkaOffsetModeInput.value !== selectValue) {
       kafkaOffsetModeInput.value = selectValue;
     }
@@ -6042,10 +7028,13 @@ function renderKafkaConsumerRecord(entry) {
   }
 
   if (partitionCandidate && kafkaPartitionInput) {
-    populateKafkaPartitionOptionsForTopic(topicCandidate || kafkaTopicInput?.value || "", {
-      subject,
-      autoSelect: false,
-    });
+    populateKafkaPartitionOptionsForTopic(
+      topicCandidate || kafkaTopicInput?.value || "",
+      {
+        subject,
+        autoSelect: false,
+      },
+    );
     kafkaPartitionInput.value = partitionCandidate;
     consumerState.selectedPartition = partitionCandidate;
     consumerState.partitionManuallySelected = false;
@@ -6061,7 +7050,8 @@ function renderKafkaConsumerRecord(entry) {
   }
   CURRENT.fields = Array.isArray(fields) ? fields : CURRENT.fields;
   const payloadGroupId = (() => {
-    const fromMetadata = typeof metadata.group_id === "string" ? metadata.group_id.trim() : "";
+    const fromMetadata =
+      typeof metadata.group_id === "string" ? metadata.group_id.trim() : "";
     if (fromMetadata) {
       return fromMetadata;
     }
@@ -6085,7 +7075,9 @@ function renderKafkaConsumerRecord(entry) {
   }
 
   CURRENT.metadata = {
-    ...((CURRENT.metadata && typeof CURRENT.metadata === "object") ? CURRENT.metadata : {}),
+    ...(CURRENT.metadata && typeof CURRENT.metadata === "object"
+      ? CURRENT.metadata
+      : {}),
     ...metadata,
   };
   if (subject) {
@@ -6094,7 +7086,11 @@ function renderKafkaConsumerRecord(entry) {
   if (sessionId) {
     CURRENT.metadata.session = sessionId;
   }
-  if (versionValue !== undefined && versionValue !== null && versionValue !== "") {
+  if (
+    versionValue !== undefined &&
+    versionValue !== null &&
+    versionValue !== ""
+  ) {
     CURRENT.metadata.version = versionValue;
   }
   if (payloadGroupId) {
@@ -6103,7 +7099,9 @@ function renderKafkaConsumerRecord(entry) {
 
   if (flattened && typeof flattened === "object") {
     try {
-      CURRENT.seedBase = prefillComputeDynamicSeedBase(CURRENT.flattened_schema);
+      CURRENT.seedBase = prefillComputeDynamicSeedBase(
+        CURRENT.flattened_schema,
+      );
       CURRENT.seedBase = CURRENT.seedBase >>> 0;
     } catch {
       CURRENT.seedBase = CURRENT.seedBase >>> 0;
@@ -6112,7 +7110,8 @@ function renderKafkaConsumerRecord(entry) {
 
   const hasInstance = Boolean(instance && typeof instance === "object");
   const instanceValueMap = buildPopulatedValueMap(instance);
-  const hasPopulatedInstance = instanceValueMap instanceof Map && instanceValueMap.size > 0;
+  const hasPopulatedInstance =
+    instanceValueMap instanceof Map && instanceValueMap.size > 0;
 
   if (hasInstance || hasPopulatedInstance) {
     const renderOptions = {};
@@ -6151,7 +7150,10 @@ function renderKafkaConsumerRecord(entry) {
     }
     return false;
   })();
-  if (instanceIsUsable && (previewValue === null || previewValue === undefined || previewLooksEmpty)) {
+  if (
+    instanceIsUsable &&
+    (previewValue === null || previewValue === undefined || previewLooksEmpty)
+  ) {
     formattedPreview = formatConsumerPreviewValue(instance);
   }
   consumerState.renderedPreviewText = formattedPreview.text;
@@ -6179,7 +7181,9 @@ function renderKafkaConsumerRecord(entry) {
     const finalMessage = suffix ? `${prefix} ${suffix}`.trim() : prefix;
     setStatus(finalMessage, statusKind);
   } else {
-    const prefix = topicCandidate ? `Message received for “${topicCandidate}”.` : "Message received.";
+    const prefix = topicCandidate
+      ? `Message received for “${topicCandidate}”.`
+      : "Message received.";
     setStatus(prefix, "ok");
   }
 
@@ -6215,10 +7219,11 @@ function deliverNextBufferedConsumerMessage() {
   return delivered;
 }
 
-
 function normalizeConsumerRequestDetail(rawDetail) {
   const detail = rawDetail && typeof rawDetail === "object" ? rawDetail : {};
-  const partitionExplicit = Boolean(detail && detail.partitionProvided === true);
+  const partitionExplicit = Boolean(
+    detail && detail.partitionProvided === true,
+  );
   const normalized = {
     topic: typeof detail.topic === "string" ? detail.topic.trim() : "",
     session: typeof detail.session === "string" ? detail.session.trim() : "",
@@ -6239,10 +7244,15 @@ function normalizeConsumerRequestDetail(rawDetail) {
   }
 
   if (detail.key !== undefined && detail.key !== null) {
-    normalized.key = typeof detail.key === "string" ? detail.key : String(detail.key);
+    normalized.key =
+      typeof detail.key === "string" ? detail.key : String(detail.key);
   }
 
-  if (detail.offset_mode !== undefined && detail.offset_mode !== null && !detail.offsetMode) {
+  if (
+    detail.offset_mode !== undefined &&
+    detail.offset_mode !== null &&
+    !detail.offsetMode
+  ) {
     normalized.offsetMode = normalizeKafkaOffsetMode(detail.offset_mode);
   }
 
@@ -6251,7 +7261,8 @@ function normalizeConsumerRequestDetail(rawDetail) {
   }
 
   if (Object.prototype.hasOwnProperty.call(detail, "subject")) {
-    normalized.subjectProvided = normalized.subjectProvided || Boolean(normalized.subject);
+    normalized.subjectProvided =
+      normalized.subjectProvided || Boolean(normalized.subject);
   }
 
   return normalized;
@@ -6261,45 +7272,53 @@ function resolveConsumerRequestDetail(rawDetail) {
   const normalized = normalizeConsumerRequestDetail(rawDetail);
 
   if (!normalized.topic) {
-    const activeTopic = typeof consumerState.subscribedTopic === "string"
-      ? consumerState.subscribedTopic.trim()
-      : "";
-    const selectedTopic = typeof consumerState.selectedTopic === "string"
-      ? consumerState.selectedTopic.trim()
-      : "";
+    const activeTopic =
+      typeof consumerState.subscribedTopic === "string"
+        ? consumerState.subscribedTopic.trim()
+        : "";
+    const selectedTopic =
+      typeof consumerState.selectedTopic === "string"
+        ? consumerState.selectedTopic.trim()
+        : "";
     normalized.topic = activeTopic || selectedTopic;
   }
 
   if (!normalized.partition) {
-    const selectedPartition = typeof consumerState.selectedPartition === "string"
-      ? consumerState.selectedPartition.trim()
-      : "";
+    const selectedPartition =
+      typeof consumerState.selectedPartition === "string"
+        ? consumerState.selectedPartition.trim()
+        : "";
     normalized.partition = selectedPartition;
   }
 
   if (!normalized.session) {
-    const registrySession = typeof registryState.sessionId === "string"
-      ? registryState.sessionId.trim()
-      : "";
-    const metadataSession = CURRENT.metadata && typeof CURRENT.metadata.session === "string"
-      ? CURRENT.metadata.session.trim()
-      : "";
+    const registrySession =
+      typeof registryState.sessionId === "string"
+        ? registryState.sessionId.trim()
+        : "";
+    const metadataSession =
+      CURRENT.metadata && typeof CURRENT.metadata.session === "string"
+        ? CURRENT.metadata.session.trim()
+        : "";
     normalized.session = registrySession || metadataSession;
   }
 
   if (!normalized.subject) {
-    const registrySubject = typeof registryState.selectedSubject === "string"
-      ? registryState.selectedSubject.trim()
-      : "";
-    const metadataSubject = CURRENT.metadata && typeof CURRENT.metadata.subject === "string"
-      ? CURRENT.metadata.subject.trim()
-      : "";
+    const registrySubject =
+      typeof registryState.selectedSubject === "string"
+        ? registryState.selectedSubject.trim()
+        : "";
+    const metadataSubject =
+      CURRENT.metadata && typeof CURRENT.metadata.subject === "string"
+        ? CURRENT.metadata.subject.trim()
+        : "";
     normalized.subject = registrySubject || metadataSubject;
   }
 
-  const subjectMapping = registryState.topicBySubject instanceof Map
-    ? registryState.topicBySubject
-    : null;
+  const subjectMapping =
+    registryState.topicBySubject instanceof Map
+      ? registryState.topicBySubject
+      : null;
   if (!normalized.subjectProvided && normalized.topic) {
     if (!registrySubjectMatchesTopic(normalized.subject, normalized.topic)) {
       const inferredSubject = inferRegistrySubjectForTopic(normalized.topic);
@@ -6307,17 +7326,32 @@ function resolveConsumerRequestDetail(rawDetail) {
     }
   }
 
-  if (normalized.subjectProvided && !registrySubjectMatchesTopic(normalized.subject, normalized.topic)) {
+  if (
+    normalized.subjectProvided &&
+    !registrySubjectMatchesTopic(normalized.subject, normalized.topic)
+  ) {
     normalized.subjectProvided = false;
   }
 
-  if (!normalized.subjectProvided && registryState.subjectManuallySelected && normalized.subject) {
-    if (registrySubjectMatchesTopic(normalized.subject, normalized.topic) || !normalized.topic) {
+  if (
+    !normalized.subjectProvided &&
+    registryState.subjectManuallySelected &&
+    normalized.subject
+  ) {
+    if (
+      registrySubjectMatchesTopic(normalized.subject, normalized.topic) ||
+      !normalized.topic
+    ) {
       normalized.subjectProvided = true;
     }
   }
 
-  if (!normalized.subject && normalized.topic && subjectMapping && !registryState.subjectManuallySelected) {
+  if (
+    !normalized.subject &&
+    normalized.topic &&
+    subjectMapping &&
+    !registryState.subjectManuallySelected
+  ) {
     for (const [subjectKey, topicValue] of subjectMapping.entries()) {
       if (topicValue === normalized.topic) {
         normalized.subject = subjectKey;
@@ -6326,17 +7360,25 @@ function resolveConsumerRequestDetail(rawDetail) {
     }
   }
 
-  if (!normalized.partitionProvided && consumerState.partitionManuallySelected) {
-    const manualPartition = typeof consumerState.selectedPartition === "string"
-      ? consumerState.selectedPartition.trim()
-      : "";
+  if (
+    !normalized.partitionProvided &&
+    consumerState.partitionManuallySelected
+  ) {
+    const manualPartition =
+      typeof consumerState.selectedPartition === "string"
+        ? consumerState.selectedPartition.trim()
+        : "";
     if (manualPartition) {
       normalized.partition = manualPartition;
       normalized.partitionProvided = true;
     }
   }
 
-  if (!normalized.key && kafkaKeyInput && typeof kafkaKeyInput.value === "string") {
+  if (
+    !normalized.key &&
+    kafkaKeyInput &&
+    typeof kafkaKeyInput.value === "string"
+  ) {
     normalized.key = kafkaKeyInput.value.trim();
   }
 
@@ -6345,26 +7387,35 @@ function resolveConsumerRequestDetail(rawDetail) {
   }
 
   if (!normalized.groupId) {
-    const metadataGroupId = CURRENT.metadata && typeof CURRENT.metadata.group_id === "string"
-      ? CURRENT.metadata.group_id.trim()
-      : "";
+    const metadataGroupId =
+      CURRENT.metadata && typeof CURRENT.metadata.group_id === "string"
+        ? CURRENT.metadata.group_id.trim()
+        : "";
     normalized.groupId = metadataGroupId;
   }
 
   if (!normalized.groupId) {
-    const stateGroupId = typeof consumerState.groupId === "string" ? consumerState.groupId.trim() : "";
+    const stateGroupId =
+      typeof consumerState.groupId === "string"
+        ? consumerState.groupId.trim()
+        : "";
     if (stateGroupId) {
       normalized.groupId = stateGroupId;
     }
   }
 
   if (!normalized.groupId) {
-    const props = registryState && registryState.clientProperties && typeof registryState.clientProperties === "object"
-      ? registryState.clientProperties
-      : null;
+    const props =
+      registryState &&
+      registryState.clientProperties &&
+      typeof registryState.clientProperties === "object"
+        ? registryState.clientProperties
+        : null;
     if (props) {
-      const direct = typeof props["group.id"] === "string" ? props["group.id"].trim() : "";
-      const alias = typeof props.group_id === "string" ? props.group_id.trim() : "";
+      const direct =
+        typeof props["group.id"] === "string" ? props["group.id"].trim() : "";
+      const alias =
+        typeof props.group_id === "string" ? props.group_id.trim() : "";
       const candidate = direct || alias;
       if (candidate) {
         normalized.groupId = candidate;
@@ -6373,8 +7424,14 @@ function resolveConsumerRequestDetail(rawDetail) {
   }
 
   if (!normalized.groupId) {
-    const sessionMeta = registryState && typeof registryState === "object" ? registryState.sessionMeta : null;
-    const clientId = sessionMeta && typeof sessionMeta.client_id === "string" ? sessionMeta.client_id.trim() : "";
+    const sessionMeta =
+      registryState && typeof registryState === "object"
+        ? registryState.sessionMeta
+        : null;
+    const clientId =
+      sessionMeta && typeof sessionMeta.client_id === "string"
+        ? sessionMeta.client_id.trim()
+        : "";
     if (clientId) {
       normalized.groupId = `${clientId}-consumer`;
     }
@@ -6388,12 +7445,14 @@ function resolveConsumerRequestDetail(rawDetail) {
     consumerState.groupId = normalized.groupId;
   }
 
-  normalized.subjectProvided = Boolean(normalized.subjectProvided && normalized.subject);
+  normalized.subjectProvided = Boolean(
+    normalized.subjectProvided && normalized.subject,
+  );
   normalized.partitionProvided = Boolean(
-    normalized.partitionProvided
-    && normalized.partition !== undefined
-    && normalized.partition !== null
-    && String(normalized.partition).trim() !== ""
+    normalized.partitionProvided &&
+      normalized.partition !== undefined &&
+      normalized.partition !== null &&
+      String(normalized.partition).trim() !== "",
   );
   return normalized;
 }
@@ -6411,13 +7470,16 @@ function buildConsumerRequestPayload(detail) {
       payload.topic = detail.topic;
     }
     if (
-      detail.partitionProvided
-      && detail.partition !== undefined
-      && detail.partition !== null
-      && detail.partition !== ""
+      detail.partitionProvided &&
+      detail.partition !== undefined &&
+      detail.partition !== null &&
+      detail.partition !== ""
     ) {
       const numericPartition = Number(detail.partition);
-      if (Number.isFinite(numericPartition) && !Number.isNaN(numericPartition)) {
+      if (
+        Number.isFinite(numericPartition) &&
+        !Number.isNaN(numericPartition)
+      ) {
         payload.partition = numericPartition;
       } else {
         payload.partition = detail.partition;
@@ -6448,7 +7510,10 @@ function extractConsumerErrorMessage(responseBody) {
     if (typeof responseBody.error === "string" && responseBody.error.trim()) {
       return responseBody.error.trim();
     }
-    if (typeof responseBody.message === "string" && responseBody.message.trim()) {
+    if (
+      typeof responseBody.message === "string" &&
+      responseBody.message.trim()
+    ) {
       return responseBody.message.trim();
     }
   }
@@ -6465,7 +7530,11 @@ function snapshotForDebugLog(value) {
   if (typeof value === "string") {
     return value;
   }
-  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
+  if (
+    typeof value === "number" ||
+    typeof value === "boolean" ||
+    typeof value === "bigint"
+  ) {
     try {
       return JSON.stringify(value);
     } catch {
@@ -6513,8 +7582,12 @@ function formatHttpDebugBody(value, contentType) {
   if (!trimmed) {
     return "";
   }
-  const lowered = typeof contentType === "string" ? contentType.toLowerCase() : "";
-  const looksJson = lowered.includes("json") || trimmed.startsWith("{") || trimmed.startsWith("[");
+  const lowered =
+    typeof contentType === "string" ? contentType.toLowerCase() : "";
+  const looksJson =
+    lowered.includes("json") ||
+    trimmed.startsWith("{") ||
+    trimmed.startsWith("[");
   if (looksJson && trimmed.length <= 200000) {
     try {
       return JSON.stringify(JSON.parse(trimmed), null, 2);
@@ -6593,7 +7666,9 @@ function normalizeHeaderValue(headers, name) {
     for (const [key, value] of Object.entries(headers)) {
       if (typeof key === "string" && key.toLowerCase() === target) {
         if (Array.isArray(value)) {
-          return value.map((entry) => (entry == null ? "" : String(entry))).join(", ");
+          return value
+            .map((entry) => (entry == null ? "" : String(entry)))
+            .join(", ");
         }
         return value != null ? String(value) : "";
       }
@@ -6667,15 +7742,27 @@ async function readHttpDebugRequestBody(request, init, method) {
     return bodyFromInit;
   }
 
-  if (bodyFromInit && typeof URLSearchParams !== "undefined" && bodyFromInit instanceof URLSearchParams) {
+  if (
+    bodyFromInit &&
+    typeof URLSearchParams !== "undefined" &&
+    bodyFromInit instanceof URLSearchParams
+  ) {
     return bodyFromInit.toString();
   }
 
-  if (bodyFromInit && typeof FormData !== "undefined" && bodyFromInit instanceof FormData) {
+  if (
+    bodyFromInit &&
+    typeof FormData !== "undefined" &&
+    bodyFromInit instanceof FormData
+  ) {
     return serializeFormData(bodyFromInit);
   }
 
-  if (bodyFromInit && typeof Blob !== "undefined" && bodyFromInit instanceof Blob) {
+  if (
+    bodyFromInit &&
+    typeof Blob !== "undefined" &&
+    bodyFromInit instanceof Blob
+  ) {
     return `[Blob length: ${bodyFromInit.size}]`;
   }
 
@@ -6752,10 +7839,11 @@ function recordHttpDebugEntry({
   }
 
   const timeValue = timestamp instanceof Date ? timestamp : new Date();
-  const normalizedMethod = typeof method === "string" && method.trim()
-    ? method.trim().toUpperCase()
-    : "GET";
-  const rawUrl = typeof url === "string" ? url : (url != null ? String(url) : "");
+  const normalizedMethod =
+    typeof method === "string" && method.trim()
+      ? method.trim().toUpperCase()
+      : "GET";
+  const rawUrl = typeof url === "string" ? url : url != null ? String(url) : "";
   const displayUrl = deriveHttpDebugDisplayUrl(rawUrl);
 
   const entry = {
@@ -6764,15 +7852,20 @@ function recordHttpDebugEntry({
     method: normalizedMethod,
     url: rawUrl,
     displayUrl,
-    requestBody: truncateDebugLogText(formatHttpDebugBody(requestBody, requestContentType)),
-    responseBody: truncateDebugLogText(formatHttpDebugBody(responseBody, responseContentType)),
+    requestBody: truncateDebugLogText(
+      formatHttpDebugBody(requestBody, requestContentType),
+    ),
+    responseBody: truncateDebugLogText(
+      formatHttpDebugBody(responseBody, responseContentType),
+    ),
     ok: Boolean(ok),
     status: typeof status === "number" ? status : null,
     statusText: typeof statusText === "string" ? statusText : "",
-    error: typeof error === "string" ? error : (error ? String(error) : ""),
-    durationMs: typeof durationMs === "number" && Number.isFinite(durationMs)
-      ? Math.max(0, Math.round(durationMs))
-      : null,
+    error: typeof error === "string" ? error : error ? String(error) : "",
+    durationMs:
+      typeof durationMs === "number" && Number.isFinite(durationMs)
+        ? Math.max(0, Math.round(durationMs))
+        : null,
   };
 
   httpDebugState.entries.unshift(entry);
@@ -6820,10 +7913,13 @@ function renderHttpDebugLog() {
     row.classList.add(entry.ok ? "ok" : "err");
 
     const timeCell = document.createElement("td");
-    const time = entry.timestamp instanceof Date
-      ? entry.timestamp
-      : new Date(entry.timestamp || Date.now());
-    timeCell.textContent = timeFormatter ? timeFormatter.format(time) : time.toLocaleTimeString();
+    const time =
+      entry.timestamp instanceof Date
+        ? entry.timestamp
+        : new Date(entry.timestamp || Date.now());
+    timeCell.textContent = timeFormatter
+      ? timeFormatter.format(time)
+      : time.toLocaleTimeString();
     timeCell.title = time.toISOString();
     row.appendChild(timeCell);
 
@@ -6882,7 +7978,10 @@ function renderHttpDebugLog() {
   });
 }
 
-if (kafkaOffsetModeInput && typeof kafkaOffsetModeInput.addEventListener === "function") {
+if (
+  kafkaOffsetModeInput &&
+  typeof kafkaOffsetModeInput.addEventListener === "function"
+) {
   kafkaOffsetModeInput.addEventListener("change", () => {
     if (isKafkaConsumer) {
       consumerState.awaitingNextRecord = false;
@@ -6924,22 +8023,24 @@ function installHttpDebugFetchInterceptor() {
   const originalFetch = window.fetch.bind(window);
 
   window.fetch = async function httpDebugFetch(input, init) {
-    const request = typeof Request !== "undefined" && input instanceof Request
-      ? input
-      : (typeof Request !== "undefined"
-        ? (() => {
-            try {
-              return new Request(input, init);
-            } catch {
-              return null;
-            }
-          })()
-        : null);
+    const request =
+      typeof Request !== "undefined" && input instanceof Request
+        ? input
+        : typeof Request !== "undefined"
+          ? (() => {
+              try {
+                return new Request(input, init);
+              } catch {
+                return null;
+              }
+            })()
+          : null;
 
     const methodSource = request ? request.method : init?.method;
-    const method = typeof methodSource === "string" && methodSource.trim()
-      ? methodSource.trim().toUpperCase()
-      : "GET";
+    const method =
+      typeof methodSource === "string" && methodSource.trim()
+        ? methodSource.trim().toUpperCase()
+        : "GET";
 
     if (!HTTP_DEBUG_CAPTURE_METHODS.has(method)) {
       return originalFetch(input, init);
@@ -6950,16 +8051,19 @@ function installHttpDebugFetchInterceptor() {
     const requestContentType = resolveRequestContentType(request, init);
     const requestBodyPromise = readHttpDebugRequestBody(request, init, method);
 
-    const performanceNow = (typeof performance !== "undefined" && typeof performance.now === "function")
-      ? () => performance.now()
-      : null;
+    const performanceNow =
+      typeof performance !== "undefined" &&
+      typeof performance.now === "function"
+        ? () => performance.now()
+        : null;
     const startMark = performanceNow ? performanceNow() : null;
 
     try {
       const response = await originalFetch(input, init);
-      const durationMs = performanceNow && startMark !== null
-        ? Math.round(Math.max(0, performanceNow() - startMark))
-        : null;
+      const durationMs =
+        performanceNow && startMark !== null
+          ? Math.round(Math.max(0, performanceNow() - startMark))
+          : null;
       const requestBody = await requestBodyPromise;
       const responseInfo = await readHttpDebugResponseBody(response);
 
@@ -6990,7 +8094,12 @@ function installHttpDebugFetchInterceptor() {
         ok: false,
         status: null,
         statusText: "",
-        error: error && typeof error.message === "string" ? error.message : (error ? String(error) : ""),
+        error:
+          error && typeof error.message === "string"
+            ? error.message
+            : error
+              ? String(error)
+              : "",
         timestamp,
       });
       throw error;
@@ -7028,9 +8137,10 @@ async function postConsumerEndpoint(endpoint, payload, actionLabel) {
     });
 
     let responseBody = null;
-    const contentType = typeof response.headers?.get === "function"
-      ? response.headers.get("content-type") || ""
-      : "";
+    const contentType =
+      typeof response.headers?.get === "function"
+        ? response.headers.get("content-type") || ""
+        : "";
 
     if (contentType.includes("application/json")) {
       try {
@@ -7044,18 +8154,24 @@ async function postConsumerEndpoint(endpoint, payload, actionLabel) {
       responseBody = text && text.trim() ? text : null;
     }
 
-    const statusCode = typeof response.status === "number" ? response.status : null;
-    const statusText = typeof response.statusText === "string" ? response.statusText : "";
+    const statusCode =
+      typeof response.status === "number" ? response.status : null;
+    const statusText =
+      typeof response.statusText === "string" ? response.statusText : "";
 
     if (!response.ok) {
-      let message = extractConsumerErrorMessage(responseBody) || `Failed to ${label}.`;
-      const normalized = typeof message === "string" ? message.toLowerCase() : "";
+      let message =
+        extractConsumerErrorMessage(responseBody) || `Failed to ${label}.`;
+      const normalized =
+        typeof message === "string" ? message.toLowerCase() : "";
       let sessionExpired = false;
       let registryConnectionLost = false;
       if (normalized.includes("unknown schema registry session")) {
         message = `${message} Please reconnect to the Schema Registry.`;
         sessionExpired = true;
-      } else if (normalized.includes("schema registry session is no longer active")) {
+      } else if (
+        normalized.includes("schema registry session is no longer active")
+      ) {
         message = `${message} Please reconnect to the Schema Registry and subscribe again.`;
         sessionExpired = true;
       } else if (
@@ -7064,7 +8180,10 @@ async function postConsumerEndpoint(endpoint, payload, actionLabel) {
       ) {
         message = `${message} Please verify the Schema Registry connection and try again.`;
         registryConnectionLost = true;
-      } else if (statusCode === 404 && normalized.includes("no active subscription")) {
+      } else if (
+        statusCode === 404 &&
+        normalized.includes("no active subscription")
+      ) {
         message = `${message} Please subscribe again.`;
       }
       if (sessionExpired || registryConnectionLost) {
@@ -7085,7 +8204,13 @@ async function postConsumerEndpoint(endpoint, payload, actionLabel) {
     console.error(`Failed to ${label}:`, err);
     const message = `Network error while trying to ${label}.`;
     setStatus(message, "err");
-    return { ok: false, body: null, status: null, statusText: "", error: message };
+    return {
+      ok: false,
+      body: null,
+      status: null,
+      statusText: "",
+      error: message,
+    };
   }
 }
 
@@ -7115,11 +8240,20 @@ async function handleConsumerSubscribeEvent(event) {
 
     const requestSequence = consumerState.nextRequestSequence++;
     setStatus(
-      formatPartitionStatusText("Subscribing to", detail.topic, detail.partition, { ellipsis: true }),
+      formatPartitionStatusText(
+        "Subscribing to",
+        detail.topic,
+        detail.partition,
+        { ellipsis: true },
+      ),
       "info",
     );
     const payload = buildConsumerRequestPayload(detail);
-    const result = await postConsumerEndpoint(API_ENDPOINTS.subscribe, payload, "subscribe");
+    const result = await postConsumerEndpoint(
+      API_ENDPOINTS.subscribe,
+      payload,
+      "subscribe",
+    );
     if (!result.ok) {
       return;
     }
@@ -7131,7 +8265,11 @@ async function handleConsumerSubscribeEvent(event) {
     consumerState.isAdvancing = false;
     consumerState.msgNotifiedToJS = false;
 
-    if (detail.partition && kafkaPartitionInput && typeof kafkaPartitionInput.value === "string") {
+    if (
+      detail.partition &&
+      kafkaPartitionInput &&
+      typeof kafkaPartitionInput.value === "string"
+    ) {
       kafkaPartitionInput.value = detail.partition;
     }
 
@@ -7152,7 +8290,12 @@ async function handleConsumerSubscribeEvent(event) {
     }
 
     setStatus(
-      formatPartitionStatusText("Subscribed to", detail.topic, detail.partition, { ellipsis: false }),
+      formatPartitionStatusText(
+        "Subscribed to",
+        detail.topic,
+        detail.partition,
+        { ellipsis: false },
+      ),
       "ok",
     );
   } finally {
@@ -7178,7 +8321,10 @@ async function handleConsumerUnsubscribeEvent(event) {
       if (detail.partition) {
         return detail.partition;
       }
-      if (consumerState && typeof consumerState.selectedPartition === "string") {
+      if (
+        consumerState &&
+        typeof consumerState.selectedPartition === "string"
+      ) {
         return consumerState.selectedPartition;
       }
       return "";
@@ -7200,11 +8346,17 @@ async function handleConsumerUnsubscribeEvent(event) {
     detail.topic = topic;
     detail.partition = currentPartition || detail.partition;
     setStatus(
-      formatPartitionStatusText("Unsubscribing from", topic, detail.partition, { ellipsis: true }),
+      formatPartitionStatusText("Unsubscribing from", topic, detail.partition, {
+        ellipsis: true,
+      }),
       "info",
     );
     const payload = buildConsumerRequestPayload(detail);
-    const result = await postConsumerEndpoint(API_ENDPOINTS.unsubscribe, payload, "unsubscribe");
+    const result = await postConsumerEndpoint(
+      API_ENDPOINTS.unsubscribe,
+      payload,
+      "unsubscribe",
+    );
     if (!result.ok) {
       return;
     }
@@ -7236,7 +8388,12 @@ async function handleConsumerUnsubscribeEvent(event) {
 
     if (topic) {
       setStatus(
-        formatPartitionStatusText("Unsubscribed from", topic, detail.partition, { ellipsis: false }),
+        formatPartitionStatusText(
+          "Unsubscribed from",
+          topic,
+          detail.partition,
+          { ellipsis: false },
+        ),
         "info",
       );
     } else {
@@ -7258,7 +8415,9 @@ async function handleConsumerNextEvent(event) {
     return;
   }
 
-  const isAutoRequest = Boolean(event && event.detail && event.detail.auto === true);
+  const isAutoRequest = Boolean(
+    event && event.detail && event.detail.auto === true,
+  );
   clearConsumerNextAutoPollTimer();
   consumerState.pendingRequest = true;
   consumerState.isAdvancing = true;
@@ -7270,7 +8429,10 @@ async function handleConsumerNextEvent(event) {
     const topic = detail.topic || consumerState.subscribedTopic || "";
 
     if (!consumerState.subscribed && !topic) {
-      setStatus("Subscribe to a topic before requesting the next message.", "err");
+      setStatus(
+        "Subscribe to a topic before requesting the next message.",
+        "err",
+      );
       return;
     }
     if (!topic) {
@@ -7278,7 +8440,10 @@ async function handleConsumerNextEvent(event) {
       return;
     }
     if (!detail.session) {
-      setStatus("Connect to Schema Registry before requesting the next message.", "err");
+      setStatus(
+        "Connect to Schema Registry before requesting the next message.",
+        "err",
+      );
       return;
     }
     if (!API_ENDPOINTS.next) {
@@ -7292,7 +8457,11 @@ async function handleConsumerNextEvent(event) {
       setStatus("Requesting next message…", "info");
     }
     const payload = buildConsumerRequestPayload(detail);
-    const result = await postConsumerEndpoint(API_ENDPOINTS.next, payload, "fetch the next message");
+    const result = await postConsumerEndpoint(
+      API_ENDPOINTS.next,
+      payload,
+      "fetch the next message",
+    );
     if (!result.ok) {
       handleConsumerNextErrorResponse(result);
       return;
@@ -7308,9 +8477,10 @@ async function handleConsumerNextEvent(event) {
       if (detail.partition && messageDetail.partition === undefined) {
         messageDetail.partition = detail.partition;
       }
-      const statusText = typeof messageDetail.status === "string"
-        ? messageDetail.status.trim().toLowerCase()
-        : "";
+      const statusText =
+        typeof messageDetail.status === "string"
+          ? messageDetail.status.trim().toLowerCase()
+          : "";
       if (statusText === "empty") {
         handleConsumerMessageEvent({ detail: messageDetail });
         return;
@@ -7326,18 +8496,20 @@ async function handleConsumerNextEvent(event) {
   }
 }
 const clientPropsInput = document.getElementById("clientPropsFile");
-const btnClientLoad    = document.getElementById("btnClientLoad");
-const btnConnect       = document.getElementById("btnConnect");
-const appPropsFileInput   = document.getElementById("appPropsFile");
-const btnAppPropsUse      = document.getElementById("btnAppPropsUse");
-const appPropsMessageCheckbox = document.getElementById("chkAppPropsMessageHeader");
-const appPropsKafkaCheckbox   = document.getElementById("chkAppPropsKafkaHeader");
-const kafkaTopicInput   = document.getElementById("kafkaTopic");
-const kafkaTopicList    = document.getElementById("kafkaTopicList");
+const btnClientLoad = document.getElementById("btnClientLoad");
+const btnConnect = document.getElementById("btnConnect");
+const appPropsFileInput = document.getElementById("appPropsFile");
+const btnAppPropsUse = document.getElementById("btnAppPropsUse");
+const appPropsMessageCheckbox = document.getElementById(
+  "chkAppPropsMessageHeader",
+);
+const appPropsKafkaCheckbox = document.getElementById("chkAppPropsKafkaHeader");
+const kafkaTopicInput = document.getElementById("kafkaTopic");
+const kafkaTopicList = document.getElementById("kafkaTopicList");
 const kafkaPartitionInput = document.getElementById("kafkaPartition");
-const kafkaKeyInput     = document.getElementById("kafkaKey");
-const btnSubscribe      = document.getElementById("btnSubscribe");
-const btnNext           = document.getElementById("btnNext");
+const kafkaKeyInput = document.getElementById("kafkaKey");
+const btnSubscribe = document.getElementById("btnSubscribe");
+const btnNext = document.getElementById("btnNext");
 const httpDebugTableBody = document.getElementById("httpDebugTableBody");
 const HTTP_DEBUG_LIMIT = 10;
 const HTTP_DEBUG_CAPTURE_METHODS = new Set(["GET", "POST"]);
@@ -7345,8 +8517,11 @@ const httpDebugState = {
   enabled: false,
   entries: [],
 };
-const kafkaTopicIsSelect = !!(kafkaTopicInput && typeof kafkaTopicInput.tagName === "string"
-  && kafkaTopicInput.tagName.toLowerCase() === "select");
+const kafkaTopicIsSelect = !!(
+  kafkaTopicInput &&
+  typeof kafkaTopicInput.tagName === "string" &&
+  kafkaTopicInput.tagName.toLowerCase() === "select"
+);
 const kafkaTopicPlaceholderText = (() => {
   if (!kafkaTopicIsSelect || !kafkaTopicInput) {
     return "";
@@ -7358,12 +8533,19 @@ const kafkaTopicPlaceholderText = (() => {
       return text || "Select topic…";
     }
   }
-  if (Array.isArray(kafkaTopicInput.options) && kafkaTopicInput.options.length > 0) {
+  if (
+    Array.isArray(kafkaTopicInput.options) &&
+    kafkaTopicInput.options.length > 0
+  ) {
     const first = kafkaTopicInput.options[0];
     if (first && typeof first.text === "string" && first.text.trim()) {
       return first.text.trim();
     }
-    if (first && typeof first.textContent === "string" && first.textContent.trim()) {
+    if (
+      first &&
+      typeof first.textContent === "string" &&
+      first.textContent.trim()
+    ) {
       return first.textContent.trim();
     }
   }
@@ -7380,21 +8562,28 @@ const kafkaPartitionPlaceholderText = (() => {
       return text || "Partition (any)";
     }
   }
-  if (Array.isArray(kafkaPartitionInput.options) && kafkaPartitionInput.options.length > 0) {
+  if (
+    Array.isArray(kafkaPartitionInput.options) &&
+    kafkaPartitionInput.options.length > 0
+  ) {
     const first = kafkaPartitionInput.options[0];
     if (first && typeof first.text === "string" && first.text.trim()) {
       return first.text.trim();
     }
-    if (first && typeof first.textContent === "string" && first.textContent.trim()) {
+    if (
+      first &&
+      typeof first.textContent === "string" &&
+      first.textContent.trim()
+    ) {
       return first.textContent.trim();
     }
   }
   return "Partition (any)";
 })();
-const appRoot       = document.body || document.documentElement;
-const dataset       = appRoot && appRoot.dataset ? appRoot.dataset : {};
-const httpDebugEnabledFlag = String(dataset.httpDebug || dataset.httpdebug || "")
-  .toLowerCase() === "true";
+const appRoot = document.body || document.documentElement;
+const dataset = appRoot && appRoot.dataset ? appRoot.dataset : {};
+const httpDebugEnabledFlag =
+  String(dataset.httpDebug || dataset.httpdebug || "").toLowerCase() === "true";
 httpDebugState.enabled = Boolean(httpDebugEnabledFlag && httpDebugTableBody);
 if (httpDebugState.enabled) {
   installHttpDebugFetchInterceptor();
@@ -7405,7 +8594,8 @@ const API_ENDPOINTS = {
   load: dataset.endpointLoad || "/api/load",
   export: dataset.endpointExport || "/api/export",
   send: dataset.endpointSend || "/kafka-producer/api/send",
-  appProperties: dataset.endpointAppProperties || "/kafka-producer/api/app-properties",
+  appProperties:
+    dataset.endpointAppProperties || "/kafka-producer/api/app-properties",
   subjects: dataset.endpointSubjects || "",
   session: dataset.endpointSession || "",
   topics: dataset.endpointTopics || "",
@@ -7420,9 +8610,14 @@ const isKafkaProducer = appFlavor === "kafka-producer";
 const isKafkaConsumer = appFlavor === "kafka-consumer";
 const isRegistryViewer = appFlavor === "registry-viewer";
 const isSchemaStudio = appFlavor === "schema-studio";
-const usesRegistryIntegration = isRegistryViewer || isKafkaProducer || isKafkaConsumer;
+const usesRegistryIntegration =
+  isRegistryViewer || isKafkaProducer || isKafkaConsumer;
 const usesLegacyExport = isRegistryViewer || isSchemaStudio;
 const usesKafkaWorkflow = isKafkaProducer || isKafkaConsumer;
+if (isKafkaProducer && kafkaTopicInput) {
+  kafkaTopicInput.disabled = false;
+  removeAttributeIfPossible(kafkaTopicInput, "aria-disabled");
+}
 const CONSUMER_EVENT_NAMES = {
   subscribe: "stream-weaver:consumer-subscribe",
   unsubscribe: "stream-weaver:consumer-unsubscribe",
@@ -7461,7 +8656,10 @@ if (typeof globalThis === "object" && globalThis !== null) {
   globalThis.consumerState = consumerState;
 }
 
-if (kafkaPreviewModule && typeof kafkaPreviewModule.initKafkaPreview === "function") {
+if (
+  kafkaPreviewModule &&
+  typeof kafkaPreviewModule.initKafkaPreview === "function"
+) {
   ({
     KAFKA_PREVIEW_PLACEHOLDER,
     KAFKA_PREVIEW_ERROR_TEXT,
@@ -7489,8 +8687,8 @@ if (kafkaPreviewModule && typeof kafkaPreviewModule.initKafkaPreview === "functi
 }
 
 const primaryActionButton = usesLegacyExport
-  ? (btnExport || btnSend || null)
-  : (btnSend || null);
+  ? btnExport || btnSend || null
+  : btnSend || null;
 
 function setButtonAvailability(button, enabled) {
   if (!button) {
@@ -7529,8 +8727,8 @@ function syncTreeDependentActionAvailability(treeReady) {
   }
 }
 const registrySubjectSelect = document.getElementById("registrySubject");
-const registrySchemaSelect  = document.getElementById("registrySchema");
-const registrySchemaMeta    = document.getElementById("registrySchemaMeta");
+const registrySchemaSelect = document.getElementById("registrySchema");
+const registrySchemaMeta = document.getElementById("registrySchemaMeta");
 const registryState = {
   sessionId: null,
   sessionMeta: null,
@@ -7558,16 +8756,18 @@ function registrySubjectMatchesTopic(subject, topic) {
     return false;
   }
 
-  const mapping = registryState && registryState.topicBySubject instanceof Map
-    ? registryState.topicBySubject
-    : null;
+  const mapping =
+    registryState && registryState.topicBySubject instanceof Map
+      ? registryState.topicBySubject
+      : null;
   if (mapping && mapping.get(subjectKey) === topicKey) {
     return true;
   }
 
-  const inverse = registryState && registryState.subjectByTopic instanceof Map
-    ? registryState.subjectByTopic
-    : null;
+  const inverse =
+    registryState && registryState.subjectByTopic instanceof Map
+      ? registryState.subjectByTopic
+      : null;
   if (inverse) {
     const entry = inverse.get(topicKey);
     if (entry instanceof Set && entry.has(subjectKey)) {
@@ -7584,7 +8784,9 @@ function registrySubjectMatchesTopic(subject, topic) {
   const normalizedSubject = subjectKey.toLowerCase();
   const normalizedTopic = topicKey.toLowerCase();
   const suffixes = ["-value", ".value", "_value", "-key", ".key", "_key"];
-  return suffixes.some((suffix) => normalizedSubject === `${normalizedTopic}${suffix}`);
+  return suffixes.some(
+    (suffix) => normalizedSubject === `${normalizedTopic}${suffix}`,
+  );
 }
 
 function inferRegistrySubjectForTopic(topic) {
@@ -7593,9 +8795,10 @@ function inferRegistrySubjectForTopic(topic) {
     return "";
   }
 
-  const inverse = registryState && registryState.subjectByTopic instanceof Map
-    ? registryState.subjectByTopic
-    : null;
+  const inverse =
+    registryState && registryState.subjectByTopic instanceof Map
+      ? registryState.subjectByTopic
+      : null;
   if (inverse && inverse.has(topicKey)) {
     const entry = inverse.get(topicKey);
     if (entry instanceof Set) {
@@ -7614,9 +8817,10 @@ function inferRegistrySubjectForTopic(topic) {
     }
   }
 
-  const mapping = registryState && registryState.topicBySubject instanceof Map
-    ? registryState.topicBySubject
-    : null;
+  const mapping =
+    registryState && registryState.topicBySubject instanceof Map
+      ? registryState.topicBySubject
+      : null;
   if (mapping) {
     for (const [subjectKey, mappedTopic] of mapping.entries()) {
       if (mappedTopic === topicKey) {
@@ -7630,8 +8834,12 @@ function inferRegistrySubjectForTopic(topic) {
     const options = Array.from(registrySubjectSelect.options || []);
     for (const suffix of suffixes) {
       const candidate = `${topicKey}${suffix}`;
-      const match = options.find((opt) => opt && typeof opt.value === "string"
-        && opt.value.trim().toLowerCase() === candidate.toLowerCase());
+      const match = options.find(
+        (opt) =>
+          opt &&
+          typeof opt.value === "string" &&
+          opt.value.trim().toLowerCase() === candidate.toLowerCase(),
+      );
       if (match && match.value.trim()) {
         return match.value.trim();
       }
@@ -7665,20 +8873,26 @@ function populateKafkaTopicDatalist(topics) {
     return;
   }
   const source = Array.isArray(topics) ? topics : [];
-  const unique = Array.from(new Set(source
-    .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
-    .filter((entry) => entry.length > 0)));
+  const unique = Array.from(
+    new Set(
+      source
+        .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
+        .filter((entry) => entry.length > 0),
+    ),
+  );
 
   if (kafkaTopicIsSelect) {
-    const previous = typeof kafkaTopicInput.value === "string" ? kafkaTopicInput.value : "";
+    const previous =
+      typeof kafkaTopicInput.value === "string" ? kafkaTopicInput.value : "";
     kafkaTopicInput.innerHTML = "";
     const placeholderOption = document.createElement("option");
     placeholderOption.value = "";
     placeholderOption.disabled = true;
     placeholderOption.selected = true;
-    const placeholderText = consumerState && typeof consumerState.topicPlaceholder === "string"
-      ? consumerState.topicPlaceholder
-      : (kafkaTopicPlaceholderText || "Select topic…");
+    const placeholderText =
+      consumerState && typeof consumerState.topicPlaceholder === "string"
+        ? consumerState.topicPlaceholder
+        : kafkaTopicPlaceholderText || "Select topic…";
     placeholderOption.textContent = placeholderText;
     kafkaTopicInput.appendChild(placeholderOption);
 
@@ -7768,22 +8982,28 @@ function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
   }
 }
 
-function populateKafkaPartitionOptionsForTopic(topic, { subject = "", autoSelect = true } = {}) {
+function populateKafkaPartitionOptionsForTopic(
+  topic,
+  { subject = "", autoSelect = true } = {},
+) {
   if (!kafkaPartitionInput) {
     return;
   }
 
   const topicKey = typeof topic === "string" ? topic.trim() : "";
-  const partitionsMap = registryState && registryState.topicPartitions instanceof Map
-    ? registryState.topicPartitions
-    : null;
-  const partitionCount = (topicKey && partitionsMap && partitionsMap.has(topicKey))
-    ? partitionsMap.get(topicKey)
-    : null;
+  const partitionsMap =
+    registryState && registryState.topicPartitions instanceof Map
+      ? registryState.topicPartitions
+      : null;
+  const partitionCount =
+    topicKey && partitionsMap && partitionsMap.has(topicKey)
+      ? partitionsMap.get(topicKey)
+      : null;
 
-  const previousValue = typeof kafkaPartitionInput.value === "string"
-    ? kafkaPartitionInput.value
-    : "";
+  const previousValue =
+    typeof kafkaPartitionInput.value === "string"
+      ? kafkaPartitionInput.value
+      : "";
 
   kafkaPartitionInput.innerHTML = "";
   const placeholder = document.createElement("option");
@@ -7815,17 +9035,26 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = "", autoSelect
 
   const subjectKey = typeof subject === "string" ? subject.trim() : "";
   let desiredValue = "";
-  if (previousValue && Array.from(kafkaPartitionInput.options || [])
-    .some((opt) => opt && opt.value === previousValue)) {
+  if (
+    previousValue &&
+    Array.from(kafkaPartitionInput.options || []).some(
+      (opt) => opt && opt.value === previousValue,
+    )
+  ) {
     desiredValue = previousValue;
   }
 
-  if (!desiredValue && subjectKey && registryState.partitionBySubject instanceof Map) {
+  if (
+    !desiredValue &&
+    subjectKey &&
+    registryState.partitionBySubject instanceof Map
+  ) {
     const stored = registryState.partitionBySubject.get(subjectKey);
     if (stored !== undefined && stored !== null && stored !== "") {
       const storedValue = String(stored);
-      const hasStored = Array.from(kafkaPartitionInput.options || [])
-        .some((opt) => opt && opt.value === storedValue);
+      const hasStored = Array.from(kafkaPartitionInput.options || []).some(
+        (opt) => opt && opt.value === storedValue,
+      );
       if (hasStored) {
         desiredValue = storedValue;
       }
@@ -7860,14 +9089,17 @@ function refreshKafkaPartitionForTopicInput(options = {}) {
   if (!kafkaPartitionInput) {
     return;
   }
-  const explicitSubject = typeof options.subject === "string" ? options.subject.trim() : "";
-  const resolvedSubject = explicitSubject || (
-    typeof registryState.selectedSubject === "string"
+  const explicitSubject =
+    typeof options.subject === "string" ? options.subject.trim() : "";
+  const resolvedSubject =
+    explicitSubject ||
+    (typeof registryState.selectedSubject === "string"
       ? registryState.selectedSubject.trim()
-      : ""
-  );
+      : "");
   const topicValue = getSelectedKafkaTopic();
-  const allowAutoSelect = !isKafkaConsumer || !(consumerState && consumerState.partitionManuallySelected);
+  const allowAutoSelect =
+    !isKafkaConsumer ||
+    !(consumerState && consumerState.partitionManuallySelected);
   populateKafkaPartitionOptionsForTopic(topicValue, {
     subject: resolvedSubject,
     autoSelect: allowAutoSelect,
@@ -7881,9 +9113,10 @@ function applyKafkaTopicSuggestionForSubject(subject) {
 
   const subjectKey = typeof subject === "string" ? subject.trim() : "";
   let suggestion = "";
-  const candidateMap = registryState && registryState.topicCandidatesBySubject instanceof Map
-    ? registryState.topicCandidatesBySubject
-    : null;
+  const candidateMap =
+    registryState && registryState.topicCandidatesBySubject instanceof Map
+      ? registryState.topicCandidatesBySubject
+      : null;
   if (subjectKey && candidateMap && candidateMap.has(subjectKey)) {
     const entries = candidateMap.get(subjectKey);
     if (Array.isArray(entries) && entries.length > 0) {
@@ -7895,9 +9128,10 @@ function applyKafkaTopicSuggestionForSubject(subject) {
   }
 
   if (!suggestion) {
-    const mapping = registryState && registryState.topicBySubject instanceof Map
-      ? registryState.topicBySubject
-      : null;
+    const mapping =
+      registryState && registryState.topicBySubject instanceof Map
+        ? registryState.topicBySubject
+        : null;
     const suggestionRaw = subjectKey && mapping ? mapping.get(subjectKey) : "";
     suggestion = typeof suggestionRaw === "string" ? suggestionRaw.trim() : "";
   }
@@ -7915,7 +9149,10 @@ function applyKafkaTopicSuggestionForSubject(subject) {
     if (isKafkaConsumer && consumerState) {
       consumerState.selectedTopic = suggestion;
     }
-    populateKafkaPartitionOptionsForTopic(suggestion, { subject: subjectKey, autoSelect: false });
+    populateKafkaPartitionOptionsForTopic(suggestion, {
+      subject: subjectKey,
+      autoSelect: false,
+    });
     return;
   }
 
@@ -7923,7 +9160,10 @@ function applyKafkaTopicSuggestionForSubject(subject) {
   const previousAuto = dataset.autoTopic || "";
 
   if (!suggestion) {
-    if (previousAuto && (!kafkaTopicInput.value || kafkaTopicInput.value.trim() === previousAuto)) {
+    if (
+      previousAuto &&
+      (!kafkaTopicInput.value || kafkaTopicInput.value.trim() === previousAuto)
+    ) {
       kafkaTopicInput.value = "";
       resetKafkaPartitionSelect();
     }
@@ -7932,8 +9172,15 @@ function applyKafkaTopicSuggestionForSubject(subject) {
   }
 
   dataset.autoTopic = suggestion;
-  const currentValue = typeof kafkaTopicInput.value === "string" ? kafkaTopicInput.value.trim() : "";
-  if (!currentValue || currentValue === previousAuto || currentValue === suggestion) {
+  const currentValue =
+    typeof kafkaTopicInput.value === "string"
+      ? kafkaTopicInput.value.trim()
+      : "";
+  if (
+    !currentValue ||
+    currentValue === previousAuto ||
+    currentValue === suggestion
+  ) {
     kafkaTopicInput.value = suggestion;
     refreshKafkaPartitionForTopicInput({ subject: subjectKey });
   } else {
@@ -7941,8 +9188,9 @@ function applyKafkaTopicSuggestionForSubject(subject) {
   }
 
   if (kafkaTopicList) {
-    const exists = Array.from(kafkaTopicList.options || [])
-      .some((opt) => opt && typeof opt.value === "string" && opt.value === suggestion);
+    const exists = Array.from(kafkaTopicList.options || []).some(
+      (opt) => opt && typeof opt.value === "string" && opt.value === suggestion,
+    );
     if (!exists) {
       const opt = document.createElement("option");
       opt.value = suggestion;
@@ -7967,7 +9215,6 @@ const mergedFormState = {
   recordNullToggles: new Map(),
   recordSnapshots: new Map(),
   nullSelectionByPath: new Map(),
-
 };
 
 const recordSummaryState = {
@@ -7995,8 +9242,8 @@ function refreshRecordSummarySnapshots() {
     });
   }
   if (
-    mergedFormState.descendantIndex instanceof Map
-    && recordSummaryState.descendantsByPath instanceof Map
+    mergedFormState.descendantIndex instanceof Map &&
+    recordSummaryState.descendantsByPath instanceof Map
   ) {
     mergedFormState.descendantIndex.forEach((descendants, path) => {
       if (recordSummaryState.recordPaths.has(path)) {
@@ -8008,7 +9255,10 @@ function refreshRecordSummarySnapshots() {
 
 function refreshRecordSnapshotsForPath(path, options = {}) {
   ensureMergedFormStateCollections();
-  if (!(mergedFormState.recordInputs instanceof Map) || mergedFormState.recordInputs.size === 0) {
+  if (
+    !(mergedFormState.recordInputs instanceof Map) ||
+    mergedFormState.recordInputs.size === 0
+  ) {
     return;
   }
 
@@ -8032,7 +9282,10 @@ function refreshRecordSnapshotsForPath(path, options = {}) {
   }
 
   targets.forEach((recordPath) => {
-    const snapshotJson = buildRecordSnapshotJson(recordPath, { controlsByPath, specByPath });
+    const snapshotJson = buildRecordSnapshotJson(recordPath, {
+      controlsByPath,
+      specByPath,
+    });
     mergedFormState.recordSnapshots.set(recordPath, snapshotJson);
     const input = mergedFormState.recordInputs.get(recordPath);
     if (input) {
@@ -8059,9 +9312,10 @@ if (kafkaTopicInput && typeof kafkaTopicInput.addEventListener === "function") {
     kafkaTopicInput.addEventListener("input", () => {
       const dataset = kafkaTopicInput.dataset || {};
       const autoValue = dataset.autoTopic || "";
-      const currentValue = typeof kafkaTopicInput.value === "string"
-        ? kafkaTopicInput.value.trim()
-        : "";
+      const currentValue =
+        typeof kafkaTopicInput.value === "string"
+          ? kafkaTopicInput.value.trim()
+          : "";
       if (autoValue && (!currentValue || currentValue !== autoValue)) {
         dataset.autoTopic = "";
       }
@@ -8086,7 +9340,12 @@ if (kafkaTopicInput && typeof kafkaTopicInput.addEventListener === "function") {
             registrySubjectSelect.value = inferredSubject;
           }
         } else if (registryState.subjectManuallySelected) {
-          if (!registrySubjectMatchesTopic(registryState.selectedSubject, nextTopic)) {
+          if (
+            !registrySubjectMatchesTopic(
+              registryState.selectedSubject,
+              nextTopic,
+            )
+          ) {
             registryState.selectedSubject = "";
             if (registrySubjectSelect) {
               registrySubjectSelect.value = "";
@@ -8102,20 +9361,28 @@ if (kafkaTopicInput && typeof kafkaTopicInput.addEventListener === "function") {
   });
 }
 
-if (kafkaPartitionInput && typeof kafkaPartitionInput.addEventListener === "function") {
+if (
+  kafkaPartitionInput &&
+  typeof kafkaPartitionInput.addEventListener === "function"
+) {
   kafkaPartitionInput.addEventListener("change", () => {
     if (isKafkaProducer) {
-      const subjectKey = typeof registryState.selectedSubject === "string"
-        ? registryState.selectedSubject.trim()
-        : "";
+      const subjectKey =
+        typeof registryState.selectedSubject === "string"
+          ? registryState.selectedSubject.trim()
+          : "";
       if (subjectKey) {
-        if (!registryState.partitionBySubject || !(registryState.partitionBySubject instanceof Map)) {
+        if (
+          !registryState.partitionBySubject ||
+          !(registryState.partitionBySubject instanceof Map)
+        ) {
           registryState.partitionBySubject = new Map();
         }
         const mapping = registryState.partitionBySubject;
-        const value = typeof kafkaPartitionInput.value === "string"
-          ? kafkaPartitionInput.value.trim()
-          : "";
+        const value =
+          typeof kafkaPartitionInput.value === "string"
+            ? kafkaPartitionInput.value.trim()
+            : "";
         if (!value) {
           mapping.delete(subjectKey);
         } else {
@@ -8124,9 +9391,10 @@ if (kafkaPartitionInput && typeof kafkaPartitionInput.addEventListener === "func
       }
     }
     if (isKafkaConsumer) {
-      const value = typeof kafkaPartitionInput.value === "string"
-        ? kafkaPartitionInput.value.trim()
-        : "";
+      const value =
+        typeof kafkaPartitionInput.value === "string"
+          ? kafkaPartitionInput.value.trim()
+          : "";
       consumerState.selectedPartition = value;
       consumerState.partitionManuallySelected = Boolean(value);
       consumerState.awaitingNextRecord = false;
@@ -8162,19 +9430,28 @@ function buildMemoryAckMessage(ack) {
 function summarizeKafkaAck(kafkaAck) {
   if (!kafkaAck || typeof kafkaAck !== "object") return "";
 
-  const status = typeof kafkaAck.status === "string" ? kafkaAck.status.toLowerCase() : "";
-  const topic = typeof kafkaAck.topic === "string" && kafkaAck.topic ? kafkaAck.topic : "";
+  const status =
+    typeof kafkaAck.status === "string" ? kafkaAck.status.toLowerCase() : "";
+  const topic =
+    typeof kafkaAck.topic === "string" && kafkaAck.topic ? kafkaAck.topic : "";
   let partition = null;
   if (Number.isInteger(kafkaAck.partition)) {
     partition = Math.trunc(kafkaAck.partition);
-  } else if (typeof kafkaAck.partition === "number" && Number.isFinite(kafkaAck.partition)) {
+  } else if (
+    typeof kafkaAck.partition === "number" &&
+    Number.isFinite(kafkaAck.partition)
+  ) {
     partition = Math.trunc(kafkaAck.partition);
   }
-  const offset = typeof kafkaAck.offset === "number" && Number.isFinite(kafkaAck.offset)
-    ? kafkaAck.offset
-    : null;
+  const offset =
+    typeof kafkaAck.offset === "number" && Number.isFinite(kafkaAck.offset)
+      ? kafkaAck.offset
+      : null;
   const reason = typeof kafkaAck.reason === "string" ? kafkaAck.reason : "";
-  const backend = typeof kafkaAck.backend === "string" && kafkaAck.backend ? kafkaAck.backend : "";
+  const backend =
+    typeof kafkaAck.backend === "string" && kafkaAck.backend
+      ? kafkaAck.backend
+      : "";
 
   const detailParts = [];
   if (topic) detailParts.push(`topic “${topic}”`);
@@ -8218,7 +9495,8 @@ function buildAckMessages(ack) {
 function assessKafkaAckStatus(kafkaAck) {
   if (!kafkaAck || typeof kafkaAck !== "object") return "ok";
 
-  const status = typeof kafkaAck.status === "string" ? kafkaAck.status.toLowerCase() : "";
+  const status =
+    typeof kafkaAck.status === "string" ? kafkaAck.status.toLowerCase() : "";
   if (["error", "timeout", "skipped", "disabled"].includes(status)) {
     return "err";
   }
@@ -8271,7 +9549,14 @@ const CHIP_LABEL_MAP = Object.freeze({
   const: "Constant value",
 });
 
-const COMPOUND_TYPE_NAMES = new Set(["object", "array", "map", "list", "record", "union"]);
+const COMPOUND_TYPE_NAMES = new Set([
+  "object",
+  "array",
+  "map",
+  "list",
+  "record",
+  "union",
+]);
 const SCHEMA_SUMMARY_MAX_DEPTH = 4;
 const SCHEMA_SUMMARY_MAX_CHILDREN = 8;
 
@@ -8293,7 +9578,10 @@ function injectSvgIcon(target, iconName, fallbackText) {
   }
 }
 
-function iconNameForType(primaryType, { isEnum = false, normalizedTypes = [] } = {}) {
+function iconNameForType(
+  primaryType,
+  { isEnum = false, normalizedTypes = [] } = {},
+) {
   if (isEnum) return "list";
   const type = (primaryType || "").toLowerCase();
   if (type === "string") return "text";
@@ -8303,12 +9591,31 @@ function iconNameForType(primaryType, { isEnum = false, normalizedTypes = [] } =
   if (type === "bytes" || type === "fixed") return "bits";
   if (type === "null") return "slashCircle";
   if (type === "enum") return "list";
-  if (["number", "integer", "int", "long", "float", "double", "decimal"].includes(type)) return "hash";
+  if (
+    ["number", "integer", "int", "long", "float", "double", "decimal"].includes(
+      type,
+    )
+  )
+    return "hash";
 
   const lowerTypes = Array.isArray(normalizedTypes) ? normalizedTypes : [];
   if (lowerTypes.includes("array")) return "brackets";
-  if (lowerTypes.some((t) => ["object", "record", "map"].includes(t))) return "braces";
-  if (lowerTypes.some((t) => ["number", "integer", "int", "long", "float", "double", "decimal"].includes(t))) return "hash";
+  if (lowerTypes.some((t) => ["object", "record", "map"].includes(t)))
+    return "braces";
+  if (
+    lowerTypes.some((t) =>
+      [
+        "number",
+        "integer",
+        "int",
+        "long",
+        "float",
+        "double",
+        "decimal",
+      ].includes(t),
+    )
+  )
+    return "hash";
   if (lowerTypes.includes("boolean")) return "check";
   if (lowerTypes.some((t) => t === "bytes" || t === "fixed")) return "bits";
 
@@ -8323,25 +9630,34 @@ const BIGINT_MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 const RX_NON_NEGATIVE_INTEGER = /^(?:0|[1-9]\d*)$/;
 const RX_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 const RX_DECIMAL = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
-const RX_DECIMAL_OR_HEX = /^(?:-?(?:0|[1-9]\d*)(?:\.\d+)?|(?:[0-9A-Fa-f]{2})(?: [0-9A-Fa-f]{2})*)$/;
+const RX_DECIMAL_OR_HEX =
+  /^(?:-?(?:0|[1-9]\d*)(?:\.\d+)?|(?:[0-9A-Fa-f]{2})(?: [0-9A-Fa-f]{2})*)$/;
 const RX_BOOLEAN = /^(?:true|false)$/;
-const RX_BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const RX_BASE64 =
+  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const RX_HEX_SPACED = /^(?:[0-9A-Fa-f]{2})(?: [0-9A-Fa-f]{2})*$/;
 const RX_HEX_COMPACT = /^[0-9A-Fa-f]+$/;
-const RX_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const RX_UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const RX_DATE = /^(?:\d{4})-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
 const RX_TIME = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?$/;
 const RX_TIME_MILLIS = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?$/;
 const RX_TIME_MICROS = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?$/;
 const RX_TIME_NANOS = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?$/;
-const RX_DATETIME = /^(?:\d{4})-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
-const RX_IPV4 = /^(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)){3}$/;
-const RX_IPV6 = /^((?:[A-Fa-f0-9]{1,4}:){7}[A-Fa-f0-9]{1,4}|(?:[A-Fa-f0-9]{1,4}:){1,7}:|(?:[A-Fa-f0-9]{1,4}:){1,6}:[A-Fa-f0-9]{1,4}|(?:[A-Fa-f0-9]{1,4}:){1,5}(?::[A-Fa-f0-9]{1,4}){1,2}|(?:[A-Fa-f0-9]{1,4}:){1,4}(?::[A-Fa-f0-9]{1,4}){1,3}|(?:[A-Fa-f0-9]{1,4}:){1,3}(?::[A-Fa-f0-9]{1,4}){1,4}|(?:[A-Fa-f0-9]{1,4}:){1,2}(?::[A-Fa-f0-9]{1,4}){1,5}|[A-Fa-f0-9]{1,4}:(?::[A-Fa-f0-9]{1,4}){1,6}|:(?::[A-Fa-f0-9]{1,4}){1,7}|::(?:ffff(?::0{1,4}){0,1}:){0,1}(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)){3})$/;
+const RX_DATETIME =
+  /^(?:\d{4})-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
+const RX_IPV4 =
+  /^(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)){3}$/;
+const RX_IPV6 =
+  /^((?:[A-Fa-f0-9]{1,4}:){7}[A-Fa-f0-9]{1,4}|(?:[A-Fa-f0-9]{1,4}:){1,7}:|(?:[A-Fa-f0-9]{1,4}:){1,6}:[A-Fa-f0-9]{1,4}|(?:[A-Fa-f0-9]{1,4}:){1,5}(?::[A-Fa-f0-9]{1,4}){1,2}|(?:[A-Fa-f0-9]{1,4}:){1,4}(?::[A-Fa-f0-9]{1,4}){1,3}|(?:[A-Fa-f0-9]{1,4}:){1,3}(?::[A-Fa-f0-9]{1,4}){1,4}|(?:[A-Fa-f0-9]{1,4}:){1,2}(?::[A-Fa-f0-9]{1,4}){1,5}|[A-Fa-f0-9]{1,4}:(?::[A-Fa-f0-9]{1,4}){1,6}|:(?::[A-Fa-f0-9]{1,4}){1,7}|::(?:ffff(?::0{1,4}){0,1}:){0,1}(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]?\d)){3})$/;
 const RX_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const RX_HOSTNAME = /^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*$/;
+const RX_HOSTNAME =
+  /^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*$/;
 const RX_URI = /^[A-Za-z][A-Za-z0-9+.-]*:[^\s]+$/;
-const RX_IRI_REFERENCE = /^(?:[A-Za-z][A-Za-z0-9+.-]*:)?(?:\/\/[^\u0000-\u001F\s/?#]*)?[^\u0000-\u001F\s?#]*(?:\?[^\u0000-\u001F\s#]*)?(?:#[^\u0000-\u001F\s]*)?$/u;
-const RX_DURATION = /^[-+]?P(?=.*\d)(?:\d+W|(?:(\d+Y)?(\d+M)?(\d+D)?(?:T(\d+H)?(\d+M)?(\d+(?:\.\d+)?S)?)?))$/i;
+const RX_IRI_REFERENCE =
+  /^(?:[A-Za-z][A-Za-z0-9+.-]*:)?(?:\/\/[^\u0000-\u001F\s/?#]*)?[^\u0000-\u001F\s?#]*(?:\?[^\u0000-\u001F\s#]*)?(?:#[^\u0000-\u001F\s]*)?$/u;
+const RX_DURATION =
+  /^[-+]?P(?=.*\d)(?:\d+W|(?:(\d+Y)?(\d+M)?(\d+D)?(?:T(\d+H)?(\d+M)?(\d+(?:\.\d+)?S)?)?))$/i;
 const RX_UPPER_SNAKE = /^[A-Z]+(?:_[A-Z]+)*$/;
 const RX_ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 
@@ -8367,34 +9683,94 @@ const INFO_INTEGER = { regex: RX_INTEGER, description: "an integer" };
 const INFO_NUMBER = { regex: RX_NUMBER, description: "a number" };
 const INFO_DECIMAL = { regex: RX_DECIMAL, description: "a decimal number" };
 const INFO_BOOLEAN = { regex: RX_BOOLEAN, description: "true or false" };
-const INFO_BASE64 = { regex: RX_BASE64, description: "a base64-encoded string" };
-const INFO_HEX_BYTES = { regex: RX_HEX_SPACED, description: "a spaced hexadecimal string (e.g. \"0A FF\")" };
+const INFO_BASE64 = {
+  regex: RX_BASE64,
+  description: "a base64-encoded string",
+};
+const INFO_HEX_BYTES = {
+  regex: RX_HEX_SPACED,
+  description: 'a spaced hexadecimal string (e.g. "0A FF")',
+};
 const INFO_UUID = { regex: RX_UUID, description: "a valid UUID" };
-const INFO_DATE = { regex: RX_DATE, description: "a valid calendar date (YYYY-MM-DD)" };
+const INFO_DATE = {
+  regex: RX_DATE,
+  description: "a valid calendar date (YYYY-MM-DD)",
+};
 const INFO_TIME = { regex: RX_TIME, description: "a valid time (HH:MM:SS)" };
-const INFO_TIME_MILLIS = { regex: RX_TIME_MILLIS, description: "a valid time with millisecond precision" };
-const INFO_TIME_MICROS = { regex: RX_TIME_MICROS, description: "a valid time with microsecond precision" };
-const INFO_TIME_NANOS = { regex: RX_TIME_NANOS, description: "a valid time with nanosecond precision" };
-const INFO_DATETIME = { regex: RX_DATETIME, description: "a valid RFC 3339 timestamp" };
+const INFO_TIME_MILLIS = {
+  regex: RX_TIME_MILLIS,
+  description: "a valid time with millisecond precision",
+};
+const INFO_TIME_MICROS = {
+  regex: RX_TIME_MICROS,
+  description: "a valid time with microsecond precision",
+};
+const INFO_TIME_NANOS = {
+  regex: RX_TIME_NANOS,
+  description: "a valid time with nanosecond precision",
+};
+const INFO_DATETIME = {
+  regex: RX_DATETIME,
+  description: "a valid RFC 3339 timestamp",
+};
 const INFO_IPV4 = { regex: RX_IPV4, description: "a valid IPv4 address" };
 const INFO_IPV6 = { regex: RX_IPV6, description: "a valid IPv6 address" };
 const INFO_EMAIL = { regex: RX_EMAIL, description: "a valid email address" };
 const INFO_HOSTNAME = { regex: RX_HOSTNAME, description: "a valid hostname" };
 const INFO_URI = { regex: RX_URI, description: "a valid URI" };
 const INFO_URL = { regex: RX_URI, description: "a valid URL" };
-const INFO_IRI_REFERENCE = { regex: RX_IRI_REFERENCE, description: "a valid IRI reference" };
-const INFO_ULID = { regex: RX_ULID, description: "a valid ULID (26 Crockford base32 characters)" };
-const INFO_DURATION = { regex: RX_DURATION, description: "a valid ISO 8601 duration" };
-const INFO_INTEGER_TS_MILLIS = { regex: RX_INTEGER, description: "an integer timestamp (milliseconds since epoch)" };
-const INFO_INTEGER_TS_MICROS = { regex: RX_INTEGER, description: "an integer timestamp (microseconds since epoch)" };
-const INFO_INTEGER_TIME_MILLIS = { regex: RX_NON_NEGATIVE_INTEGER, description: "a non-negative time value in milliseconds" };
-const INFO_INTEGER_TIME_MICROS = { regex: RX_NON_NEGATIVE_INTEGER, description: "a non-negative time value in microseconds" };
-const INFO_INTEGER_TS_NANOS = { regex: RX_INTEGER, description: "an integer timestamp (nanoseconds since epoch)" };
-const INFO_INTEGER_TIME_NANOS = { regex: RX_NON_NEGATIVE_INTEGER, description: "a non-negative time value in nanoseconds" };
-const INFO_BASE64_BINARY = { regex: RX_BASE64, description: "a base64-encoded binary string" };
-const INFO_BASE64_DECIMAL = { regex: RX_BASE64, description: "a base64-encoded decimal" };
-const INFO_BASE64_DURATION = { regex: RX_BASE64, description: "a base64-encoded duration" };
-const INFO_HEX_DURATION = { regex: RX_HEX_SPACED, description: "a 12-byte duration (months/days/millis) in spaced hexadecimal" };
+const INFO_IRI_REFERENCE = {
+  regex: RX_IRI_REFERENCE,
+  description: "a valid IRI reference",
+};
+const INFO_ULID = {
+  regex: RX_ULID,
+  description: "a valid ULID (26 Crockford base32 characters)",
+};
+const INFO_DURATION = {
+  regex: RX_DURATION,
+  description: "a valid ISO 8601 duration",
+};
+const INFO_INTEGER_TS_MILLIS = {
+  regex: RX_INTEGER,
+  description: "an integer timestamp (milliseconds since epoch)",
+};
+const INFO_INTEGER_TS_MICROS = {
+  regex: RX_INTEGER,
+  description: "an integer timestamp (microseconds since epoch)",
+};
+const INFO_INTEGER_TIME_MILLIS = {
+  regex: RX_NON_NEGATIVE_INTEGER,
+  description: "a non-negative time value in milliseconds",
+};
+const INFO_INTEGER_TIME_MICROS = {
+  regex: RX_NON_NEGATIVE_INTEGER,
+  description: "a non-negative time value in microseconds",
+};
+const INFO_INTEGER_TS_NANOS = {
+  regex: RX_INTEGER,
+  description: "an integer timestamp (nanoseconds since epoch)",
+};
+const INFO_INTEGER_TIME_NANOS = {
+  regex: RX_NON_NEGATIVE_INTEGER,
+  description: "a non-negative time value in nanoseconds",
+};
+const INFO_BASE64_BINARY = {
+  regex: RX_BASE64,
+  description: "a base64-encoded binary string",
+};
+const INFO_BASE64_DECIMAL = {
+  regex: RX_BASE64,
+  description: "a base64-encoded decimal",
+};
+const INFO_BASE64_DURATION = {
+  regex: RX_BASE64,
+  description: "a base64-encoded duration",
+};
+const INFO_HEX_DURATION = {
+  regex: RX_HEX_SPACED,
+  description: "a 12-byte duration (months/days/millis) in spaced hexadecimal",
+};
 const DEFAULT_PATTERN_CATALOG = Object.freeze({
   type: {
     integer: INFO_INTEGER,
@@ -8478,7 +9854,7 @@ function resolveDefaultRegexInfo(spec, type, fmt, logicalType) {
     const ltKey = `${type}:${logicalType}`;
     const ltEntry = DEFAULT_PATTERN_CATALOG.typeLogicalType[ltKey];
     if (ltEntry) {
-      return (typeof ltEntry === "function") ? ltEntry(ctx) : ltEntry;
+      return typeof ltEntry === "function" ? ltEntry(ctx) : ltEntry;
     }
   }
 
@@ -8486,13 +9862,13 @@ function resolveDefaultRegexInfo(spec, type, fmt, logicalType) {
     const fmtKey = `${type}:${fmt}`;
     const fmtEntry = DEFAULT_PATTERN_CATALOG.typeFormat[fmtKey];
     if (fmtEntry) {
-      return (typeof fmtEntry === "function") ? fmtEntry(ctx) : fmtEntry;
+      return typeof fmtEntry === "function" ? fmtEntry(ctx) : fmtEntry;
     }
   }
 
   const typeEntry = DEFAULT_PATTERN_CATALOG.type[type];
   if (typeEntry) {
-    return (typeof typeEntry === "function") ? typeEntry(ctx) : typeEntry;
+    return typeof typeEntry === "function" ? typeEntry(ctx) : typeEntry;
   }
 
   return null;
@@ -8546,7 +9922,7 @@ function base64DecodedLength(str) {
 }
 
 function decodeBase64ToBytes(str) {
-  let raw = (typeof str === "string") ? str.trim() : "";
+  let raw = typeof str === "string" ? str.trim() : "";
   if (raw === "") return [];
   const prefixMatch = /^base64:/i.test(raw);
   const payload = prefixMatch ? raw.slice(7).trim() : raw;
@@ -8581,7 +9957,7 @@ function encodeBytesToBase64(bytes) {
   if (typeof btoa === "function") {
     let binary = "";
     for (let i = 0; i < bytes.length; i += 1) {
-      binary += String.fromCharCode(bytes[i] & 0xFF);
+      binary += String.fromCharCode(bytes[i] & 0xff);
     }
     return btoa(binary);
   }
@@ -8630,18 +10006,26 @@ function bytesToHexString(bytes) {
   if (!bytes) return "";
   const iterable = Array.isArray(bytes)
     ? bytes
-    : (typeof Buffer !== "undefined" && Buffer.isBuffer && Buffer.isBuffer(bytes))
+    : typeof Buffer !== "undefined" && Buffer.isBuffer && Buffer.isBuffer(bytes)
       ? Array.from(bytes.values())
-      : (bytes instanceof ArrayBuffer)
+      : bytes instanceof ArrayBuffer
         ? Array.from(new Uint8Array(bytes).values())
-        : (ArrayBuffer.isView && ArrayBuffer.isView(bytes))
-          ? Array.from(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength).values())
+        : ArrayBuffer.isView && ArrayBuffer.isView(bytes)
+          ? Array.from(
+              new Uint8Array(
+                bytes.buffer,
+                bytes.byteOffset,
+                bytes.byteLength,
+              ).values(),
+            )
           : Array.from(bytes);
   if (!iterable || iterable.length === 0) return "";
-  return iterable.map((b) => {
-    const n = Number(b) & 0xFF;
-    return n.toString(16).padStart(2, "0").toUpperCase();
-  }).join(" ");
+  return iterable
+    .map((b) => {
+      const n = Number(b) & 0xff;
+      return n.toString(16).padStart(2, "0").toUpperCase();
+    })
+    .join(" ");
 }
 
 function zeroFilledHexString(byteCount) {
@@ -8657,7 +10041,10 @@ function zeroFilledHexString(byteCount) {
 function randomHexString(byteCount, rnd) {
   const count = Number(byteCount);
   if (!Number.isFinite(count) || count <= 0) return "";
-  const bytes = randomByteArray(Math.trunc(count), typeof rnd === "function" ? rnd : Math.random);
+  const bytes = randomByteArray(
+    Math.trunc(count),
+    typeof rnd === "function" ? rnd : Math.random,
+  );
   return bytesToHexString(bytes);
 }
 
@@ -8684,7 +10071,7 @@ function hexStringFromValue(value) {
     }
     const containsBinary = /[\u0000-\u001F\u007F-\u009F]/.test(trimmed);
     if (containsBinary) {
-      const byteValues = Array.from(trimmed, (ch) => ch.charCodeAt(0) & 0xFF);
+      const byteValues = Array.from(trimmed, (ch) => ch.charCodeAt(0) & 0xff);
       return prefillBytesToHexString(byteValues);
     }
     return normalized;
@@ -8692,14 +10079,20 @@ function hexStringFromValue(value) {
   if (Array.isArray(value)) {
     return prefillBytesToHexString(value);
   }
-  if (typeof Buffer !== "undefined" && Buffer.isBuffer && Buffer.isBuffer(value)) {
+  if (
+    typeof Buffer !== "undefined" &&
+    Buffer.isBuffer &&
+    Buffer.isBuffer(value)
+  ) {
     return prefillBytesToHexString(value);
   }
   if (value instanceof ArrayBuffer) {
     return prefillBytesToHexString(new Uint8Array(value));
   }
   if (ArrayBuffer.isView && ArrayBuffer.isView(value)) {
-    return prefillBytesToHexString(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+    return prefillBytesToHexString(
+      new Uint8Array(value.buffer, value.byteOffset, value.byteLength),
+    );
   }
   return normalizeHexInput(String(value));
 }
@@ -8719,9 +10112,12 @@ function decimalMetadata(spec) {
   if (!Number.isFinite(scale) || scale < 0) scale = 0;
   if (precision !== null && scale > precision) scale = precision;
 
-  const maxWholeDigits = (precision !== null && hasScale)
-    ? Math.max(0, precision - scale)
-    : (precision !== null ? Math.max(0, precision) : null);
+  const maxWholeDigits =
+    precision !== null && hasScale
+      ? Math.max(0, precision - scale)
+      : precision !== null
+        ? Math.max(0, precision)
+        : null;
 
   return {
     precision,
@@ -8754,7 +10150,9 @@ function decimalPatternInfoForSpec(spec) {
   const meta = decimalMetadata(spec);
   let rawType = spec?.type;
   if (Array.isArray(rawType)) {
-    rawType = rawType.find((t) => t && String(t).toLowerCase() !== "null") ?? rawType[0];
+    rawType =
+      rawType.find((t) => t && String(t).toLowerCase() !== "null") ??
+      rawType[0];
   }
   const normalizedType = rawType ? String(rawType).toLowerCase() : "";
   if (normalizedType === "bytes" || normalizedType === "fixed") {
@@ -8781,7 +10179,7 @@ function normalizeDecimalInput(raw, meta) {
   let negative = false;
   const firstChar = str[0];
   if (firstChar === "+" || firstChar === "-") {
-    negative = (firstChar === "-");
+    negative = firstChar === "-";
     str = str.slice(1);
   }
 
@@ -8809,7 +10207,11 @@ function normalizeDecimalInput(raw, meta) {
   }
 
   const unscaledDigits = `${whole}${workingFraction}`.replace(/^0+/, "") || "0";
-  if (meta?.hasPrecision && meta.precision && unscaledDigits.length > meta.precision) {
+  if (
+    meta?.hasPrecision &&
+    meta.precision &&
+    unscaledDigits.length > meta.precision
+  ) {
     return null;
   }
 
@@ -8900,8 +10302,11 @@ function bigIntToTwosComplementBytes(value, targetLength) {
   if (minimal.length === rounded) {
     return minimal;
   }
-  const padByte = value < 0n ? 0xFF : 0x00;
-  const padding = Array.from({ length: rounded - minimal.length }, () => padByte);
+  const padByte = value < 0n ? 0xff : 0x00;
+  const padding = Array.from(
+    { length: rounded - minimal.length },
+    () => padByte,
+  );
   return padding.concat(minimal);
 }
 
@@ -8909,7 +10314,9 @@ function decimalBytesSpecDetails(spec, existingMeta) {
   if (!spec) return null;
   let rawType = spec?.type;
   if (Array.isArray(rawType)) {
-    rawType = rawType.find((t) => t && String(t).toLowerCase() !== "null") ?? rawType[0];
+    rawType =
+      rawType.find((t) => t && String(t).toLowerCase() !== "null") ??
+      rawType[0];
   }
   const typeName = rawType ? String(rawType).toLowerCase() : "";
   if (typeName !== "bytes" && typeName !== "fixed") {
@@ -8920,9 +10327,10 @@ function decimalBytesSpecDetails(spec, existingMeta) {
     return null;
   }
   const sizeRaw = Number(spec?.size);
-  const fixedSize = (typeName === "fixed" && Number.isFinite(sizeRaw) && sizeRaw > 0)
-    ? Math.trunc(sizeRaw)
-    : null;
+  const fixedSize =
+    typeName === "fixed" && Number.isFinite(sizeRaw) && sizeRaw > 0
+      ? Math.trunc(sizeRaw)
+      : null;
   return { typeName, decimalMeta, fixedSize };
 }
 
@@ -8930,7 +10338,9 @@ function decimalNumberToLiteral(num, meta) {
   if (!Number.isFinite(num)) return String(num);
   if (Number.isInteger(num)) return num.toString();
   const decimals = decimalPlacesFromNumber(num);
-  const targetScale = meta?.hasScale ? Math.max(meta.scale ?? 0, decimals) : decimals;
+  const targetScale = meta?.hasScale
+    ? Math.max(meta.scale ?? 0, decimals)
+    : decimals;
   const precision = Math.min(Math.max(targetScale, decimals), 20);
   return num.toFixed(precision);
 }
@@ -8951,7 +10361,9 @@ function decimalNormalizedToBytes(normalized, details) {
   let fraction = parts[1] || "";
   const { decimalMeta, fixedSize } = details;
   const enforceScale = decimalMeta?.hasScale;
-  const targetScale = enforceScale ? Math.max(0, decimalMeta.scale ?? 0) : fraction.length;
+  const targetScale = enforceScale
+    ? Math.max(0, decimalMeta.scale ?? 0)
+    : fraction.length;
   if (enforceScale) {
     if (fraction.length < targetScale) {
       fraction = fraction.padEnd(targetScale, "0");
@@ -9022,15 +10434,19 @@ function formatDecimalBytesValue(value, details) {
     }
     return prefillBytesToHexString(bytes);
   }
-  if (Array.isArray(value)
-    || (typeof Buffer !== "undefined" && Buffer.isBuffer && Buffer.isBuffer(value))) {
+  if (
+    Array.isArray(value) ||
+    (typeof Buffer !== "undefined" && Buffer.isBuffer && Buffer.isBuffer(value))
+  ) {
     return prefillBytesToHexString(value);
   }
   if (value instanceof ArrayBuffer) {
     return prefillBytesToHexString(new Uint8Array(value));
   }
   if (ArrayBuffer.isView && ArrayBuffer.isView(value)) {
-    return prefillBytesToHexString(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+    return prefillBytesToHexString(
+      new Uint8Array(value.buffer, value.byteOffset, value.byteLength),
+    );
   }
   return normalizeHexInput(String(value));
 }
@@ -9038,7 +10454,11 @@ function formatDecimalBytesValue(value, details) {
 function decimalBytesExpectation(details) {
   const base = decimalExpectation(details?.decimalMeta);
   if (!details) return base;
-  if (details.typeName === "fixed" && Number.isFinite(details.fixedSize) && details.fixedSize > 0) {
+  if (
+    details.typeName === "fixed" &&
+    Number.isFinite(details.fixedSize) &&
+    details.fixedSize > 0
+  ) {
     return `${base} or a spaced hexadecimal string with exactly ${details.fixedSize} bytes`;
   }
   return `${base} or a spaced hexadecimal string`;
@@ -9050,7 +10470,9 @@ function updateConsumerNextButtonForStatus(text, kind = "info") {
   }
   const statusText = typeof text === "string" ? text.trim().toLowerCase() : "";
   const shouldHighlight = statusText.includes("message received");
-  const hasClassListApi = Boolean(btnNext.classList && typeof btnNext.classList.toggle === "function");
+  const hasClassListApi = Boolean(
+    btnNext.classList && typeof btnNext.classList.toggle === "function",
+  );
   if (hasClassListApi) {
     btnNext.classList.toggle("consumer-next-has-message", shouldHighlight);
   } else if (btnNext.classList && typeof btnNext.classList.add === "function") {
@@ -9069,7 +10491,8 @@ function updateConsumerNextButtonForStatus(text, kind = "info") {
     btnNext.className = Array.from(classes).join(" ");
   }
   if (!shouldHighlight) {
-    const shouldRemove = !statusText || kind === "err" || !statusText.includes("message received");
+    const shouldRemove =
+      !statusText || kind === "err" || !statusText.includes("message received");
     if (shouldRemove) {
       if (btnNext.classList && typeof btnNext.classList.remove === "function") {
         btnNext.classList.remove("consumer-next-has-message");
@@ -9086,9 +10509,9 @@ function setStatus(text, kind = "info") {
   if (!statusMsg) return;
   statusMsg.textContent = text;
   const hasClassListApi = Boolean(
-    statusMsg.classList
-    && typeof statusMsg.classList.remove === "function"
-    && typeof statusMsg.classList.add === "function"
+    statusMsg.classList &&
+      typeof statusMsg.classList.remove === "function" &&
+      typeof statusMsg.classList.add === "function",
   );
   if (hasClassListApi) {
     statusMsg.classList.remove("ok", "err", "info");
@@ -9104,8 +10527,12 @@ function showReadyStatus() {
 // ---------- Enable Load only if file OR URL present ----------
 function toggleLoadEnabled() {
   if (!btnLoad) return;
-  const hasFile = !!(fileInput && fileInput.files && fileInput.files.length > 0);
-  const hasURL  = schemaUrl ? schemaUrl.value.trim().length > 0 : false;
+  const hasFile = !!(
+    fileInput &&
+    fileInput.files &&
+    fileInput.files.length > 0
+  );
+  const hasURL = schemaUrl ? schemaUrl.value.trim().length > 0 : false;
   btnLoad.disabled = !(hasFile || hasURL);
 }
 function handleSchemaSourceInput() {
@@ -9172,12 +10599,14 @@ if (btnLoad) {
   btnLoad.addEventListener("click", () => doLoad());
 }
 if (schemaUrl) {
-  schemaUrl.addEventListener("keyup", (e) => { if (e.key === "Enter") doLoad(); });
+  schemaUrl.addEventListener("keyup", (e) => {
+    if (e.key === "Enter") doLoad();
+  });
 }
 
 async function doLoad() {
   const file = fileInput && fileInput.files && fileInput.files[0];
-  const url  = schemaUrl ? schemaUrl.value.trim() : "";
+  const url = schemaUrl ? schemaUrl.value.trim() : "";
 
   try {
     if (file) {
@@ -9205,7 +10634,7 @@ async function loadFromURL(url) {
   const res = await fetch(API_ENDPOINTS.load, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ url })
+    body: JSON.stringify({ url }),
   });
   await handleLoadResponse(res);
 }
@@ -9230,9 +10659,10 @@ async function handleLoadResponse(res) {
   }
 
   if (!res.ok) {
-    const message = data && typeof data === "object" && data.error
-      ? data.error
-      : "Failed to load schema.";
+    const message =
+      data && typeof data === "object" && data.error
+        ? data.error
+        : "Failed to load schema.";
     setStatus(message, "err");
     return { ok: false, data };
   }
@@ -9255,11 +10685,14 @@ async function handleLoadResponse(res) {
   CURRENT.ast = data.ast;
   CURRENT.flattened_schema = data.flattened_schema;
   CURRENT.fields = Array.isArray(data.fields) ? data.fields : [];
-  const meta = (data.metadata && typeof data.metadata === "object") ? data.metadata : {};
+  const meta =
+    data.metadata && typeof data.metadata === "object" ? data.metadata : {};
   CURRENT.metadata = { ...meta };
   if (isKafkaProducer) {
-    const metadataSession = typeof meta.session === "string" ? meta.session.trim() : "";
-    const metadataSubject = typeof meta.subject === "string" ? meta.subject.trim() : "";
+    const metadataSession =
+      typeof meta.session === "string" ? meta.session.trim() : "";
+    const metadataSubject =
+      typeof meta.subject === "string" ? meta.subject.trim() : "";
     const previousSessionId = registryState.sessionId;
 
     if (metadataSession && metadataSession !== registryState.sessionId) {
@@ -9270,26 +10703,29 @@ async function handleLoadResponse(res) {
       registryState.selectedSubject = metadataSubject;
     }
 
-    const topicMap = registryState.topicBySubject instanceof Map
-      ? registryState.topicBySubject
-      : new Map();
+    const topicMap =
+      registryState.topicBySubject instanceof Map
+        ? registryState.topicBySubject
+        : new Map();
     const knownTopics = Array.isArray(registryState.availableTopics)
       ? registryState.availableTopics
       : [];
-    const hasMappingForSubject = Boolean(metadataSubject && topicMap.has(metadataSubject));
+    const hasMappingForSubject = Boolean(
+      metadataSubject && topicMap.has(metadataSubject),
+    );
     const shouldRefreshTopics = Boolean(
-      metadataSession
-      && (
-        metadataSession !== previousSessionId
-        || !hasMappingForSubject
-        || knownTopics.length === 0
-      )
+      metadataSession &&
+        (metadataSession !== previousSessionId ||
+          !hasMappingForSubject ||
+          knownTopics.length === 0),
     );
 
     if (shouldRefreshTopics) {
-      refreshKafkaTopics(metadataSubject ? [metadataSubject] : undefined).catch((err) => {
-        console.error("Failed to refresh Kafka topics:", err);
-      });
+      refreshKafkaTopics(metadataSubject ? [metadataSubject] : undefined).catch(
+        (err) => {
+          console.error("Failed to refresh Kafka topics:", err);
+        },
+      );
     } else if (metadataSubject) {
       applyKafkaTopicSuggestionForSubject(metadataSubject);
     }
@@ -9304,7 +10740,8 @@ async function handleLoadResponse(res) {
 
   const providedValues = extractPopulatedValues(data);
   const providedValueMap = buildPopulatedValueMap(providedValues);
-  const hasPopulatedValues = providedValueMap instanceof Map && providedValueMap.size > 0;
+  const hasPopulatedValues =
+    providedValueMap instanceof Map && providedValueMap.size > 0;
   const disablePrefill = Boolean(providedValues);
   const renderOptions = {};
   if (disablePrefill) {
@@ -9316,7 +10753,7 @@ async function handleLoadResponse(res) {
   }
 
   if (Object.keys(renderOptions).length > 0) {
-    renderMergedFormTree(renderOptions);  // compact single-line rows
+    renderMergedFormTree(renderOptions); // compact single-line rows
   } else {
     renderMergedFormTree();
   }
@@ -9334,7 +10771,10 @@ async function handleLoadResponse(res) {
     if (result && result.total > 0) {
       const base = `Loaded ${CURRENT.kind.toUpperCase()} schema.`;
       if (result.missing.length > 0) {
-        const appliedLabel = result.applied > 0 ? ` Applied ${result.applied} populated value${result.applied === 1 ? "" : "s"}.` : "";
+        const appliedLabel =
+          result.applied > 0
+            ? ` Applied ${result.applied} populated value${result.applied === 1 ? "" : "s"}.`
+            : "";
         const shown = result.missing.slice(0, 5);
         const remaining = result.missing.length - shown.length;
         const missingLabel = ` Could not populate: ${shown.join(", ")}${remaining > 0 ? ` (+${remaining} more)` : ""}.`;
@@ -9505,12 +10945,13 @@ function splitPathSegments(path) {
   if (escaping) current += "\\";
   segments.push(current);
   return segments
-    .filter(segment => segment !== "")
-    .map(segment => segment.replace(/~1/g, "/").replace(/~0/g, "~"));
+    .filter((segment) => segment !== "")
+    .map((segment) => segment.replace(/~1/g, "/").replace(/~0/g, "~"));
 }
 
 function escapePathSegment(segment) {
-  const value = segment === undefined || segment === null ? "" : String(segment);
+  const value =
+    segment === undefined || segment === null ? "" : String(segment);
   return value.replace(/\\/g, "\\\\").replace(/\./g, "\\.");
 }
 
@@ -9593,13 +11034,17 @@ function registerRecordInput(path, input, { initialSnapshot } = {}) {
   input.readOnly = true;
 
   const existingSnapshot = mergedFormState.recordSnapshots.get(path);
-  const snapshot = existingSnapshot !== undefined
-    ? existingSnapshot
-    : (initialSnapshot !== undefined ? initialSnapshot : (input.value || "{}"));
+  const snapshot =
+    existingSnapshot !== undefined
+      ? existingSnapshot
+      : initialSnapshot !== undefined
+        ? initialSnapshot
+        : input.value || "{}";
   mergedFormState.recordSnapshots.set(path, snapshot);
   input.dataset.snapshot = snapshot;
 
-  const isNullSelected = mergedFormState.nullSelectionByPath.get(path) === "null";
+  const isNullSelected =
+    mergedFormState.nullSelectionByPath.get(path) === "null";
   input.value = isNullSelected ? "null" : snapshot;
 }
 
@@ -9664,13 +11109,17 @@ function assignSnapshotValue(target, segments, value) {
   assignSnapshotValue(target[head], tail, value);
 }
 
-function buildRecordSnapshotJson(recordPath, { controlsByPath, specByPath } = {}) {
+function buildRecordSnapshotJson(
+  recordPath,
+  { controlsByPath, specByPath } = {},
+) {
   if (!recordPath) {
     return "{}";
   }
-  const descendants = mergedFormState.descendantIndex instanceof Map
-    ? mergedFormState.descendantIndex.get(recordPath)
-    : null;
+  const descendants =
+    mergedFormState.descendantIndex instanceof Map
+      ? mergedFormState.descendantIndex.get(recordPath)
+      : null;
   if (!descendants || descendants.size === 0) {
     return "{}";
   }
@@ -9678,20 +11127,24 @@ function buildRecordSnapshotJson(recordPath, { controlsByPath, specByPath } = {}
   const specMap = specByPath || buildSpecByPath();
   const baseSegments = splitPathSegments(recordPath);
   const snapshot = {};
-  Array.from(descendants).sort().forEach((descPath) => {
-    const controlGroup = controls.get(descPath);
-    if (!controlGroup || controlGroup.length === 0) {
-      return;
-    }
-    const relativeSegments = splitPathSegments(descPath).slice(baseSegments.length);
-    if (relativeSegments.length === 0) {
-      return;
-    }
-    const rawValue = valueFromControlGroup(controlGroup);
-    const spec = specMap[descPath];
-    const typedValue = snapshotValueFromControls(rawValue, spec);
-    assignSnapshotValue(snapshot, relativeSegments, typedValue);
-  });
+  Array.from(descendants)
+    .sort()
+    .forEach((descPath) => {
+      const controlGroup = controls.get(descPath);
+      if (!controlGroup || controlGroup.length === 0) {
+        return;
+      }
+      const relativeSegments = splitPathSegments(descPath).slice(
+        baseSegments.length,
+      );
+      if (relativeSegments.length === 0) {
+        return;
+      }
+      const rawValue = valueFromControlGroup(controlGroup);
+      const spec = specMap[descPath];
+      const typedValue = snapshotValueFromControls(rawValue, spec);
+      assignSnapshotValue(snapshot, relativeSegments, typedValue);
+    });
   try {
     return JSON.stringify(snapshot, null, 2);
   } catch (err) {
@@ -9700,10 +11153,15 @@ function buildRecordSnapshotJson(recordPath, { controlsByPath, specByPath } = {}
   }
 }
 
-function updateNullGuardForDescendants(path, guardActive, { controlsByPath } = {}) {
-  const descendants = mergedFormState.descendantIndex instanceof Map
-    ? mergedFormState.descendantIndex.get(path)
-    : null;
+function updateNullGuardForDescendants(
+  path,
+  guardActive,
+  { controlsByPath } = {},
+) {
+  const descendants =
+    mergedFormState.descendantIndex instanceof Map
+      ? mergedFormState.descendantIndex.get(path)
+      : null;
   if (!descendants || descendants.size === 0) {
     return;
   }
@@ -9753,7 +11211,10 @@ function applyRecordNullState(path, mode, options = {}) {
 
   const input = mergedFormState.recordInputs.get(path);
   if (input) {
-    const snapshot = mergedFormState.recordSnapshots.get(path) || input.dataset?.snapshot || "{}";
+    const snapshot =
+      mergedFormState.recordSnapshots.get(path) ||
+      input.dataset?.snapshot ||
+      "{}";
     if (!input.dataset) {
       input.dataset = {};
     }
@@ -9767,7 +11228,9 @@ function applyRecordNullState(path, mode, options = {}) {
     toggle.value = normalizedMode;
   }
 
-  updateNullGuardForDescendants(path, normalizedMode === "null", { controlsByPath });
+  updateNullGuardForDescendants(path, normalizedMode === "null", {
+    controlsByPath,
+  });
   refreshRecordSummarySnapshots();
   refreshKafkaPreview();
 }
@@ -9794,7 +11257,10 @@ function hasNullAncestor(path) {
   const segments = splitPathSegments(path);
   for (let i = 1; i < segments.length; i += 1) {
     const ancestorKey = segments.slice(0, i).map(escapePathSegment).join(".");
-    if (ancestorKey && mergedFormState.nullSelectionByPath.get(ancestorKey) === "null") {
+    if (
+      ancestorKey &&
+      mergedFormState.nullSelectionByPath.get(ancestorKey) === "null"
+    ) {
       return true;
     }
   }
@@ -9951,7 +11417,7 @@ function buildPopulatedValueMap(raw) {
   }
 
   if (isPlainObject(raw.nested)) {
-    (CURRENT.fields || []).forEach(field => {
+    (CURRENT.fields || []).forEach((field) => {
       const key = field && (field.path || field.name);
       if (!key) return;
       const segments = splitPathSegments(key);
@@ -9959,7 +11425,12 @@ function buildPopulatedValueMap(raw) {
       let current = raw.nested;
       for (let i = 0; i < segments.length; i += 1) {
         const segment = segments[i];
-        if (current && typeof current === "object" && !Array.isArray(current) && Object.prototype.hasOwnProperty.call(current, segment)) {
+        if (
+          current &&
+          typeof current === "object" &&
+          !Array.isArray(current) &&
+          Object.prototype.hasOwnProperty.call(current, segment)
+        ) {
           current = current[segment];
         } else {
           current = undefined;
@@ -9980,14 +11451,20 @@ function formatValueForSpec(value, spec) {
     if (value === undefined) return undefined;
     if (value === null) return "";
     if (typeof value === "object") {
-      try { return JSON.stringify(value); } catch { return String(value); }
+      try {
+        return JSON.stringify(value);
+      } catch {
+        return String(value);
+      }
     }
     return String(value);
   }
 
   let rawType = spec.type;
   if (Array.isArray(rawType)) {
-    rawType = rawType.find((t) => t && String(t).toLowerCase() !== "null") ?? rawType[0];
+    rawType =
+      rawType.find((t) => t && String(t).toLowerCase() !== "null") ??
+      rawType[0];
   }
   let t = rawType ? String(rawType).toLowerCase() : "";
   if (t === "list") t = "array";
@@ -10048,12 +11525,18 @@ function formatValueForSpec(value, spec) {
       return value;
     }
     if (typeof value === "object") {
-      try { return JSON.stringify(value); } catch { return ""; }
+      try {
+        return JSON.stringify(value);
+      } catch {
+        return "";
+      }
     }
     return "";
   }
 
-  const isDateValue = value instanceof Date || Object.prototype.toString.call(value) === "[object Date]";
+  const isDateValue =
+    value instanceof Date ||
+    Object.prototype.toString.call(value) === "[object Date]";
   if (isDateValue) {
     const logicalTimestamp = (() => {
       switch (logicalType) {
@@ -10075,7 +11558,10 @@ function formatValueForSpec(value, spec) {
       }
     })();
 
-    if (logicalTimestamp !== null && ["int", "integer", "long", "number"].includes(baseType)) {
+    if (
+      logicalTimestamp !== null &&
+      ["int", "integer", "long", "number"].includes(baseType)
+    ) {
       return logicalTimestamp;
     }
 
@@ -10089,7 +11575,11 @@ function formatValueForSpec(value, spec) {
     return value.toString();
   }
   if (typeof value === "object") {
-    try { return JSON.stringify(value); } catch { return String(value); }
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return String(value);
+    }
   }
   return String(value);
 }
@@ -10099,14 +11589,21 @@ function setControlGroupValue(controls, value, spec) {
   const [first] = controls;
   if (!first) return false;
 
-  const normalizedValue = value === undefined || value === null ? "" : String(value);
+  const normalizedValue =
+    value === undefined || value === null ? "" : String(value);
   const path = first && first.dataset ? first.dataset.path : null;
 
   if (first.tagName === "SELECT") {
     const options = Array.from(first.options || []);
-    if (options.some(opt => opt.value === normalizedValue)) {
-      controls.forEach(select => { select.value = normalizedValue; });
-      controls.forEach(select => { select.classList && select.classList.remove && select.classList.remove("invalid"); });
+    if (options.some((opt) => opt.value === normalizedValue)) {
+      controls.forEach((select) => {
+        select.value = normalizedValue;
+      });
+      controls.forEach((select) => {
+        select.classList &&
+          select.classList.remove &&
+          select.classList.remove("invalid");
+      });
       if (path) {
         refreshRecordSnapshotsForPath(path);
       }
@@ -10117,7 +11614,7 @@ function setControlGroupValue(controls, value, spec) {
 
   if (first.tagName === "INPUT" && first.type === "radio") {
     let matched = false;
-    controls.forEach(ctrl => {
+    controls.forEach((ctrl) => {
       const candidate = String(ctrl.value);
       if (candidate === normalizedValue) {
         ctrl.checked = true;
@@ -10138,7 +11635,7 @@ function setControlGroupValue(controls, value, spec) {
   if (first.dataset && first.dataset.byteField === "true") {
     const normalized = normalizeHexInput(normalizedValue);
     if (typeof normalized !== "string") return false;
-    controls.forEach(ctrl => {
+    controls.forEach((ctrl) => {
       ctrl.value = normalized;
       if (ctrl.classList && typeof ctrl.classList.remove === "function") {
         ctrl.classList.remove("invalid");
@@ -10150,7 +11647,7 @@ function setControlGroupValue(controls, value, spec) {
     return true;
   }
 
-  controls.forEach(ctrl => {
+  controls.forEach((ctrl) => {
     ctrl.value = normalizedValue;
     if (ctrl.classList && typeof ctrl.classList.remove === "function") {
       ctrl.classList.remove("invalid");
@@ -10163,14 +11660,19 @@ function setControlGroupValue(controls, value, spec) {
 }
 
 function populateFieldsFromProvided(raw, options = {}) {
-  const providedMap = (options && typeof options === "object" && options.populatedMap instanceof Map)
-    ? options.populatedMap
-    : null;
+  const providedMap =
+    options &&
+    typeof options === "object" &&
+    options.populatedMap instanceof Map
+      ? options.populatedMap
+      : null;
   const builtMap = providedMap || buildPopulatedValueMap(raw);
   const valueMap = builtMap instanceof Map ? builtMap : new Map();
-  const allowPrefillFallbacks = (options && Object.prototype.hasOwnProperty.call(options, "allowPrefillFallbacks"))
-    ? Boolean(options.allowPrefillFallbacks)
-    : (valueMap.size === 0);
+  const allowPrefillFallbacks =
+    options &&
+    Object.prototype.hasOwnProperty.call(options, "allowPrefillFallbacks")
+      ? Boolean(options.allowPrefillFallbacks)
+      : valueMap.size === 0;
 
   const controlsByPath = groupControlsByPath();
   const specByPath = {};
@@ -10209,7 +11711,9 @@ function populateFieldsFromProvided(raw, options = {}) {
     if (spec !== undefined && spec !== null) {
       let typeLabel = spec.type;
       if (Array.isArray(typeLabel)) {
-        typeLabel = typeLabel.find((t) => t && String(t).toLowerCase() !== "null") ?? typeLabel[0];
+        typeLabel =
+          typeLabel.find((t) => t && String(t).toLowerCase() !== "null") ??
+          typeLabel[0];
       }
       typeLabel = typeLabel ? String(typeLabel).toLowerCase() : "";
       if (typeLabel === "list") typeLabel = "array";
@@ -10217,14 +11721,15 @@ function populateFieldsFromProvided(raw, options = {}) {
       const allowsNull = spec.nullable === true || typeLabel === "null";
       const enumValues = Array.isArray(spec.enum) ? spec.enum : null;
       const allowsLiteralNullString = Array.isArray(enumValues)
-        ? enumValues.some((value) => value === "null") && !enumValues.some((value) => value === null)
+        ? enumValues.some((value) => value === "null") &&
+          !enumValues.some((value) => value === null)
         : false;
       const avroNullDefault = spec?.avroNullDefault === true;
       if (
-        allowsNull
-        && candidateValue === "null"
-        && !allowsLiteralNullString
-        && !avroNullDefault
+        allowsNull &&
+        candidateValue === "null" &&
+        !allowsLiteralNullString &&
+        !avroNullDefault
       ) {
         candidateValue = null;
       }
@@ -10247,8 +11752,14 @@ function populateFieldsFromProvided(raw, options = {}) {
 
   valueMap.forEach((entry, path) => {
     const spec = specByPath[path];
-    const label = entry.displayPath || (entry.originalKeys && entry.originalKeys[0]) || path;
-    applyCandidate(path, entry.value, spec, label, { force: false, count: true });
+    const label =
+      entry.displayPath ||
+      (entry.originalKeys && entry.originalKeys[0]) ||
+      path;
+    applyCandidate(path, entry.value, spec, label, {
+      force: false,
+      count: true,
+    });
   });
 
   const fields = Array.isArray(CURRENT.fields) ? CURRENT.fields : [];
@@ -10265,7 +11776,10 @@ function populateFieldsFromProvided(raw, options = {}) {
 
     if (Object.prototype.hasOwnProperty.call(field, "const")) {
       const shouldCount = !assigned.has(path);
-      applyCandidate(path, field.const, spec, display, { force: true, count: shouldCount });
+      applyCandidate(path, field.const, spec, display, {
+        force: true,
+        count: shouldCount,
+      });
       return;
     }
 
@@ -10278,7 +11792,10 @@ function populateFieldsFromProvided(raw, options = {}) {
     if (typeof field.pattern === "string" && field.pattern !== "") {
       const sample = prefillValueFn(field, prefillContext);
       if (sample !== undefined && sample !== null) {
-        applyCandidate(path, sample, spec, display, { force: true, count: true });
+        applyCandidate(path, sample, spec, display, {
+          force: true,
+          count: true,
+        });
       }
     }
   });
@@ -10383,13 +11900,19 @@ function cloneAppProperties(raw) {
     try {
       return structuredClone(raw);
     } catch (err) {
-      console.warn("structuredClone failed for app properties; falling back to JSON copy.", err);
+      console.warn(
+        "structuredClone failed for app properties; falling back to JSON copy.",
+        err,
+      );
     }
   }
   try {
     return JSON.parse(JSON.stringify(raw));
   } catch (err) {
-    console.warn("Failed to JSON-clone app properties; returning shallow copy.", err);
+    console.warn(
+      "Failed to JSON-clone app properties; returning shallow copy.",
+      err,
+    );
     return { ...raw };
   }
 }
@@ -10485,7 +12008,8 @@ function setAppProperties({ json, avro, format = "", fileName = "" } = {}) {
 }
 
 function updateAppPropsCheckboxState() {
-  const hasEntries = appPropsState.index instanceof Map && appPropsState.index.size > 0;
+  const hasEntries =
+    appPropsState.index instanceof Map && appPropsState.index.size > 0;
   if (appPropsMessageCheckbox) {
     appPropsMessageCheckbox.disabled = !hasEntries;
     if (!hasEntries) {
@@ -10504,7 +12028,10 @@ function updateAppPropsCheckboxState() {
 }
 
 function releaseAppPropsMessageHeaderLocks({ silent = false } = {}) {
-  if (!(appPropsState.savedValues instanceof Map) || appPropsState.savedValues.size === 0) {
+  if (
+    !(appPropsState.savedValues instanceof Map) ||
+    appPropsState.savedValues.size === 0
+  ) {
     appPropsState.savedValues.clear();
     return;
   }
@@ -10520,15 +12047,22 @@ function releaseAppPropsMessageHeaderLocks({ silent = false } = {}) {
     }
     controls.forEach((ctrl, index) => {
       if (!ctrl) return;
-      const state = record && record.controlStates ? record.controlStates[index] : null;
+      const state =
+        record && record.controlStates ? record.controlStates[index] : null;
       if (ctrl.dataset && ctrl.dataset.nullGuard === "true") {
         ctrl.disabled = true;
-      } else if (state && Object.prototype.hasOwnProperty.call(state, "disabled")) {
+      } else if (
+        state &&
+        Object.prototype.hasOwnProperty.call(state, "disabled")
+      ) {
         ctrl.disabled = state.disabled;
       } else {
         ctrl.disabled = false;
       }
-      if (ctrl.dataset && Object.prototype.hasOwnProperty.call(ctrl.dataset, "appPropsLocked")) {
+      if (
+        ctrl.dataset &&
+        Object.prototype.hasOwnProperty.call(ctrl.dataset, "appPropsLocked")
+      ) {
         delete ctrl.dataset.appPropsLocked;
       }
       ctrl.classList.remove("app-props-locked");
@@ -10547,14 +12081,20 @@ function applyAppPropsMessageHeader({ silent = false } = {}) {
   }
   if (!(appPropsState.index instanceof Map) || appPropsState.index.size === 0) {
     if (!silent) {
-      setStatus("Load app-properties before applying them to the message header.", "err");
+      setStatus(
+        "Load app-properties before applying them to the message header.",
+        "err",
+      );
     }
     return { applied: 0 };
   }
   const fields = Array.isArray(CURRENT.fields) ? CURRENT.fields : [];
   if (fields.length === 0) {
     if (!silent) {
-      setStatus("Load a schema before applying app-properties to the message header.", "err");
+      setStatus(
+        "Load a schema before applying app-properties to the message header.",
+        "err",
+      );
     }
     return { applied: 0 };
   }
@@ -10591,7 +12131,9 @@ function applyAppPropsMessageHeader({ silent = false } = {}) {
     if (formatted === undefined) return;
 
     const previousValue = valueFromControlGroup(controls);
-    const controlStates = controls.map((ctrl) => ({ disabled: Boolean(ctrl && ctrl.disabled) }));
+    const controlStates = controls.map((ctrl) => ({
+      disabled: Boolean(ctrl && ctrl.disabled),
+    }));
 
     const ok = setControlGroupValue(controls, formatted, field);
     if (!ok) {
@@ -10619,9 +12161,15 @@ function applyAppPropsMessageHeader({ silent = false } = {}) {
     if (applied > 0) {
       const label = appPropsState.fileName || "app-properties.json";
       const plural = applied === 1 ? "" : "s";
-      setStatus(`Applied app-properties to ${applied} message header field${plural} from ${label}.`, "ok");
+      setStatus(
+        `Applied app-properties to ${applied} message header field${plural} from ${label}.`,
+        "ok",
+      );
     } else {
-      setStatus("No message header fields matched the loaded app-properties.", "info");
+      setStatus(
+        "No message header fields matched the loaded app-properties.",
+        "info",
+      );
     }
   }
 
@@ -10686,7 +12234,12 @@ async function readFileAsText(file) {
   });
 }
 
-async function requestAppPropertiesConversion({ jsonData, file, fileName, format } = {}) {
+async function requestAppPropertiesConversion({
+  jsonData,
+  file,
+  fileName,
+  format,
+} = {}) {
   if (!API_ENDPOINTS.appProperties) {
     throw new Error("App-properties conversion endpoint is unavailable.");
   }
@@ -10699,7 +12252,10 @@ async function requestAppPropertiesConversion({ jsonData, file, fileName, format
     } else {
       form.append("file", file);
     }
-    response = await fetch(API_ENDPOINTS.appProperties, { method: "POST", body: form });
+    response = await fetch(API_ENDPOINTS.appProperties, {
+      method: "POST",
+      body: form,
+    });
   } else if (isPlainObject(jsonData)) {
     response = await fetch(API_ENDPOINTS.appProperties, {
       method: "POST",
@@ -10718,24 +12274,40 @@ async function requestAppPropertiesConversion({ jsonData, file, fileName, format
   }
 
   if (!response.ok) {
-    const message = payload && typeof payload === "object" && payload.error
-      ? payload.error
-      : "Failed to convert app-properties.";
+    const message =
+      payload && typeof payload === "object" && payload.error
+        ? payload.error
+        : "Failed to convert app-properties.";
     throw new Error(message);
   }
 
-  const jsonPayload = payload && typeof payload === "object" && payload.json && typeof payload.json === "object"
-    ? payload.json
-    : {};
-  const avroPayload = payload && typeof payload === "object" && payload.avro && typeof payload.avro === "object"
-    ? payload.avro
-    : null;
-  const source = payload && typeof payload === "object" && payload.source && typeof payload.source === "object"
-    ? payload.source
-    : null;
-  const resolvedFormat = source && typeof source.format === "string"
-    ? source.format.trim()
-    : (typeof format === "string" ? format : "");
+  const jsonPayload =
+    payload &&
+    typeof payload === "object" &&
+    payload.json &&
+    typeof payload.json === "object"
+      ? payload.json
+      : {};
+  const avroPayload =
+    payload &&
+    typeof payload === "object" &&
+    payload.avro &&
+    typeof payload.avro === "object"
+      ? payload.avro
+      : null;
+  const source =
+    payload &&
+    typeof payload === "object" &&
+    payload.source &&
+    typeof payload.source === "object"
+      ? payload.source
+      : null;
+  const resolvedFormat =
+    source && typeof source.format === "string"
+      ? source.format.trim()
+      : typeof format === "string"
+        ? format
+        : "";
 
   return { json: jsonPayload, avro: avroPayload, format: resolvedFormat };
 }
@@ -10745,9 +12317,9 @@ function updateAppPropsUseButtonState({ isLoading = false } = {}) {
     return;
   }
   const hasFileSelected = Boolean(
-    appPropsFileInput
-    && appPropsFileInput.files
-    && appPropsFileInput.files.length > 0,
+    appPropsFileInput &&
+      appPropsFileInput.files &&
+      appPropsFileInput.files.length > 0,
   );
   const disableButton = !hasFileSelected || Boolean(isLoading);
   btnAppPropsUse.disabled = disableButton;
@@ -10772,7 +12344,11 @@ function handleAppPropsFileSelectionChange() {
 }
 
 async function handleAppPropsUseClick() {
-  if (!appPropsFileInput || !appPropsFileInput.files || appPropsFileInput.files.length === 0) {
+  if (
+    !appPropsFileInput ||
+    !appPropsFileInput.files ||
+    appPropsFileInput.files.length === 0
+  ) {
     setStatus("Select an app-properties file before clicking Use.", "err");
     updateAppPropsUseButtonState();
     return;
@@ -10782,7 +12358,9 @@ async function handleAppPropsUseClick() {
 
   const file = appPropsFileInput.files[0];
   const label = file && file.name ? file.name : "app-properties.json";
-  const extension = label.includes(".") ? label.split(".").pop().toLowerCase() : "";
+  const extension = label.includes(".")
+    ? label.split(".").pop().toLowerCase()
+    : "";
   const mimeType = typeof file.type === "string" ? file.type.toLowerCase() : "";
   const isAvroFile = extension === "avro" || mimeType.includes("avro");
 
@@ -10791,7 +12369,10 @@ async function handleAppPropsUseClick() {
 
     if (isAvroFile) {
       setStatus(`Uploading ${label}…`, "info");
-      conversionResult = await requestAppPropertiesConversion({ file, fileName: label });
+      conversionResult = await requestAppPropertiesConversion({
+        file,
+        fileName: label,
+      });
     } else {
       setStatus(`Reading ${label}…`, "info");
       const text = await readFileAsText(file);
@@ -10812,12 +12393,18 @@ async function handleAppPropsUseClick() {
 
       if (!isPlainObject(parsed)) {
         clearAppPropertiesState();
-        setStatus("App-properties JSON must contain an object of key/value pairs.", "err");
+        setStatus(
+          "App-properties JSON must contain an object of key/value pairs.",
+          "err",
+        );
         return;
       }
 
       setStatus(`Converting ${label}…`, "info");
-      conversionResult = await requestAppPropertiesConversion({ jsonData: parsed, format: "json" });
+      conversionResult = await requestAppPropertiesConversion({
+        jsonData: parsed,
+        format: "json",
+      });
     }
 
     const { json, avro, format } = conversionResult || {};
@@ -10827,13 +12414,20 @@ async function handleAppPropsUseClick() {
       setStatus(`Loaded ${label}, but no usable entries were found.`, "info");
     } else {
       const plural = entryCount === 1 ? "" : "s";
-      const formatLabel = (typeof format === "string" && format.trim()) ? ` (${format.trim().toUpperCase()})` : "";
-      setStatus(`Loaded ${label}${formatLabel}. ${entryCount} app-propert${plural === "" ? "y" : "ies"} available.`, "ok");
+      const formatLabel =
+        typeof format === "string" && format.trim()
+          ? ` (${format.trim().toUpperCase()})`
+          : "";
+      setStatus(
+        `Loaded ${label}${formatLabel}. ${entryCount} app-propert${plural === "" ? "y" : "ies"} available.`,
+        "ok",
+      );
     }
   } catch (err) {
     console.error("Failed to process app-properties file:", err);
     clearAppPropertiesState();
-    const message = err && err.message ? err.message : "Failed to read app-properties file.";
+    const message =
+      err && err.message ? err.message : "Failed to read app-properties file.";
     setStatus(message, "err");
   } finally {
     updateAppPropsUseButtonState();
@@ -10850,7 +12444,10 @@ function handleAppPropsMessageHeaderChange(event) {
     if (appPropsMessageCheckbox) {
       appPropsMessageCheckbox.checked = false;
     }
-    setStatus("Load app-properties before applying them to the message header.", "err");
+    setStatus(
+      "Load app-properties before applying them to the message header.",
+      "err",
+    );
     return;
   }
   applyAppPropsMessageHeader({ silent: false });
@@ -10858,11 +12455,17 @@ function handleAppPropsMessageHeaderChange(event) {
 
 function handleAppPropsKafkaHeaderChange(event) {
   const checked = Boolean(event && event.target && event.target.checked);
-  if (checked && (!(appPropsState.index instanceof Map) || appPropsState.index.size === 0)) {
+  if (
+    checked &&
+    (!(appPropsState.index instanceof Map) || appPropsState.index.size === 0)
+  ) {
     if (appPropsKafkaCheckbox) {
       appPropsKafkaCheckbox.checked = false;
     }
-    setStatus("Load app-properties before including them in the Kafka headers.", "err");
+    setStatus(
+      "Load app-properties before including them in the Kafka headers.",
+      "err",
+    );
     return;
   }
   if (checked) {
@@ -10875,17 +12478,21 @@ function handleAppPropsKafkaHeaderChange(event) {
 function getKafkaHeaderAppProperties() {
   if (!appPropsKafkaCheckbox || !appPropsKafkaCheckbox.checked) return null;
 
-  const activeKind = typeof CURRENT?.kind === "string"
-    ? CURRENT.kind.toLowerCase()
-    : "";
+  const activeKind =
+    typeof CURRENT?.kind === "string" ? CURRENT.kind.toLowerCase() : "";
 
-  const hasJson = isPlainObject(appPropsState.json) && Object.keys(appPropsState.json).length > 0;
+  const hasJson =
+    isPlainObject(appPropsState.json) &&
+    Object.keys(appPropsState.json).length > 0;
   const hasAvro = appPropsState.avro && typeof appPropsState.avro === "object";
 
   if (activeKind === "avro" && hasAvro) {
     const payload = { format: "avro" };
 
-    if (typeof appPropsState.avro.binary === "string" && appPropsState.avro.binary) {
+    if (
+      typeof appPropsState.avro.binary === "string" &&
+      appPropsState.avro.binary
+    ) {
       payload.binary = appPropsState.avro.binary;
     }
 
@@ -10893,7 +12500,10 @@ function getKafkaHeaderAppProperties() {
       payload.schema = appPropsState.avro.schema;
     }
 
-    if (isPlainObject(appPropsState.avro.entries) && Object.keys(appPropsState.avro.entries).length > 0) {
+    if (
+      isPlainObject(appPropsState.avro.entries) &&
+      Object.keys(appPropsState.avro.entries).length > 0
+    ) {
       payload.entries = appPropsState.avro.entries;
     }
 
@@ -10921,7 +12531,9 @@ function hasAppPropertiesContent(candidate) {
 
   const jsonEntries = isPlainObject(candidate.json)
     ? candidate.json
-    : (isPlainObject(candidate.entries) ? candidate.entries : null);
+    : isPlainObject(candidate.entries)
+      ? candidate.entries
+      : null;
   if (jsonEntries && Object.keys(jsonEntries).length > 0) {
     return true;
   }
@@ -10957,15 +12569,18 @@ function renderMergedFormTree(options = {}) {
 
   removeAttributeIfPossible(treePane, "hidden");
 
-  const schemaName = CURRENT
-    && CURRENT.metadata
-    && typeof CURRENT.metadata.name === "string"
+  const schemaName =
+    CURRENT && CURRENT.metadata && typeof CURRENT.metadata.name === "string"
       ? CURRENT.metadata.name.trim()
       : "";
   const headingSuffix = schemaName ? ` [${escapeHtml(schemaName)}]` : "";
-  const schemaKindLabel = typeof CURRENT.kind === "string" ? CURRENT.kind.trim() : "";
-  const formatSuffix = schemaKindLabel ? ` [${escapeHtml(schemaKindLabel.toUpperCase())}]` : "";
-  const byteFieldHint = "Input area tinted blue - Represent byte fields&rsquo; data entry";
+  const schemaKindLabel =
+    typeof CURRENT.kind === "string" ? CURRENT.kind.trim() : "";
+  const formatSuffix = schemaKindLabel
+    ? ` [${escapeHtml(schemaKindLabel.toUpperCase())}]`
+    : "";
+  const byteFieldHint =
+    "Input area tinted blue - Represent byte fields&rsquo; data entry";
   treePane.innerHTML = `<div class="tree-header"><h3>Schema & Values${headingSuffix}${formatSuffix}</h3><h5 class="schema-hint-inline">${byteFieldHint}</h5></div>`;
 
   ensureMergedFormStateCollections({ resetRecordCaches: true });
@@ -10978,12 +12593,18 @@ function renderMergedFormTree(options = {}) {
     specMap.set(key, field);
   });
 
-  mergedFormState.descendantIndex = buildFieldDescendantIndex(CURRENT.fields || []);
+  mergedFormState.descendantIndex = buildFieldDescendantIndex(
+    CURRENT.fields || [],
+  );
 
   const collapseState = ensureCollapsedState();
   const autoCollapse = collapseState.size === 0;
-  const disablePrefillOption = Boolean(options && typeof options === "object" && options.disablePrefill);
-  const skipPrefillOption = Boolean(options && typeof options === "object" && options.skipPrefill);
+  const disablePrefillOption = Boolean(
+    options && typeof options === "object" && options.disablePrefill,
+  );
+  const skipPrefillOption = Boolean(
+    options && typeof options === "object" && options.skipPrefill,
+  );
   let prefillMode = (() => {
     if (!options || typeof options !== "object") {
       return "auto";
@@ -11000,13 +12621,19 @@ function renderMergedFormTree(options = {}) {
     }
     return "auto";
   })();
-  if (!prefillMode || (prefillMode !== "skip" && prefillMode !== "disabled" && prefillMode !== "auto")) {
+  if (
+    !prefillMode ||
+    (prefillMode !== "skip" &&
+      prefillMode !== "disabled" &&
+      prefillMode !== "auto")
+  ) {
     prefillMode = disablePrefillOption ? "disabled" : "auto";
   }
   const disablePrefill = prefillMode === "skip" || prefillMode === "disabled";
-  const renderReason = (options && typeof options === "object" && options.reason)
-    ? String(options.reason)
-    : "";
+  const renderReason =
+    options && typeof options === "object" && options.reason
+      ? String(options.reason)
+      : "";
   const preferRandomNumericDefaults = renderReason === "regenerate";
   const skipSchemaDefaults = renderReason === "regenerate";
   const prefillContext = { preferRandomNumericDefaults, skipSchemaDefaults };
@@ -11043,24 +12670,26 @@ function renderMergedFormTree(options = {}) {
 
   syncTreeDependentActionAvailability(true);
 
-  const validationApi = initializeValidation({
-    queryAllTreePane,
-    groupControlsByPath,
-    status: {
-      setStatus,
-      showReadyStatus,
-      statusElement: statusMsg,
-    },
-    fields: Array.isArray(CURRENT?.fields) ? CURRENT.fields : [],
-    fieldsAccessor: () => Array.isArray(CURRENT?.fields) ? CURRENT.fields : [],
-    helpers: {
-      hasNullAncestor,
-      valueFromControlGroup,
-      refreshRecordSnapshotsForPath,
-      refreshKafkaPreview,
-      primaryActionButton,
-    },
-  }) || {};
+  const validationApi =
+    initializeValidation({
+      queryAllTreePane,
+      groupControlsByPath,
+      status: {
+        setStatus,
+        showReadyStatus,
+        statusElement: statusMsg,
+      },
+      fields: Array.isArray(CURRENT?.fields) ? CURRENT.fields : [],
+      fieldsAccessor: () =>
+        Array.isArray(CURRENT?.fields) ? CURRENT.fields : [],
+      helpers: {
+        hasNullAncestor,
+        valueFromControlGroup,
+        refreshRecordSnapshotsForPath,
+        refreshKafkaPreview,
+        primaryActionButton,
+      },
+    }) || {};
 
   if (typeof validationApi.attachPerFieldValidation === "function") {
     attachPerFieldValidation = validationApi.attachPerFieldValidation;
@@ -11103,11 +12732,15 @@ function renderMergedFormTree(options = {}) {
         mergedFormState.nullSelectionByPath.delete(path);
         return;
       }
-      applyRecordNullState(path, mergedFormState.nullSelectionByPath.get(path), {
-        controlsByPath,
-        specByPath,
-        skipSnapshotRefresh: true,
-      });
+      applyRecordNullState(
+        path,
+        mergedFormState.nullSelectionByPath.get(path),
+        {
+          controlsByPath,
+          specByPath,
+          skipSnapshotRefresh: true,
+        },
+      );
     });
   }
 
@@ -11151,7 +12784,11 @@ function buildFieldTree(specMap) {
 
       let next = current.children.get(segment);
       if (!next) {
-        next = createNode({ path: pathPrefix, displayPath: displayPrefix, segment });
+        next = createNode({
+          path: pathPrefix,
+          displayPath: displayPrefix,
+          segment,
+        });
         current.children.set(segment, next);
       }
 
@@ -11165,7 +12802,13 @@ function buildFieldTree(specMap) {
 }
 
 function renderTreeNode(node, context) {
-  const { collapseState, autoCollapse, prefillContext, disablePrefill, prefillMode } = context;
+  const {
+    collapseState,
+    autoCollapse,
+    prefillContext,
+    disablePrefill,
+    prefillMode,
+  } = context;
   const li = document.createElement("li");
   li.className = "merged-node";
   if (node.path) {
@@ -11175,7 +12818,11 @@ function renderTreeNode(node, context) {
   const astNode = findAstNodeForPath(node.path);
   let rowInfo = null;
   if (node.spec) {
-    rowInfo = createSpecRow(node, astNode, { prefillContext, disablePrefill, prefillMode });
+    rowInfo = createSpecRow(node, astNode, {
+      prefillContext,
+      disablePrefill,
+      prefillMode,
+    });
   } else if (node.children.size > 0) {
     rowInfo = createStructuralRow(node, astNode);
     li.classList.add("structural-node");
@@ -11216,7 +12863,12 @@ function renderTreeNode(node, context) {
   }
 
   if (shouldToggle && nameCell) {
-    const toggle = createToggleButton(li, pathKey, collapseState, initiallyCollapsed);
+    const toggle = createToggleButton(
+      li,
+      pathKey,
+      collapseState,
+      initiallyCollapsed,
+    );
     if (toggle) {
       nameCell.classList.add("has-toggle");
       nameCell.prepend(toggle);
@@ -11235,16 +12887,19 @@ function shouldRenderSpecAsStructural(spec, astNode) {
   if (isAvroRecordPlaceholderSpec(spec)) {
     return true;
   }
-  const schemaKind = typeof CURRENT.kind === "string" ? CURRENT.kind.toLowerCase() : "";
+  const schemaKind =
+    typeof CURRENT.kind === "string" ? CURRENT.kind.toLowerCase() : "";
   if (schemaKind !== "avro") return false;
   const specType = typeof spec.type === "string" ? spec.type.toLowerCase() : "";
   if (specType !== "object") return false;
   if (!astNode || typeof astNode !== "object") return false;
-  const astKind = typeof astNode.kind === "string" ? astNode.kind.toLowerCase() : "";
+  const astKind =
+    typeof astNode.kind === "string" ? astNode.kind.toLowerCase() : "";
   if (astKind === "avro-record") return true;
   if (astKind === "avro-type") {
     const schema = astNode.schema || {};
-    const innerType = typeof schema.type === "string" ? schema.type.toLowerCase() : "";
+    const innerType =
+      typeof schema.type === "string" ? schema.type.toLowerCase() : "";
     if (innerType === "record") {
       return true;
     }
@@ -11277,7 +12932,11 @@ function createSpecRow(node, astNode, renderContext) {
   row.appendChild(nameCell);
 
   const path = spec.path || spec.name;
-  const legacyDisablePrefill = Boolean(renderContext && typeof renderContext === "object" && renderContext.disablePrefill);
+  const legacyDisablePrefill = Boolean(
+    renderContext &&
+      typeof renderContext === "object" &&
+      renderContext.disablePrefill,
+  );
   const requestedPrefillMode = (() => {
     if (!renderContext || typeof renderContext !== "object") {
       return "auto";
@@ -11288,17 +12947,24 @@ function createSpecRow(node, astNode, renderContext) {
     }
     return legacyDisablePrefill ? "disabled" : "auto";
   })();
-  const prefillMode = ["auto", "skip", "disabled"].includes(requestedPrefillMode)
+  const prefillMode = ["auto", "skip", "disabled"].includes(
+    requestedPrefillMode,
+  )
     ? requestedPrefillMode
-    : (legacyDisablePrefill ? "disabled" : "auto");
+    : legacyDisablePrefill
+      ? "disabled"
+      : "auto";
   const prefillDisabled = prefillMode === "skip" || prefillMode === "disabled";
   const skipPrefill = prefillMode === "skip";
   const allowPrefillFallbacks = !skipPrefill;
-  const contextPrefillCandidate = (renderContext && typeof renderContext === "object")
-    ? renderContext.prefillContext
-    : undefined;
+  const contextPrefillCandidate =
+    renderContext && typeof renderContext === "object"
+      ? renderContext.prefillContext
+      : undefined;
   const contextPrefill = prefillDisabled ? undefined : contextPrefillCandidate;
-  const prefilled = prefillDisabled ? undefined : prefillValueFn(spec, contextPrefill);
+  const prefilled = prefillDisabled
+    ? undefined
+    : prefillValueFn(spec, contextPrefill);
   const isEnum = Array.isArray(spec.enum) && spec.enum.length > 0;
   const typeValues = Array.isArray(spec.type) ? spec.type : [spec.type];
   const normalizedTypes = typeValues
@@ -11306,26 +12972,45 @@ function createSpecRow(node, astNode, renderContext) {
     .map((t) => String(t).toLowerCase());
   const isBooleanType = normalizedTypes.includes("boolean");
   const isObjectType = normalizedTypes.includes("object");
-  const primaryType = normalizedTypes.find((t) => t && t !== "null")
-    || (typeof spec.type === "string" ? String(spec.type).toLowerCase() : normalizedTypes[0])
-    || "string";
+  const primaryType =
+    normalizedTypes.find((t) => t && t !== "null") ||
+    (typeof spec.type === "string"
+      ? String(spec.type).toLowerCase()
+      : normalizedTypes[0]) ||
+    "string";
   const fmt = (spec.format || "").toLowerCase();
   const logicalType = (spec.logicalType || "").toLowerCase();
   const decimalMeta = decimalMetadata(spec);
   const patternRegex = safeCompileRegex(spec.pattern);
-  const formatInfo = fmt ? resolveDefaultRegexInfo(spec, primaryType, fmt, null) : null;
-  const logicalInfo = logicalType ? resolveDefaultRegexInfo(spec, primaryType, null, logicalType) : null;
-  const combinedInfo = resolveDefaultRegexInfo(spec, primaryType, fmt, logicalType);
-  const prefillExample = (prefilled !== undefined && prefilled !== null) ? String(prefilled) : null;
-  const isDecimalLike = Boolean(decimalMeta) && primaryType !== "bytes" && primaryType !== "fixed";
+  const formatInfo = fmt
+    ? resolveDefaultRegexInfo(spec, primaryType, fmt, null)
+    : null;
+  const logicalInfo = logicalType
+    ? resolveDefaultRegexInfo(spec, primaryType, null, logicalType)
+    : null;
+  const combinedInfo = resolveDefaultRegexInfo(
+    spec,
+    primaryType,
+    fmt,
+    logicalType,
+  );
+  const prefillExample =
+    prefilled !== undefined && prefilled !== null ? String(prefilled) : null;
+  const isDecimalLike =
+    Boolean(decimalMeta) && primaryType !== "bytes" && primaryType !== "fixed";
   const isByteField = primaryType === "bytes";
   const isFixedBinary = primaryType === "fixed";
   const expectedFixedSize = isFixedBinary ? num(spec.size) : undefined;
   const logicalByteLengthHint = logicalDurationByteLength(spec, logicalType);
   const typeSummary = isEnum
     ? "enum"
-    : (Array.isArray(spec.type) ? (primaryType || "string") : (spec.type || "string"));
-  const compoundSummary = buildCompoundTypeSummary(spec, { primaryType, normalizedTypes });
+    : Array.isArray(spec.type)
+      ? primaryType || "string"
+      : spec.type || "string";
+  const compoundSummary = buildCompoundTypeSummary(spec, {
+    primaryType,
+    normalizedTypes,
+  });
   const typeTooltip = (() => {
     if (compoundSummary) {
       return compoundSummary;
@@ -11339,7 +13024,10 @@ function createSpecRow(node, astNode, renderContext) {
     }
     return String(spec.type || typeSummary);
   })();
-  const typeIconName = iconNameForType(primaryType, { isEnum, normalizedTypes });
+  const typeIconName = iconNameForType(primaryType, {
+    isEnum,
+    normalizedTypes,
+  });
 
   const typeCell = document.createElement("div");
   typeCell.className = "merged-type";
@@ -11370,14 +13058,17 @@ function createSpecRow(node, astNode, renderContext) {
     const select = document.createElement("select");
     select.dataset.path = path;
     select.setAttribute("aria-label", displayPath);
-    spec.enum.forEach(opt => {
+    spec.enum.forEach((opt) => {
       const option = document.createElement("option");
       option.value = opt;
       option.textContent = opt;
       select.appendChild(option);
     });
     const pre = prefilled;
-    select.value = (pre !== undefined && pre !== null && pre !== "") ? String(pre) : spec.enum[0];
+    select.value =
+      pre !== undefined && pre !== null && pre !== ""
+        ? String(pre)
+        : spec.enum[0];
     control = select;
   } else if (isBooleanType) {
     const options = [
@@ -11396,16 +13087,17 @@ function createSpecRow(node, astNode, renderContext) {
       normalizedPre = String(pre).trim().toLowerCase();
     }
 
-    const validValues = new Set(options.map(opt => opt.value));
-    const defaultValue = (normalizedPre && validValues.has(normalizedPre))
-      ? normalizedPre
-      : options[0].value;
+    const validValues = new Set(options.map((opt) => opt.value));
+    const defaultValue =
+      normalizedPre && validValues.has(normalizedPre)
+        ? normalizedPre
+        : options[0].value;
 
     const select = document.createElement("select");
     select.dataset.path = path;
     select.setAttribute("aria-label", displayPath);
 
-    options.forEach(opt => {
+    options.forEach((opt) => {
       const optionEl = document.createElement("option");
       optionEl.value = opt.value;
       optionEl.textContent = opt.label;
@@ -11445,9 +13137,10 @@ function createSpecRow(node, astNode, renderContext) {
       nullOption.value = "null";
       nullOption.textContent = "Null";
       toggle.appendChild(nullOption);
-      const currentMode = mergedFormState.nullSelectionByPath.get(path) === "null"
-        ? "null"
-        : "object";
+      const currentMode =
+        mergedFormState.nullSelectionByPath.get(path) === "null"
+          ? "null"
+          : "object";
       toggle.value = currentMode;
       toggle.addEventListener("change", () => {
         const nextMode = toggle.value === "null" ? "null" : "object";
@@ -11469,7 +13162,9 @@ function createSpecRow(node, astNode, renderContext) {
     input.spellcheck = false;
     input.inputMode = "text";
 
-    const byteLength = (Number.isFinite(expectedFixedSize) ? Number(expectedFixedSize) : logicalByteLengthHint);
+    const byteLength = Number.isFinite(expectedFixedSize)
+      ? Number(expectedFixedSize)
+      : logicalByteLengthHint;
     if (Number.isFinite(byteLength) && byteLength >= 0) {
       input.dataset.byteLength = String(Math.max(0, Math.trunc(byteLength)));
     }
@@ -11485,7 +13180,8 @@ function createSpecRow(node, astNode, renderContext) {
       }
     }
     const normalizedInitial = normalizeHexInput(initialValue);
-    input.value = typeof normalizedInitial === "string" ? normalizedInitial : "";
+    input.value =
+      typeof normalizedInitial === "string" ? normalizedInitial : "";
     input.addEventListener("blur", () => {
       const normalized = normalizeHexInput(input.value);
       if (input.value !== normalized) input.value = normalized;
@@ -11503,7 +13199,11 @@ function createSpecRow(node, astNode, renderContext) {
       input.pattern = patternRegex.source;
     }
     const compoundPlaceholderTypes = new Set(["array", "object", "map"]);
-    if (prefillExample && looksLikeJsonStructure(prefillExample) && compoundPlaceholderTypes.has(primaryType)) {
+    if (
+      prefillExample &&
+      looksLikeJsonStructure(prefillExample) &&
+      compoundPlaceholderTypes.has(primaryType)
+    ) {
       input.placeholder = prefillExample;
     } else {
       input.placeholder = spec.type || "string";
@@ -11540,7 +13240,8 @@ function createSpecRow(node, astNode, renderContext) {
     const readableLabel = CHIP_LABEL_MAP[label] || label;
     const iconName = CHIP_ICON_MAP[label];
     const tipParts = [`${readableLabel}: ${rawValue}`];
-    if (opts.displayValue && opts.displayValue !== rawValue) tipParts.push(opts.displayValue);
+    if (opts.displayValue && opts.displayValue !== rawValue)
+      tipParts.push(opts.displayValue);
     if (opts.description) tipParts.push(opts.description);
     if (opts.example) tipParts.push(`e.g. ${opts.example}`);
     const tip = tipParts.join(" — ");
@@ -11569,7 +13270,7 @@ function createSpecRow(node, astNode, renderContext) {
   pushChip("def", spec.default);
   pushChip("fmt", spec.format, {
     description: formatInfo?.description,
-    example: (formatInfo && prefillExample) ? prefillExample : undefined,
+    example: formatInfo && prefillExample ? prefillExample : undefined,
   });
   pushChip("min", coalesce(spec.minimum, spec.min));
   pushChip("max", coalesce(spec.maximum, spec.max));
@@ -11579,7 +13280,11 @@ function createSpecRow(node, astNode, renderContext) {
     if (!spec.pattern || !patternRegex) return null;
     const sources = [combinedInfo, formatInfo, logicalInfo];
     for (const info of sources) {
-      if (info && info.description && regexSourceEquals(patternRegex, info.regex)) {
+      if (
+        info &&
+        info.description &&
+        regexSourceEquals(patternRegex, info.regex)
+      ) {
         return info.description;
       }
     }
@@ -11593,7 +13298,7 @@ function createSpecRow(node, astNode, renderContext) {
   if (spec.logicalType) {
     pushChip("lt", spec.logicalType, {
       description: logicalInfo?.description,
-      example: (logicalInfo && prefillExample) ? prefillExample : undefined,
+      example: logicalInfo && prefillExample ? prefillExample : undefined,
     });
   }
   if (spec.nullable === true) pushChip("null", "true");
@@ -11604,16 +13309,17 @@ function createSpecRow(node, astNode, renderContext) {
   row.appendChild(trailing);
 
   const astCompound = isAstNodeCompound(astNode);
-  const isCompoundType = normalizedTypes.some((t) => COMPOUND_TYPE_NAMES.has(t))
-    || COMPOUND_TYPE_NAMES.has(primaryType)
-    || astCompound;
+  const isCompoundType =
+    normalizedTypes.some((t) => COMPOUND_TYPE_NAMES.has(t)) ||
+    COMPOUND_TYPE_NAMES.has(primaryType) ||
+    astCompound;
 
   return { row, nameCell, isCompound: isCompoundType };
 }
 
 function createStructuralRow(node, astNode) {
   const row = document.createElement("div");
-  row.className = "merged-row merged-structural"
+  row.className = "merged-row merged-structural";
   const label = node.segment || node.displayPath || node.path || "";
   const tip = node.displayPath || node.path || label;
 
@@ -11642,7 +13348,11 @@ function createStructuralRow(node, astNode) {
     typeChip.setAttribute("aria-label", normalized);
     const iconSpan = document.createElement("span");
     iconSpan.className = "chip-icon";
-    injectSvgIcon(iconSpan, iconNameForType(normalized), normalized.slice(0, 1).toUpperCase());
+    injectSvgIcon(
+      iconSpan,
+      iconNameForType(normalized),
+      normalized.slice(0, 1).toUpperCase(),
+    );
     typeChip.appendChild(iconSpan);
     const hiddenLabel = document.createElement("span");
     hiddenLabel.className = "visually-hidden";
@@ -11676,11 +13386,18 @@ function createStructuralRow(node, astNode) {
 
   const astCompound = isAstNodeCompound(astNode);
   const normalizedLabel = typeLabel ? String(typeLabel).toLowerCase() : "";
-  const isCompoundType = astCompound || (normalizedLabel && COMPOUND_TYPE_NAMES.has(normalizedLabel));
+  const isCompoundType =
+    astCompound ||
+    (normalizedLabel && COMPOUND_TYPE_NAMES.has(normalizedLabel));
   return { row, nameCell, isCompound: isCompoundType };
 }
 
-function createToggleButton(container, pathKey, collapseState, initiallyCollapsed) {
+function createToggleButton(
+  container,
+  pathKey,
+  collapseState,
+  initiallyCollapsed,
+) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "tree-toggle has-tip";
@@ -11846,7 +13563,10 @@ function avroNodeIsCompound(node) {
     if (Array.isArray(directType)) {
       return directType.some((branch) => avroSchemaDictIsCompound(branch));
     }
-    if (typeof directType === "string" && COMPOUND_TYPE_NAMES.has(directType.toLowerCase())) {
+    if (
+      typeof directType === "string" &&
+      COMPOUND_TYPE_NAMES.has(directType.toLowerCase())
+    ) {
       return true;
     }
     if (node.schema) {
@@ -11857,7 +13577,10 @@ function avroNodeIsCompound(node) {
   return false;
 }
 
-function buildCompoundTypeSummary(field, { primaryType, normalizedTypes } = {}) {
+function buildCompoundTypeSummary(
+  field,
+  { primaryType, normalizedTypes } = {},
+) {
   if (!field) return null;
   try {
     const typeSet = new Set();
@@ -11865,7 +13588,8 @@ function buildCompoundTypeSummary(field, { primaryType, normalizedTypes } = {}) 
     if (Array.isArray(directType)) {
       directType.forEach((t) => {
         if (typeof t === "string") typeSet.add(t.toLowerCase());
-        else if (t && typeof t.type === "string") typeSet.add(t.type.toLowerCase());
+        else if (t && typeof t.type === "string")
+          typeSet.add(t.type.toLowerCase());
       });
     } else if (directType) {
       typeSet.add(String(directType).toLowerCase());
@@ -11876,18 +13600,23 @@ function buildCompoundTypeSummary(field, { primaryType, normalizedTypes } = {}) 
         if (t) typeSet.add(String(t).toLowerCase());
       });
     }
-    const hasCompoundType = Array.from(typeSet).some((t) => COMPOUND_TYPE_NAMES.has(t));
+    const hasCompoundType = Array.from(typeSet).some((t) =>
+      COMPOUND_TYPE_NAMES.has(t),
+    );
     if (!hasCompoundType) return null;
 
     const path = field.path || field.name || "";
     if (!path) return null;
 
-    const schemaKind = typeof CURRENT.kind === "string" ? CURRENT.kind.toLowerCase() : "";
+    const schemaKind =
+      typeof CURRENT.kind === "string" ? CURRENT.kind.toLowerCase() : "";
     const helper = getSchemaHelper(schemaKind);
     const node = helper.resolveNode(path);
     if (!node) return null;
     const summary = helper.summarize(node);
-    return typeof summary === "string" && summary.trim() ? summary.trim() : null;
+    return typeof summary === "string" && summary.trim()
+      ? summary.trim()
+      : null;
   } catch (err) {
     console.warn("Failed to build schema summary", err);
   }
@@ -11951,7 +13680,10 @@ function fallbackJsonTypeLabel(node) {
   }
 
   if (Array.isArray(node.enum) && node.enum.length > 0) {
-    const preview = node.enum.slice(0, 3).map((val) => String(val)).join("|");
+    const preview = node.enum
+      .slice(0, 3)
+      .map((val) => String(val))
+      .join("|");
     const suffix = node.enum.length > 3 ? "|…" : "";
     return `enum[${preview}${suffix}]`;
   }
@@ -11969,7 +13701,8 @@ function isJsonObjectLike(node) {
   if (tokens.includes("object")) return true;
   if (isPlainObject(node.properties)) return true;
   if (isPlainObject(node.patternProperties)) return true;
-  if (Object.prototype.hasOwnProperty.call(node, "additionalProperties")) return true;
+  if (Object.prototype.hasOwnProperty.call(node, "additionalProperties"))
+    return true;
   return false;
 }
 
@@ -11997,11 +13730,17 @@ function findJsonSchemaNode(root, fieldPath) {
   let current = root;
   for (const part of parts) {
     if (!isPlainObject(current)) return null;
-    if (isPlainObject(current.properties) && Object.prototype.hasOwnProperty.call(current.properties, part)) {
+    if (
+      isPlainObject(current.properties) &&
+      Object.prototype.hasOwnProperty.call(current.properties, part)
+    ) {
       current = current.properties[part];
       continue;
     }
-    if (isPlainObject(current.patternProperties) && Object.prototype.hasOwnProperty.call(current.patternProperties, part)) {
+    if (
+      isPlainObject(current.patternProperties) &&
+      Object.prototype.hasOwnProperty.call(current.patternProperties, part)
+    ) {
       current = current.patternProperties[part];
       continue;
     }
@@ -12024,7 +13763,9 @@ function summarizeJsonSchemaNode(node, depth = 0) {
       for (let idx = 0; idx < propKeys.length; idx += 1) {
         const key = propKeys[idx];
         const child = props[key];
-        const summary = summarizeJsonSchemaNode(child, depth + 1) || fallbackJsonTypeLabel(child);
+        const summary =
+          summarizeJsonSchemaNode(child, depth + 1) ||
+          fallbackJsonTypeLabel(child);
         entries.push(`${key}: ${summary}`);
         if (entries.length >= SCHEMA_SUMMARY_MAX_CHILDREN) {
           if (idx < propKeys.length - 1) entries.push("…");
@@ -12034,14 +13775,18 @@ function summarizeJsonSchemaNode(node, depth = 0) {
       return `object { ${entries.join(", ")} }`;
     }
 
-    const patterns = isPlainObject(node.patternProperties) ? node.patternProperties : null;
+    const patterns = isPlainObject(node.patternProperties)
+      ? node.patternProperties
+      : null;
     const patternKeys = patterns ? Object.keys(patterns) : [];
     if (patternKeys.length > 0) {
       const entries = [];
       for (let idx = 0; idx < patternKeys.length; idx += 1) {
         const key = patternKeys[idx];
         const child = patterns[key];
-        const summary = summarizeJsonSchemaNode(child, depth + 1) || fallbackJsonTypeLabel(child);
+        const summary =
+          summarizeJsonSchemaNode(child, depth + 1) ||
+          fallbackJsonTypeLabel(child);
         entries.push(`${key}: ${summary}`);
         if (entries.length >= SCHEMA_SUMMARY_MAX_CHILDREN) {
           if (idx < patternKeys.length - 1) entries.push("…");
@@ -12055,7 +13800,9 @@ function summarizeJsonSchemaNode(node, depth = 0) {
       const additional = node.additionalProperties;
       if (additional === true) return "map<any>";
       if (additional === false) return "object { }";
-      const summary = summarizeJsonSchemaNode(additional, depth + 1) || fallbackJsonTypeLabel(additional);
+      const summary =
+        summarizeJsonSchemaNode(additional, depth + 1) ||
+        fallbackJsonTypeLabel(additional);
       return `map<${summary}>`;
     }
 
@@ -12068,7 +13815,9 @@ function summarizeJsonSchemaNode(node, depth = 0) {
       const entries = [];
       for (let idx = 0; idx < items.length; idx += 1) {
         const item = items[idx];
-        const summary = summarizeJsonSchemaNode(item, depth + 1) || fallbackJsonTypeLabel(item);
+        const summary =
+          summarizeJsonSchemaNode(item, depth + 1) ||
+          fallbackJsonTypeLabel(item);
         if (summary) entries.push(summary);
         if (entries.length >= SCHEMA_SUMMARY_MAX_CHILDREN) {
           if (idx < items.length - 1) entries.push("…");
@@ -12079,7 +13828,9 @@ function summarizeJsonSchemaNode(node, depth = 0) {
       return `array[${entries.join(", ")}]`;
     }
     if (isPlainObject(items)) {
-      const summary = summarizeJsonSchemaNode(items, depth + 1) || fallbackJsonTypeLabel(items);
+      const summary =
+        summarizeJsonSchemaNode(items, depth + 1) ||
+        fallbackJsonTypeLabel(items);
       return `array<${summary}>`;
     }
     return "array";
@@ -12139,10 +13890,14 @@ function selectAvroUnionBranch(node, fieldName) {
 
 function summarizeAvroSchemaDict(schema) {
   if (!schema || typeof schema !== "object") return null;
-  const type = typeof schema.type === "string" ? schema.type.toLowerCase() : null;
+  const type =
+    typeof schema.type === "string" ? schema.type.toLowerCase() : null;
   if (!type) return null;
   if (type === "enum" && Array.isArray(schema.symbols)) {
-    const preview = schema.symbols.slice(0, 3).map((val) => String(val)).join("|");
+    const preview = schema.symbols
+      .slice(0, 3)
+      .map((val) => String(val))
+      .join("|");
     const suffix = schema.symbols.length > 3 ? "|…" : "";
     return `enum[${preview}${suffix}]`;
   }
@@ -12191,7 +13946,9 @@ function summarizeAvroNode(node, depth = 0) {
       for (let idx = 0; idx < fields.length; idx += 1) {
         const field = fields[idx];
         if (!field || typeof field.name !== "string") continue;
-        const summary = summarizeAvroNode(field.schema, depth + 1) || fallbackAvroLabel(field.schema);
+        const summary =
+          summarizeAvroNode(field.schema, depth + 1) ||
+          fallbackAvroLabel(field.schema);
         entries.push(`${field.name}: ${summary}`);
         if (entries.length >= SCHEMA_SUMMARY_MAX_CHILDREN) {
           if (idx < fields.length - 1) entries.push("…");
@@ -12201,11 +13958,15 @@ function summarizeAvroNode(node, depth = 0) {
       return `object { ${entries.join(", ")} }`;
     }
     case "avro-array": {
-      const summary = summarizeAvroNode(node.items, depth + 1) || fallbackAvroLabel(node.items);
+      const summary =
+        summarizeAvroNode(node.items, depth + 1) ||
+        fallbackAvroLabel(node.items);
       return summary ? `array<${summary}>` : "array";
     }
     case "avro-map": {
-      const summary = summarizeAvroNode(node.values, depth + 1) || fallbackAvroLabel(node.values);
+      const summary =
+        summarizeAvroNode(node.values, depth + 1) ||
+        fallbackAvroLabel(node.values);
       return summary ? `map<${summary}>` : "map";
     }
     case "avro-union": {
@@ -12213,7 +13974,8 @@ function summarizeAvroNode(node, depth = 0) {
       if (options.length === 0) return "union";
       const pieces = [];
       for (const option of options) {
-        const summary = summarizeAvroNode(option, depth + 1) || fallbackAvroLabel(option);
+        const summary =
+          summarizeAvroNode(option, depth + 1) || fallbackAvroLabel(option);
         if (summary) pieces.push(summary);
       }
       const unique = [];
@@ -12255,7 +14017,7 @@ function queryAllTreePane(selector) {
 function groupControlsByPath() {
   const map = new Map();
   const inputs = queryAllTreePane("[data-path]");
-  inputs.forEach(el => {
+  inputs.forEach((el) => {
     const key = el.dataset.path;
     if (!map.has(key)) map.set(key, []);
     map.get(key).push(el);
@@ -12281,7 +14043,7 @@ function valueFromControlGroup(controls) {
 }
 
 function coalesce(a, b) {
-  return (a !== undefined && a !== null) ? a : b;
+  return a !== undefined && a !== null ? a : b;
 }
 
 const SAMPLE_TEMPORAL_LITERALS = {
@@ -12347,7 +14109,9 @@ function temporalStringForLogicalType(logicalType) {
 }
 
 function sampleTemporalStringLiteral(fmt, logicalType) {
-  return temporalStringForFormat(fmt) ?? temporalStringForLogicalType(logicalType);
+  return (
+    temporalStringForFormat(fmt) ?? temporalStringForLogicalType(logicalType)
+  );
 }
 
 function sampleTemporalNumber(logicalType) {
@@ -12392,13 +14156,16 @@ function looksLikeJsonStructure(value) {
   if (typeof value !== "string") return false;
   const trimmed = value.trim();
   if (!trimmed) return false;
-  return (trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"));
+  return (
+    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"))
+  );
 }
-
 
 const ISO_DATE_PARTS = /^([+-]?\d{4,})-(\d{2})-(\d{2})$/;
 const ISO_TIME_PARTS = /^(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?$/;
-const ISO_TIMESTAMP_PARTS = /^([+-]?\d{4,})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})?$/;
+const ISO_TIMESTAMP_PARTS =
+  /^([+-]?\d{4,})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})?$/;
 
 const MILLIS_PER_SECOND = 1000n;
 const MICROS_PER_MILLI = 1000n;
@@ -12418,11 +14185,26 @@ function bigIntFromDigits(text) {
   }
 }
 
-function validateUtcComponents(year, month, day, hour = 0, minute = 0, second = 0) {
-  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) {
+function validateUtcComponents(
+  year,
+  month,
+  day,
+  hour = 0,
+  minute = 0,
+  second = 0,
+) {
+  if (
+    !Number.isFinite(year) ||
+    !Number.isFinite(month) ||
+    !Number.isFinite(day)
+  ) {
     return null;
   }
-  if (!Number.isFinite(hour) || !Number.isFinite(minute) || !Number.isFinite(second)) {
+  if (
+    !Number.isFinite(hour) ||
+    !Number.isFinite(minute) ||
+    !Number.isFinite(second)
+  ) {
     return null;
   }
   const millis = Date.UTC(year, month - 1, day, hour, minute, second);
@@ -12431,12 +14213,12 @@ function validateUtcComponents(year, month, day, hour = 0, minute = 0, second = 
   }
   const check = new Date(millis);
   if (
-    check.getUTCFullYear() !== year
-    || check.getUTCMonth() !== month - 1
-    || check.getUTCDate() !== day
-    || check.getUTCHours() !== hour
-    || check.getUTCMinutes() !== minute
-    || check.getUTCSeconds() !== second
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day ||
+    check.getUTCHours() !== hour ||
+    check.getUTCMinutes() !== minute ||
+    check.getUTCSeconds() !== second
   ) {
     return null;
   }
@@ -12471,15 +14253,15 @@ function parseIsoTimeToUnit(value, precision) {
   const minute = Number.parseInt(match[2], 10);
   const second = Number.parseInt(match[3], 10);
   if (
-    !Number.isFinite(hour)
-    || !Number.isFinite(minute)
-    || !Number.isFinite(second)
-    || hour < 0
-    || hour > 23
-    || minute < 0
-    || minute > 59
-    || second < 0
-    || second > 59
+    !Number.isFinite(hour) ||
+    !Number.isFinite(minute) ||
+    !Number.isFinite(second) ||
+    hour < 0 ||
+    hour > 23 ||
+    minute < 0 ||
+    minute > 59 ||
+    second < 0 ||
+    second > 59
   ) {
     return null;
   }
@@ -12514,7 +14296,14 @@ function parseIsoTimestampToUnit(value, precision, treatAsLocal) {
   const hour = Number.parseInt(match[4], 10);
   const minute = Number.parseInt(match[5], 10);
   const second = Number.parseInt(match[6], 10);
-  const baseMillis = validateUtcComponents(year, month, day, hour, minute, second);
+  const baseMillis = validateUtcComponents(
+    year,
+    month,
+    day,
+    hour,
+    minute,
+    second,
+  );
   if (baseMillis === null) {
     return null;
   }
@@ -12543,7 +14332,10 @@ function parseIsoTimestampToUnit(value, precision, treatAsLocal) {
     return (baseMillisBig * MICROS_PER_MILLI + microsPart).toString();
   }
   if (precision === 9) {
-    return (baseMillisBig * MICROS_PER_MILLI * NANOS_PER_MICRO + nanosPart).toString();
+    return (
+      baseMillisBig * MICROS_PER_MILLI * NANOS_PER_MICRO +
+      nanosPart
+    ).toString();
   }
   return null;
 }
@@ -12596,7 +14388,8 @@ function validateMergedFormInputs() {
     const validation = validateValueAgainstSpec(value, spec) || {};
     const ok = validation.ok === true;
     if (!ok) {
-      const message = validation.msg || `“${spec?.name ?? path ?? "field"}” is invalid.`;
+      const message =
+        validation.msg || `“${spec?.name ?? path ?? "field"}” is invalid.`;
       return { ok: false, message, path, controls };
     }
   }
@@ -12610,12 +14403,15 @@ function enforceFormValidity() {
     return { ok: true };
   }
 
-  const message = validation.message || "Please correct the highlighted fields.";
+  const message =
+    validation.message || "Please correct the highlighted fields.";
   setStatus(message, "err");
 
   const controls = Array.isArray(validation.controls)
     ? validation.controls
-    : (validation.controls ? [validation.controls] : []);
+    : validation.controls
+      ? [validation.controls]
+      : [];
 
   controls.forEach((ctrl) => {
     if (ctrl && ctrl.classList) {
@@ -12646,7 +14442,7 @@ function buildInstanceFromForm() {
     flatRaw[key] = valueFromControlGroup(controls);
   });
 
-  (CURRENT.fields || []).forEach(f => {
+  (CURRENT.fields || []).forEach((f) => {
     const key = fieldPathKey(f);
     if (!key || hasNullAncestor(key)) return;
     if (!Object.prototype.hasOwnProperty.call(flatRaw, key)) {
@@ -12667,7 +14463,8 @@ function buildInstanceFromForm() {
       const info = err && err.coercion;
       coercionErrors.push({
         path: (info && info.path) || path,
-        message: (info && info.message) || (err && err.message) || "Invalid value.",
+        message:
+          (info && info.message) || (err && err.message) || "Invalid value.",
       });
     }
   });
@@ -12683,7 +14480,7 @@ function buildInstanceFromForm() {
 }
 
 function coerceBySpec(raw, spec) {
-  let t = (spec && spec.type ? String(spec.type).toLowerCase() : "");
+  let t = spec && spec.type ? String(spec.type).toLowerCase() : "";
   if (Array.isArray(spec?.enum) && spec.enum.length > 0) return String(raw);
 
   if (spec && Object.prototype.hasOwnProperty.call(spec, "const")) {
@@ -12703,7 +14500,7 @@ function coerceBySpec(raw, spec) {
   if (decimalMeta && !treatAsBinaryDecimal) {
     t = "decimal";
   }
-  const allowNull = (spec?.nullable === true) || t === "null";
+  const allowNull = spec?.nullable === true || t === "null";
   const fieldLabel = spec?.name ?? "field";
   const logicalDurationHint = logicalDurationByteLength(spec, logicalType);
   const raiseCoercionError = (message) => {
@@ -12716,9 +14513,8 @@ function coerceBySpec(raw, spec) {
   };
 
   if (allowNull && (s === "" || isNullLiteral(s))) {
-    const schemaKind = typeof CURRENT?.kind === "string"
-      ? CURRENT.kind.toLowerCase()
-      : "";
+    const schemaKind =
+      typeof CURRENT?.kind === "string" ? CURRENT.kind.toLowerCase() : "";
     const isEmptyPlaceholder = s === "";
     const isNullOnlySpec = (() => {
       if (baseType === "null") {
@@ -12736,12 +14532,20 @@ function coerceBySpec(raw, spec) {
         if (typeof firstType === "string") {
           return firstType.toLowerCase() === "null";
         }
-        if (firstType && typeof firstType === "object" && typeof firstType.type === "string") {
+        if (
+          firstType &&
+          typeof firstType === "object" &&
+          typeof firstType.type === "string"
+        ) {
           return firstType.type.toLowerCase() === "null";
         }
         return false;
       }
-      if (declaredType && typeof declaredType === "object" && typeof declaredType.type === "string") {
+      if (
+        declaredType &&
+        typeof declaredType === "object" &&
+        typeof declaredType.type === "string"
+      ) {
         return declaredType.type.toLowerCase() === "null";
       }
       return false;
@@ -12768,19 +14572,28 @@ function coerceBySpec(raw, spec) {
 
       let literal = s;
       if (logicalType) {
-        const normalizedTemporal = normalizeTemporalIntegerLiteral(raw, logicalType);
-        if (typeof normalizedTemporal === "string" && normalizedTemporal.trim() !== "") {
+        const normalizedTemporal = normalizeTemporalIntegerLiteral(
+          raw,
+          logicalType,
+        );
+        if (
+          typeof normalizedTemporal === "string" &&
+          normalizedTemporal.trim() !== ""
+        ) {
           literal = normalizedTemporal;
         }
       }
 
       const parsed = parseIntegerLiteral(literal);
-      const avroType = (spec?.avroType ? String(spec.avroType).toLowerCase() : "");
-      const fallbackExpected = avroType === "int"
-        ? "an Avro int"
-        : avroType === "long"
-          ? "an Avro long"
-          : "an integer";
+      const avroType = spec?.avroType
+        ? String(spec.avroType).toLowerCase()
+        : "";
+      const fallbackExpected =
+        avroType === "int"
+          ? "an Avro int"
+          : avroType === "long"
+            ? "an Avro long"
+            : "an integer";
       const expectedMessage = `“${fieldLabel}” must be ${fallbackExpected}.`;
 
       if (!parsed) {
@@ -12797,7 +14610,12 @@ function coerceBySpec(raw, spec) {
 
       const rangeMessage = (() => {
         if (avroType === "int" || avroType === "long") {
-          return buildAvroRangeMessage(fieldLabel, avroType, avroMin ?? minNum, avroMax ?? maxNum);
+          return buildAvroRangeMessage(
+            fieldLabel,
+            avroType,
+            avroMin ?? minNum,
+            avroMax ?? maxNum,
+          );
         }
         if (minNum !== undefined && maxNum !== undefined) {
           return `“${fieldLabel}” must be between ${minNum} and ${maxNum}.`;
@@ -12819,16 +14637,22 @@ function coerceBySpec(raw, spec) {
           const multipleBig = parseIntegerLikeToBigInt(multipleOf);
           if (multipleBig && multipleBig !== 0n) {
             if (bigValue % multipleBig !== 0n) {
-              raiseCoercionError(`“${fieldLabel}” must be a multiple of ${multipleOf}.`);
+              raiseCoercionError(
+                `“${fieldLabel}” must be a multiple of ${multipleOf}.`,
+              );
             }
             return;
           }
         }
         if (numericValue === null || !Number.isFinite(numericValue)) {
-          raiseCoercionError(`“${fieldLabel}” must be a multiple of ${multipleOf}.`);
+          raiseCoercionError(
+            `“${fieldLabel}” must be a multiple of ${multipleOf}.`,
+          );
         }
         if (!isMultipleWithinTolerance(numericValue, multipleOf)) {
-          raiseCoercionError(`“${fieldLabel}” must be a multiple of ${multipleOf}.`);
+          raiseCoercionError(
+            `“${fieldLabel}” must be a multiple of ${multipleOf}.`,
+          );
         }
       };
 
@@ -12878,7 +14702,9 @@ function coerceBySpec(raw, spec) {
       const normalized = normalizeDecimalInput(s, decimalMeta);
       if (!normalized) {
         const name = spec?.name ?? "field";
-        raiseCoercionError(`“${name}” must be ${decimalExpectation(decimalMeta)}.`);
+        raiseCoercionError(
+          `“${name}” must be ${decimalExpectation(decimalMeta)}.`,
+        );
       }
       return normalized.normalized;
     }
@@ -12889,14 +14715,22 @@ function coerceBySpec(raw, spec) {
     case "bytes": {
       if (s === "") {
         if (Number.isFinite(logicalDurationHint) && logicalDurationHint > 0) {
-          return Array.from({ length: Math.trunc(logicalDurationHint) }, () => 0);
+          return Array.from(
+            { length: Math.trunc(logicalDurationHint) },
+            () => 0,
+          );
         }
         return [];
       }
       if (decimalBytesDetails) {
-        const parsedDecimalBytes = parseDecimalByteInputFromString(s, decimalBytesDetails);
+        const parsedDecimalBytes = parseDecimalByteInputFromString(
+          s,
+          decimalBytesDetails,
+        );
         if (!parsedDecimalBytes) {
-          raiseCoercionError(`“${fieldLabel}” must be ${decimalBytesExpectation(decimalBytesDetails)}.`);
+          raiseCoercionError(
+            `“${fieldLabel}” must be ${decimalBytesExpectation(decimalBytesDetails)}.`,
+          );
         }
         return parsedDecimalBytes.bytes;
       }
@@ -12904,10 +14738,17 @@ function coerceBySpec(raw, spec) {
       try {
         parsed = hexStringToBytes(s);
       } catch {
-        raiseCoercionError(`“${fieldLabel}” must be a spaced hexadecimal string.`);
+        raiseCoercionError(
+          `“${fieldLabel}” must be a spaced hexadecimal string.`,
+        );
       }
-      if (Number.isFinite(logicalDurationHint) && parsed.length !== Math.trunc(logicalDurationHint)) {
-        raiseCoercionError(`“${fieldLabel}” must contain exactly ${Math.trunc(logicalDurationHint)} bytes.`);
+      if (
+        Number.isFinite(logicalDurationHint) &&
+        parsed.length !== Math.trunc(logicalDurationHint)
+      ) {
+        raiseCoercionError(
+          `“${fieldLabel}” must contain exactly ${Math.trunc(logicalDurationHint)} bytes.`,
+        );
       }
       return parsed;
     }
@@ -12922,12 +14763,22 @@ function coerceBySpec(raw, spec) {
         return [];
       }
       if (decimalBytesDetails) {
-        const parsedDecimalBytes = parseDecimalByteInputFromString(s, decimalBytesDetails);
+        const parsedDecimalBytes = parseDecimalByteInputFromString(
+          s,
+          decimalBytesDetails,
+        );
         if (!parsedDecimalBytes) {
-          raiseCoercionError(`“${fieldLabel}” must be ${decimalBytesExpectation(decimalBytesDetails)}.`);
+          raiseCoercionError(
+            `“${fieldLabel}” must be ${decimalBytesExpectation(decimalBytesDetails)}.`,
+          );
         }
-        if (Number.isFinite(fixedSize) && parsedDecimalBytes.bytes.length !== fixedSize) {
-          raiseCoercionError(`“${fieldLabel}” must contain exactly ${fixedSize} bytes.`);
+        if (
+          Number.isFinite(fixedSize) &&
+          parsedDecimalBytes.bytes.length !== fixedSize
+        ) {
+          raiseCoercionError(
+            `“${fieldLabel}” must contain exactly ${fixedSize} bytes.`,
+          );
         }
         return parsedDecimalBytes.bytes;
       }
@@ -12935,29 +14786,39 @@ function coerceBySpec(raw, spec) {
       try {
         parsed = hexStringToBytes(s);
       } catch {
-        raiseCoercionError(`“${fieldLabel}” must be a spaced hexadecimal string.`);
+        raiseCoercionError(
+          `“${fieldLabel}” must be a spaced hexadecimal string.`,
+        );
       }
       if (Number.isFinite(fixedSize) && parsed.length !== fixedSize) {
-        raiseCoercionError(`“${fieldLabel}” must contain exactly ${fixedSize} bytes.`);
+        raiseCoercionError(
+          `“${fieldLabel}” must contain exactly ${fixedSize} bytes.`,
+        );
       }
       return parsed;
     }
 
     case "array": {
-      if (s === "") return [];                // treat empty as empty array
-      try { const v = JSON.parse(s); return Array.isArray(v) ? v : []; }
-      catch { return []; }
+      if (s === "") return []; // treat empty as empty array
+      try {
+        const v = JSON.parse(s);
+        return Array.isArray(v) ? v : [];
+      } catch {
+        return [];
+      }
     }
     case "map":
     case "object": {
-      if (s === "") return {};                // treat empty as empty object/map
+      if (s === "") return {}; // treat empty as empty object/map
       try {
         const v = JSON.parse(s);
-        return (v && typeof v === "object" && !Array.isArray(v)) ? v : {};
-      } catch { return {}; }
+        return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+      } catch {
+        return {};
+      }
     }
     default:
-      return s || (spec?.name || "val");
+      return s || spec?.name || "val";
   }
 }
 
@@ -12968,22 +14829,27 @@ function expandFlat(map) {
     let cur = root;
     for (let i = 0; i < parts.length; i++) {
       const p = parts[i];
-      const last = (i === parts.length - 1);
+      const last = i === parts.length - 1;
       if (last) {
         const existing = cur[p];
         if (
-          existing
-          && typeof existing === "object"
-          && existing !== null
-          && !Array.isArray(existing)
-          && (typeof value !== "object" || value === null || Array.isArray(value))
+          existing &&
+          typeof existing === "object" &&
+          existing !== null &&
+          !Array.isArray(existing) &&
+          (typeof value !== "object" || value === null || Array.isArray(value))
         ) {
           continue;
         }
         cur[p] = value;
       } else {
         const existing = cur[p];
-        if (!existing || typeof existing !== "object" || existing === null || Array.isArray(existing)) {
+        if (
+          !existing ||
+          typeof existing !== "object" ||
+          existing === null ||
+          Array.isArray(existing)
+        ) {
           cur[p] = {};
         }
         cur = cur[p];
@@ -13015,12 +14881,17 @@ if (btnRegenerate) {
 // ---------- Primary action ----------
 if (primaryActionButton && usesLegacyExport) {
   primaryActionButton.addEventListener("click", async () => {
-    if (!CURRENT.kind) { setStatus("Load a schema first.", "err"); return; }
+    if (!CURRENT.kind) {
+      setStatus("Load a schema first.", "err");
+      return;
+    }
 
     // Block action if any field invalid (safety; blur handlers already enforce)
     const inputs = queryAllTreePane("[data-path]");
     const specByPath = {};
-    (CURRENT.fields || []).forEach(f => { specByPath[f.path || f.name] = f; });
+    (CURRENT.fields || []).forEach((f) => {
+      specByPath[f.path || f.name] = f;
+    });
 
     for (const el of inputs) {
       const path = el?.dataset?.path;
@@ -13031,7 +14902,8 @@ if (primaryActionButton && usesLegacyExport) {
       if (!ok) {
         setStatus(msg, "err");
         el.classList.add("invalid");
-        el.focus(); el.select && el.select();
+        el.focus();
+        el.select && el.select();
         return;
       }
     }
@@ -13043,10 +14915,15 @@ if (primaryActionButton && usesLegacyExport) {
       if (err?.coercionErrors?.length) {
         const first = err.coercionErrors[0];
         setStatus(first.message, "err");
-        const target = queryAllTreePane("[data-path]").find((el) => el.dataset.path === first.path);
+        const target = queryAllTreePane("[data-path]").find(
+          (el) => el.dataset.path === first.path,
+        );
         if (target) {
           target.classList.add("invalid");
-          setTimeout(() => { target.focus(); target.select && target.select(); }, 0);
+          setTimeout(() => {
+            target.focus();
+            target.select && target.select();
+          }, 0);
         }
         return;
       }
@@ -13055,7 +14932,11 @@ if (primaryActionButton && usesLegacyExport) {
       return;
     }
 
-    console.log("Export payload ->", { kind: CURRENT.kind, schema: CURRENT.flattened_schema, instance });
+    console.log("Export payload ->", {
+      kind: CURRENT.kind,
+      schema: CURRENT.flattened_schema,
+      instance,
+    });
 
     try {
       const exportUrl = API_ENDPOINTS.export;
@@ -13090,9 +14971,12 @@ if (primaryActionButton && usesLegacyExport) {
       if (ctype.includes("application/zip")) {
         filename = "export_debug.zip";
         const errHdr = res.headers.get("X-Validation-Error");
-        setStatus(errHdr
-          ? `Validation failed — ${errHdr}. Downloaded debug ZIP (see error.txt).`
-          : `Validation failed. Downloaded debug ZIP (see error.txt).`, "err");
+        setStatus(
+          errHdr
+            ? `Validation failed — ${errHdr}. Downloaded debug ZIP (see error.txt).`
+            : `Validation failed. Downloaded debug ZIP (see error.txt).`,
+          "err",
+        );
       } else if (ctype.includes("application/avro")) {
         filename = "export.avro";
         setStatus("Avro export complete.", "ok");
@@ -13107,7 +14991,6 @@ if (primaryActionButton && usesLegacyExport) {
       a.download = filename;
       a.click();
       URL.revokeObjectURL(url);
-
     } catch (err) {
       const exportUrl = API_ENDPOINTS.export;
       setStatus(`Network error calling ${exportUrl}`, "err");
@@ -13143,16 +15026,27 @@ async function handleSendClick() {
         setStatus("Connect to the Schema Registry before sending.", "err");
         return;
       case "invalid-partition":
-        setStatus(previewResult.message || "Kafka partition must be a non-negative integer.", "err");
+        setStatus(
+          previewResult.message ||
+            "Kafka partition must be a non-negative integer.",
+          "err",
+        );
         return;
       case "coercion-error": {
-        const firstError = Array.isArray(previewResult.coercionErrors) && previewResult.coercionErrors.length > 0
-          ? previewResult.coercionErrors[0]
-          : null;
-        const message = firstError?.message || previewResult.message || "Failed to prepare message payload.";
+        const firstError =
+          Array.isArray(previewResult.coercionErrors) &&
+          previewResult.coercionErrors.length > 0
+            ? previewResult.coercionErrors[0]
+            : null;
+        const message =
+          firstError?.message ||
+          previewResult.message ||
+          "Failed to prepare message payload.";
         setStatus(message, "err");
         if (firstError?.path) {
-          const target = queryAllTreePane("[data-path]").find((el) => el.dataset.path === firstError.path);
+          const target = queryAllTreePane("[data-path]").find(
+            (el) => el.dataset.path === firstError.path,
+          );
           if (target) {
             target.classList.add("invalid");
             setTimeout(() => {
@@ -13167,7 +15061,10 @@ async function handleSendClick() {
       }
       case "build-error":
       case "serialization-error":
-        setStatus(previewResult.message || "Failed to prepare message payload.", "err");
+        setStatus(
+          previewResult.message || "Failed to prepare message payload.",
+          "err",
+        );
         return;
       case "missing-schema":
         setStatus("Load a schema first.", "err");
@@ -13187,9 +15084,10 @@ async function handleSendClick() {
   }
 
   if (isKafkaProducer) {
-    const topicValue = payload.kafka && typeof payload.kafka.topic === "string"
-      ? payload.kafka.topic.trim()
-      : "";
+    const topicValue =
+      payload.kafka && typeof payload.kafka.topic === "string"
+        ? payload.kafka.topic.trim()
+        : "";
     if (!topicValue) {
       setStatus("Select or enter a Kafka topic before sending.", "err");
       if (kafkaTopicInput) {
@@ -13207,7 +15105,10 @@ async function handleSendClick() {
 
     const payloadForSend = buildPayloadForTransport(payload);
     const serializedPayload = stringifyJsonValue(payloadForSend);
-    if (typeof serializedPayload !== "string" || serializedPayload.length === 0) {
+    if (
+      typeof serializedPayload !== "string" ||
+      serializedPayload.length === 0
+    ) {
       setStatus("Failed to prepare message payload.", "err");
       return;
     }
@@ -13226,26 +15127,32 @@ async function handleSendClick() {
     }
 
     if (!res.ok) {
-      const message = data && typeof data === "object" && data.error
-        ? data.error
-        : `Producer send failed (${res.status}).`;
+      const message =
+        data && typeof data === "object" && data.error
+          ? data.error
+          : `Producer send failed (${res.status}).`;
       setStatus(message, "err");
       return;
     }
 
-    const statusLabel = data && typeof data === "object" && data.status ? data.status : "queued";
+    const statusLabel =
+      data && typeof data === "object" && data.status ? data.status : "queued";
     const ackValue = data && typeof data === "object" ? data.ack : null;
-    const transportDetails = data && typeof data === "object" ? data.transport : null;
+    const transportDetails =
+      data && typeof data === "object" ? data.transport : null;
     const ackMessages = buildAckMessages(ackValue);
 
     if (
-      Array.isArray(ackMessages)
-      && ackMessages.length === 0
-      && transportDetails
-      && typeof transportDetails === "object"
+      Array.isArray(ackMessages) &&
+      ackMessages.length === 0 &&
+      transportDetails &&
+      typeof transportDetails === "object"
     ) {
       const extraMessages = [];
-      const transportTopic = typeof transportDetails.topic === "string" ? transportDetails.topic.trim() : "";
+      const transportTopic =
+        typeof transportDetails.topic === "string"
+          ? transportDetails.topic.trim()
+          : "";
       if (transportTopic) {
         extraMessages.push(`Kafka target topic “${transportTopic}”.`);
       }
@@ -13260,7 +15167,8 @@ async function handleSendClick() {
       }
     }
 
-    const kafkaAck = ackValue && typeof ackValue === "object" ? ackValue.kafka : null;
+    const kafkaAck =
+      ackValue && typeof ackValue === "object" ? ackValue.kafka : null;
     const statusKind = assessKafkaAckStatus(kafkaAck);
 
     let suffix = "";
@@ -13282,10 +15190,13 @@ async function handleSendClick() {
       }
     }
 
-    const baseMessage = statusKind === "err"
-      ? `Message ${statusLabel}, but delivery failed.`
-      : `Message ${statusLabel}.`;
-    const finalMessage = suffix ? `${baseMessage} ${suffix}`.trim() : baseMessage;
+    const baseMessage =
+      statusKind === "err"
+        ? `Message ${statusLabel}, but delivery failed.`
+        : `Message ${statusLabel}.`;
+    const finalMessage = suffix
+      ? `${baseMessage} ${suffix}`.trim()
+      : baseMessage;
     setStatus(finalMessage, statusKind);
   } catch (err) {
     console.error("Failed to send message:", err);
@@ -13298,7 +15209,10 @@ async function handleSendClick() {
 }
 
 if (appPropsFileInput) {
-  appPropsFileInput.addEventListener("change", handleAppPropsFileSelectionChange);
+  appPropsFileInput.addEventListener(
+    "change",
+    handleAppPropsFileSelectionChange,
+  );
 }
 
 if (btnAppPropsUse) {
@@ -13306,11 +15220,17 @@ if (btnAppPropsUse) {
 }
 
 if (appPropsMessageCheckbox) {
-  appPropsMessageCheckbox.addEventListener("change", handleAppPropsMessageHeaderChange);
+  appPropsMessageCheckbox.addEventListener(
+    "change",
+    handleAppPropsMessageHeaderChange,
+  );
 }
 
 if (appPropsKafkaCheckbox) {
-  appPropsKafkaCheckbox.addEventListener("change", handleAppPropsKafkaHeaderChange);
+  appPropsKafkaCheckbox.addEventListener(
+    "change",
+    handleAppPropsKafkaHeaderChange,
+  );
 }
 
 if (btnSend) {
@@ -13329,11 +15249,23 @@ if (isKafkaConsumer) {
   if (btnNext) {
     btnNext.addEventListener("click", handleConsumerNextClick);
   }
-  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-    window.addEventListener(CONSUMER_EVENT_NAMES.subscribe, handleConsumerSubscribeEvent);
-    window.addEventListener(CONSUMER_EVENT_NAMES.unsubscribe, handleConsumerUnsubscribeEvent);
+  if (
+    typeof window !== "undefined" &&
+    typeof window.addEventListener === "function"
+  ) {
+    window.addEventListener(
+      CONSUMER_EVENT_NAMES.subscribe,
+      handleConsumerSubscribeEvent,
+    );
+    window.addEventListener(
+      CONSUMER_EVENT_NAMES.unsubscribe,
+      handleConsumerUnsubscribeEvent,
+    );
     window.addEventListener(CONSUMER_EVENT_NAMES.next, handleConsumerNextEvent);
-    window.addEventListener(CONSUMER_EVENT_NAMES.message, handleConsumerMessageEvent);
+    window.addEventListener(
+      CONSUMER_EVENT_NAMES.message,
+      handleConsumerMessageEvent,
+    );
   }
 }
 
@@ -13354,7 +15286,10 @@ function getTooltipTarget(event) {
     return target.closest(".has-tip[data-tip]");
   }
 
-  if (typeof target.matches === "function" && target.matches(".has-tip[data-tip]")) {
+  if (
+    typeof target.matches === "function" &&
+    target.matches(".has-tip[data-tip]")
+  ) {
     return target;
   }
 
@@ -13362,7 +15297,8 @@ function getTooltipTarget(event) {
 }
 
 function getTooltipMaxWidth() {
-  const viewportWidth = window.innerWidth || document.documentElement.clientWidth || TIP_MAX_WIDTH;
+  const viewportWidth =
+    window.innerWidth || document.documentElement.clientWidth || TIP_MAX_WIDTH;
   return Math.min(TIP_MAX_WIDTH, viewportWidth * TIP_MAX_VIEWPORT_RATIO);
 }
 
@@ -13374,7 +15310,8 @@ function getTooltipRequiredWidth(element) {
     return Math.min(maxWidth, TIP_MIN_WIDTH);
   }
 
-  const approxWidth = tipText.length * TIP_APPROX_CHAR_WIDTH + TIP_HORIZONTAL_PADDING;
+  const approxWidth =
+    tipText.length * TIP_APPROX_CHAR_WIDTH + TIP_HORIZONTAL_PADDING;
   return Math.min(maxWidth, Math.max(TIP_MIN_WIDTH, approxWidth));
 }
 
@@ -13409,7 +15346,10 @@ function handleTooltipLeave(event) {
 
 resetAppForFreshNavigation({ preserveSchemaSources: false });
 
-if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+if (
+  typeof window !== "undefined" &&
+  typeof window.addEventListener === "function"
+) {
   window.addEventListener("pageshow", (event) => {
     if (event && event.persisted) {
       resetAppForFreshNavigation({ preserveSchemaSources: false });
@@ -13432,7 +15372,10 @@ window.addEventListener("resize", () => {
     });
 });
 
-if (prefillModule && typeof prefillModule.initializePrefillModule === "function") {
+if (
+  prefillModule &&
+  typeof prefillModule.initializePrefillModule === "function"
+) {
   const normalizeSeed = (value) => {
     const seed = Number(value);
     if (Number.isFinite(seed)) {
@@ -13453,5 +15396,3 @@ if (prefillModule && typeof prefillModule.initializePrefillModule === "function"
 
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
-
-

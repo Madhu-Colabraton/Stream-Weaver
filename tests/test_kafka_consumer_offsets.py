@@ -1,3 +1,12 @@
+from stream_weaver.apps.transports import TRANSPORT
+from stream_weaver.apps.registry import (
+    InMemorySchemaRegistrySession,
+    SESSION_STORE,
+)
+from stream_weaver.apps.kafka_consumer import SUBSCRIPTIONS
+from stream_weaver import create_app
+from flask.testing import FlaskClient
+import pytest
 import json
 import importlib
 import pathlib
@@ -6,17 +15,6 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-
-import pytest
-from flask.testing import FlaskClient
-
-from stream_weaver import create_app
-from stream_weaver.apps.kafka_consumer import SUBSCRIPTIONS
-from stream_weaver.apps.registry import (
-    InMemorySchemaRegistrySession,
-    SESSION_STORE,
-)
-from stream_weaver.apps.transports import TRANSPORT
 
 
 HTTP_OK = 200

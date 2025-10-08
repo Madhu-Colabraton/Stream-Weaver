@@ -1,15 +1,28 @@
 """Workflow specialisations for the individual applications."""
+
 from __future__ import annotations
 
 import base64
 import binascii
 import json
+import struct
+from collections.abc import Mapping
 from copy import deepcopy
+from io import BytesIO
 from typing import Any, Dict, Optional
 
-from stream_weaver.core import DeliveryResult, FetchError, SchemaSource, SchemaWorkflow
+from fastavro import parse_schema, schemaless_writer
+
+from stream_weaver.core import (
+    DeliveryResult,
+    FetchError,
+    SchemaProcessingError,
+    SchemaSource,
+    SchemaWorkflow,
+)
 from stream_weaver.core.types import WorkflowLoadResult
 
+from server.avro_schema import prepare_named_types_for_parsing
 from server.validate_export import _normalize_avro_preview_types
 
 from .registry import (
@@ -30,7 +43,9 @@ def _interpret_app_properties_payload(
         return (None, None, None)
 
     format_value = app_properties.get("format")
-    format_hint = format_value.lower().strip() if isinstance(format_value, str) else None
+    format_hint = (
+        format_value.lower().strip() if isinstance(format_value, str) else None
+    )
 
     json_entries: Dict[str, Any] | None = None
     if "json" in app_properties:
@@ -126,7 +141,9 @@ def _build_avro_app_headers(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     entries = payload.get("entries")
     if isinstance(entries, dict):
-        headers.update({key: value for key, value in entries.items() if isinstance(key, str)})
+        headers.update(
+            {key: value for key, value in entries.items() if isinstance(key, str)}
+        )
 
     binary_value = payload.get("binary")
     if isinstance(binary_value, str) and binary_value:
@@ -158,6 +175,58 @@ def _serialise_header_metadata(headers: Dict[str, Any]) -> Dict[str, Any]:
     return metadata
 
 
+def _coerce_schema_id(candidate: Any) -> Optional[int]:
+    if candidate is None or isinstance(candidate, bool):
+        return None
+    if isinstance(candidate, int):
+        return candidate if candidate >= 0 else None
+    if isinstance(candidate, float):
+        if not candidate.is_integer() or candidate < 0:
+            return None
+        return int(candidate)
+    if isinstance(candidate, (bytes, bytearray, memoryview)):
+        try:
+            text = bytes(candidate).decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+        return _coerce_schema_id(text)
+    if isinstance(candidate, str):
+        stripped = candidate.strip()
+        if not stripped:
+            return None
+        try:
+            value = int(stripped)
+        except ValueError:
+            return None
+        return value if value >= 0 else None
+    return None
+
+
+def _extract_schema_id(*sources: Mapping[str, Any] | None) -> Optional[int]:
+    for source in sources:
+        if not isinstance(source, Mapping):
+            continue
+        for key in ("schema_id", "schemaId", "id"):
+            if key in source:
+                value = _coerce_schema_id(source.get(key))
+                if value is not None:
+                    return value
+    return None
+
+
+_CONFLUENT_MAGIC_BYTE = b"\x00"
+
+
+def _encode_avro_with_schema_id(
+    schema: Mapping[str, Any], instance: Mapping[str, Any], schema_id: int
+) -> bytes:
+    prepared = prepare_named_types_for_parsing(schema)
+    parsed = parse_schema(prepared)
+    buffer = BytesIO()
+    schemaless_writer(buffer, parsed, instance)
+    return _CONFLUENT_MAGIC_BYTE + struct.pack(">I", schema_id) + buffer.getvalue()
+
+
 class RegistryWorkflow(SchemaWorkflow):
     """Workflow that fetches schemas from a live Schema Registry."""
 
@@ -175,10 +244,14 @@ class RegistryWorkflow(SchemaWorkflow):
             try:
                 session = self.session_store.get(session_id)
             except KeyError as exc:
-                raise FetchError("Unknown or expired Schema Registry session identifier.") from exc
+                raise FetchError(
+                    "Unknown or expired Schema Registry session identifier."
+                ) from exc
 
             try:
-                schema_text, registry_info = session.get_schema_text(subject, version=version)
+                schema_text, registry_info = session.get_schema_text(
+                    subject, version=version
+                )
             except SchemaRegistryNotFound as exc:
                 raise FetchError(str(exc)) from exc
             except SchemaRegistryAuthError as exc:
@@ -280,11 +353,33 @@ class ProducerWorkflow(RegistryWorkflow):
         payload_metadata = dict(base_delivery.metadata or {})
 
         options = dict(transport_options or {})
+        schema_metadata_raw = options.pop("schema_metadata", None)
+        schema_metadata = (
+            dict(schema_metadata_raw)
+            if isinstance(schema_metadata_raw, Mapping)
+            else None
+        )
         session_id = options.get("session_id")
         subject = options.get("subject")
         topic = options.get("topic")
         partition = options.get("partition")
         key = options.get("key")
+
+        schema_id = _extract_schema_id(schema_metadata, payload_metadata)
+
+        if kind.lower() == "avro" and schema_id is not None:
+            try:
+                payload_bytes = _encode_avro_with_schema_id(schema, instance, schema_id)
+                payload_mimetype = "application/octet-stream"
+                payload_metadata.setdefault("schema_id", schema_id)
+            except Exception as exc:  # pragma: no cover - defensive
+                raise SchemaProcessingError(
+                    f"Failed to encode Avro payload using schema ID {schema_id}: {exc}"
+                ) from exc
+
+        if schema_id is not None:
+            kafka_headers = dict(kafka_headers)
+            kafka_headers.setdefault("schemaId", str(schema_id))
 
         record = {
             "kind": kind,
@@ -383,7 +478,9 @@ class ConsumerWorkflow(ProducerWorkflow):
             metadata["version"] = version
 
         load_result = self.load(SchemaSource(metadata=metadata))
-        validated = self.prepare_instance(load_result.kind, load_result.flattened_schema, record)
+        validated = self.prepare_instance(
+            load_result.kind, load_result.flattened_schema, record
+        )
         preview_instance = validated
         if load_result.kind == "avro":
             try:
@@ -403,7 +500,11 @@ class ConsumerWorkflow(ProducerWorkflow):
             validated,
             transport_options=transport_options,
         )
-        ack = (delivery.metadata or {}).get("ack") if isinstance(delivery.metadata, dict) else None
+        ack = (
+            (delivery.metadata or {}).get("ack")
+            if isinstance(delivery.metadata, dict)
+            else None
+        )
         return {
             "kind": load_result.kind,
             "ast": load_result.ast,

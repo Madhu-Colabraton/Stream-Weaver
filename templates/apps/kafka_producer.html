@@ -1,95 +1,114 @@
 {%- from "partials/panes.html" import kafka_preview, status_bar, tree_pane %}
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <title>{{ app_title }}</title>
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
-</head>
-<body class="info"
-      data-app="kafka-producer"
-      data-http-debug="{{ 'true' if http_debug_enabled else 'false' }}"
-      data-endpoint-load="{{ endpoints.load }}"
-      data-endpoint-export="{{ endpoints.export }}"
-      data-endpoint-session="{{ endpoints.session }}"
-      data-endpoint-subjects="{{ endpoints.subjects }}"
-      data-endpoint-topics="{{ endpoints.topics }}"
-      data-endpoint-versions="{{ endpoints.versions }}"
-      data-endpoint-send="{{ endpoints.send }}"
-      data-endpoint-app-properties="{{ url_for('kafka_producer.api_app_properties') }}">
-  <header class="app-header">
-    <h1>{{ app_title }}</h1>
-  </header>
+  <head>
+    <meta charset="utf-8" />
+    <title>{{ app_title }}</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link
+      rel="stylesheet"
+      href="{{ url_for('static', filename='styles.css') }}"
+    />
+  </head>
+  <body
+    class="info"
+    data-app="kafka-producer"
+    data-http-debug="{{ 'true' if http_debug_enabled else 'false' }}"
+    data-endpoint-load="{{ endpoints.load }}"
+    data-endpoint-export="{{ endpoints.export }}"
+    data-endpoint-session="{{ endpoints.session }}"
+    data-endpoint-subjects="{{ endpoints.subjects }}"
+    data-endpoint-topics="{{ endpoints.topics }}"
+    data-endpoint-versions="{{ endpoints.versions }}"
+    data-endpoint-send="{{ endpoints.send }}"
+    data-endpoint-app-properties="{{ url_for('kafka_producer.api_app_properties') }}"
+  >
+    <header class="app-header">
+      <h1>{{ app_title }}</h1>
+    </header>
 
-  <section class="topbar">
-    <div class="leftcluster">
-      <span class="bar-label">Client Properties</span>
-      <input id="clientPropsFile" type="file" accept=".properties,.txt,.json" />
-      <button id="btnClientLoad" class="secondary" disabled>Load</button>
-      <button id="btnConnect" class="secondary" disabled>Connect</button>
-    </div>
-    <div class="leftcluster">
-      <span class="bar-label">My App Properties</span>
-      <input id="appPropsFile" type="file" accept=".json,.avro,application/json,application/avro" />
-      <button id="btnAppPropsUse" class="secondary" disabled>Use</button>
-      <label for="chkAppPropsMessageHeader">
-        <input type="checkbox" id="chkAppPropsMessageHeader" disabled />
-        in Message Header
-      </label>
-      <label for="chkAppPropsKafkaHeader">
-        <input type="checkbox" id="chkAppPropsKafkaHeader" disabled />
-        in Kafka header
-      </label>
-    </div>
-  </section>
+    <section class="topbar">
+      <div class="leftcluster">
+        <span class="bar-label">Client Properties</span>
+        <input
+          id="clientPropsFile"
+          type="file"
+          accept=".properties,.txt,.json"
+        />
+        <button id="btnClientLoad" class="secondary" disabled>Load</button>
+        <button id="btnConnect" class="secondary" disabled>Connect</button>
+      </div>
+      <div class="leftcluster">
+        <span class="bar-label">My App Properties</span>
+        <input
+          id="appPropsFile"
+          type="file"
+          accept=".json,.avro,application/json,application/avro"
+        />
+        <button id="btnAppPropsUse" class="secondary" disabled>Use</button>
+        <label for="chkAppPropsMessageHeader">
+          <input type="checkbox" id="chkAppPropsMessageHeader" disabled />
+          in Message Header
+        </label>
+        <label for="chkAppPropsKafkaHeader">
+          <input type="checkbox" id="chkAppPropsKafkaHeader" disabled />
+          in Kafka header
+        </label>
+      </div>
+    </section>
 
-  <section class="topbar">
-    <div class="leftcluster">
-      <span class="bar-label">Schema Registry ⇒ Subjects:</span>
-      <label for="registrySubject" class="visually-hidden">Subject</label>
-      <select id="registrySubject" disabled>
-        <option value="" selected disabled>Connect to list subjects…</option>
-        {% for subject in subjects %}
-        <option value="{{ subject }}">{{ subject }}</option>
-        {% endfor %}
-      </select>
-      <span class="bar-label">Schemas:</span>
-      <label for="registrySchema" class="visually-hidden">Schema</label>
-      <select id="registrySchema" disabled>
-        <option value="" selected disabled>Select schema…</option>
-      </select>
-      <span id="registrySchemaMeta" class="schema-meta">
-        <span class="schema-meta-id">ID: Not available</span>
-        <span class="schema-meta-version">Version: Not available</span>
-      </span>
-    </div>
-  </section>
+    <section class="topbar">
+      <div class="leftcluster">
+        <span class="bar-label">Schema Registry ⇒ Subjects:</span>
+        <label for="registrySubject" class="visually-hidden">Subject</label>
+        <select id="registrySubject" disabled>
+          <option value="" selected disabled>Connect to list subjects…</option>
+          {% for subject in subjects %}
+          <option value="{{ subject }}">{{ subject }}</option>
+          {% endfor %}
+        </select>
+        <span class="bar-label">Schemas:</span>
+        <label for="registrySchema" class="visually-hidden">Schema</label>
+        <select id="registrySchema" disabled>
+          <option value="" selected disabled>Select schema…</option>
+        </select>
+        <span id="registrySchemaMeta" class="schema-meta">
+          <span class="schema-meta-id">ID: Not available</span>
+          <span class="schema-meta-version">Version: Not available</span>
+        </span>
+      </div>
+    </section>
 
-  <section class="topbar">
-    <div class="leftcluster">
-      <span class="bar-label">Kafka Topic</span>
-      <label for="kafkaTopic" class="visually-hidden">Kafka topic</label>
-      <select id="kafkaTopic" disabled>
-        <option value="" selected disabled>Select topic…</option>
-      </select>
-      <label for="kafkaPartition" class="visually-hidden">Kafka partition</label>
-      <select id="kafkaPartition" disabled>
-        <option value="" selected>Partition (any)</option>
-      </select>
-      <label for="kafkaKey" class="visually-hidden">Kafka message key</label>
-      <input id="kafkaKey" type="text" placeholder="Message key (optional)" autocomplete="off" />
-    </div>
-  </section>
+    <section class="topbar">
+      <div class="leftcluster">
+        <span class="bar-label">Kafka Topic</span>
+        <label for="kafkaTopic" class="visually-hidden">Kafka topic</label>
+        <select id="kafkaTopic" disabled>
+          <option value="" selected disabled>Select topic…</option>
+        </select>
+        <label for="kafkaPartition" class="visually-hidden"
+          >Kafka partition</label
+        >
+        <select id="kafkaPartition" disabled>
+          <option value="" selected>Partition (any)</option>
+        </select>
+        <label for="kafkaKey" class="visually-hidden">Kafka message key</label>
+        <input
+          id="kafkaKey"
+          type="text"
+          placeholder="Message key (optional)"
+          autocomplete="off"
+        />
+      </div>
+    </section>
 
-  <section class="main single">
-    {{ status_bar('btnSend', 'Send') }}
-    {{ kafka_preview() }}
-    {{ tree_pane(hidden=True) }}
-  </section>
+    <section class="main single">
+      {{ status_bar('btnSend', 'Send') }} {{ kafka_preview() }} {{
+      tree_pane(hidden=True) }}
+    </section>
 
-  {% include "partials/http_debug.html" %}
+    {% include "partials/http_debug.html" %}
 
-  <script src="{{ url_for('static', filename='app.js', v=18) }}"></script>
-</body>
+    <script src="{{ url_for('static', filename='app.js', v=18) }}"></script>
+  </body>
 </html>

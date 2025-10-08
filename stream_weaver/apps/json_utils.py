@@ -1,4 +1,5 @@
 """Utilities for rendering JSON-safe payloads across applications."""
+
 from __future__ import annotations
 
 import base64
@@ -35,12 +36,16 @@ def _json_safe(value: Any) -> Any:
         return str(value)
 
     if isinstance(value, OrderedDict):
-        return OrderedDict((str(key), _json_safe(child)) for key, child in value.items())
+        return OrderedDict(
+            (str(key), _json_safe(child)) for key, child in value.items()
+        )
 
     if isinstance(value, Mapping):
         return {str(key): _json_safe(child) for key, child in value.items()}
 
-    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray, memoryview)):
+    if isinstance(value, Sequence) and not isinstance(
+        value, (str, bytes, bytearray, memoryview)
+    ):
         return [_json_safe(child) for child in value]
 
     if isinstance(value, (set, frozenset)):
