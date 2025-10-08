@@ -35,6 +35,12 @@ _RECORD_NAME_PATTERN = re.compile(
 )
 
 
+_KAFKA_PYTHON_UNAVAILABLE_MESSAGE = (
+    "Kafka python backend could not be loaded. Install confluent-kafka "
+    "or a kafka-python distribution compatible with this Python version."
+)
+
+
 def _infer_topic_from_record_name(subject: str) -> Optional[str]:
     pivot = subject.rfind("-")
     while pivot > 0:
@@ -118,6 +124,24 @@ class KafkaTransport:
         self._admin_client_factory: Callable[[Mapping[str, Any]], Any] | None = None
         self._admin_client_cache: Dict[Tuple[Tuple[str, str], ...], Any] = {}
         self._admin_load_error: Optional[str] = None
+
+        # Surface missing optional dependencies early so they can be reported in
+        # the UI before any Kafka-specific endpoints are exercised. This keeps
+        # startup behaviour predictable even when kafka-python is incompatible
+        # with the running interpreter.
+        self.perform_startup_check()
+
+    # ------------------------------------------------------------------
+    # Startup helpers
+    # ------------------------------------------------------------------
+    def perform_startup_check(self) -> None:
+        """Eagerly load optional Kafka backends to expose import failures."""
+
+        if self._producer_factory is None:
+            self._load_default_factory()
+
+        if self._admin_client_factory is None and self._admin_load_error is None:
+            self._load_admin_factory()
 
     # ------------------------------------------------------------------
     # Configuration helpers
@@ -614,7 +638,15 @@ class KafkaTransport:
         if not config:
             return {}
 
-        producer = self._get_producer(config)
+        try:
+            producer = self._get_producer(config)
+        except SyntaxError as exc:  # pragma: no cover - defensive against buggy deps
+            self._load_error = _KAFKA_PYTHON_UNAVAILABLE_MESSAGE
+            LOGGER.info(
+                "Kafka transport disabled: no producer backend available (%s)",
+                exc.__class__.__name__,
+            )
+            return {}
         if producer is None:
             return {}
 
@@ -752,10 +784,7 @@ class KafkaTransport:
             ImportError,
             SyntaxError,
         ) as exc:  # pragma: no cover - optional dependency
-            self._load_error = (
-                "Kafka python backend could not be loaded. Install confluent-kafka "
-                "or a kafka-python distribution compatible with this Python version."
-            )
+            self._load_error = _KAFKA_PYTHON_UNAVAILABLE_MESSAGE
             LOGGER.info(
                 "Kafka transport disabled: no producer backend available (%s)",
                 exc.__class__.__name__,

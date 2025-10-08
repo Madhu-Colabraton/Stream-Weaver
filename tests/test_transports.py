@@ -435,3 +435,32 @@ def test_kafka_python_syntax_error_is_handled(
         "Kafka transport disabled: no producer backend available" in record.getMessage()
         for record in caplog.records
     )
+
+
+def test_kafka_transport_performs_startup_check(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    attempts: list[str] = []
+    real_import = builtins.__import__
+
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "confluent_kafka":
+            attempts.append(name)
+            raise ImportError("missing confluent_kafka")
+        if name == "kafka":
+            attempts.append(name)
+            raise SyntaxError("invalid syntax")
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    caplog.set_level(logging.INFO)
+    caplog.clear()
+
+    transport = KafkaTransport(env={})
+
+    assert "kafka" in attempts, "expected startup check to attempt kafka import"
+    assert transport._load_error == transports._KAFKA_PYTHON_UNAVAILABLE_MESSAGE
+    assert any(
+        "Kafka transport disabled: no producer backend available" in record.getMessage()
+        for record in caplog.records
+    )
