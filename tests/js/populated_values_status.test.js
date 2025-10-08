@@ -1,21 +1,34 @@
-const { test } = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
 
-const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
-const APP_SOURCE = fs.readFileSync(path.join(PROJECT_ROOT, 'static', 'app.js'), 'utf8');
+const PROJECT_ROOT = path.resolve(__dirname, "..", "..");
+const APP_SOURCE = fs.readFileSync(
+  path.join(PROJECT_ROOT, "static", "app.js"),
+  "utf8",
+);
 
-const BlobCtor = typeof Blob === 'undefined'
-  ? class MockBlob { constructor(parts, options) { this.parts = parts; this.type = options?.type || ''; } }
-  : Blob;
+const BlobCtor =
+  typeof Blob === "undefined"
+    ? class MockBlob {
+        constructor(parts, options) {
+          this.parts = parts;
+          this.type = options?.type || "";
+        }
+      }
+    : Blob;
 
 function createClassList(initial = []) {
   const set = new Set(initial);
   return {
-    add: (...names) => { names.filter(Boolean).forEach((name) => set.add(name)); },
-    remove: (...names) => { names.filter(Boolean).forEach((name) => set.delete(name)); },
+    add: (...names) => {
+      names.filter(Boolean).forEach((name) => set.add(name));
+    },
+    remove: (...names) => {
+      names.filter(Boolean).forEach((name) => set.delete(name));
+    },
     toggle: (name, force) => {
       if (force === undefined) {
         if (set.has(name)) {
@@ -39,21 +52,21 @@ function createClassList(initial = []) {
 }
 
 class StubElement {
-  constructor(tag = 'div') {
+  constructor(tag = "div") {
     this.tagName = String(tag).toUpperCase();
     this.children = [];
     this.dataset = {};
     this.attributes = {};
     this.style = {};
     this.eventListeners = {};
-    this.value = '';
-    this.textContent = '';
-    this.innerHTML = '';
+    this.value = "";
+    this.textContent = "";
+    this.innerHTML = "";
     this.files = [];
     this.disabled = false;
     this.checked = false;
-    this.type = '';
-    this.name = '';
+    this.type = "";
+    this.name = "";
     this.classList = createClassList();
   }
 
@@ -65,10 +78,10 @@ class StubElement {
 
   setAttribute(name, value) {
     this.attributes[name] = value;
-    if (name === 'data-path') {
+    if (name === "data-path") {
       this.dataset.path = String(value);
     }
-    if (name === 'aria-label') {
+    if (name === "aria-label") {
       this.ariaLabel = value;
     }
   }
@@ -80,13 +93,19 @@ class StubElement {
 
   removeEventListener(type, handler) {
     if (!this.eventListeners[type]) return;
-    this.eventListeners[type] = this.eventListeners[type].filter((fn) => fn !== handler);
+    this.eventListeners[type] = this.eventListeners[type].filter(
+      (fn) => fn !== handler,
+    );
   }
 
   dispatchEvent(eventOrType, detail) {
-    const type = typeof eventOrType === 'string' ? eventOrType : (eventOrType?.type ?? '');
+    const type =
+      typeof eventOrType === "string" ? eventOrType : (eventOrType?.type ?? "");
     if (!type) return;
-    const event = typeof eventOrType === 'string' ? { type, ...(detail || {}) } : (eventOrType || {});
+    const event =
+      typeof eventOrType === "string"
+        ? { type, ...(detail || {}) }
+        : eventOrType || {};
     const handlers = this.eventListeners[type] || [];
     handlers.forEach((fn) => fn.call(this, event));
   }
@@ -95,16 +114,23 @@ class StubElement {
     const results = [];
     const visit = (node) => {
       if (!node) return;
-      if (selector === '[data-path]') {
-        if (node.dataset && Object.prototype.hasOwnProperty.call(node.dataset, 'path')) {
+      if (selector === "[data-path]") {
+        if (
+          node.dataset &&
+          Object.prototype.hasOwnProperty.call(node.dataset, "path")
+        ) {
           results.push(node);
         }
-      } else if (selector === '[data-path].invalid') {
-        if (node.dataset && Object.prototype.hasOwnProperty.call(node.dataset, 'path') && node.classList.contains('invalid')) {
+      } else if (selector === "[data-path].invalid") {
+        if (
+          node.dataset &&
+          Object.prototype.hasOwnProperty.call(node.dataset, "path") &&
+          node.classList.contains("invalid")
+        ) {
           results.push(node);
         }
-      } else if (selector === '.invalid') {
-        if (node.classList.contains('invalid')) {
+      } else if (selector === ".invalid") {
+        if (node.classList.contains("invalid")) {
           results.push(node);
         }
       }
@@ -122,14 +148,14 @@ class StubElement {
 function createDocumentStub() {
   const cache = new Map();
   const tagById = new Map([
-    ['fileInput', 'input'],
-    ['schemaUrl', 'input'],
-    ['btnLoad', 'button'],
-    ['btnRegenerate', 'button'],
-    ['btnSend', 'button'],
-    ['btnExport', 'button'],
-    ['statusMsg', 'div'],
-    ['treePane', 'div'],
+    ["fileInput", "input"],
+    ["schemaUrl", "input"],
+    ["btnLoad", "button"],
+    ["btnRegenerate", "button"],
+    ["btnSend", "button"],
+    ["btnExport", "button"],
+    ["statusMsg", "div"],
+    ["treePane", "div"],
   ]);
 
   const listeners = new Map();
@@ -138,13 +164,13 @@ function createDocumentStub() {
       if (cache.has(id)) {
         return cache.get(id);
       }
-      const tag = tagById.get(id) || 'div';
+      const tag = tagById.get(id) || "div";
       const el = new StubElement(tag);
-      if (id === 'statusMsg') {
-        el.textContent = 'Ready.';
-        el.classList.add('status', 'msg', 'info');
+      if (id === "statusMsg") {
+        el.textContent = "Ready.";
+        el.classList.add("status", "msg", "info");
       }
-      if (id === 'treePane') {
+      if (id === "treePane") {
         el.querySelectorAll = StubElement.prototype.querySelectorAll.bind(el);
       }
       cache.set(id, el);
@@ -212,186 +238,212 @@ function loadAppSandbox() {
   sandbox.window.addEventListener = addWindowListener;
   sandbox.window.removeEventListener = removeWindowListener;
 
-  if (typeof sandbox.URL.createObjectURL !== 'function') {
-    sandbox.URL.createObjectURL = () => 'blob:mock';
+  if (typeof sandbox.URL.createObjectURL !== "function") {
+    sandbox.URL.createObjectURL = () => "blob:mock";
     sandbox.URL.revokeObjectURL = () => {};
   }
 
   vm.createContext(sandbox);
-  vm.runInContext(APP_SOURCE, sandbox, { filename: 'static/app.js' });
+  vm.runInContext(APP_SOURCE, sandbox, { filename: "static/app.js" });
 
   return sandbox;
 }
 
-test('handleLoadResponse surfaces partially applied provided values', async () => {
+test("handleLoadResponse surfaces partially applied provided values", async () => {
   const sandbox = loadAppSandbox();
   const { document } = sandbox;
-  const statusMsg = document.getElementById('statusMsg');
+  const statusMsg = document.getElementById("statusMsg");
   const originalPopulate = sandbox.populateFieldsFromProvided;
 
   sandbox.renderMergedFormTree = () => {};
-  sandbox.populateFieldsFromProvided = () => ({ total: 3, applied: 2, missing: ['settings.v1'] });
+  sandbox.populateFieldsFromProvided = () => ({
+    total: 3,
+    applied: 2,
+    missing: ["settings.v1"],
+  });
 
   const response = {
     ok: true,
     json: async () => ({
-      kind: 'json',
+      kind: "json",
       ast: {},
       flattened_schema: {},
       fields: [],
       metadata: {},
-      populated: { 'settings.v1': 'alpha' },
+      populated: { "settings.v1": "alpha" },
     }),
   };
 
   await sandbox.handleLoadResponse(response);
 
-  assert.equal(statusMsg.textContent, 'Loaded JSON schema. Applied 2 populated values. Could not populate: settings.v1.');
-  assert.equal(statusMsg.classList.contains('info'), true);
-  assert.equal(statusMsg.classList.contains('ok'), false);
-  assert.equal(statusMsg.classList.contains('err'), false);
+  assert.equal(
+    statusMsg.textContent,
+    "Loaded JSON schema. Applied 2 populated values. Could not populate: settings.v1.",
+  );
+  assert.equal(statusMsg.classList.contains("info"), true);
+  assert.equal(statusMsg.classList.contains("ok"), false);
+  assert.equal(statusMsg.classList.contains("err"), false);
 
   sandbox.populateFieldsFromProvided = originalPopulate;
 });
 
-test('handleLoadResponse reports failures when populated values cannot be applied', async () => {
+test("handleLoadResponse reports failures when populated values cannot be applied", async () => {
   const sandbox = loadAppSandbox();
   const { document } = sandbox;
-  const statusMsg = document.getElementById('statusMsg');
+  const statusMsg = document.getElementById("statusMsg");
   const originalPopulate = sandbox.populateFieldsFromProvided;
 
   sandbox.renderMergedFormTree = () => {};
-  sandbox.populateFieldsFromProvided = () => ({ total: 2, applied: 0, missing: ['settings.v1', 'user.age'] });
+  sandbox.populateFieldsFromProvided = () => ({
+    total: 2,
+    applied: 0,
+    missing: ["settings.v1", "user.age"],
+  });
 
   const response = {
     ok: true,
     json: async () => ({
-      kind: 'json',
+      kind: "json",
       ast: {},
       flattened_schema: {},
       fields: [],
       metadata: {},
-      populated: { 'settings.v1': 'alpha' },
+      populated: { "settings.v1": "alpha" },
     }),
   };
 
   await sandbox.handleLoadResponse(response);
 
-  assert.equal(statusMsg.textContent, 'Loaded JSON schema. Could not populate: settings.v1, user.age.');
-  assert.equal(statusMsg.classList.contains('err'), true);
-  assert.equal(statusMsg.classList.contains('info'), false);
-  assert.equal(statusMsg.classList.contains('ok'), false);
+  assert.equal(
+    statusMsg.textContent,
+    "Loaded JSON schema. Could not populate: settings.v1, user.age.",
+  );
+  assert.equal(statusMsg.classList.contains("err"), true);
+  assert.equal(statusMsg.classList.contains("info"), false);
+  assert.equal(statusMsg.classList.contains("ok"), false);
 
   sandbox.populateFieldsFromProvided = originalPopulate;
 });
 
-test('populateFieldsFromProvided applies escaped paths and surfaces missing entries', () => {
+test("populateFieldsFromProvided applies escaped paths and surfaces missing entries", () => {
   const sandbox = loadAppSandbox();
   const { document } = sandbox;
-  const treePane = document.getElementById('treePane');
+  const treePane = document.getElementById("treePane");
 
-  const escapedInput = document.createElement('input');
-  escapedInput.dataset.path = 'settings\\.v1';
-  const simpleInput = document.createElement('input');
-  simpleInput.dataset.path = 'user.name';
+  const escapedInput = document.createElement("input");
+  escapedInput.dataset.path = "settings\\.v1";
+  const simpleInput = document.createElement("input");
+  simpleInput.dataset.path = "user.name";
 
   treePane.querySelectorAll = (selector) => {
-    if (selector === '[data-path]') {
+    if (selector === "[data-path]") {
       return [escapedInput, simpleInput];
     }
-    if (selector === '[data-path].invalid' || selector === '.invalid') {
-      return [escapedInput, simpleInput].filter((el) => el.classList.contains('invalid'));
+    if (selector === "[data-path].invalid" || selector === ".invalid") {
+      return [escapedInput, simpleInput].filter((el) =>
+        el.classList.contains("invalid"),
+      );
     }
     return [];
   };
 
   sandbox.__TEST_FIELDS__ = [
-    { name: 'settings.v1', path: 'settings\\.v1', type: 'string' },
-    { name: 'user.name', path: 'user.name', type: 'string' },
+    { name: "settings.v1", path: "settings\\.v1", type: "string" },
+    { name: "user.name", path: "user.name", type: "string" },
   ];
-  vm.runInContext('CURRENT.fields = __TEST_FIELDS__;', sandbox);
+  vm.runInContext("CURRENT.fields = __TEST_FIELDS__;", sandbox);
   vm.runInContext('CURRENT.kind = CURRENT.kind || "json";', sandbox);
   delete sandbox.__TEST_FIELDS__;
 
   const result = sandbox.populateFieldsFromProvided({
     escaped: {
-      'settings\\.v1': 'alpha',
-      'unknown\\.field': 'ignored',
+      "settings\\.v1": "alpha",
+      "unknown\\.field": "ignored",
     },
     flat: {
-      'user.name': 'Bob',
+      "user.name": "Bob",
     },
   });
 
-  assert.equal(escapedInput.value, 'alpha');
-  assert.equal(simpleInput.value, 'Bob');
+  assert.equal(escapedInput.value, "alpha");
+  assert.equal(simpleInput.value, "Bob");
   assert.equal(result.total, 3);
   assert.equal(result.applied, 2);
-  assert.deepEqual(Array.from(result.missing), ['unknown.field']);
+  assert.deepEqual(Array.from(result.missing), ["unknown.field"]);
 });
 
-test('populateFieldsFromProvided fills const-constrained fields when values are absent', () => {
+test("populateFieldsFromProvided fills const-constrained fields when values are absent", () => {
   const sandbox = loadAppSandbox();
   const { document } = sandbox;
-  const treePane = document.getElementById('treePane');
+  const treePane = document.getElementById("treePane");
 
-  const constInput = document.createElement('input');
-  constInput.dataset.path = 'dmGeoTag.businessLine';
+  const constInput = document.createElement("input");
+  constInput.dataset.path = "dmGeoTag.businessLine";
 
   treePane.querySelectorAll = (selector) => {
-    if (selector === '[data-path]') {
+    if (selector === "[data-path]") {
       return [constInput];
     }
-    if (selector === '[data-path].invalid' || selector === '.invalid') {
-      return [constInput].filter((el) => el.classList.contains('invalid'));
+    if (selector === "[data-path].invalid" || selector === ".invalid") {
+      return [constInput].filter((el) => el.classList.contains("invalid"));
     }
     return [];
   };
 
   sandbox.__TEST_FIELDS__ = [
-    { name: 'businessLine', path: 'dmGeoTag.businessLine', type: 'string', const: 'personal-banking' },
+    {
+      name: "businessLine",
+      path: "dmGeoTag.businessLine",
+      type: "string",
+      const: "personal-banking",
+    },
   ];
-  vm.runInContext('CURRENT.fields = __TEST_FIELDS__;', sandbox);
+  vm.runInContext("CURRENT.fields = __TEST_FIELDS__;", sandbox);
   vm.runInContext('CURRENT.kind = CURRENT.kind || "json";', sandbox);
   delete sandbox.__TEST_FIELDS__;
 
   const result = sandbox.populateFieldsFromProvided({});
 
-  assert.equal(constInput.value, 'personal-banking');
+  assert.equal(constInput.value, "personal-banking");
   assert.equal(result.total, 1);
   assert.equal(result.applied, 1);
   assert.equal(Array.isArray(result.missing), true);
   assert.equal(result.missing.length, 0);
 });
 
-test('populateFieldsFromProvided samples pattern-compatible values when missing', () => {
+test("populateFieldsFromProvided samples pattern-compatible values when missing", () => {
   const sandbox = loadAppSandbox();
   const { document } = sandbox;
-  const treePane = document.getElementById('treePane');
+  const treePane = document.getElementById("treePane");
 
-  const patternInput = document.createElement('input');
-  patternInput.dataset.path = 'account.code';
+  const patternInput = document.createElement("input");
+  patternInput.dataset.path = "account.code";
 
   treePane.querySelectorAll = (selector) => {
-    if (selector === '[data-path]') {
+    if (selector === "[data-path]") {
       return [patternInput];
     }
-    if (selector === '[data-path].invalid' || selector === '.invalid') {
-      return [patternInput].filter((el) => el.classList.contains('invalid'));
+    if (selector === "[data-path].invalid" || selector === ".invalid") {
+      return [patternInput].filter((el) => el.classList.contains("invalid"));
     }
     return [];
   };
 
   sandbox.__TEST_FIELDS__ = [
-    { name: 'account.code', path: 'account.code', type: 'string', pattern: '^[A-Z]{3}$' },
+    {
+      name: "account.code",
+      path: "account.code",
+      type: "string",
+      pattern: "^[A-Z]{3}$",
+    },
   ];
-  vm.runInContext('CURRENT.fields = __TEST_FIELDS__;', sandbox);
+  vm.runInContext("CURRENT.fields = __TEST_FIELDS__;", sandbox);
   vm.runInContext('CURRENT.kind = CURRENT.kind || "json";', sandbox);
   delete sandbox.__TEST_FIELDS__;
 
   const result = sandbox.populateFieldsFromProvided({});
 
-  assert.equal(typeof patternInput.value, 'string');
+  assert.equal(typeof patternInput.value, "string");
   assert.notEqual(patternInput.value.length, 0);
   assert.match(patternInput.value, /^[A-Z]{3}$/);
   assert.equal(result.total, 1);
@@ -400,49 +452,51 @@ test('populateFieldsFromProvided samples pattern-compatible values when missing'
   assert.equal(result.missing.length, 0);
 });
 
-test('populateFieldsFromProvided normalizes base64-prefixed byte map entries to hex', () => {
+test("populateFieldsFromProvided normalizes base64-prefixed byte map entries to hex", () => {
   const sandbox = loadAppSandbox();
   const { document } = sandbox;
-  const treePane = document.getElementById('treePane');
+  const treePane = document.getElementById("treePane");
 
   sandbox.Buffer = Buffer;
   sandbox.window.Buffer = Buffer;
 
-  const byteInput = document.createElement('input');
-  byteInput.dataset.path = 'metadata.api_key';
-  byteInput.dataset.byteField = 'true';
+  const byteInput = document.createElement("input");
+  byteInput.dataset.path = "metadata.api_key";
+  byteInput.dataset.byteField = "true";
 
   treePane.querySelectorAll = (selector) => {
-    if (selector === '[data-path]') {
+    if (selector === "[data-path]") {
       return [byteInput];
     }
-    if (selector === '[data-path].invalid' || selector === '.invalid') {
-      return [byteInput].filter((el) => el.classList.contains('invalid'));
+    if (selector === "[data-path].invalid" || selector === ".invalid") {
+      return [byteInput].filter((el) => el.classList.contains("invalid"));
     }
     return [];
   };
 
   sandbox.__TEST_FIELDS__ = [
-    { name: 'metadata.api_key', path: 'metadata.api_key', type: 'bytes' },
+    { name: "metadata.api_key", path: "metadata.api_key", type: "bytes" },
   ];
-  vm.runInContext('CURRENT.fields = __TEST_FIELDS__;', sandbox);
+  vm.runInContext("CURRENT.fields = __TEST_FIELDS__;", sandbox);
   vm.runInContext('CURRENT.kind = CURRENT.kind || "avro";', sandbox);
   delete sandbox.__TEST_FIELDS__;
 
-  const hexPreview = vm.runInContext('hexStringFromValue("base64:AAEC")', sandbox);
-  assert.equal(hexPreview, '00 01 02');
+  const hexPreview = vm.runInContext(
+    'hexStringFromValue("base64:AAEC")',
+    sandbox,
+  );
+  assert.equal(hexPreview, "00 01 02");
 
   const populated = {
-    nested: { metadata: { api_key: 'base64:AAEC' } },
-    flat: { 'metadata.api_key': 'base64:AAEC' },
+    nested: { metadata: { api_key: "base64:AAEC" } },
+    flat: { "metadata.api_key": "base64:AAEC" },
   };
 
   const result = sandbox.populateFieldsFromProvided(populated);
 
-  assert.equal(byteInput.value, '00 01 02');
+  assert.equal(byteInput.value, "00 01 02");
   assert.equal(result.total, 1);
   assert.equal(result.applied, 1);
   assert.equal(Array.isArray(result.missing), true);
   assert.equal(result.missing.length, 0);
 });
-

@@ -1,4 +1,5 @@
 """Helpers for working with Avro schemas used across the backend."""
+
 from __future__ import annotations
 
 import json
@@ -62,8 +63,7 @@ def prepare_named_types_for_parsing(schema: Any) -> Any:
 def _scrub_invalid_defaults(node: Any, *, field_name: str | None = None):
     if isinstance(node, list):
         return [
-            _scrub_invalid_defaults(branch, field_name=field_name)
-            for branch in node
+            _scrub_invalid_defaults(branch, field_name=field_name) for branch in node
         ]
 
     if isinstance(node, (dict, OrderedDict)):
@@ -83,9 +83,7 @@ def _scrub_invalid_defaults(node: Any, *, field_name: str | None = None):
             node_type = clone.get("type")
 
         if isinstance(node_type, Mapping):
-            clone["type"] = _scrub_invalid_defaults(
-                node_type, field_name=field_name
-            )
+            clone["type"] = _scrub_invalid_defaults(node_type, field_name=field_name)
             node_type = clone.get("type")
 
         if clone.get("type") == "array" and "items" in clone:
@@ -295,9 +293,7 @@ def _handle_named_type(
             depth=next_depth,
         )
         if not isinstance(existing, Mapping):
-            raise ValueError(
-                f"Conflicting Avro named type definition: {full_name}"
-            )
+            raise ValueError(f"Conflicting Avro named type definition: {full_name}")
         if candidate_fingerprint != existing["fingerprint"]:
             raise ValueError(
                 _format_named_type_conflict(
@@ -365,7 +361,9 @@ def _dedupe_named_children(
     return container
 
 
-def _resolve_fullname(name: str, namespace: Any, enclosing_namespace: str | None) -> str:
+def _resolve_fullname(
+    name: str, namespace: Any, enclosing_namespace: str | None
+) -> str:
     if "." in name:
         return name
 
@@ -408,9 +406,7 @@ def _fingerprint_named_type(
         skip_reuse={full_name},
         allow_reuse=False,
     )
-    fingerprint = json.dumps(
-        canonical, sort_keys=True, separators=(",", ":")
-    )
+    fingerprint = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
     return fingerprint, canonical
 
 
@@ -431,15 +427,15 @@ def _canonicalize_node(
 
     if isinstance(node, list):
         return [
-                _canonicalize_node(
-                    item,
-                    seen,
-                    enclosing_namespace,
-                    depth=next_depth,
-                    stack=stack,
-                    skip_reuse=skip_reuse,
-                    allow_reuse=allow_reuse,
-                )
+            _canonicalize_node(
+                item,
+                seen,
+                enclosing_namespace,
+                depth=next_depth,
+                stack=stack,
+                skip_reuse=skip_reuse,
+                allow_reuse=allow_reuse,
+            )
             for item in node
         ]
 
@@ -519,7 +515,9 @@ def _canonicalize_node(
         if not allow_reuse:
             return full_name
 
-        if full_name not in stack and (skip_reuse is None or full_name not in skip_reuse):
+        if full_name not in stack and (
+            skip_reuse is None or full_name not in skip_reuse
+        ):
             existing = seen.get(full_name)
             if isinstance(existing, Mapping):
                 canonical = existing.get("canonical")

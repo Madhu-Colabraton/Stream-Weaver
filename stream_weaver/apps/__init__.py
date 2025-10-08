@@ -1,4 +1,5 @@
 """Application blueprints for Stream-Weaver."""
+
 from .landing import landing
 from .schema_studio import schema_studio
 from .kafka_registry_schema_viewer import kafka_registry_schema_viewer

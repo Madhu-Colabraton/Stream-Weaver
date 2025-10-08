@@ -52,4 +52,3 @@ def fetch_bytes_limit(url: str, max_bytes: int, timeout: int = 30) -> bytes:
             f"Fetched content exceeds {format_size_limit(max_bytes)} limit."
         )
     return payload
-

@@ -1,17 +1,18 @@
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
 
-const PROJECT_ROOT = path.resolve(__dirname, '..', '..', '..');
+const PROJECT_ROOT = path.resolve(__dirname, "..", "..", "..");
 
-const BlobCtor = typeof Blob === 'undefined'
-  ? class MockBlob {
-      constructor(parts, options) {
-        this.parts = parts;
-        this.type = options?.type || '';
+const BlobCtor =
+  typeof Blob === "undefined"
+    ? class MockBlob {
+        constructor(parts, options) {
+          this.parts = parts;
+          this.type = options?.type || "";
+        }
       }
-    }
-  : Blob;
+    : Blob;
 
 class MockFormData {
   constructor() {
@@ -57,11 +58,11 @@ function createStubElement(initial = {}) {
   };
 
   const el = {
-    value: initial.value ?? '',
+    value: initial.value ?? "",
     files: initial.files ?? [],
     disabled: initial.disabled ?? false,
-    textContent: initial.textContent ?? '',
-    innerHTML: initial.innerHTML ?? '',
+    textContent: initial.textContent ?? "",
+    innerHTML: initial.innerHTML ?? "",
     dataset: { ...(initial.dataset || {}) },
     style: { ...(initial.style || {}) },
     classList,
@@ -77,10 +78,13 @@ function createStubElement(initial = {}) {
       listeners[type] = listeners[type].filter((fn) => fn !== handler);
     },
     dispatchEvent(eventOrType, maybeEvent) {
-      const type = typeof eventOrType === 'string' ? eventOrType : eventOrType?.type;
+      const type =
+        typeof eventOrType === "string" ? eventOrType : eventOrType?.type;
       if (!type) return;
       const event =
-        typeof eventOrType === 'string' ? { ...(maybeEvent || {}), type } : (eventOrType || {});
+        typeof eventOrType === "string"
+          ? { ...(maybeEvent || {}), type }
+          : eventOrType || {};
       const handlers = listeners[type] || [];
       handlers.forEach((fn) => fn.call(el, event));
     },
@@ -127,7 +131,7 @@ function loadAppSandbox(options = {}) {
 
   const elementCache = {};
   const initialById = {
-    statusMsg: { textContent: 'Ready.', classList: ['status', 'msg'] },
+    statusMsg: { textContent: "Ready.", classList: ["status", "msg"] },
     treePane: { querySelectorAll: () => [] },
     ...initialElements,
   };
@@ -168,7 +172,7 @@ function loadAppSandbox(options = {}) {
   documentStub.body = createStubElement({ dataset: { ...dataset } });
   documentStub.documentElement = createStubElement({ dataset: {} });
   Object.keys(documentOverrides).forEach((key) => {
-    if (key !== 'querySelector' && key !== 'querySelectorAll') {
+    if (key !== "querySelector" && key !== "querySelectorAll") {
       documentStub[key] = documentOverrides[key];
     }
   });
@@ -209,14 +213,17 @@ function loadAppSandbox(options = {}) {
   sandbox.window.addEventListener = addWindowListener;
   sandbox.window.removeEventListener = removeWindowListener;
 
-  if (typeof sandbox.URL.createObjectURL !== 'function') {
-    sandbox.URL.createObjectURL = () => 'blob:mock';
+  if (typeof sandbox.URL.createObjectURL !== "function") {
+    sandbox.URL.createObjectURL = () => "blob:mock";
     sandbox.URL.revokeObjectURL = () => {};
   }
 
-  const appSource = fs.readFileSync(path.join(PROJECT_ROOT, 'static', 'app.js'), 'utf8');
+  const appSource = fs.readFileSync(
+    path.join(PROJECT_ROOT, "static", "app.js"),
+    "utf8",
+  );
   vm.createContext(sandbox);
-  vm.runInContext(appSource, sandbox, { filename: 'static/app.js' });
+  vm.runInContext(appSource, sandbox, { filename: "static/app.js" });
 
   return sandbox;
 }

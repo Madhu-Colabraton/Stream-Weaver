@@ -1,4 +1,5 @@
 """Stream-Weaver Schema-Studio (App A)."""
+
 from __future__ import annotations
 
 import base64
@@ -102,7 +103,9 @@ def _schema_source_from_request() -> SchemaSource:
         if not uploaded or uploaded.filename == "":
             raise FetchError("No file provided.")
         data = uploaded.read()
-        name = _schema_name_from_document(data) or _schema_name_from_filename(uploaded.filename)
+        name = _schema_name_from_document(data) or _schema_name_from_filename(
+            uploaded.filename
+        )
         metadata = {"name": name} if name else {}
         return SchemaSource(file_bytes=data, metadata=metadata)
 
@@ -155,7 +158,9 @@ def _serialize_detection(
         "content_type": enum_value(detection.content_type),
         "supported": detection.supported,
     }
-    metadata = metadata_override if metadata_override is not None else detection.metadata
+    metadata = (
+        metadata_override if metadata_override is not None else detection.metadata
+    )
     if metadata:
         payload["metadata"] = _json_safe_populated(metadata)
     if include_hint:
@@ -172,9 +177,7 @@ def _detection_hint(detection: MessagingDetection) -> str:
         "kafka_connect": "Kafka Connect",
         "avro": "Avro",
     }
-    label = friendly_names.get(
-        standard_value, standard_value.replace("_", " ").title()
-    )
+    label = friendly_names.get(standard_value, standard_value.replace("_", " ").title())
     if detection.supported:
         return f"Detected {label} content."
     if content_type_value == "schema+data":
@@ -212,6 +215,7 @@ def _build_detection_response(
         response["text"] = raw_text
     return response
 
+
 @schema_studio.get("/schema-studio/")
 @schema_studio.get("/schema-studio")
 def schema_studio_home():
@@ -238,13 +242,17 @@ def api_load():
     detection = fetch_result.messaging_detection
 
     if detection and not detection.supported:
-        response_payload = _build_detection_response(detection, metadata, fetch_result.text)
+        response_payload = _build_detection_response(
+            detection, metadata, fetch_result.text
+        )
         return jsonify(response_payload)
 
     container_preview = fetch_result.avro_container
     if container_preview is not None:
         try:
-            flattened = flatten_refs_or_fail(OrderedDict(container_preview.schema), "avro")
+            flattened = flatten_refs_or_fail(
+                OrderedDict(container_preview.schema), "avro"
+            )
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
 

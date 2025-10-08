@@ -1,3 +1,7 @@
+from pathlib import Path
+from server.field_spec import build_json_field_specs
+from server.schema_ref import flatten_refs_or_fail
+from server.field_spec import build_avro_field_specs
 from collections import OrderedDict
 import json
 import pathlib
@@ -6,9 +10,6 @@ import sys
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
-
-from server.field_spec import build_avro_field_specs
-from server.schema_ref import flatten_refs_or_fail
 
 
 def _spec_by_name(specs):
@@ -123,15 +124,15 @@ def test_avro_field_specs_include_numeric_bounds_for_integers():
 
     int_spec = by_name["int_id"]
     assert int_spec["avroType"] == "int"
-    assert int_spec["min"] == -(2 ** 31)
-    assert int_spec["max"] == (2 ** 31) - 1
-    assert int_spec["avroMin"] == str(-(2 ** 31))
-    assert int_spec["avroMax"] == str((2 ** 31) - 1)
+    assert int_spec["min"] == -(2**31)
+    assert int_spec["max"] == (2**31) - 1
+    assert int_spec["avroMin"] == str(-(2**31))
+    assert int_spec["avroMax"] == str((2**31) - 1)
 
     long_spec = by_name["long_id"]
     assert long_spec["avroType"] == "long"
-    assert long_spec["avroMin"] == str(-(2 ** 63))
-    assert long_spec["avroMax"] == str((2 ** 63) - 1)
+    assert long_spec["avroMin"] == str(-(2**63))
+    assert long_spec["avroMax"] == str((2**63) - 1)
     assert "min" not in long_spec
     assert "max" not in long_spec
 
@@ -139,8 +140,8 @@ def test_avro_field_specs_include_numeric_bounds_for_integers():
     assert narrow_spec["min"] == -5
     assert narrow_spec["max"] == 5
     assert narrow_spec["avroType"] == "int"
-    assert narrow_spec["avroMin"] == str(-(2 ** 31))
-    assert narrow_spec["avroMax"] == str((2 ** 31) - 1)
+    assert narrow_spec["avroMin"] == str(-(2**31))
+    assert narrow_spec["avroMax"] == str((2**31) - 1)
 
 
 def test_avro_field_specs_mark_nested_records_as_placeholders():
@@ -353,14 +354,11 @@ def test_avro_top_level_union_of_named_records_builds_field_specs() -> None:
     names = {spec["name"] for spec in specs}
     assert "name" in names
     assert any(name.startswith(("next_b", "record_a")) for name in names)
-from pathlib import Path
-import sys
+
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-
-from server.field_spec import build_json_field_specs
 
 
 def test_json_field_specs_include_common_facets():
@@ -482,7 +480,7 @@ def test_json_field_specs_normalize_binary_defaults_and_constraints():
                             OrderedDict(
                                 [
                                     ("type", "object"),
-                                    ("default", OrderedDict([("raw", b"\xff\x00")]))
+                                    ("default", OrderedDict([("raw", b"\xff\x00")])),
                                 ]
                             ),
                         ),
@@ -503,4 +501,3 @@ def test_json_field_specs_normalize_binary_defaults_and_constraints():
     metadata = by_name["metadata"]
     assert isinstance(metadata["default"], OrderedDict)
     assert metadata["default"]["raw"] == "base64:/wA="
-

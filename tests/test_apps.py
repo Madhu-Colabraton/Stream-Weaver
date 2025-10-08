@@ -1,3 +1,19 @@
+from stream_weaver.apps.workflows import ProducerWorkflow
+from stream_weaver.apps.utils import APP_PROPERTIES_SCHEMA
+from stream_weaver.apps.transports import TRANSPORT
+from stream_weaver.apps.registry import (
+    InMemorySchemaRegistrySession,
+    SESSION_STORE,
+    SchemaRegistryConnectionError,
+)
+from stream_weaver.apps.kafka_consumer import (
+    SUBSCRIPTIONS,
+    _SCHEMA_REGISTRY_CONNECTION_ERROR,
+    _build_consumer_config,
+)
+from stream_weaver.core import DeliveryResult, FetchError, SchemaSource
+from stream_weaver.apps.schema_studio import _json_safe_populated
+from stream_weaver import create_app
 import base64
 import importlib
 import json
@@ -16,22 +32,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from stream_weaver import create_app
-from stream_weaver.apps.schema_studio import _json_safe_populated
-from stream_weaver.core import DeliveryResult, FetchError, SchemaSource
-from stream_weaver.apps.kafka_consumer import (
-    SUBSCRIPTIONS,
-    _SCHEMA_REGISTRY_CONNECTION_ERROR,
-    _build_consumer_config,
-)
-from stream_weaver.apps.registry import (
-    InMemorySchemaRegistrySession,
-    SESSION_STORE,
-    SchemaRegistryConnectionError,
-)
-from stream_weaver.apps.transports import TRANSPORT
-from stream_weaver.apps.utils import APP_PROPERTIES_SCHEMA
-from stream_weaver.apps.workflows import ProducerWorkflow
 
 kafka_consumer_module = importlib.import_module("stream_weaver.apps.kafka_consumer")
 kafka_producer_module = importlib.import_module("stream_weaver.apps.kafka_producer")
@@ -136,7 +136,9 @@ def test_schema_studio_load_and_export(client):
         "file": (BytesIO(schema.encode("utf-8")), "schema.json"),
     }
 
-    load_response = client.post("/api/load", data=data, content_type="multipart/form-data")
+    load_response = client.post(
+        "/api/load", data=data, content_type="multipart/form-data"
+    )
     assert load_response.status_code == 200
     payload = load_response.get_json()
     assert payload["kind"] == "json"
@@ -168,7 +170,9 @@ def test_schema_studio_load_uses_filename_when_title_missing(client):
         "file": (BytesIO(schema.encode("utf-8")), "fallback.avsc"),
     }
 
-    load_response = client.post("/api/load", data=data, content_type="multipart/form-data")
+    load_response = client.post(
+        "/api/load", data=data, content_type="multipart/form-data"
+    )
     assert load_response.status_code == 200
     payload = load_response.get_json()
     assert payload["metadata"]["name"] == "fallback.avsc"
@@ -364,7 +368,9 @@ def test_schema_studio_serializes_avro_bytes_record(client):
     assert payload["flattened_schema"]["name"] == "BinaryPayload"
     assert payload["populated"]["identifier"] == record["identifier"]
     expected_payload = f"base64:{base64.b64encode(record['payload']).decode('ascii')}"
-    expected_values = [f"base64:{base64.b64encode(item).decode('ascii')}" for item in record["values"]]
+    expected_values = [
+        f"base64:{base64.b64encode(item).decode('ascii')}" for item in record["values"]
+    ]
     assert payload["populated"]["payload"] == expected_payload
     assert payload["populated"]["values"] == expected_values
 
@@ -422,10 +428,10 @@ def test_schema_studio_serializes_avro_time_record(client):
     payload = response.get_json()
     assert payload["kind"] == "avro"
     expected_millis = (
-        (record["starts_at"].hour * 3600 + record["starts_at"].minute * 60 + record["starts_at"].second)
-        * 1_000
-        + record["starts_at"].microsecond // 1_000
-    )
+        record["starts_at"].hour * 3600
+        + record["starts_at"].minute * 60
+        + record["starts_at"].second
+    ) * 1_000 + record["starts_at"].microsecond // 1_000
     assert payload["populated"]["starts_at"] == expected_millis
 
 
@@ -462,7 +468,9 @@ def test_json_safe_populated_serializes_temporal_values():
     assert result["date"] == temporal_record["date"].isoformat()
     assert result["time"] == temporal_record["time"].isoformat()
     assert result["datetime"] == temporal_record["datetime"].isoformat()
-    assert result["nested"][0]["when"] == temporal_record["nested"][0]["when"].isoformat()
+    assert (
+        result["nested"][0]["when"] == temporal_record["nested"][0]["when"].isoformat()
+    )
     assert result["nested"][1] == temporal_record["nested"][1].isoformat()
 
 
@@ -473,17 +481,19 @@ def test_registry_session_upload(client, monkeypatch):
             self.base_url = settings.url
             self.client_properties = dict(client_properties or {})
 
-        def list_subjects(self):
+        @staticmethod
+        def list_subjects():
             return ["stream-weaver.customer-value", "stream-weaver.order-json"]
 
     import importlib
 
-    registry_module = importlib.import_module("stream_weaver.apps.kafka_registry_schema_viewer")
+    registry_module = importlib.import_module(
+        "stream_weaver.apps.kafka_registry_schema_viewer"
+    )
     monkeypatch.setattr(registry_module, "SchemaRegistrySession", DummySession)
 
     properties = (
-        "schema.registry.url=https://example.com\n"
-        "basic.auth.user.info=key:secret\n"
+        "schema.registry.url=https://example.com\nbasic.auth.user.info=key:secret\n"
     )
 
     response = client.post(
@@ -526,9 +536,7 @@ def test_kafka_producer_topics_endpoint_returns_subject_topics(client):
     )
     session_id = SESSION_STORE.create(session, session_id="topics-session")
 
-    response = client.get(
-        f"/kafka-producer/api/topics?session={session_id}"
-    )
+    response = client.get(f"/kafka-producer/api/topics?session={session_id}")
     assert response.status_code == 200
     payload = response.get_json()
     assert payload["session"] == session_id
@@ -537,13 +545,21 @@ def test_kafka_producer_topics_endpoint_returns_subject_topics(client):
         payload["subject_topics"]["stream-weaver.customer-value"]
         == "stream-weaver.customer"
     )
-    assert payload["subject_topics"]["stream-weaver.order-json"] == "stream-weaver.order"
+    assert (
+        payload["subject_topics"]["stream-weaver.order-json"] == "stream-weaver.order"
+    )
     assert payload["topic_partitions"] == {}
     candidates = payload["subject_topic_candidates"]
-    assert candidates["stream-weaver.customer-value"][0]["topic"] == "stream-weaver.customer"
+    assert (
+        candidates["stream-weaver.customer-value"][0]["topic"]
+        == "stream-weaver.customer"
+    )
     assert candidates["stream-weaver.customer-value"][0]["strategy"] == "configured"
     candidates = payload["subject_topic_candidates"]
-    assert candidates["stream-weaver.customer-value"][0]["topic"] == "stream-weaver.customer"
+    assert (
+        candidates["stream-weaver.customer-value"][0]["topic"]
+        == "stream-weaver.customer"
+    )
     assert candidates["stream-weaver.customer-value"][0]["strategy"] == "configured"
 
 
@@ -572,7 +588,7 @@ def test_kafka_producer_app_properties_avro_upload(client):
     avro_writer(
         buffer,
         APP_PROPERTIES_SCHEMA,
-        [{"entries": {"alpha": "text", "nested": "{\"flag\": true}"}}],
+        [{"entries": {"alpha": "text", "nested": '{"flag": true}'}}],
     )
     buffer.seek(0)
 
@@ -743,9 +759,7 @@ def test_kafka_consumer_topics_endpoint_returns_subject_topics(client):
     )
     session_id = SESSION_STORE.create(session, session_id="consumer-topics-session")
 
-    response = client.get(
-        f"/kafka-consumer/api/topics?session={session_id}"
-    )
+    response = client.get(f"/kafka-consumer/api/topics?session={session_id}")
     assert response.status_code == 200
     payload = response.get_json()
     assert payload["session"] == session_id
@@ -754,11 +768,15 @@ def test_kafka_consumer_topics_endpoint_returns_subject_topics(client):
         payload["subject_topics"]["stream-weaver.customer-value"]
         == "stream-weaver.customer"
     )
-    assert payload["subject_topics"]["stream-weaver.order-json"] == "stream-weaver.order"
+    assert (
+        payload["subject_topics"]["stream-weaver.order-json"] == "stream-weaver.order"
+    )
     assert payload["topic_partitions"] == {}
 
 
-def test_kafka_consumer_topics_handles_schema_registry_connection_error(client, monkeypatch):
+def test_kafka_consumer_topics_handles_schema_registry_connection_error(
+    client, monkeypatch
+):
     session = InMemorySchemaRegistrySession(SAMPLE_REGISTRY_SCHEMAS)
     session_id = SESSION_STORE.create(session, session_id="consumer-topics-error")
 
@@ -864,10 +882,14 @@ def test_kafka_consumer_subscribe_handles_schema_registry_connection_error(
     topics_payload = topics_response.get_json()
     topic = topics_payload["subject_topics"][subject]
 
-    connection_error = SchemaRegistryConnectionError("Failed to reach Schema Registry: boom")
+    connection_error = SchemaRegistryConnectionError(
+        "Failed to reach Schema Registry: boom"
+    )
 
     def fake_load(source):
-        raise FetchError("Failed to reach Schema Registry while loading schema") from connection_error
+        raise FetchError(
+            "Failed to reach Schema Registry while loading schema"
+        ) from connection_error
 
     monkeypatch.setattr(kafka_consumer_module.workflow, "load", fake_load)
 
@@ -881,7 +903,9 @@ def test_kafka_consumer_subscribe_handles_schema_registry_connection_error(
     assert payload["error"] == _SCHEMA_REGISTRY_CONNECTION_ERROR
 
 
-def test_kafka_consumer_subscribe_respects_request_group_id(client, registry_session_id):
+def test_kafka_consumer_subscribe_respects_request_group_id(
+    client, registry_session_id
+):
     subject = "stream-weaver.customer-value"
     topics_response = client.get(
         f"/kafka-consumer/api/topics?session={registry_session_id}&subject={subject}"
@@ -982,7 +1006,10 @@ def test_kafka_consumer_next_sanitizes_temporal_and_bytes_payload(
             {"name": "id", "type": "string"},
             {"name": "binary_blob", "type": "bytes"},
             {"name": "event_date", "type": {"type": "int", "logicalType": "date"}},
-            {"name": "event_time", "type": {"type": "int", "logicalType": "time-millis"}},
+            {
+                "name": "event_time",
+                "type": {"type": "int", "logicalType": "time-millis"},
+            },
             {
                 "name": "event_timestamp",
                 "type": {"type": "long", "logicalType": "timestamp-micros"},
@@ -1047,10 +1074,7 @@ def test_kafka_consumer_next_sanitizes_temporal_and_bytes_payload(
     assert payload_instance["binary_blob"] == expected_blob_base64
     assert payload_instance["event_date"] == "2024-06-01"
     assert payload_instance["event_time"] == "07:08:09.654000"
-    assert (
-        payload_instance["event_timestamp"]
-        == "2024-06-01T07:08:09.987654+00:00"
-    )
+    assert payload_instance["event_timestamp"] == "2024-06-01T07:08:09.987654+00:00"
 
     headers = payload["headers"]
     assert headers["kafka"]["binary_header"] == header_base64
@@ -1066,6 +1090,7 @@ def test_kafka_consumer_next_sanitizes_temporal_and_bytes_payload(
     validated_instance = payload["validated_instance"]
     assert validated_instance["binary_blob"] == expected_blob_base64
     assert validated_instance["event_time"] == "07:08:09.654000"
+
 
 def test_kafka_consumer_next_uses_server_buffer(client, registry_session_id):
     subject = "stream-weaver.customer-value"
@@ -1350,6 +1375,7 @@ def test_kafka_consumer_skips_empty_messages_but_advances_progress(
     assert message_payload["status"] == "ok"
     assert message_payload["validated_instance"] == message_instance
     assert message_payload["message_id"] == 2
+
 
 def test_kafka_consumer_unsubscribe_clears_subscription(client, registry_session_id):
     subject = "stream-weaver.customer-value"

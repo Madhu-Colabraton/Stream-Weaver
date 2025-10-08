@@ -1,4 +1,5 @@
 """Stream-Weaver Kafka-Schema-Registry-Viewer (App B)."""
+
 from __future__ import annotations
 
 import logging
@@ -35,7 +36,9 @@ workflow = RegistryWorkflow(session_store=SESSION_STORE)
 logger = logging.getLogger(__name__)
 
 
-def _resolve_session_from_request(payload: Dict[str, Any] | None = None) -> Tuple[str, SchemaRegistrySessionProtocol]:
+def _resolve_session_from_request(
+    payload: Dict[str, Any] | None = None,
+) -> Tuple[str, SchemaRegistrySessionProtocol]:
     session_id = (request.args.get("session") or "").strip()
     if not session_id and payload:
         maybe = payload.get("session")
@@ -43,7 +46,9 @@ def _resolve_session_from_request(payload: Dict[str, Any] | None = None) -> Tupl
             session_id = maybe.strip()
 
     if not session_id:
-        raise ValueError("Provide a Schema Registry session identifier using 'session'.")
+        raise ValueError(
+            "Provide a Schema Registry session identifier using 'session'."
+        )
 
     try:
         session = SESSION_STORE.get(session_id)
@@ -58,11 +63,15 @@ def _load_properties_payload() -> str:
     if file_storage:
         raw_bytes = file_storage.read()
         if not raw_bytes:
-            raise SchemaRegistryConfigError("Uploaded client properties file was empty.")
+            raise SchemaRegistryConfigError(
+                "Uploaded client properties file was empty."
+            )
         try:
             return raw_bytes.decode("utf-8")
         except UnicodeDecodeError as exc:
-            raise SchemaRegistryConfigError("Client properties file must be UTF-8 encoded.") from exc
+            raise SchemaRegistryConfigError(
+                "Client properties file must be UTF-8 encoded."
+            ) from exc
 
     json_payload = request.get_json(silent=True) or {}
     properties_text = json_payload.get("properties")

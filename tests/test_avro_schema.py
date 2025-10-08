@@ -1,3 +1,5 @@
+from server.avro_schema import dedupe_named_types
+import pytest
 import pathlib
 import sys
 
@@ -5,11 +7,6 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-
-
-import pytest
-
-from server.avro_schema import dedupe_named_types
 
 
 def test_conflicting_named_type_error_includes_definitions() -> None:
@@ -97,9 +94,9 @@ def test_cyclic_named_types_do_not_raise_conflict() -> None:
     except ValueError as exc:  # pragma: no cover - exercised in assertion failure
         pytest.fail(f"Unexpected conflict when deduping cyclic schema: {exc}")
 
-    nested = (
-        result["fields"][1]["type"][1]["fields"][1]["type"][1]["fields"][1]["type"][1]
-    )
+    nested = result["fields"][1]["type"][1]["fields"][1]["type"][1]["fields"][1][
+        "type"
+    ][1]
     assert nested == "RecordA"
 
 
@@ -131,7 +128,10 @@ def test_cyclic_named_types_with_fully_qualified_references() -> None:
                                                     {
                                                         "doc": "Record A which starts the cyclic dependency.",
                                                         "fields": [
-                                                            {"name": "name", "type": "string"},
+                                                            {
+                                                                "name": "name",
+                                                                "type": "string",
+                                                            },
                                                             {
                                                                 "name": "next_b",
                                                                 "type": [
@@ -171,7 +171,7 @@ def test_cyclic_named_types_with_fully_qualified_references() -> None:
             f"{exc}"
         )
 
-    nested = (
-        result["fields"][1]["type"][1]["fields"][1]["type"][1]["fields"][1]["type"][1]
-    )
+    nested = result["fields"][1]["type"][1]["fields"][1]["type"][1]["fields"][1][
+        "type"
+    ][1]
     assert nested == "com.example.MyTest.RecordA"

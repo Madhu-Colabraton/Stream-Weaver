@@ -41,7 +41,9 @@ def collect_subject_topics(
 
     transport_instance = transport or KAFKA_TRANSPORT
 
-    resolved_subjects = _normalise_subjects(subjects or []) if subjects is not None else []
+    resolved_subjects = (
+        _normalise_subjects(subjects or []) if subjects is not None else []
+    )
     if not resolved_subjects:
         resolved_subjects = _normalise_subjects(session.list_subjects() or [])
 
@@ -98,7 +100,11 @@ def collect_subject_topics(
             chosen_topic = configured_topic_key
             chosen_strategy = "configured"
 
-        if not chosen_topic and isinstance(resolved_topic, str) and resolved_topic.strip():
+        if (
+            not chosen_topic
+            and isinstance(resolved_topic, str)
+            and resolved_topic.strip()
+        ):
             chosen_topic = resolved_topic.strip()
             chosen_strategy = chosen_strategy or "resolved"
 

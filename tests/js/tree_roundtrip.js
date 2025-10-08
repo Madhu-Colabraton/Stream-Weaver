@@ -1,16 +1,19 @@
-const { loadAppSandbox, resetSandboxSeed } = require('./helpers/load_app_sandbox');
+const {
+  loadAppSandbox,
+  resetSandboxSeed,
+} = require("./helpers/load_app_sandbox");
 
 function toJsonSafe(value) {
   if (value === null || value === undefined) {
     return null;
   }
-  if (typeof value === 'bigint') {
+  if (typeof value === "bigint") {
     return value.toString();
   }
   if (Array.isArray(value)) {
     return value.map((entry) => toJsonSafe(entry));
   }
-  if (typeof value === 'object') {
+  if (typeof value === "object") {
     if (value instanceof Uint8Array || Buffer.isBuffer(value)) {
       return Array.from(value.values());
     }
@@ -29,27 +32,29 @@ function flattenObject(value, prefix = []) {
 
   const walk = (node, segments) => {
     if (node === null || node === undefined) {
-      flat[segments.join('.')] = null;
+      flat[segments.join(".")] = null;
       return;
     }
-    if (typeof node !== 'object') {
-      flat[segments.join('.')] = node;
+    if (typeof node !== "object") {
+      flat[segments.join(".")] = node;
       return;
     }
     if (Array.isArray(node)) {
       if (segments.length > 0) {
-        flat[segments.join('.')] = node;
+        flat[segments.join(".")] = node;
       }
-      node.forEach((child, index) => walk(child, segments.concat(String(index))));
+      node.forEach((child, index) =>
+        walk(child, segments.concat(String(index))),
+      );
       return;
     }
     const keys = Object.keys(node);
     if (keys.length === 0 && segments.length > 0) {
-      flat[segments.join('.')] = {};
+      flat[segments.join(".")] = {};
       return;
     }
     if (segments.length > 0) {
-      flat[segments.join('.')] = node;
+      flat[segments.join(".")] = node;
     }
     keys.forEach((key) => walk(node[key], segments.concat(String(key))));
   };
@@ -61,18 +66,19 @@ function flattenObject(value, prefix = []) {
 function buildPrefill(fields, sandbox, context = undefined) {
   const flatStrings = {};
   const flatTyped = {};
-  const { prefillValue, validateValueAgainstSpec, coerceBySpec, expandFlat } = sandbox;
+  const { prefillValue, validateValueAgainstSpec, coerceBySpec, expandFlat } =
+    sandbox;
 
   fields.forEach((field) => {
     const sample = prefillValue(field, context);
     let stringValue;
     if (sample === undefined || sample === null) {
-      stringValue = '';
-    } else if (typeof sample === 'object') {
+      stringValue = "";
+    } else if (typeof sample === "object") {
       try {
         stringValue = JSON.stringify(sample);
       } catch (err) {
-        stringValue = '';
+        stringValue = "";
       }
     } else {
       stringValue = String(sample);
@@ -80,16 +86,18 @@ function buildPrefill(fields, sandbox, context = undefined) {
 
     const validation = validateValueAgainstSpec(stringValue, field);
     if (!validation || validation.ok !== true) {
-      throw new Error(`Prefill failed validation for ${field.path}: ${validation && validation.msg}`);
+      throw new Error(
+        `Prefill failed validation for ${field.path}: ${validation?.msg}`,
+      );
     }
 
     const key = field.path || field.name;
     flatStrings[key] = stringValue;
-    if (typeof coerceBySpec === 'function') {
+    if (typeof coerceBySpec === "function") {
       try {
         const coerced = coerceBySpec(stringValue, field);
-        const fieldType = (field && field.type ? String(field.type).toLowerCase() : '');
-        if (fieldType === 'object' || (sample && typeof sample === 'object')) {
+        const fieldType = field?.type ? String(field.type).toLowerCase() : "";
+        if (fieldType === "object" || (sample && typeof sample === "object")) {
           flatTyped[key] = stringValue;
         } else {
           flatTyped[key] = coerced;
@@ -102,47 +110,53 @@ function buildPrefill(fields, sandbox, context = undefined) {
     }
   });
 
-  const nested = (typeof expandFlat === 'function')
-    ? expandFlat(flatTyped)
-    : flatTyped;
+  const nested =
+    typeof expandFlat === "function" ? expandFlat(flatTyped) : flatTyped;
 
   return { flatStrings, nested };
 }
 
 function main() {
-  const payloadText = require('node:fs').readFileSync(0, 'utf8');
+  const payloadText = require("node:fs").readFileSync(0, "utf8");
   const payload = payloadText ? JSON.parse(payloadText) : {};
 
   const sandbox = loadAppSandbox();
-  const hasPopulatedData = payload && typeof payload.populated === 'object' && payload.populated !== null;
-  if (sandbox && sandbox.CURRENT && typeof payload.seedBase === 'number') {
+  const hasPopulatedData =
+    payload &&
+    typeof payload.populated === "object" &&
+    payload.populated !== null;
+  if (sandbox?.CURRENT && typeof payload.seedBase === "number") {
     sandbox.CURRENT.seedBase = payload.seedBase >>> 0;
   }
-  if (sandbox && sandbox.CURRENT) {
-    if (typeof payload.kind === 'string') {
+  if (sandbox?.CURRENT) {
+    if (typeof payload.kind === "string") {
       sandbox.CURRENT.kind = payload.kind;
     }
-    if (payload.flattened_schema && typeof payload.flattened_schema === 'object') {
+    if (
+      payload.flattened_schema &&
+      typeof payload.flattened_schema === "object"
+    ) {
       sandbox.CURRENT.flattened_schema = payload.flattened_schema;
     }
     if (Array.isArray(payload.fields)) {
       sandbox.CURRENT.fields = payload.fields;
     }
-    if (payload.metadata && typeof payload.metadata === 'object') {
+    if (payload.metadata && typeof payload.metadata === "object") {
       sandbox.CURRENT.metadata = { ...payload.metadata };
     }
-    if (payload.ast && typeof payload.ast === 'object') {
+    if (payload.ast && typeof payload.ast === "object") {
       sandbox.CURRENT.ast = payload.ast;
     }
   }
-  if (payload.reason !== 'regenerate') {
+  if (payload.reason !== "regenerate") {
     if (!hasPopulatedData) {
       resetSandboxSeed(sandbox);
     }
-  } else if (sandbox && sandbox.CURRENT) {
-    const baseSeed = typeof sandbox.CURRENT.seedBase === 'number'
-      ? sandbox.CURRENT.seedBase >>> 0
-      : 0;
+  } else if (sandbox?.CURRENT) {
+    const baseSeed =
+      typeof sandbox.CURRENT.seedBase === "number"
+        ? sandbox.CURRENT.seedBase >>> 0
+        : 0;
     sandbox.CURRENT.seedBase = (baseSeed + 1) >>> 0;
   }
 
@@ -159,9 +173,10 @@ function main() {
     nested = toJsonSafe(payload.populated);
     flat = flattenObject(nested);
   } else {
-    const context = payload.reason === 'regenerate'
-      ? { skipSchemaDefaults: true, preferRandomNumericDefaults: true }
-      : undefined;
+    const context =
+      payload.reason === "regenerate"
+        ? { skipSchemaDefaults: true, preferRandomNumericDefaults: true }
+        : undefined;
     const maxAttempts = 5;
     let attempt = 0;
     let generated;
@@ -190,7 +205,7 @@ function main() {
       if (attempt >= maxAttempts) {
         break;
       }
-      if (sandbox && sandbox.CURRENT && typeof sandbox.CURRENT.seedBase === 'number') {
+      if (sandbox?.CURRENT && typeof sandbox.CURRENT.seedBase === "number") {
         sandbox.CURRENT.seedBase = (sandbox.CURRENT.seedBase + 1) >>> 0;
       }
     } while (attempt < maxAttempts);
@@ -199,26 +214,31 @@ function main() {
     flat = candidateFlat;
   }
 
-  const serialized = typeof sandbox.serializeExportPayload === 'function'
-    ? sandbox.serializeExportPayload(nested)
-    : JSON.stringify(nested);
+  const serialized =
+    typeof sandbox.serializeExportPayload === "function"
+      ? sandbox.serializeExportPayload(nested)
+      : JSON.stringify(nested);
 
   let instance = nested;
-  if (typeof serialized === 'string') {
+  if (typeof serialized === "string") {
     try {
       const parsed = JSON.parse(serialized);
-      if (parsed && typeof parsed === 'object') {
+      if (parsed && typeof parsed === "object") {
         instance = parsed;
       }
     } catch (err) {
-      console.error('Failed to parse serialized instance. Falling back to pre-serialized version.', err);
+      console.error(
+        "Failed to parse serialized instance. Falling back to pre-serialized version.",
+        err,
+      );
       instance = nested;
     }
   }
 
-  const seedBase = sandbox.CURRENT && typeof sandbox.CURRENT.seedBase === 'number'
-    ? sandbox.CURRENT.seedBase >>> 0
-    : 0;
+  const seedBase =
+    sandbox.CURRENT && typeof sandbox.CURRENT.seedBase === "number"
+      ? sandbox.CURRENT.seedBase >>> 0
+      : 0;
 
   const output = {
     instance,

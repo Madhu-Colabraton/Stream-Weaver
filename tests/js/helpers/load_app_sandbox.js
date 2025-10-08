@@ -1,17 +1,23 @@
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-const { Console } = require('node:console');
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const { Console } = require("node:console");
 
-const PROJECT_ROOT = path.resolve(__dirname, '../../..');
-const APP_SOURCE = fs.readFileSync(path.join(PROJECT_ROOT, 'static', 'app.js'), 'utf8');
+const PROJECT_ROOT = path.resolve(__dirname, "../../..");
+const APP_SOURCE = fs.readFileSync(
+  path.join(PROJECT_ROOT, "static", "app.js"),
+  "utf8",
+);
 
-const BlobCtor = typeof Blob === 'undefined' ? class MockBlob {
-  constructor(parts, options) {
-    this.parts = parts;
-    this.type = options?.type || '';
-  }
-} : Blob;
+const BlobCtor =
+  typeof Blob === "undefined"
+    ? class MockBlob {
+        constructor(parts, options) {
+          this.parts = parts;
+          this.type = options?.type || "";
+        }
+      }
+    : Blob;
 
 function createStubElement() {
   const classList = {
@@ -20,11 +26,11 @@ function createStubElement() {
     toggle: () => {},
   };
   return {
-    value: '',
+    value: "",
     files: [],
     disabled: false,
-    textContent: '',
-    innerHTML: '',
+    textContent: "",
+    innerHTML: "",
     dataset: {},
     style: {},
     classList,
@@ -77,7 +83,10 @@ function loadAppSandbox() {
     },
   };
 
-  const sandboxConsole = new Console({ stdout: process.stderr, stderr: process.stderr });
+  const sandboxConsole = new Console({
+    stdout: process.stderr,
+    stderr: process.stderr,
+  });
 
   const sandbox = {
     console: sandboxConsole,
@@ -111,20 +120,20 @@ function loadAppSandbox() {
   sandbox.removeEventListener = removeWindowListener;
   sandbox.window.addEventListener = addWindowListener;
   sandbox.window.removeEventListener = removeWindowListener;
-  if (typeof sandbox.URL.createObjectURL !== 'function') {
-    sandbox.URL.createObjectURL = () => 'blob:mock';
+  if (typeof sandbox.URL.createObjectURL !== "function") {
+    sandbox.URL.createObjectURL = () => "blob:mock";
     sandbox.URL.revokeObjectURL = () => {};
   }
 
   vm.createContext(sandbox);
-  vm.runInContext(APP_SOURCE, sandbox, { filename: 'static/app.js' });
+  vm.runInContext(APP_SOURCE, sandbox, { filename: "static/app.js" });
   try {
     vm.runInContext(
       'if (typeof CURRENT !== "undefined") { globalThis.CURRENT = CURRENT; }',
       sandbox,
     );
   } catch (err) {
-    sandbox.console.error('Failed to expose CURRENT in sandbox.', err);
+    sandbox.console.error("Failed to expose CURRENT in sandbox.", err);
   }
 
   loadAppSandbox.cache = sandbox;
@@ -132,7 +141,7 @@ function loadAppSandbox() {
 }
 
 function resetSandboxSeed(sandbox) {
-  if (sandbox && sandbox.CURRENT) {
+  if (sandbox?.CURRENT) {
     sandbox.CURRENT.seedBase = 0;
   }
 }

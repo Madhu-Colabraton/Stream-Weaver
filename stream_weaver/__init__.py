@@ -1,4 +1,5 @@
 """Factory for assembling the Stream-Weaver Flask application."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -17,7 +18,9 @@ from .apps import (
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
-def create_app(config: Optional[dict] = None, *, enable: Optional[Iterable[str]] = None) -> Flask:
+def create_app(
+    config: Optional[dict] = None, *, enable: Optional[Iterable[str]] = None
+) -> Flask:
     app = Flask(
         __name__,
         static_folder=str(BASE_DIR / "static"),
@@ -32,7 +35,9 @@ def create_app(config: Optional[dict] = None, *, enable: Optional[Iterable[str]]
 
     @app.context_processor
     def inject_http_debug_flag():
-        return {"http_debug_enabled": bool(current_app.config.get("HTTP_DEBUG_ENABLED"))}
+        return {
+            "http_debug_enabled": bool(current_app.config.get("HTTP_DEBUG_ENABLED"))
+        }
 
     # Always expose the landing page so users can discover enabled apps.
     app.register_blueprint(landing)

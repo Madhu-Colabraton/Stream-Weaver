@@ -1,35 +1,43 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8"/>
-  <title>Stream-Weaver Applications</title>
-  <meta name="viewport" content="width=device-width, initial-scale=1"/>
-  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
-</head>
-<body class="landing" data-app="landing" data-http-debug="{{ 'true' if http_debug_enabled else 'false' }}">
-  <header class="app-header">
-    <h1>Stream-Weaver Applications</h1>
-  </header>
+  <head>
+    <meta charset="utf-8" />
+    <title>Stream-Weaver Applications</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link
+      rel="stylesheet"
+      href="{{ url_for('static', filename='styles.css') }}"
+    />
+  </head>
+  <body
+    class="landing"
+    data-app="landing"
+    data-http-debug="{{ 'true' if http_debug_enabled else 'false' }}"
+  >
+    <header class="app-header">
+      <h1>Stream-Weaver Applications</h1>
+    </header>
 
-  <main class="landing-main">
-    <p class="landing-intro">Stream-Weaver bundles four schema workflow tools. Pick an app to continue.</p>
+    <main class="landing-main">
+      <p class="landing-intro">
+        Stream-Weaver bundles four schema workflow tools. Pick an app to
+        continue.
+      </p>
 
-    <section class="landing-grid">
-      {% for app in apps %}
-      <article class="landing-card">
-        <div class="landing-card-code">App {{ app.code }}</div>
-        <h2 class="landing-card-title">{{ app.name }}</h2>
-        <p class="landing-card-desc">{{ app.description }}</p>
-        <a class="landing-card-link" href="{{ app.href }}">{{ app.cta }}</a>
-      </article>
-      {% endfor %}
-    </section>
-  </main>
+      <section class="landing-grid">
+        {% for app in apps %}
+        <article class="landing-card">
+          <div class="landing-card-code">App {{ app.code }}</div>
+          <h2 class="landing-card-title">{{ app.name }}</h2>
+          <p class="landing-card-desc">{{ app.description }}</p>
+          <a class="landing-card-link" href="{{ app.href }}">{{ app.cta }}</a>
+        </article>
+        {% endfor %}
+      </section>
+    </main>
 
-  {% include "partials/http_debug.html" %}
-
-  {% if http_debug_enabled %}
-  <script src="{{ url_for('static', filename='app.js', v=18) }}"></script>
-  {% endif %}
-</body>
+    {% include "partials/http_debug.html" %} {% if http_debug_enabled %}
+    <script src="{{ url_for('static', filename='app.js', v=18) }}"></script>
+    {% endif %}
+  </body>
 </html>

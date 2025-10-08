@@ -4,12 +4,12 @@ Stream-Weaver is a multi-application platform for exploring JSON/Avro schemas an
 
 ## Applications
 
-| App | Name | Purpose | Key Overrides |
-| --- | ---- | ------- | ------------- |
-| A | **Stream-Weaver Schema-Studio** | Upload or link to a schema, inspect the normalized AST, and export validated data to JSON or Avro. | Baseline workflow. |
-| B | **Stream-Weaver Kafka-Schema-Registry-Viewer** | Pull schemas from a registry-like source and render the same AST/field specs without allowing file uploads. | Overrides **A1** (schema fetch) to read by subject from the registry. |
-| C | **Stream-Weaver Kafka-Producer** | Validate producer payloads using the shared pipeline before handing them to an intermediary transport. | Inherits B’s fetch logic and overrides **A6** to push validated records to the transport. |
-| D | **Stream-Weaver Kafka-Consumer** | Validate incoming records, reuse the shared renderer for observability, and forward the payload via the producer delivery stage. | Extends C by consuming data directly (**D1**) and reusing C’s delivery (**D6**). |
+| App | Name                                           | Purpose                                                                                                                          | Key Overrides                                                                             |
+| --- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| A   | **Stream-Weaver Schema-Studio**                | Upload or link to a schema, inspect the normalized AST, and export validated data to JSON or Avro.                               | Baseline workflow.                                                                        |
+| B   | **Stream-Weaver Kafka-Schema-Registry-Viewer** | Pull schemas from a registry-like source and render the same AST/field specs without allowing file uploads.                      | Overrides **A1** (schema fetch) to read by subject from the registry.                     |
+| C   | **Stream-Weaver Kafka-Producer**               | Validate producer payloads using the shared pipeline before handing them to an intermediary transport.                           | Inherits B’s fetch logic and overrides **A6** to push validated records to the transport. |
+| D   | **Stream-Weaver Kafka-Consumer**               | Validate incoming records, reuse the shared renderer for observability, and forward the payload via the producer delivery stage. | Extends C by consuming data directly (**D1**) and reusing C’s delivery (**D6**).          |
 
 ## Project layout
 
@@ -116,16 +116,16 @@ The Kafka producer transport resolves a target topic using the following precede
 1. **Explicit override** – A topic supplied by the caller always wins so that
    manual inputs in the UI or API can bypass inference when necessary.
 2. **Schema Registry subject heuristics** – Subject names are inspected for
-   ``-key``/``-value`` suffixes, and
-   record-name fragments (``orders-com.example.Order`` → ``orders``).
+   `-key`/`-value` suffixes, and
+   record-name fragments (`orders-com.example.Order` → `orders`).
 3. **Subject-specific configuration** – Environment variables shaped as
-   ``STREAM_WEAVER_KAFKA_TOPIC_<SUBJECT>`` (where ``<SUBJECT>`` is upper-cased and
+   `STREAM_WEAVER_KAFKA_TOPIC_<SUBJECT>` (where `<SUBJECT>` is upper-cased and
    converted to underscores) or client properties named
-   ``streamweaver.producer.topic.<subject>``.
-4. **Producer defaults** – Client properties (``streamweaver.producer.topic`` or
-   ``topic``) followed by ``STREAM_WEAVER_KAFKA_TOPIC``.
-5. **Topic prefixes** – Property ``streamweaver.producer.topic_prefix`` first,
-   falling back to ``STREAM_WEAVER_KAFKA_TOPIC_PREFIX`` and concatenating the
+   `streamweaver.producer.topic.<subject>`.
+4. **Producer defaults** – Client properties (`streamweaver.producer.topic` or
+   `topic`) followed by `STREAM_WEAVER_KAFKA_TOPIC`.
+5. **Topic prefixes** – Property `streamweaver.producer.topic_prefix` first,
+   falling back to `STREAM_WEAVER_KAFKA_TOPIC_PREFIX` and concatenating the
    normalised subject (letters/numbers, dots, underscores, and hyphens).
 
 Leave the topic input empty to rely entirely on automatic resolution.
