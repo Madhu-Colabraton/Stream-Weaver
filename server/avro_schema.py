@@ -178,7 +178,7 @@ def _is_null_literal(value: Any) -> bool:
         return True
     if isinstance(value, str):
         stripped = value.strip().lower()
-        return stripped == "" or stripped == "null"
+        return stripped in ("", "null")
     return False
 
 
