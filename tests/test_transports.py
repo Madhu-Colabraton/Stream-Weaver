@@ -459,10 +459,7 @@ def test_kafka_transport_performs_startup_check(
     transport = KafkaTransport(env={})
 
     assert "kafka" in attempts, "expected startup check to attempt kafka import"
-    assert (
-        transport._load_error
-        == transports._KAFKA_PYTHON_UNAVAILABLE_MESSAGE
-    )
+    assert transport._load_error == transports._KAFKA_PYTHON_UNAVAILABLE_MESSAGE
     assert any(
         "Kafka transport disabled: no producer backend available" in record.getMessage()
         for record in caplog.records
