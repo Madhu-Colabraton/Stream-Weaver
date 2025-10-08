@@ -457,3 +457,50 @@ def test_json_field_specs_include_common_facets():
     group = by_name["group"]
     assert group["const"] == "phb.group"
 
+
+def test_json_field_specs_normalize_binary_defaults_and_constraints():
+    schema = OrderedDict(
+        [
+            ("type", "object"),
+            (
+                "properties",
+                OrderedDict(
+                    [
+                        (
+                            "payload",
+                            OrderedDict(
+                                [
+                                    ("type", "string"),
+                                    ("default", b"\x01\x02\x03"),
+                                    ("enum", [b"\x04\x05", "plain", None]),
+                                    ("const", b"abc"),
+                                ]
+                            ),
+                        ),
+                        (
+                            "metadata",
+                            OrderedDict(
+                                [
+                                    ("type", "object"),
+                                    ("default", OrderedDict([("raw", b"\xff\x00")]))
+                                ]
+                            ),
+                        ),
+                    ]
+                ),
+            ),
+        ]
+    )
+
+    fields = build_json_field_specs(schema)
+    by_name = {f["name"]: f for f in fields}
+
+    payload = by_name["payload"]
+    assert payload["default"] == "base64:AQID"
+    assert payload["const"] == "base64:YWJj"
+    assert payload["enum"] == ["base64:BAU=", "plain", None]
+
+    metadata = by_name["metadata"]
+    assert isinstance(metadata["default"], OrderedDict)
+    assert metadata["default"]["raw"] == "base64:/wA="
+
