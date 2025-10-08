@@ -3002,6 +3002,10 @@ const isSchemaStudio = appFlavor === "schema-studio";
 const usesRegistryIntegration = isRegistryViewer || isKafkaProducer || isKafkaConsumer;
 const usesLegacyExport = isRegistryViewer || isSchemaStudio;
 const usesKafkaWorkflow = isKafkaProducer || isKafkaConsumer;
+if (isKafkaProducer && kafkaTopicInput) {
+  kafkaTopicInput.disabled = false;
+  removeAttributeIfPossible(kafkaTopicInput, "aria-disabled");
+}
 const CONSUMER_EVENT_NAMES = {
   subscribe: "stream-weaver:consumer-subscribe",
   unsubscribe: "stream-weaver:consumer-unsubscribe",

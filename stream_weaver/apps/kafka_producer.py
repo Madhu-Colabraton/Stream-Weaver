@@ -309,6 +309,7 @@ def api_send():
     instance = payload.get("instance") or {}
     app_properties = payload.get("app_properties")
     kafka_payload = payload.get("kafka")
+    schema_metadata_payload = payload.get("schema_metadata")
 
     if not subject:
         return jsonify(error="Provide a registry subject."), 400
@@ -329,6 +330,13 @@ def api_send():
     kafka_topic: Optional[str] = None
     kafka_partition: Optional[int] = None
     kafka_key: Optional[str] = None
+
+    if schema_metadata_payload is not None and not isinstance(schema_metadata_payload, dict):
+        return jsonify(error="schema_metadata must be a JSON object."), 400
+
+    schema_metadata: Optional[Dict[str, Any]] = None
+    if isinstance(schema_metadata_payload, dict):
+        schema_metadata = dict(schema_metadata_payload)
 
     if kafka_payload is not None:
         if not isinstance(kafka_payload, dict):
@@ -401,6 +409,7 @@ def api_send():
                 "topic": kafka_topic,
                 "partition": kafka_partition,
                 "key": kafka_key,
+                "schema_metadata": schema_metadata,
             },
         )
     except SchemaProcessingError as exc:
