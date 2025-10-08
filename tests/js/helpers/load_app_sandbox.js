@@ -132,7 +132,7 @@ function loadAppSandbox() {
 }
 
 function resetSandboxSeed(sandbox) {
-  if (sandbox && sandbox.CURRENT) {
+  if (sandbox?.CURRENT) {
     sandbox.CURRENT.seedBase = 0;
   }
 }

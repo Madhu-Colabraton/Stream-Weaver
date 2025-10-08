@@ -264,7 +264,7 @@
 
       const latestVersion = normalized[normalized.length - 1];
       const latestDetail = detailMap.get(String(latestVersion));
-      const latestLabel = latestDetail && latestDetail.name
+      const latestLabel = latestDetail?.name
         ? `Latest – ${latestDetail.name} (v${latestVersion})`
         : `Latest (v${latestVersion})`;
       const latestOption = document.createElement("option");
@@ -286,13 +286,13 @@
         const detail = detailMap.get(key);
         const opt = document.createElement("option");
         opt.value = key;
-        const schemaName = detail && detail.name ? detail.name : "";
+        const schemaName = detail?.name ? detail.name : "";
         opt.textContent = schemaName ? `${schemaName} (v${versionNumber})` : `v${versionNumber}`;
         if (schemaName) opt.dataset.schemaName = schemaName;
         if (detail && detail.schemaId !== undefined && detail.schemaId !== null) {
           opt.dataset.schemaId = String(detail.schemaId);
         }
-        if (detail && detail.schemaType) {
+        if (detail?.schemaType) {
           opt.dataset.schemaType = String(detail.schemaType);
         }
         registrySchemaSelect.appendChild(opt);
@@ -374,7 +374,7 @@
           return { ok: false, versions: [], details: [], error: message };
         }
 
-        const versions = normalizeRegistryVersions(data && data.versions);
+        const versions = normalizeRegistryVersions(data?.versions);
         const detailSource = data && (
           data.version_details
           ?? data.versionDetails
@@ -415,7 +415,7 @@
 
     function updateClientLoadButtonState() {
       if (!btnClientLoad) return;
-      const hasFile = !!(clientPropsInput && clientPropsInput.files && clientPropsInput.files.length > 0);
+      const hasFile = !!(clientPropsInput?.files && clientPropsInput.files.length > 0);
       btnClientLoad.disabled = !hasFile;
     }
 
@@ -578,7 +578,7 @@
                   : "";
                 return { topic: topicValue, strategy: strategyValue };
               })
-              .filter((entry) => entry && entry.topic)
+              .filter((entry) => entry?.topic)
             : [];
           if (normalized.length > 0) {
             topicCandidateMap.set(subjectKey, normalized);
@@ -703,7 +703,7 @@
         btnConnect.disabled = true;
       }
 
-      const file = clientPropsInput && clientPropsInput.files && clientPropsInput.files[0];
+      const file = clientPropsInput?.files && clientPropsInput.files[0];
       if (!file) {
         setStatus("Upload Schema Registry client properties to get started.", "info");
         return;
@@ -814,7 +814,7 @@
         resetRegistrySchemaSelect();
 
         if (safeRegistryState.sessionId) {
-          const label = (session && session.url) ? session.url : "Schema Registry";
+          const label = (session?.url) ? session.url : "Schema Registry";
           const clientLabel = (() => {
             const raw = session && typeof session.client_id === "string" ? session.client_id.trim() : "";
             return raw ? ` (client: ${raw})` : "";
@@ -1134,7 +1134,7 @@
           const previousSubject = typeof safeRegistryState.selectedSubject === "string"
             ? safeRegistryState.selectedSubject.trim()
             : "";
-          const subject = event.target && event.target.value ? event.target.value.trim() : "";
+          const subject = event.target?.value ? event.target.value.trim() : "";
           safeRegistryState.selectedSubject = subject;
           safeRegistryState.selectedVersion = "";
           safeRegistryState.subjectManuallySelected = Boolean(subject);
@@ -1198,7 +1198,7 @@
 
       if (registrySchemaSelect && (isKafkaProducer || isRegistryViewer)) {
         registrySchemaSelect.addEventListener("change", async (event) => {
-          const versionValue = event.target && event.target.value ? event.target.value : "";
+          const versionValue = event.target?.value ? event.target.value : "";
           if (!versionValue) {
             return;
           }

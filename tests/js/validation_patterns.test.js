@@ -50,7 +50,7 @@ function createStubElement() {
 function loadAppSandbox() {
   if (loadAppSandbox.cache) {
     const cached = loadAppSandbox.cache;
-    if (cached.document && cached.document.body && cached.document.body.dataset) {
+    if (cached.document?.body && cached.document.body.dataset) {
       cached.document.body.dataset.app = cached.document.body.dataset.app || 'kafka-producer';
     }
     if (cached.document && !cached.document.documentElement && cached.document.body) {

@@ -211,7 +211,7 @@ function main() {
       stringValue = String(value);
     }
     if (stringValue === 'null') {
-      let typeLabel = field && field.type;
+      let typeLabel = field?.type;
       if (Array.isArray(typeLabel)) {
         typeLabel = typeLabel.find((t) => t && String(t).toLowerCase() !== 'null') ?? typeLabel[0];
       }
@@ -230,14 +230,14 @@ function main() {
     }
     const validation = validateValueAgainstSpec(stringValue, field);
     if (!validation || validation.ok !== true) {
-      throw new Error(`Prefill failed validation for ${field.path}: ${validation && validation.msg}`);
+      throw new Error(`Prefill failed validation for ${field.path}: ${validation?.msg}`);
     }
     const key = field.path || field.name;
     fieldLookup.set(key, field);
     flatStrings[key] = stringValue;
     if (typeof coerceBySpec === 'function') {
       const coerced = coerceBySpec(stringValue, field);
-      const fieldType = (field && field.type ? String(field.type).toLowerCase() : '');
+      const fieldType = (field?.type ? String(field.type).toLowerCase() : '');
       if (fieldType === 'object' || (value && typeof value === 'object')) {
         flatTyped[key] = stringValue;
       } else {
@@ -268,7 +268,7 @@ function main() {
     if (!spec) {
       continue;
     }
-    const specType = (spec && spec.type ? String(spec.type).toLowerCase() : '');
+    const specType = (spec?.type ? String(spec.type).toLowerCase() : '');
     if (specType !== 'object' && specType !== 'map') {
       continue;
     }

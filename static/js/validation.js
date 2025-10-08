@@ -186,8 +186,7 @@
     const invalidControls = () => queryAll("[data-path].invalid");
 
     const hasStatusError = () => Boolean(
-      statusElement
-      && statusElement.classList
+      statusElement?.classList
       && typeof statusElement.classList.contains === "function"
       && statusElement.classList.contains("err")
     );
@@ -200,7 +199,7 @@
           priorityPaths.push(preferredPath);
         }
         for (const el of invalid) {
-          const path = el && el.dataset ? el.dataset.path : undefined;
+          const path = el?.dataset ? el.dataset.path : undefined;
           if (path && lastErrorByPath.has(path) && !priorityPaths.includes(path)) {
             priorityPaths.push(path);
           }
@@ -229,7 +228,7 @@
       }
 
       const fallback = invalid.find((el) => {
-        const path = el && el.dataset ? el.dataset.path : undefined;
+        const path = el?.dataset ? el.dataset.path : undefined;
         return path && lastErrorByPath.has(path);
       });
       if (fallback) {
@@ -260,7 +259,7 @@
 
       if (hasNullAncestor(path)) {
         controls.forEach((ctrl) => {
-          if (ctrl && ctrl.classList && typeof ctrl.classList.remove === "function") {
+          if (ctrl?.classList && typeof ctrl.classList.remove === "function") {
             ctrl.classList.remove("invalid");
           }
         });
@@ -274,7 +273,7 @@
       const message = validation.msg;
 
       controls.forEach((ctrl) => {
-        if (ctrl && ctrl.classList && typeof ctrl.classList.toggle === "function") {
+        if (ctrl?.classList && typeof ctrl.classList.toggle === "function") {
           ctrl.classList.toggle("invalid", !ok);
         }
       });

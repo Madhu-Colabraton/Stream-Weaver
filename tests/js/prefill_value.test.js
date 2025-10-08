@@ -521,7 +521,7 @@ test('renderMergedFormTree displays literal null defaults on initial schema load
 
   const controls = treePane
     .querySelectorAll('[data-path]')
-    .filter((el) => el && el.dataset && el.dataset.path === 'maybe');
+    .filter((el) => el?.dataset && el.dataset.path === 'maybe');
 
   assert.equal(controls.length, 1, 'tree should render a single control for the nullable field');
   const [control] = controls;
