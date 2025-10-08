@@ -125,6 +125,24 @@ class KafkaTransport:
         self._admin_client_cache: Dict[Tuple[Tuple[str, str], ...], Any] = {}
         self._admin_load_error: Optional[str] = None
 
+        # Surface missing optional dependencies early so they can be reported in
+        # the UI before any Kafka-specific endpoints are exercised. This keeps
+        # startup behaviour predictable even when kafka-python is incompatible
+        # with the running interpreter.
+        self.perform_startup_check()
+
+    # ------------------------------------------------------------------
+    # Startup helpers
+    # ------------------------------------------------------------------
+    def perform_startup_check(self) -> None:
+        """Eagerly load optional Kafka backends to expose import failures."""
+
+        if self._producer_factory is None:
+            self._load_default_factory()
+
+        if self._admin_client_factory is None and self._admin_load_error is None:
+            self._load_admin_factory()
+
     # ------------------------------------------------------------------
     # Configuration helpers
     # ------------------------------------------------------------------
