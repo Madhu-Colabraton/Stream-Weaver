@@ -703,8 +703,9 @@ function initializePrefillModule(options) {
   }
   for (const [name, fn] of Object.entries(validatorSources)) {
     if (typeof fn === "function") {
-      if (!PREFILL_DEPENDENCIES.validators)
+      if (!PREFILL_DEPENDENCIES.validators) {
         PREFILL_DEPENDENCIES.validators = {};
+      }
       PREFILL_DEPENDENCIES.validators[name] = fn;
     }
   }
@@ -823,6 +824,86 @@ function rngFor(path) {
     seed ^= seed << 5;
     return (seed >>> 0) / 0xffffffff;
   };
+}
+
+function getRegenerateHitCount(context) {
+  if (!context || typeof context !== "object") {
+    return 0;
+  }
+  const source = Object.prototype.hasOwnProperty.call(
+    context,
+    "regenerateHitCount",
+  )
+    ? context.regenerateHitCount
+    : context.regenerateHits;
+  const value = Number(source);
+  if (!Number.isFinite(value) || value <= 0) {
+    return 0;
+  }
+  return Math.max(0, Math.trunc(value));
+}
+
+function isRegenerateContext(context) {
+  if (!context || typeof context !== "object") {
+    return false;
+  }
+  const reason = context.renderReason || context.reason;
+  if (typeof reason === "string") {
+    return reason.trim().toLowerCase() === "regenerate";
+  }
+  if (context.preferRandomNumericDefaults === true) {
+    return true;
+  }
+  if (context.skipSchemaDefaults === true) {
+    return true;
+  }
+  return getRegenerateHitCount(context) > 0;
+}
+
+function rotationIndexForList(length, context, path = "") {
+  if (!Number.isFinite(length) || length <= 0) {
+    return 0;
+  }
+  const hits = getRegenerateHitCount(context);
+  if (!hits) {
+    return 0;
+  }
+  const baseIndex = hits % length;
+  if (!path) {
+    return baseIndex;
+  }
+  const offset = Math.abs(hashString(String(path))) % length;
+  return (baseIndex + offset) % length;
+}
+
+function isZeroLikeString(value) {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return false;
+  }
+  const normalized = trimmed.replace(/[_\s]+/g, "");
+  if (!normalized) {
+    return false;
+  }
+  const numeric = Number(normalized);
+  if (Number.isFinite(numeric)) {
+    return Math.abs(numeric) === 0;
+  }
+  return /^[+-]?0+(?:\.0+)?(?:e[+-]?0+)?$/i.test(normalized);
+}
+
+function isZeroHexString(value) {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const normalized = value.replace(/[^0-9a-fA-F]/g, "");
+  if (!normalized) {
+    return false;
+  }
+  return /^[0]+$/.test(normalized);
 }
 
 // Parse possibly-string numbers; return undefined if not finite.
@@ -1001,7 +1082,11 @@ function fallbackSpan(bound, defaultSpan) {
   return Math.min(FALLBACK_RANGE_CAP, Math.max(defaultSpan, magnitude));
 }
 
-function pickNumberWithinConstraints(spec, rnd, { integer, multipleOf }) {
+function pickNumberWithinConstraints(
+  spec,
+  rnd,
+  { integer, multipleOf, avoidZero = false },
+) {
   const minInc = num(spec?.minimum ?? spec?.min);
   const maxInc = num(spec?.maximum ?? spec?.max);
   const minExc = num(spec?.exclusiveMinimum);
@@ -1079,9 +1164,59 @@ function pickNumberWithinConstraints(spec, rnd, { integer, multipleOf }) {
     const augmented = { ...spec, multipleOf };
     const aligned = alignNumberToMultiple(candidate, multipleOf, !!integer);
     if (respectsNumericConstraints(aligned, augmented)) {
-      return aligned;
+      candidate = aligned;
+    } else {
+      candidate = findValidMultipleCandidate(spec, multipleOf, !!integer);
     }
-    return findValidMultipleCandidate(spec, multipleOf, !!integer);
+  }
+
+  if (avoidZero) {
+    const augmented = { ...spec, multipleOf };
+    const isEffectivelyZero =
+      typeof candidate === "number" && Math.abs(candidate) < 1e-9;
+    if (isEffectivelyZero) {
+      const step = (() => {
+        if (isFiniteNumber(multipleOf) && multipleOf !== 0) {
+          return Math.abs(multipleOf);
+        }
+        if (integer) {
+          return 1;
+        }
+        const span = Math.max(1, Math.abs(spec?.maximum || spec?.minimum || 1));
+        return Math.min(10, span);
+      })();
+      const probes = [];
+      if (integer) {
+        probes.push(step, -step);
+      } else {
+        probes.push(step, -step, step / 10, -step / 10);
+      }
+      let replaced = false;
+      for (const delta of probes) {
+        const alt = integer ? Math.trunc(delta) : delta;
+        if (respectsNumericConstraints(alt, augmented)) {
+          candidate = alt;
+          replaced = true;
+          break;
+        }
+        const shifted = integer
+          ? Math.trunc(candidate + alt)
+          : candidate + alt;
+        if (respectsNumericConstraints(shifted, augmented)) {
+          candidate = shifted;
+          replaced = true;
+          break;
+        }
+      }
+      if (!replaced) {
+        const fallback = integer ? 1 : step || 1;
+        if (respectsNumericConstraints(fallback, augmented)) {
+          candidate = fallback;
+        } else if (respectsNumericConstraints(-fallback, augmented)) {
+          candidate = -fallback;
+        }
+      }
+    }
   }
 
   return candidate;
@@ -1094,10 +1229,12 @@ function respectsNumericConstraints(
   if (typeof value !== "number" || Number.isNaN(value)) return false;
   if (typeof minimum === "number" && value < minimum) return false;
   if (typeof maximum === "number" && value > maximum) return false;
-  if (typeof exclusiveMinimum === "number" && value <= exclusiveMinimum)
+  if (typeof exclusiveMinimum === "number" && value <= exclusiveMinimum) {
     return false;
-  if (typeof exclusiveMaximum === "number" && value >= exclusiveMaximum)
+  }
+  if (typeof exclusiveMaximum === "number" && value >= exclusiveMaximum) {
     return false;
+  }
   if (typeof multipleOf === "number" && multipleOf !== 0) {
     if (!isMultipleWithinTolerance(value, multipleOf)) return false;
   }
@@ -1105,10 +1242,23 @@ function respectsNumericConstraints(
 }
 
 function sampleDecimalString(meta) {
-  if (!meta || !meta.hasScale) return "0";
+  if (!meta) return "1";
   const scale = Math.max(0, meta.scale ?? 0);
-  if (scale === 0) return "0";
-  return `0.${"0".repeat(scale)}`;
+  const maxWholeDigits = Number.isFinite(meta.maxWholeDigits)
+    ? Math.max(0, meta.maxWholeDigits)
+    : null;
+  if (scale === 0) {
+    if (maxWholeDigits === 0) {
+      return "0.1";
+    }
+    return "1";
+  }
+  if (maxWholeDigits === 0) {
+    const fraction = "0".repeat(Math.max(0, scale - 1));
+    return `0.${fraction}1`;
+  }
+  const fraction = "0".repeat(Math.max(0, scale - 1));
+  return `1.${fraction}1`;
 }
 
 function sampleBase64String({
@@ -1199,10 +1349,12 @@ function sampleStringForPattern(
     if (typeof exact === "number" && exact >= 0) {
       if (str.length !== exact) return null;
     } else {
-      if (typeof minL === "number" && minL > 0 && str.length < minL)
+      if (typeof minL === "number" && minL > 0 && str.length < minL) {
         return null;
-      if (typeof maxL === "number" && maxL >= 0 && str.length > maxL)
+      }
+      if (typeof maxL === "number" && maxL >= 0 && str.length > maxL) {
         return null;
+      }
     }
     return str;
   };
@@ -1432,8 +1584,9 @@ function sampleStringForPattern(
 }
 
 function fallbackPatternSample({ patternRegex, source, matchesLength }) {
-  if (!patternRegex || !source || typeof matchesLength !== "function")
+  if (!patternRegex || !source || typeof matchesLength !== "function") {
     return null;
+  }
 
   const canonical = source.replace(/\\\\/g, "\\");
   const anchored = canonical.replace(/^\^/, "").replace(/\$$/, "");
@@ -1591,7 +1744,7 @@ function prefillValue(f, ctx) {
         deferredDefault = value;
       }
     };
-    const avroNullDefault = Boolean(f && f.avroNullDefault);
+    const avroNullDefault = Boolean(f?.avroNullDefault);
     if (f && Object.prototype.hasOwnProperty.call(f, "default")) {
       const def = f.default;
       if (def === null) {
@@ -1603,7 +1756,7 @@ function prefillValue(f, ctx) {
       } else if (def === "") {
         if (!f.required) {
           const validation = validatePrefillCandidate("", f);
-          if (validation && validation.ok) {
+          if (validation?.ok) {
             if (skipSchemaDefaults) {
               deferDefault("");
             } else {
@@ -1628,7 +1781,7 @@ function prefillValue(f, ctx) {
         })();
         if (candidateDefault !== null) {
           const validation = validatePrefillCandidate(candidateDefault, f);
-          if (validation && validation.ok) {
+          if (validation?.ok) {
             const resolvedDefault =
               formattedDefault !== undefined ? formattedDefault : def;
             const shouldDefer =
@@ -1685,14 +1838,17 @@ function prefillValue(f, ctx) {
     const genStrBase = () =>
       `${path.replace(/\W+/g, "_")}_${Math.floor(rnd() * 1e6)}`;
 
-    if (Array.isArray(f.enum) && f.enum.length > 0) return f.enum[0];
-
     let rawType = f.type;
     if (Array.isArray(rawType)) {
       rawType =
         rawType.find((t) => t && String(t).toLowerCase() !== "null") ??
         rawType[0];
     }
+
+    const typeValues = Array.isArray(f?.type) ? f.type : [f?.type];
+    const normalizedTypes = typeValues
+      .filter((type) => type !== undefined && type !== null)
+      .map((type) => String(type).toLowerCase());
 
     let t = rawType ? String(rawType).toLowerCase() : "string";
     if (t === "list") t = "array";
@@ -1764,12 +1920,162 @@ function prefillValue(f, ctx) {
 
     const logicalByteLengthHint = logicalDurationByteLength(f, logicalType);
 
+    const regenerateMode = isRegenerateContext(context);
+    const rawEnumValues = Array.isArray(f.enum) ? f.enum.slice() : [];
+    const enumStringValues = rawEnumValues
+      .map((value) => {
+        if (value === undefined) return undefined;
+        const formatted = formatValueForSpec(value, f);
+        if (formatted !== undefined && formatted !== null) {
+          return String(formatted);
+        }
+        if (value === null) {
+          return "null";
+        }
+        try {
+          return String(value);
+        } catch {
+          return undefined;
+        }
+      })
+      .filter((value) => value !== undefined);
+    const enumHasValues = enumStringValues.length > 0;
+
+    const onlyNullType =
+      normalizedTypes.length > 0 &&
+      normalizedTypes.every((type) => type === "null");
+    const enumAllNull = enumHasValues && enumStringValues.every((value) => isNullLiteral(value));
+    const nullOnly = onlyNullType || enumAllNull;
+
+    const lengthForcesEmpty =
+      exactLen === 0 || (maxL === 0 && (minL === undefined || minL === 0));
+    const enumAllEmpty = enumHasValues && enumStringValues.every((value) => value === "");
+    const emptyStringOnly = lengthForcesEmpty || enumAllEmpty;
+
+    const numericTypes = new Set([
+      "integer",
+      "int",
+      "long",
+      "number",
+      "float",
+      "double",
+      "decimal",
+    ]);
+    const isNumericLike = numericTypes.has(t);
+    const isBinaryType = originalType === "bytes" || originalType === "fixed";
+    const enumAllZeroNumeric =
+      enumHasValues && enumStringValues.every((value) => isZeroLikeString(value));
+    const enumAllZeroHex =
+      enumHasValues && enumStringValues.every((value) => isZeroHexString(value));
+    const numericRangeZeroOnly =
+      isNumericLike &&
+      Number.isFinite(minimum) &&
+      Number.isFinite(maximum) &&
+      minimum === 0 &&
+      maximum === 0 &&
+      !(
+        (Number.isFinite(exclusiveMinimum) && exclusiveMinimum >= 0) ||
+        (Number.isFinite(exclusiveMaximum) && exclusiveMaximum <= 0)
+      );
+    const numericZeroOnly =
+      isNumericLike && (enumAllZeroNumeric || numericRangeZeroOnly);
+    const binaryZeroOnly = isBinaryType && enumAllZeroHex;
+
+    const avoidNull = regenerateMode && !nullOnly;
+    const avoidEmpty = regenerateMode && !emptyStringOnly;
+    const avoidNumericZero = regenerateMode && isNumericLike && !numericZeroOnly;
+    const avoidBinaryZero = regenerateMode && isBinaryType && !binaryZeroOnly;
+
     const candidates = [];
-    const pushCandidate = (value) => {
+    const pushCandidate = (
+      value,
+      { category = "generic", format = false } = {},
+    ) => {
       if (value === undefined || value === null) return;
-      const str = String(value);
+      let candidateValue = value;
+      if (format) {
+        const formatted = formatValueForSpec(value, f);
+        if (formatted !== undefined && formatted !== null) {
+          candidateValue = formatted;
+        } else {
+          candidateValue = formatted;
+        }
+      }
+      if (candidateValue === undefined || candidateValue === null) return;
+      const str =
+        typeof candidateValue === "string"
+          ? candidateValue
+          : String(candidateValue);
+      let resolvedCategory = category;
+      if (resolvedCategory === "generic") {
+        if (isNumericLike) {
+          resolvedCategory = "numeric";
+        } else if (t === "decimal") {
+          resolvedCategory = "numeric";
+        } else if (isBinaryType) {
+          resolvedCategory = "bytes";
+        }
+      }
+      if (regenerateMode) {
+        if (avoidEmpty && str === "") {
+          return;
+        }
+        if (avoidNull && isNullLiteral(str)) {
+          return;
+        }
+        if (
+          (resolvedCategory === "numeric" || resolvedCategory === "decimal") &&
+          avoidNumericZero &&
+          isZeroLikeString(str)
+        ) {
+          return;
+        }
+        if (
+          resolvedCategory === "bytes" &&
+          avoidBinaryZero &&
+          isZeroHexString(str)
+        ) {
+          return;
+        }
+      }
       if (!candidates.includes(str)) candidates.push(str);
     };
+
+    if (enumHasValues) {
+      const enumCandidates = (() => {
+        if (!regenerateMode) {
+          return enumStringValues;
+        }
+        const filtered = enumStringValues.filter((value) => {
+          if (avoidEmpty && value === "") return false;
+          if (avoidNull && isNullLiteral(value)) return false;
+          if (
+            (isNumericLike || t === "decimal") &&
+            avoidNumericZero &&
+            isZeroLikeString(value)
+          ) {
+            return false;
+          }
+          if (isBinaryType && avoidBinaryZero && isZeroHexString(value)) {
+            return false;
+          }
+          return true;
+        });
+        return filtered.length > 0 ? filtered : enumStringValues;
+      })();
+      if (enumCandidates.length > 0) {
+        const startIndex = rotationIndexForList(enumCandidates.length, context, path);
+        const enumCategory = isBinaryType
+          ? "bytes"
+          : isNumericLike || t === "decimal"
+            ? "numeric"
+            : "generic";
+        for (let offset = 0; offset < enumCandidates.length; offset += 1) {
+          const idx = (startIndex + offset) % enumCandidates.length;
+          pushCandidate(enumCandidates[idx], { category: enumCategory });
+        }
+      }
+    }
 
     switch (t) {
       case "null": {
@@ -1849,15 +2155,19 @@ function prefillValue(f, ctx) {
           typeof temporalNumber === "number" &&
           respectsNumericConstraints(temporalNumber, numericConstraints)
         ) {
-          pushCandidate(String(Math.trunc(temporalNumber)));
+          pushCandidate(String(Math.trunc(temporalNumber)), {
+            category: "numeric",
+          });
         }
 
         const value = pickNumberWithinConstraints(numericConstraints, rnd, {
           integer: true,
           multipleOf,
+          avoidZero: avoidNumericZero,
         });
         pushCandidate(
           formatNumberForOutput(value, { integer: true, multipleOf }),
+          { category: "numeric" },
         );
         break;
       }
@@ -1867,15 +2177,17 @@ function prefillValue(f, ctx) {
         const value = pickNumberWithinConstraints(numericConstraints, rnd, {
           integer: false,
           multipleOf,
+          avoidZero: avoidNumericZero,
         });
         pushCandidate(
           formatNumberForOutput(value, { integer: false, multipleOf }),
+          { category: "numeric" },
         );
         break;
       }
       case "decimal": {
-        const sample = sampleDecimalString(decimalMeta) ?? "0";
-        pushCandidate(sample);
+        const sample = sampleDecimalString(decimalMeta) ?? "1";
+        pushCandidate(sample, { category: "numeric" });
         break;
       }
       case "boolean": {
@@ -1893,15 +2205,16 @@ function prefillValue(f, ctx) {
           context && (f?.path || f?.name) ? f.path || f.name : null;
         let state;
         if (stateKey) {
-          if (!context.booleanPrefillState)
+          if (!context.booleanPrefillState) {
             context.booleanPrefillState = new Map();
+          }
           state = context.booleanPrefillState.get(stateKey) || {
             last: undefined,
             avoidedDefault: false,
           };
         }
         let avoidDefault = skipSchemaDefaults && hasBooleanDefault;
-        if (state && state.avoidedDefault) {
+        if (state?.avoidedDefault) {
           avoidDefault = false;
         }
         if (avoidDefault) {
@@ -1951,13 +2264,15 @@ function prefillValue(f, ctx) {
           : undefined;
         if (logicalType === "duration") {
           const durationHex = sampleDurationHexString(rnd, byteCount);
-          if (durationHex) pushCandidate(durationHex);
+          if (durationHex) pushCandidate(durationHex, { category: "bytes" });
         }
         const zeroHex = zeroFilledHexString(byteCount);
-        if (zeroHex) pushCandidate(zeroHex);
+        if (zeroHex && binaryZeroOnly) {
+          pushCandidate(zeroHex, { category: "bytes" });
+        }
         if (logicalType !== "duration") {
           const randomHex = randomHexString(byteCount ?? 4, rnd);
-          if (randomHex) pushCandidate(randomHex);
+          if (randomHex) pushCandidate(randomHex, { category: "bytes" });
         }
         break;
       }
@@ -1970,14 +2285,18 @@ function prefillValue(f, ctx) {
         if (Number.isFinite(size) && size > 0) {
           if (logicalType === "duration") {
             const durationHex = sampleDurationHexString(rnd, size);
-            if (durationHex) pushCandidate(durationHex);
+            if (durationHex) pushCandidate(durationHex, { category: "bytes" });
             const zeroHex = zeroFilledHexString(size);
-            if (zeroHex) pushCandidate(zeroHex);
+            if (zeroHex && binaryZeroOnly) {
+              pushCandidate(zeroHex, { category: "bytes" });
+            }
           } else {
             const zeroHex = zeroFilledHexString(size);
-            if (zeroHex) pushCandidate(zeroHex);
+            if (zeroHex && binaryZeroOnly) {
+              pushCandidate(zeroHex, { category: "bytes" });
+            }
             const randomHex = randomHexString(size, rnd);
-            if (randomHex) pushCandidate(randomHex);
+            if (randomHex) pushCandidate(randomHex, { category: "bytes" });
           }
         } else {
           pushCandidate(genStrBase());
@@ -1996,15 +2315,15 @@ function prefillValue(f, ctx) {
 
     for (const candidate of candidates) {
       const validation = validatePrefillCandidate(candidate, f);
-      if (validation && validation.ok) {
+      if (validation?.ok) {
         return candidate;
       }
     }
 
-    if (f.nullable === true) {
+    if (f.nullable === true && (!regenerateMode || !avoidNull)) {
       const nullable = "null";
       const validation = validatePrefillCandidate(nullable, f);
-      if (validation && validation.ok) {
+      if (validation?.ok) {
         return nullable;
       }
     }
@@ -2045,7 +2364,7 @@ function buildCompoundSampleString(spec, type, context) {
   try {
     const json = JSON.stringify(value);
     const validation = validatePrefillCandidate(json, spec);
-    if (validation && validation.ok) {
+    if (validation?.ok) {
       return json;
     }
   } catch {
@@ -2059,8 +2378,9 @@ function buildArraySampleValue(spec, context) {
   if (!resolved) return undefined;
   if (resolved.kind === "avro") {
     const base = selectAvroPrimaryType(resolved.schema);
-    if (!base || typeof base !== "object" || base.type !== "array")
+    if (!base || typeof base !== "object" || base.type !== "array") {
       return undefined;
+    }
     const itemResolved = {
       schema: base.items,
       kind: "avro",
@@ -2074,7 +2394,11 @@ function buildArraySampleValue(spec, context) {
     const info = extractJsonTypeInfo(resolved.schema);
     if (info.type !== "array") return undefined;
     let items = resolved.schema.items;
-    if (Array.isArray(items)) items = items[0];
+    if (Array.isArray(items)) {
+      if (items.length === 0) return [];
+      const index = rotationIndexForList(items.length, context, resolved.path || "");
+      items = items[index % items.length];
+    }
     if (!items || typeof items !== "object") return [];
     const itemResolved = {
       schema: items,
@@ -2093,8 +2417,9 @@ function buildMapSampleValue(spec, context) {
   if (!resolved) return undefined;
   if (resolved.kind === "avro") {
     const base = selectAvroPrimaryType(resolved.schema);
-    if (!base || typeof base !== "object" || base.type !== "map")
+    if (!base || typeof base !== "object" || base.type !== "map") {
       return undefined;
+    }
     const valueResolved = {
       schema: base.values,
       kind: "avro",
@@ -2127,8 +2452,9 @@ function buildObjectSampleValue(spec, context) {
   const resolved = resolveSchemaForField(spec);
   if (!resolved) return undefined;
   const sample = buildSampleFromSchema(resolved, context);
-  if (!sample || typeof sample !== "object" || Array.isArray(sample))
+  if (!sample || typeof sample !== "object" || Array.isArray(sample)) {
     return undefined;
+  }
   return sample;
 }
 
@@ -2152,8 +2478,9 @@ function resolveSchemaForField(spec) {
 }
 
 function resolveAvroSubschema(schema, segments) {
-  if (!schema || typeof schema !== "object" || !Array.isArray(segments))
+  if (!schema || typeof schema !== "object" || !Array.isArray(segments)) {
     return null;
+  }
   let node = schema;
   if (segments.length === 0) return node;
   for (const segment of segments) {
@@ -2205,8 +2532,9 @@ function isAvroNullishType(node) {
 }
 
 function resolveJsonSubschema(schema, segments) {
-  if (!schema || typeof schema !== "object" || !Array.isArray(segments))
+  if (!schema || typeof schema !== "object" || !Array.isArray(segments)) {
     return null;
+  }
   if (segments.length === 0) return schema;
   let node = schema;
   for (const segment of segments) {
@@ -2303,8 +2631,6 @@ function buildAvroValueFromSchema(schema, pathHint, context) {
       return { sample_key: valueSample };
     }
     case "enum": {
-      if (Array.isArray(base.symbols) && base.symbols.length > 0)
-        return base.symbols[0];
       const spec = {
         path: pathHint,
         name: pathHint,
@@ -2312,7 +2638,18 @@ function buildAvroValueFromSchema(schema, pathHint, context) {
         enum: Array.isArray(base.symbols) ? base.symbols.slice() : [],
       };
       const value = prefillValue(spec, context);
-      return value !== undefined ? value : spec.enum && spec.enum[0];
+      if (value !== undefined) {
+        return value;
+      }
+      if (Array.isArray(base.symbols) && base.symbols.length > 0) {
+        const index = rotationIndexForList(
+          base.symbols.length,
+          context,
+          pathHint || "",
+        );
+        return base.symbols[index % base.symbols.length];
+      }
+      return undefined;
     }
     default: {
       const spec = avroSchemaToSpec(base, pathHint);
@@ -2365,8 +2702,9 @@ function avroSchemaToSpec(node, pathHint) {
   if (node.minLength !== undefined) spec.minLength = node.minLength;
   if (node.maxLength !== undefined) spec.maxLength = node.maxLength;
   if (node.default !== undefined) spec.default = node.default;
-  if (node.type === "enum" && Array.isArray(node.symbols))
+  if (node.type === "enum" && Array.isArray(node.symbols)) {
     spec.enum = node.symbols.slice();
+  }
   return spec;
 }
 
@@ -2420,16 +2758,20 @@ function jsonSchemaNodeToSpec(schema, pathHint) {
   }
   if (schema.pattern !== undefined) spec.pattern = schema.pattern;
   if (schema.format !== undefined) spec.format = schema.format;
-  if (schema.contentEncoding !== undefined)
+  if (schema.contentEncoding !== undefined) {
     spec.contentEncoding = schema.contentEncoding;
-  if (schema.contentMediaType !== undefined)
+  }
+  if (schema.contentMediaType !== undefined) {
     spec.contentMediaType = schema.contentMediaType;
+  }
   if (schema.minimum !== undefined) spec.minimum = schema.minimum;
   if (schema.maximum !== undefined) spec.maximum = schema.maximum;
-  if (schema.exclusiveMinimum !== undefined)
+  if (schema.exclusiveMinimum !== undefined) {
     spec.exclusiveMinimum = schema.exclusiveMinimum;
-  if (schema.exclusiveMaximum !== undefined)
+  }
+  if (schema.exclusiveMaximum !== undefined) {
     spec.exclusiveMaximum = schema.exclusiveMaximum;
+  }
   if (schema.multipleOf !== undefined) spec.multipleOf = schema.multipleOf;
   if (schema.minLength !== undefined) spec.minLength = schema.minLength;
   if (schema.maxLength !== undefined) spec.maxLength = schema.maxLength;
@@ -2446,9 +2788,9 @@ function jsonSchemaNodeToSpec(schema, pathHint) {
 
 function coercePrefillPrimitive(candidate, spec) {
   if (candidate === undefined) return undefined;
-  const type = spec && spec.type ? String(spec.type).toLowerCase() : "";
+  const type = spec?.type ? String(spec.type).toLowerCase() : "";
   if (candidate === null) {
-    return spec && spec.nullable ? null : candidate;
+    return spec?.nullable ? null : candidate;
   }
   if (type === "boolean") {
     if (candidate === true || candidate === false) return candidate;
@@ -2468,7 +2810,7 @@ function coercePrefillPrimitive(candidate, spec) {
     return null;
   }
   if (typeof candidate === "string") {
-    if (spec && spec.nullable && candidate.trim().toLowerCase() === "null") {
+    if (spec?.nullable && candidate.trim().toLowerCase() === "null") {
       return null;
     }
     return candidate;
@@ -2534,7 +2876,11 @@ function buildJsonValueFromSchema(schema, pathHint, context) {
   }
   if (info.type === "array") {
     let items = schema.items;
-    if (Array.isArray(items)) items = items[0];
+    if (Array.isArray(items)) {
+      if (items.length === 0) return [];
+      const index = rotationIndexForList(items.length, context, pathHint || "");
+      items = items[index % items.length];
+    }
     if (!items || typeof items !== "object") return [];
     const value = buildSampleFromSchema(
       { schema: items, kind: "json", path: `${pathHint}[]` },
@@ -2542,9 +2888,6 @@ function buildJsonValueFromSchema(schema, pathHint, context) {
     );
     if (value === undefined) return [];
     return [value];
-  }
-  if (Array.isArray(schema.enum) && schema.enum.length > 0) {
-    return schema.enum[0];
   }
   const spec = jsonSchemaNodeToSpec(schema, pathHint);
   if (spec) {
@@ -2572,7 +2915,7 @@ function buildJsonValueFromSchema(schema, pathHint, context) {
 }
 
 function extractJsonTypeInfo(schema) {
-  let type = schema && schema.type;
+  let type = schema?.type;
   if (Array.isArray(type)) {
     const flattened = type.map((branch) => {
       if (typeof branch === "string") return branch;
@@ -2580,8 +2923,9 @@ function extractJsonTypeInfo(schema) {
         branch &&
         typeof branch === "object" &&
         typeof branch.type === "string"
-      )
+      ) {
         return branch.type;
+      }
       return branch;
     });
     const nonNull = flattened.find((branch) => branch && branch !== "null");
@@ -2783,8 +3127,13 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         detail.schema_version ??
         detail.schemaVersion ??
         detail.id;
-      if (rawVersion === undefined || rawVersion === null || rawVersion === "")
+      if (
+        rawVersion === undefined ||
+        rawVersion === null ||
+        rawVersion === ""
+      ) {
         return null;
+      }
       const versionNumber = parseInt(String(rawVersion), 10);
       if (Number.isNaN(versionNumber)) return null;
 
@@ -2910,16 +3259,16 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
       const latestVersion = normalized[normalized.length - 1];
       const latestDetail = detailMap.get(String(latestVersion));
-      const latestLabel =
-        latestDetail && latestDetail.name
-          ? `Latest – ${latestDetail.name} (v${latestVersion})`
-          : `Latest (v${latestVersion})`;
+      const latestLabel = latestDetail?.name
+        ? `Latest – ${latestDetail.name} (v${latestVersion})`
+        : `Latest (v${latestVersion})`;
       const latestOption = document.createElement("option");
       latestOption.value = "latest";
       latestOption.textContent = latestLabel;
       if (latestDetail) {
-        if (latestDetail.name)
+        if (latestDetail.name) {
           latestOption.dataset.schemaName = latestDetail.name;
+        }
         if (
           latestDetail.schemaId !== undefined &&
           latestDetail.schemaId !== null
@@ -2937,7 +3286,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         const detail = detailMap.get(key);
         const opt = document.createElement("option");
         opt.value = key;
-        const schemaName = detail && detail.name ? detail.name : "";
+        const schemaName = detail?.name ? detail.name : "";
         opt.textContent = schemaName
           ? `${schemaName} (v${versionNumber})`
           : `v${versionNumber}`;
@@ -2949,7 +3298,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         ) {
           opt.dataset.schemaId = String(detail.schemaId);
         }
-        if (detail && detail.schemaType) {
+        if (detail?.schemaType) {
           opt.dataset.schemaType = String(detail.schemaType);
         }
         registrySchemaSelect.appendChild(opt);
@@ -3052,7 +3401,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
           return { ok: false, versions: [], details: [], error: message };
         }
 
-        const versions = normalizeRegistryVersions(data && data.versions);
+        const versions = normalizeRegistryVersions(data?.versions);
         const detailSource =
           data &&
           (data.version_details ??
@@ -3098,9 +3447,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
     function updateClientLoadButtonState() {
       if (!btnClientLoad) return;
       const hasFile = !!(
-        clientPropsInput &&
-        clientPropsInput.files &&
-        clientPropsInput.files.length > 0
+        clientPropsInput?.files && clientPropsInput.files.length > 0
       );
       btnClientLoad.disabled = !hasFile;
     }
@@ -3271,7 +3618,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
                       : "";
                   return { topic: topicValue, strategy: strategyValue };
                 })
-                .filter((entry) => entry && entry.topic)
+                .filter((entry) => entry?.topic)
             : [];
           if (normalized.length > 0) {
             topicCandidateMap.set(subjectKey, normalized);
@@ -3401,8 +3748,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         btnConnect.disabled = true;
       }
 
-      const file =
-        clientPropsInput && clientPropsInput.files && clientPropsInput.files[0];
+      const file = clientPropsInput?.files && clientPropsInput.files[0];
       if (!file) {
         setStatus(
           "Upload Schema Registry client properties to get started.",
@@ -3533,8 +3879,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         resetRegistrySchemaSelect();
 
         if (safeRegistryState.sessionId) {
-          const label =
-            session && session.url ? session.url : "Schema Registry";
+          const label = session?.url ? session.url : "Schema Registry";
           const clientLabel = (() => {
             const raw =
               session && typeof session.client_id === "string"
@@ -3669,8 +4014,9 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         !usesRegistryIntegration ||
         !apiEndpoints.subjects ||
         !hasRegistrySession()
-      )
+      ) {
         return;
+      }
       try {
         const endpoint = buildUrlWithParams(apiEndpoints.subjects, {
           session: safeRegistryState.sessionId,
@@ -3711,8 +4057,13 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       if (!metadata || typeof metadata !== "object") return null;
       const rawVersion =
         metadata.version ?? metadata.schema_version ?? metadata.schemaVersion;
-      if (rawVersion === undefined || rawVersion === null || rawVersion === "")
+      if (
+        rawVersion === undefined ||
+        rawVersion === null ||
+        rawVersion === ""
+      ) {
         return null;
+      }
       const versionNumber = parseInt(String(rawVersion), 10);
       if (Number.isNaN(versionNumber)) return null;
 
@@ -3928,8 +4279,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
             typeof safeRegistryState.selectedSubject === "string"
               ? safeRegistryState.selectedSubject.trim()
               : "";
-          const subject =
-            event.target && event.target.value ? event.target.value.trim() : "";
+          const subject = event.target?.value ? event.target.value.trim() : "";
           safeRegistryState.selectedSubject = subject;
           safeRegistryState.selectedVersion = "";
           safeRegistryState.subjectManuallySelected = Boolean(subject);
@@ -3995,8 +4345,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
       if (registrySchemaSelect && (isKafkaProducer || isRegistryViewer)) {
         registrySchemaSelect.addEventListener("change", async (event) => {
-          const versionValue =
-            event.target && event.target.value ? event.target.value : "";
+          const versionValue = event.target?.value ? event.target.value : "";
           if (!versionValue) {
             return;
           }
@@ -4278,8 +4627,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
     const hasStatusError = () =>
       Boolean(
-        statusElement &&
-          statusElement.classList &&
+        statusElement?.classList &&
           typeof statusElement.classList.contains === "function" &&
           statusElement.classList.contains("err"),
       );
@@ -4292,7 +4640,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
           priorityPaths.push(preferredPath);
         }
         for (const el of invalid) {
-          const path = el && el.dataset ? el.dataset.path : undefined;
+          const path = el?.dataset ? el.dataset.path : undefined;
           if (
             path &&
             lastErrorByPath.has(path) &&
@@ -4325,7 +4673,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       }
 
       const fallback = invalid.find((el) => {
-        const path = el && el.dataset ? el.dataset.path : undefined;
+        const path = el?.dataset ? el.dataset.path : undefined;
         return path && lastErrorByPath.has(path);
       });
       if (fallback) {
@@ -4357,11 +4705,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
       if (hasNullAncestor(path)) {
         controls.forEach((ctrl) => {
-          if (
-            ctrl &&
-            ctrl.classList &&
-            typeof ctrl.classList.remove === "function"
-          ) {
+          if (ctrl?.classList && typeof ctrl.classList.remove === "function") {
             ctrl.classList.remove("invalid");
           }
         });
@@ -4375,11 +4719,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       const message = validation.msg;
 
       controls.forEach((ctrl) => {
-        if (
-          ctrl &&
-          ctrl.classList &&
-          typeof ctrl.classList.toggle === "function"
-        ) {
+        if (ctrl?.classList && typeof ctrl.classList.toggle === "function") {
           ctrl.classList.toggle("invalid", !ok);
         }
       });
@@ -4648,11 +4988,12 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       minL === maxL &&
       t === "string"
     ) {
-      if (s.length !== minL)
+      if (s.length !== minL) {
         return {
           ok: false,
           msg: `“${name}” must be exactly ${minL} characters.`,
         };
+      }
     }
 
     // Enum
@@ -4930,14 +5271,18 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
             };
           }
         }
-        if (minNum !== undefined && n < Number(minNum))
+        if (minNum !== undefined && n < Number(minNum)) {
           return { ok: false, msg: `“${name}” must be ≥ ${minNum}.` };
-        if (maxNum !== undefined && n > Number(maxNum))
+        }
+        if (maxNum !== undefined && n > Number(maxNum)) {
           return { ok: false, msg: `“${name}” must be ≤ ${maxNum}.` };
-        if (exclusiveMin !== undefined && n <= Number(exclusiveMin))
+        }
+        if (exclusiveMin !== undefined && n <= Number(exclusiveMin)) {
           return { ok: false, msg: `“${name}” must be > ${exclusiveMin}.` };
-        if (exclusiveMax !== undefined && n >= Number(exclusiveMax))
+        }
+        if (exclusiveMax !== undefined && n >= Number(exclusiveMax)) {
           return { ok: false, msg: `“${name}” must be < ${exclusiveMax}.` };
+        }
         return { ok: true };
       }
       case "decimal": {
@@ -4966,14 +5311,18 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
             };
           }
         }
-        if (minNum !== undefined && n < Number(minNum))
+        if (minNum !== undefined && n < Number(minNum)) {
           return { ok: false, msg: `“${name}” must be ≥ ${minNum}.` };
-        if (maxNum !== undefined && n > Number(maxNum))
+        }
+        if (maxNum !== undefined && n > Number(maxNum)) {
           return { ok: false, msg: `“${name}” must be ≤ ${maxNum}.` };
-        if (exclusiveMin !== undefined && n <= Number(exclusiveMin))
+        }
+        if (exclusiveMin !== undefined && n <= Number(exclusiveMin)) {
           return { ok: false, msg: `“${name}” must be > ${exclusiveMin}.` };
-        if (exclusiveMax !== undefined && n >= Number(exclusiveMax))
+        }
+        if (exclusiveMax !== undefined && n >= Number(exclusiveMax)) {
           return { ok: false, msg: `“${name}” must be < ${exclusiveMax}.` };
+        }
         return { ok: true };
       }
       case "bytes": {
@@ -5056,8 +5405,9 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
           }
         } else {
           const v = trimmed.toLowerCase();
-          if (!["true", "false"].includes(v))
+          if (!["true", "false"].includes(v)) {
             return { ok: false, msg: `“${name}” must be true or false.` };
+          }
         }
         return { ok: true };
       }
@@ -5076,8 +5426,9 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         if (s === "") return { ok: true };
         try {
           const obj = JSON.parse(s);
-          if (obj === null || Array.isArray(obj) || typeof obj !== "object")
+          if (obj === null || Array.isArray(obj) || typeof obj !== "object") {
             throw 0;
+          }
         } catch {
           return { ok: false, msg: `“${name}” must be a JSON object, e.g. {}` };
         }
@@ -5087,19 +5438,22 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         // string-like with length/format/pattern checks
         const minL = spec?.minLength;
         const maxL = spec?.maxLength;
-        if (minL !== undefined && s.length < Number(minL))
+        if (minL !== undefined && s.length < Number(minL)) {
           return { ok: false, msg: `“${name}” length must be ≥ ${minL}.` };
-        if (maxL !== undefined && s.length > Number(maxL))
+        }
+        if (maxL !== undefined && s.length > Number(maxL)) {
           return { ok: false, msg: `“${name}” length must be ≤ ${maxL}.` };
+        }
 
         if (spec?.pattern) {
           try {
             const re = new RegExp(spec.pattern);
-            if (!re.test(s))
+            if (!re.test(s)) {
               return {
                 ok: false,
                 msg: `“${name}” does not match pattern ${spec.pattern}.`,
               };
+            }
           } catch {
             console.warn("Unusable regex pattern for", name, spec.pattern);
           }
@@ -5117,11 +5471,12 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
         if (fmt === "email") {
           const ok = RX_EMAIL.test(trimmed);
-          if (!ok)
+          if (!ok) {
             return {
               ok: false,
               msg: `“${name}” must be a valid email address.`,
             };
+          }
         }
         if (fmt === "uri" || fmt === "url") {
           try {
@@ -5142,13 +5497,15 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
           logicalType === "local-timestamp-nanos";
         if (!defaultPatternInfo && needsTemporalValidation) {
           const d = Date.parse(trimmed);
-          if (Number.isNaN(d))
+          if (Number.isNaN(d)) {
             return { ok: false, msg: `“${name}” must be a valid date/time.` };
+          }
         }
 
         if (t === "uuid" || fmt === "uuid" || logicalType === "uuid") {
-          if (!RX_UUID.test(trimmed))
+          if (!RX_UUID.test(trimmed)) {
             return { ok: false, msg: `“${name}” must be a valid UUID.` };
+          }
         }
 
         return { ok: true };
@@ -5259,12 +5616,13 @@ const { createRegistryIntegration } =
   registryIntegrationModule || registryIntegrationFallback;
 
 // ---------- State ----------
-let CURRENT = {
+const CURRENT = {
   kind: null,
   ast: null,
   flattened_schema: null,
   fields: null,
   seedBase: 0,
+  regenerateHits: 0,
   metadata: {},
   appProperties: null,
   collapsedPaths: new Set(),
@@ -5512,6 +5870,7 @@ function clearConsumerRenderedMessage({
   CURRENT.ast = null;
   CURRENT.flattened_schema = null;
   CURRENT.seedBase = 0;
+  CURRENT.regenerateHits = 0;
   if (!preserveMetadata) {
     CURRENT.metadata = {};
   }
@@ -5669,13 +6028,12 @@ function buildPayloadForTransport(previewPayload) {
     payload.kind = CURRENT.kind;
   }
   if (
-    CURRENT &&
-    CURRENT.flattened_schema &&
+    CURRENT?.flattened_schema &&
     typeof CURRENT.flattened_schema === "object"
   ) {
     payload.flattened_schema = CURRENT.flattened_schema;
   }
-  if (CURRENT && CURRENT.metadata && typeof CURRENT.metadata === "object") {
+  if (CURRENT?.metadata && typeof CURRENT.metadata === "object") {
     const clonedMetadata = { ...CURRENT.metadata };
     if (Object.keys(clonedMetadata).length > 0) {
       payload.schema_metadata = clonedMetadata;
@@ -5732,7 +6090,7 @@ function scheduleConsumerNextAutoPollTimer(options = {}) {
   if (!isKafkaConsumer) {
     return;
   }
-  const force = Boolean(options && options.force);
+  const force = Boolean(options?.force);
   const explicitDelay =
     options && Number.isFinite(options.delayMs)
       ? Math.max(0, options.delayMs)
@@ -6157,7 +6515,7 @@ function collectConsumerDispatchDetail(overrides = {}) {
     detail.partition = partitionText;
     if (Object.prototype.hasOwnProperty.call(overrides, "partition")) {
       detail.partitionProvided = true;
-    } else if (consumerState && consumerState.partitionManuallySelected) {
+    } else if (consumerState?.partitionManuallySelected) {
       detail.partitionProvided = true;
     }
   }
@@ -6265,12 +6623,12 @@ function resolveConsumerMessageContext(detail, payload) {
 
   pushSource(detail);
   pushSource(payload);
-  pushSource(detail && detail.payload);
-  pushSource(payload && payload.payload);
-  pushSource(detail && detail.metadata);
-  pushSource(payload && payload.metadata);
-  pushSource(detail && detail.transport);
-  pushSource(payload && payload.transport);
+  pushSource(detail?.payload);
+  pushSource(payload?.payload);
+  pushSource(detail?.metadata);
+  pushSource(payload?.metadata);
+  pushSource(detail?.transport);
+  pushSource(payload?.transport);
 
   sources.forEach((source) => {
     if (!source || typeof source !== "object") {
@@ -6836,7 +7194,7 @@ function renderKafkaConsumerRecord(entry) {
     eventDetail.version ??
     metadata.schema_version ??
     metadata.schemaVersion ??
-    (schemaMetadata && schemaMetadata.version);
+    schemaMetadata?.version;
   const kindValue = (() => {
     if (typeof payload.kind === "string") {
       return payload.kind;
@@ -6910,8 +7268,9 @@ function renderKafkaConsumerRecord(entry) {
       payload.transport && typeof payload.transport === "object"
         ? payload.transport
         : null;
-    if (transportInfo && typeof transportInfo.topic === "string")
+    if (transportInfo && typeof transportInfo.topic === "string") {
       return transportInfo.topic.trim();
+    }
     const ackTransport =
       transportAck && typeof transportAck === "object"
         ? transportAck.transport
@@ -7047,6 +7406,7 @@ function renderKafkaConsumerRecord(entry) {
   CURRENT.ast = ast;
   if (flattened && typeof flattened === "object") {
     CURRENT.flattened_schema = flattened;
+    CURRENT.regenerateHits = 0;
   }
   CURRENT.fields = Array.isArray(fields) ? fields : CURRENT.fields;
   const payloadGroupId = (() => {
@@ -7406,8 +7766,7 @@ function resolveConsumerRequestDetail(rawDetail) {
 
   if (!normalized.groupId) {
     const props =
-      registryState &&
-      registryState.clientProperties &&
+      registryState?.clientProperties &&
       typeof registryState.clientProperties === "object"
         ? registryState.clientProperties
         : null;
@@ -7699,7 +8058,7 @@ function resolveHttpDebugUrl(input, request) {
 }
 
 function resolveRequestContentType(request, init) {
-  const fromInit = normalizeHeaderValue(init && init.headers, "content-type");
+  const fromInit = normalizeHeaderValue(init?.headers, "content-type");
   if (fromInit) {
     return fromInit;
   }
@@ -7737,7 +8096,7 @@ async function readHttpDebugRequestBody(request, init, method) {
     return null;
   }
 
-  const bodyFromInit = init && init.body;
+  const bodyFromInit = init?.body;
   if (typeof bodyFromInit === "string") {
     return bodyFromInit;
   }
@@ -8151,7 +8510,7 @@ async function postConsumerEndpoint(endpoint, payload, actionLabel) {
       }
     } else {
       const text = await response.text();
-      responseBody = text && text.trim() ? text : null;
+      responseBody = text?.trim() ? text : null;
     }
 
     const statusCode =
@@ -8415,9 +8774,7 @@ async function handleConsumerNextEvent(event) {
     return;
   }
 
-  const isAutoRequest = Boolean(
-    event && event.detail && event.detail.auto === true,
-  );
+  const isAutoRequest = Boolean(event?.detail && event.detail.auto === true);
   clearConsumerNextAutoPollTimer();
   consumerState.pendingRequest = true;
   consumerState.isAdvancing = true;
@@ -8581,7 +8938,7 @@ const kafkaPartitionPlaceholderText = (() => {
   return "Partition (any)";
 })();
 const appRoot = document.body || document.documentElement;
-const dataset = appRoot && appRoot.dataset ? appRoot.dataset : {};
+const dataset = appRoot?.dataset ? appRoot.dataset : {};
 const httpDebugEnabledFlag =
   String(dataset.httpDebug || dataset.httpdebug || "").toLowerCase() === "true";
 httpDebugState.enabled = Boolean(httpDebugEnabledFlag && httpDebugTableBody);
@@ -8706,7 +9063,7 @@ function setButtonAvailability(button, enabled) {
 }
 
 function syncTreeDependentActionAvailability(treeReady) {
-  const schemaLoaded = Boolean(CURRENT && CURRENT.kind);
+  const schemaLoaded = Boolean(CURRENT?.kind);
   const enableActions = Boolean(schemaLoaded && treeReady);
 
   if (btnRegenerate) {
@@ -8799,7 +9156,7 @@ function inferRegistrySubjectForTopic(topic) {
     registryState && registryState.subjectByTopic instanceof Map
       ? registryState.subjectByTopic
       : null;
-  if (inverse && inverse.has(topicKey)) {
+  if (inverse?.has(topicKey)) {
     const entry = inverse.get(topicKey);
     if (entry instanceof Set) {
       const iterator = entry.values();
@@ -8840,7 +9197,7 @@ function inferRegistrySubjectForTopic(topic) {
           typeof opt.value === "string" &&
           opt.value.trim().toLowerCase() === candidate.toLowerCase(),
       );
-      if (match && match.value.trim()) {
+      if (match?.value.trim()) {
         return match.value.trim();
       }
     }
@@ -9098,8 +9455,7 @@ function refreshKafkaPartitionForTopicInput(options = {}) {
       : "");
   const topicValue = getSelectedKafkaTopic();
   const allowAutoSelect =
-    !isKafkaConsumer ||
-    !(consumerState && consumerState.partitionManuallySelected);
+    !isKafkaConsumer || !consumerState?.partitionManuallySelected;
   populateKafkaPartitionOptionsForTopic(topicValue, {
     subject: resolvedSubject,
     autoSelect: allowAutoSelect,
@@ -9504,23 +9860,33 @@ function assessKafkaAckStatus(kafkaAck) {
 }
 
 const SVG_ICON_LIBRARY = Object.freeze({
-  text: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 4h10M3 8h8M3 12h6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
-  hash: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3.2v9.6M10 3.2v9.6M3.2 6.4h9.6M3.2 9.6h9.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
-  check: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4.5 8.5l2.5 2.5 4.5-5.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  list: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="4" cy="4.5" r="1" fill="currentColor"/><circle cx="4" cy="8" r="1" fill="currentColor"/><circle cx="4" cy="11.5" r="1" fill="currentColor"/><path d="M6.5 4.5h6.5M6.5 8h6.5M6.5 11.5h6.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
-  brackets: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3H4v10h2M10 3h2v10h-2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  braces: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M7 3c-1.6 0-2.5 1-2.5 2.5v1.2c0 .8-.7 1.3-1.5 1.3.8 0 1.5.5 1.5 1.3v1.2C4.5 12 5.4 13 7 13M9 3c1.6 0 2.5 1 2.5 2.5v1.2c0 .8.7 1.3 1.5 1.3-.8 0-1.5.5-1.5 1.3v1.2C11.5 12 10.6 13 9 13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
-  bits: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" ry="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 3.5v9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`,
-  star: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 2.5l1.6 3.3 3.6.5-2.6 2.5.6 3.7L8 11.6l-2.6 1.4.6-3.7-2.6-2.5 3.6-.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  tag: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4.2 6.6l4.3-4.1H12v3.5l-4.1 4.3-4.3-3.7z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10.6" cy="4.4" r="0.9" fill="currentColor"/></svg>`,
-  arrowDown: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 4v8M5 9l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  arrowUp: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 12V4M5 7l3-3 3 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  arrowLeft: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M12 8H4M9 5l-3 3 3 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  arrowRight: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 8h8M7 5l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  wave: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 9c1.2-3 2.4 3 3.6 0s2.4 3 3.6 0 2.4 3 3.6 0" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  layers: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 7l4-3 4 3-4 3-4-3z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.8 9.8l3.2 2.4 3.2-2.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  slashCircle: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="4.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.1 5.1l5.8 5.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
-  question: `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="5.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 9.4c0-1.1 1.5-1.2 1.5-2.6 0-.9-.7-1.6-1.5-1.6s-1.5.7-1.5 1.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="11.8" r="0.8" fill="currentColor"/></svg>`,
+  text: '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 4h10M3 8h8M3 12h6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
+  hash: '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3.2v9.6M10 3.2v9.6M3.2 6.4h9.6M3.2 9.6h9.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
+  check:
+    '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4.5 8.5l2.5 2.5 4.5-5.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  list: '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="4" cy="4.5" r="1" fill="currentColor"/><circle cx="4" cy="8" r="1" fill="currentColor"/><circle cx="4" cy="11.5" r="1" fill="currentColor"/><path d="M6.5 4.5h6.5M6.5 8h6.5M6.5 11.5h6.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
+  brackets:
+    '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3H4v10h2M10 3h2v10h-2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  braces:
+    '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M7 3c-1.6 0-2.5 1-2.5 2.5v1.2c0 .8-.7 1.3-1.5 1.3.8 0 1.5.5 1.5 1.3v1.2C4.5 12 5.4 13 7 13M9 3c1.6 0 2.5 1 2.5 2.5v1.2c0 .8.7 1.3 1.5 1.3-.8 0-1.5.5-1.5 1.3v1.2C11.5 12 10.6 13 9 13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
+  bits: '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" ry="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 3.5v9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
+  star: '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 2.5l1.6 3.3 3.6.5-2.6 2.5.6 3.7L8 11.6l-2.6 1.4.6-3.7-2.6-2.5 3.6-.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  tag: '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4.2 6.6l4.3-4.1H12v3.5l-4.1 4.3-4.3-3.7z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10.6" cy="4.4" r="0.9" fill="currentColor"/></svg>',
+  arrowDown:
+    '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 4v8M5 9l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  arrowUp:
+    '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 12V4M5 7l3-3 3 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  arrowLeft:
+    '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M12 8H4M9 5l-3 3 3 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  arrowRight:
+    '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 8h8M7 5l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  wave: '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 9c1.2-3 2.4 3 3.6 0s2.4 3 3.6 0 2.4 3 3.6 0" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  layers:
+    '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 7l4-3 4 3-4 3-4-3z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.8 9.8l3.2 2.4 3.2-2.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  slashCircle:
+    '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="4.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.1 5.1l5.8 5.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
+  question:
+    '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="5.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 9.4c0-1.1 1.5-1.2 1.5-2.6 0-.9-.7-1.6-1.5-1.6s-1.5.7-1.5 1.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="11.8" r="0.8" fill="currentColor"/></svg>',
 });
 
 const CHIP_ICON_MAP = Object.freeze({
@@ -9595,13 +9961,15 @@ function iconNameForType(
     ["number", "integer", "int", "long", "float", "double", "decimal"].includes(
       type,
     )
-  )
+  ) {
     return "hash";
+  }
 
   const lowerTypes = Array.isArray(normalizedTypes) ? normalizedTypes : [];
   if (lowerTypes.includes("array")) return "brackets";
-  if (lowerTypes.some((t) => ["object", "record", "map"].includes(t)))
+  if (lowerTypes.some((t) => ["object", "record", "map"].includes(t))) {
     return "braces";
+  }
   if (
     lowerTypes.some((t) =>
       [
@@ -9614,8 +9982,9 @@ function iconNameForType(
         "decimal",
       ].includes(t),
     )
-  )
+  ) {
     return "hash";
+  }
   if (lowerTypes.includes("boolean")) return "check";
   if (lowerTypes.some((t) => t === "bytes" || t === "fixed")) return "bits";
 
@@ -9922,7 +10291,7 @@ function base64DecodedLength(str) {
 }
 
 function decodeBase64ToBytes(str) {
-  let raw = typeof str === "string" ? str.trim() : "";
+  const raw = typeof str === "string" ? str.trim() : "";
   if (raw === "") return [];
   const prefixMatch = /^base64:/i.test(raw);
   const payload = prefixMatch ? raw.slice(7).trim() : raw;
@@ -10270,7 +10639,7 @@ function twosComplementMinimalBytes(value) {
       continue;
     }
     const maxValue = 1n << bits;
-    let representation = maxValue + value;
+    const representation = maxValue + value;
     let hex = representation.toString(16);
     if (hex.length % 2) hex = `0${hex}`;
     hex = hex.padStart(byteLength * 2, "f");
@@ -10527,11 +10896,7 @@ function showReadyStatus() {
 // ---------- Enable Load only if file OR URL present ----------
 function toggleLoadEnabled() {
   if (!btnLoad) return;
-  const hasFile = !!(
-    fileInput &&
-    fileInput.files &&
-    fileInput.files.length > 0
-  );
+  const hasFile = !!(fileInput?.files && fileInput.files.length > 0);
   const hasURL = schemaUrl ? schemaUrl.value.trim().length > 0 : false;
   btnLoad.disabled = !(hasFile || hasURL);
 }
@@ -10605,7 +10970,7 @@ if (schemaUrl) {
 }
 
 async function doLoad() {
-  const file = fileInput && fileInput.files && fileInput.files[0];
+  const file = fileInput?.files && fileInput.files[0];
   const url = schemaUrl ? schemaUrl.value.trim() : "";
 
   try {
@@ -11591,7 +11956,7 @@ function setControlGroupValue(controls, value, spec) {
 
   const normalizedValue =
     value === undefined || value === null ? "" : String(value);
-  const path = first && first.dataset ? first.dataset.path : null;
+  const path = first?.dataset ? first.dataset.path : null;
 
   if (first.tagName === "SELECT") {
     const options = Array.from(first.options || []);
@@ -11600,9 +11965,7 @@ function setControlGroupValue(controls, value, spec) {
         select.value = normalizedValue;
       });
       controls.forEach((select) => {
-        select.classList &&
-          select.classList.remove &&
-          select.classList.remove("invalid");
+        select.classList?.remove && select.classList.remove("invalid");
       });
       if (path) {
         refreshRecordSnapshotsForPath(path);
@@ -11752,10 +12115,7 @@ function populateFieldsFromProvided(raw, options = {}) {
 
   valueMap.forEach((entry, path) => {
     const spec = specByPath[path];
-    const label =
-      entry.displayPath ||
-      (entry.originalKeys && entry.originalKeys[0]) ||
-      path;
+    const label = entry.displayPath || entry.originalKeys?.[0] || path;
     applyCandidate(path, entry.value, spec, label, {
       force: false,
       count: true,
@@ -11826,7 +12186,7 @@ function buildFieldKeyCandidates(field, path) {
       candidates.add(segments[segments.length - 1]);
     }
   }
-  if (field && field.name) {
+  if (field?.name) {
     candidates.add(field.name);
   }
   return Array.from(candidates);
@@ -12047,8 +12407,7 @@ function releaseAppPropsMessageHeaderLocks({ silent = false } = {}) {
     }
     controls.forEach((ctrl, index) => {
       if (!ctrl) return;
-      const state =
-        record && record.controlStates ? record.controlStates[index] : null;
+      const state = record?.controlStates ? record.controlStates[index] : null;
       if (ctrl.dataset && ctrl.dataset.nullGuard === "true") {
         ctrl.disabled = true;
       } else if (
@@ -12132,7 +12491,7 @@ function applyAppPropsMessageHeader({ silent = false } = {}) {
 
     const previousValue = valueFromControlGroup(controls);
     const controlStates = controls.map((ctrl) => ({
-      disabled: Boolean(ctrl && ctrl.disabled),
+      disabled: Boolean(ctrl?.disabled),
     }));
 
     const ok = setControlGroupValue(controls, formatted, field);
@@ -12317,9 +12676,7 @@ function updateAppPropsUseButtonState({ isLoading = false } = {}) {
     return;
   }
   const hasFileSelected = Boolean(
-    appPropsFileInput &&
-      appPropsFileInput.files &&
-      appPropsFileInput.files.length > 0,
+    appPropsFileInput?.files && appPropsFileInput.files.length > 0,
   );
   const disableButton = !hasFileSelected || Boolean(isLoading);
   btnAppPropsUse.disabled = disableButton;
@@ -12357,7 +12714,7 @@ async function handleAppPropsUseClick() {
   updateAppPropsUseButtonState({ isLoading: true });
 
   const file = appPropsFileInput.files[0];
-  const label = file && file.name ? file.name : "app-properties.json";
+  const label = file?.name ? file.name : "app-properties.json";
   const extension = label.includes(".")
     ? label.split(".").pop().toLowerCase()
     : "";
@@ -12426,8 +12783,9 @@ async function handleAppPropsUseClick() {
   } catch (err) {
     console.error("Failed to process app-properties file:", err);
     clearAppPropertiesState();
-    const message =
-      err && err.message ? err.message : "Failed to read app-properties file.";
+    const message = err?.message
+      ? err.message
+      : "Failed to read app-properties file.";
     setStatus(message, "err");
   } finally {
     updateAppPropsUseButtonState();
@@ -12435,7 +12793,7 @@ async function handleAppPropsUseClick() {
 }
 
 function handleAppPropsMessageHeaderChange(event) {
-  const checked = Boolean(event && event.target && event.target.checked);
+  const checked = Boolean(event?.target && event.target.checked);
   if (!checked) {
     releaseAppPropsMessageHeaderLocks({ silent: false });
     return;
@@ -12454,7 +12812,7 @@ function handleAppPropsMessageHeaderChange(event) {
 }
 
 function handleAppPropsKafkaHeaderChange(event) {
-  const checked = Boolean(event && event.target && event.target.checked);
+  const checked = Boolean(event?.target && event.target.checked);
   if (
     checked &&
     (!(appPropsState.index instanceof Map) || appPropsState.index.size === 0)
@@ -12558,7 +12916,7 @@ function hasAppPropertiesContent(candidate) {
 // ---------- Single-line merged renderer (with tooltips) ----------
 function renderMergedFormTree(options = {}) {
   if (!treePane) return;
-  const hasSchemaLoaded = Boolean(CURRENT && CURRENT.kind);
+  const hasSchemaLoaded = Boolean(CURRENT?.kind);
 
   if (!hasSchemaLoaded) {
     treePane.innerHTML = "";
@@ -12570,7 +12928,7 @@ function renderMergedFormTree(options = {}) {
   removeAttributeIfPossible(treePane, "hidden");
 
   const schemaName =
-    CURRENT && CURRENT.metadata && typeof CURRENT.metadata.name === "string"
+    CURRENT?.metadata && typeof CURRENT.metadata.name === "string"
       ? CURRENT.metadata.name.trim()
       : "";
   const headingSuffix = schemaName ? ` [${escapeHtml(schemaName)}]` : "";
@@ -12630,13 +12988,30 @@ function renderMergedFormTree(options = {}) {
     prefillMode = disablePrefillOption ? "disabled" : "auto";
   }
   const disablePrefill = prefillMode === "skip" || prefillMode === "disabled";
-  const renderReason =
-    options && typeof options === "object" && options.reason
-      ? String(options.reason)
-      : "";
-  const preferRandomNumericDefaults = renderReason === "regenerate";
-  const skipSchemaDefaults = renderReason === "regenerate";
-  const prefillContext = { preferRandomNumericDefaults, skipSchemaDefaults };
+  const renderReason = (() => {
+    if (!options || typeof options !== "object" || !options.reason) {
+      return "";
+    }
+    try {
+      return String(options.reason).trim().toLowerCase();
+    } catch {
+      return "";
+    }
+  })();
+  const isRegenerate = renderReason === "regenerate";
+  const preferRandomNumericDefaults = isRegenerate;
+  const skipSchemaDefaults = isRegenerate;
+  const regenerateHitCount = isRegenerate
+    ? Number.isFinite(CURRENT?.regenerateHits)
+      ? CURRENT.regenerateHits >>> 0
+      : 0
+    : 0;
+  const prefillContext = {
+    preferRandomNumericDefaults,
+    skipSchemaDefaults,
+    renderReason,
+    regenerateHitCount,
+  };
   const tree = buildFieldTree(specMap);
   const list = document.createElement("ul");
   list.className = "merged-list merged-root";
@@ -13240,8 +13615,9 @@ function createSpecRow(node, astNode, renderContext) {
     const readableLabel = CHIP_LABEL_MAP[label] || label;
     const iconName = CHIP_ICON_MAP[label];
     const tipParts = [`${readableLabel}: ${rawValue}`];
-    if (opts.displayValue && opts.displayValue !== rawValue)
+    if (opts.displayValue && opts.displayValue !== rawValue) {
       tipParts.push(opts.displayValue);
+    }
     if (opts.description) tipParts.push(opts.description);
     if (opts.example) tipParts.push(`e.g. ${opts.example}`);
     const tip = tipParts.join(" — ");
@@ -13280,11 +13656,7 @@ function createSpecRow(node, astNode, renderContext) {
     if (!spec.pattern || !patternRegex) return null;
     const sources = [combinedInfo, formatInfo, logicalInfo];
     for (const info of sources) {
-      if (
-        info &&
-        info.description &&
-        regexSourceEquals(patternRegex, info.regex)
-      ) {
+      if (info?.description && regexSourceEquals(patternRegex, info.regex)) {
         return info.description;
       }
     }
@@ -13588,8 +13960,9 @@ function buildCompoundTypeSummary(
     if (Array.isArray(directType)) {
       directType.forEach((t) => {
         if (typeof t === "string") typeSet.add(t.toLowerCase());
-        else if (t && typeof t.type === "string")
+        else if (t && typeof t.type === "string") {
           typeSet.add(t.type.toLowerCase());
+        }
       });
     } else if (directType) {
       typeSet.add(String(directType).toLowerCase());
@@ -13701,8 +14074,9 @@ function isJsonObjectLike(node) {
   if (tokens.includes("object")) return true;
   if (isPlainObject(node.properties)) return true;
   if (isPlainObject(node.patternProperties)) return true;
-  if (Object.prototype.hasOwnProperty.call(node, "additionalProperties"))
+  if (Object.prototype.hasOwnProperty.call(node, "additionalProperties")) {
     return true;
+  }
   return false;
 }
 
@@ -14034,7 +14408,7 @@ function valueFromControlGroup(controls) {
     }
     return "";
   }
-  if (first && first.dataset && first.dataset.byteField === "true") {
+  if (first?.dataset && first.dataset.byteField === "true") {
     const normalized = normalizeHexInput(first.value);
     if (first.value !== normalized) first.value = normalized;
     return normalized;
@@ -14414,7 +14788,7 @@ function enforceFormValidity() {
       : [];
 
   controls.forEach((ctrl) => {
-    if (ctrl && ctrl.classList) {
+    if (ctrl?.classList) {
       ctrl.classList.add("invalid");
     }
   });
@@ -14460,11 +14834,10 @@ function buildInstanceFromForm() {
     try {
       flatCoerced[path] = coerceBySpec(raw, spec);
     } catch (err) {
-      const info = err && err.coercion;
+      const info = err?.coercion;
       coercionErrors.push({
-        path: (info && info.path) || path,
-        message:
-          (info && info.message) || (err && err.message) || "Invalid value.",
+        path: info?.path || path,
+        message: info?.message || err?.message || "Invalid value.",
       });
     }
   });
@@ -14480,7 +14853,7 @@ function buildInstanceFromForm() {
 }
 
 function coerceBySpec(raw, spec) {
-  let t = spec && spec.type ? String(spec.type).toLowerCase() : "";
+  let t = spec?.type ? String(spec.type).toLowerCase() : "";
   if (Array.isArray(spec?.enum) && spec.enum.length > 0) return String(raw);
 
   if (spec && Object.prototype.hasOwnProperty.call(spec, "const")) {
@@ -14867,7 +15240,17 @@ if (btnRegenerate) {
       return;
     }
 
-    CURRENT.seedBase = (CURRENT.seedBase + 1) >>> 0;
+    CURRENT.regenerateHits = (CURRENT.regenerateHits + 1) >>> 0;
+    try {
+      CURRENT.seedBase = prefillComputeDynamicSeedBase({
+        schema: CURRENT.flattened_schema,
+        hits: CURRENT.regenerateHits,
+        timestamp: Date.now(),
+      });
+      CURRENT.seedBase = CURRENT.seedBase >>> 0;
+    } catch {
+      CURRENT.seedBase = (CURRENT.seedBase + 1) >>> 0;
+    }
     renderMergedFormTree({ reason: "regenerate" });
 
     if (usesKafkaWorkflow) {
@@ -14974,7 +15357,7 @@ if (primaryActionButton && usesLegacyExport) {
         setStatus(
           errHdr
             ? `Validation failed — ${errHdr}. Downloaded debug ZIP (see error.txt).`
-            : `Validation failed. Downloaded debug ZIP (see error.txt).`,
+            : "Validation failed. Downloaded debug ZIP (see error.txt).",
           "err",
         );
       } else if (ctype.includes("application/avro")) {
@@ -15351,7 +15734,7 @@ if (
   typeof window.addEventListener === "function"
 ) {
   window.addEventListener("pageshow", (event) => {
-    if (event && event.persisted) {
+    if (event?.persisted) {
       resetAppForFreshNavigation({ preserveSchemaSources: false });
     }
   });
@@ -15396,3 +15779,4 @@ if (
 
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
+

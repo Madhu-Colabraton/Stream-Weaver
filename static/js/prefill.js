@@ -247,6 +247,86 @@ function rngFor(path) {
   };
 }
 
+function getRegenerateHitCount(context) {
+  if (!context || typeof context !== "object") {
+    return 0;
+  }
+  const source = Object.prototype.hasOwnProperty.call(
+    context,
+    "regenerateHitCount",
+  )
+    ? context.regenerateHitCount
+    : context.regenerateHits;
+  const value = Number(source);
+  if (!Number.isFinite(value) || value <= 0) {
+    return 0;
+  }
+  return Math.max(0, Math.trunc(value));
+}
+
+function isRegenerateContext(context) {
+  if (!context || typeof context !== "object") {
+    return false;
+  }
+  const reason = context.renderReason || context.reason;
+  if (typeof reason === "string") {
+    return reason.trim().toLowerCase() === "regenerate";
+  }
+  if (context.preferRandomNumericDefaults === true) {
+    return true;
+  }
+  if (context.skipSchemaDefaults === true) {
+    return true;
+  }
+  return getRegenerateHitCount(context) > 0;
+}
+
+function rotationIndexForList(length, context, path = "") {
+  if (!Number.isFinite(length) || length <= 0) {
+    return 0;
+  }
+  const hits = getRegenerateHitCount(context);
+  if (!hits) {
+    return 0;
+  }
+  const baseIndex = hits % length;
+  if (!path) {
+    return baseIndex;
+  }
+  const offset = Math.abs(hashString(String(path))) % length;
+  return (baseIndex + offset) % length;
+}
+
+function isZeroLikeString(value) {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return false;
+  }
+  const normalized = trimmed.replace(/[_\s]+/g, "");
+  if (!normalized) {
+    return false;
+  }
+  const numeric = Number(normalized);
+  if (Number.isFinite(numeric)) {
+    return Math.abs(numeric) === 0;
+  }
+  return /^[+-]?0+(?:\.0+)?(?:e[+-]?0+)?$/i.test(normalized);
+}
+
+function isZeroHexString(value) {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const normalized = value.replace(/[^0-9a-fA-F]/g, "");
+  if (!normalized) {
+    return false;
+  }
+  return /^[0]+$/.test(normalized);
+}
+
 // Parse possibly-string numbers; return undefined if not finite.
 function num(v) {
   const n = Number(v);
@@ -423,7 +503,11 @@ function fallbackSpan(bound, defaultSpan) {
   return Math.min(FALLBACK_RANGE_CAP, Math.max(defaultSpan, magnitude));
 }
 
-function pickNumberWithinConstraints(spec, rnd, { integer, multipleOf }) {
+function pickNumberWithinConstraints(
+  spec,
+  rnd,
+  { integer, multipleOf, avoidZero = false },
+) {
   const minInc = num(spec?.minimum ?? spec?.min);
   const maxInc = num(spec?.maximum ?? spec?.max);
   const minExc = num(spec?.exclusiveMinimum);
@@ -501,9 +585,59 @@ function pickNumberWithinConstraints(spec, rnd, { integer, multipleOf }) {
     const augmented = { ...spec, multipleOf };
     const aligned = alignNumberToMultiple(candidate, multipleOf, !!integer);
     if (respectsNumericConstraints(aligned, augmented)) {
-      return aligned;
+      candidate = aligned;
+    } else {
+      candidate = findValidMultipleCandidate(spec, multipleOf, !!integer);
     }
-    return findValidMultipleCandidate(spec, multipleOf, !!integer);
+  }
+
+  if (avoidZero) {
+    const augmented = { ...spec, multipleOf };
+    const isEffectivelyZero =
+      typeof candidate === "number" && Math.abs(candidate) < 1e-9;
+    if (isEffectivelyZero) {
+      const step = (() => {
+        if (isFiniteNumber(multipleOf) && multipleOf !== 0) {
+          return Math.abs(multipleOf);
+        }
+        if (integer) {
+          return 1;
+        }
+        const span = Math.max(1, Math.abs(spec?.maximum || spec?.minimum || 1));
+        return Math.min(10, span);
+      })();
+      const probes = [];
+      if (integer) {
+        probes.push(step, -step);
+      } else {
+        probes.push(step, -step, step / 10, -step / 10);
+      }
+      let replaced = false;
+      for (const delta of probes) {
+        const alt = integer ? Math.trunc(delta) : delta;
+        if (respectsNumericConstraints(alt, augmented)) {
+          candidate = alt;
+          replaced = true;
+          break;
+        }
+        const shifted = integer
+          ? Math.trunc(candidate + alt)
+          : candidate + alt;
+        if (respectsNumericConstraints(shifted, augmented)) {
+          candidate = shifted;
+          replaced = true;
+          break;
+        }
+      }
+      if (!replaced) {
+        const fallback = integer ? 1 : step || 1;
+        if (respectsNumericConstraints(fallback, augmented)) {
+          candidate = fallback;
+        } else if (respectsNumericConstraints(-fallback, augmented)) {
+          candidate = -fallback;
+        }
+      }
+    }
   }
 
   return candidate;
@@ -529,10 +663,23 @@ function respectsNumericConstraints(
 }
 
 function sampleDecimalString(meta) {
-  if (!meta || !meta.hasScale) return "0";
+  if (!meta) return "1";
   const scale = Math.max(0, meta.scale ?? 0);
-  if (scale === 0) return "0";
-  return `0.${"0".repeat(scale)}`;
+  const maxWholeDigits = Number.isFinite(meta.maxWholeDigits)
+    ? Math.max(0, meta.maxWholeDigits)
+    : null;
+  if (scale === 0) {
+    if (maxWholeDigits === 0) {
+      return "0.1";
+    }
+    return "1";
+  }
+  if (maxWholeDigits === 0) {
+    const fraction = "0".repeat(Math.max(0, scale - 1));
+    return `0.${fraction}1`;
+  }
+  const fraction = "0".repeat(Math.max(0, scale - 1));
+  return `1.${fraction}1`;
 }
 
 function sampleBase64String({
@@ -1112,14 +1259,17 @@ function prefillValue(f, ctx) {
     const genStrBase = () =>
       `${path.replace(/\W+/g, "_")}_${Math.floor(rnd() * 1e6)}`;
 
-    if (Array.isArray(f.enum) && f.enum.length > 0) return f.enum[0];
-
     let rawType = f.type;
     if (Array.isArray(rawType)) {
       rawType =
         rawType.find((t) => t && String(t).toLowerCase() !== "null") ??
         rawType[0];
     }
+
+    const typeValues = Array.isArray(f?.type) ? f.type : [f?.type];
+    const normalizedTypes = typeValues
+      .filter((type) => type !== undefined && type !== null)
+      .map((type) => String(type).toLowerCase());
 
     let t = rawType ? String(rawType).toLowerCase() : "string";
     if (t === "list") t = "array";
@@ -1191,12 +1341,162 @@ function prefillValue(f, ctx) {
 
     const logicalByteLengthHint = logicalDurationByteLength(f, logicalType);
 
+    const regenerateMode = isRegenerateContext(context);
+    const rawEnumValues = Array.isArray(f.enum) ? f.enum.slice() : [];
+    const enumStringValues = rawEnumValues
+      .map((value) => {
+        if (value === undefined) return undefined;
+        const formatted = formatValueForSpec(value, f);
+        if (formatted !== undefined && formatted !== null) {
+          return String(formatted);
+        }
+        if (value === null) {
+          return "null";
+        }
+        try {
+          return String(value);
+        } catch {
+          return undefined;
+        }
+      })
+      .filter((value) => value !== undefined);
+    const enumHasValues = enumStringValues.length > 0;
+
+    const onlyNullType =
+      normalizedTypes.length > 0 &&
+      normalizedTypes.every((type) => type === "null");
+    const enumAllNull = enumHasValues && enumStringValues.every((value) => isNullLiteral(value));
+    const nullOnly = onlyNullType || enumAllNull;
+
+    const lengthForcesEmpty =
+      exactLen === 0 || (maxL === 0 && (minL === undefined || minL === 0));
+    const enumAllEmpty = enumHasValues && enumStringValues.every((value) => value === "");
+    const emptyStringOnly = lengthForcesEmpty || enumAllEmpty;
+
+    const numericTypes = new Set([
+      "integer",
+      "int",
+      "long",
+      "number",
+      "float",
+      "double",
+      "decimal",
+    ]);
+    const isNumericLike = numericTypes.has(t);
+    const isBinaryType = originalType === "bytes" || originalType === "fixed";
+    const enumAllZeroNumeric =
+      enumHasValues && enumStringValues.every((value) => isZeroLikeString(value));
+    const enumAllZeroHex =
+      enumHasValues && enumStringValues.every((value) => isZeroHexString(value));
+    const numericRangeZeroOnly =
+      isNumericLike &&
+      Number.isFinite(minimum) &&
+      Number.isFinite(maximum) &&
+      minimum === 0 &&
+      maximum === 0 &&
+      !(
+        (Number.isFinite(exclusiveMinimum) && exclusiveMinimum >= 0) ||
+        (Number.isFinite(exclusiveMaximum) && exclusiveMaximum <= 0)
+      );
+    const numericZeroOnly =
+      isNumericLike && (enumAllZeroNumeric || numericRangeZeroOnly);
+    const binaryZeroOnly = isBinaryType && enumAllZeroHex;
+
+    const avoidNull = regenerateMode && !nullOnly;
+    const avoidEmpty = regenerateMode && !emptyStringOnly;
+    const avoidNumericZero = regenerateMode && isNumericLike && !numericZeroOnly;
+    const avoidBinaryZero = regenerateMode && isBinaryType && !binaryZeroOnly;
+
     const candidates = [];
-    const pushCandidate = (value) => {
+    const pushCandidate = (
+      value,
+      { category = "generic", format = false } = {},
+    ) => {
       if (value === undefined || value === null) return;
-      const str = String(value);
+      let candidateValue = value;
+      if (format) {
+        const formatted = formatValueForSpec(value, f);
+        if (formatted !== undefined && formatted !== null) {
+          candidateValue = formatted;
+        } else {
+          candidateValue = formatted;
+        }
+      }
+      if (candidateValue === undefined || candidateValue === null) return;
+      const str =
+        typeof candidateValue === "string"
+          ? candidateValue
+          : String(candidateValue);
+      let resolvedCategory = category;
+      if (resolvedCategory === "generic") {
+        if (isNumericLike) {
+          resolvedCategory = "numeric";
+        } else if (t === "decimal") {
+          resolvedCategory = "numeric";
+        } else if (isBinaryType) {
+          resolvedCategory = "bytes";
+        }
+      }
+      if (regenerateMode) {
+        if (avoidEmpty && str === "") {
+          return;
+        }
+        if (avoidNull && isNullLiteral(str)) {
+          return;
+        }
+        if (
+          (resolvedCategory === "numeric" || resolvedCategory === "decimal") &&
+          avoidNumericZero &&
+          isZeroLikeString(str)
+        ) {
+          return;
+        }
+        if (
+          resolvedCategory === "bytes" &&
+          avoidBinaryZero &&
+          isZeroHexString(str)
+        ) {
+          return;
+        }
+      }
       if (!candidates.includes(str)) candidates.push(str);
     };
+
+    if (enumHasValues) {
+      const enumCandidates = (() => {
+        if (!regenerateMode) {
+          return enumStringValues;
+        }
+        const filtered = enumStringValues.filter((value) => {
+          if (avoidEmpty && value === "") return false;
+          if (avoidNull && isNullLiteral(value)) return false;
+          if (
+            (isNumericLike || t === "decimal") &&
+            avoidNumericZero &&
+            isZeroLikeString(value)
+          ) {
+            return false;
+          }
+          if (isBinaryType && avoidBinaryZero && isZeroHexString(value)) {
+            return false;
+          }
+          return true;
+        });
+        return filtered.length > 0 ? filtered : enumStringValues;
+      })();
+      if (enumCandidates.length > 0) {
+        const startIndex = rotationIndexForList(enumCandidates.length, context, path);
+        const enumCategory = isBinaryType
+          ? "bytes"
+          : isNumericLike || t === "decimal"
+            ? "numeric"
+            : "generic";
+        for (let offset = 0; offset < enumCandidates.length; offset += 1) {
+          const idx = (startIndex + offset) % enumCandidates.length;
+          pushCandidate(enumCandidates[idx], { category: enumCategory });
+        }
+      }
+    }
 
     switch (t) {
       case "null": {
@@ -1276,15 +1576,19 @@ function prefillValue(f, ctx) {
           typeof temporalNumber === "number" &&
           respectsNumericConstraints(temporalNumber, numericConstraints)
         ) {
-          pushCandidate(String(Math.trunc(temporalNumber)));
+          pushCandidate(String(Math.trunc(temporalNumber)), {
+            category: "numeric",
+          });
         }
 
         const value = pickNumberWithinConstraints(numericConstraints, rnd, {
           integer: true,
           multipleOf,
+          avoidZero: avoidNumericZero,
         });
         pushCandidate(
           formatNumberForOutput(value, { integer: true, multipleOf }),
+          { category: "numeric" },
         );
         break;
       }
@@ -1294,15 +1598,17 @@ function prefillValue(f, ctx) {
         const value = pickNumberWithinConstraints(numericConstraints, rnd, {
           integer: false,
           multipleOf,
+          avoidZero: avoidNumericZero,
         });
         pushCandidate(
           formatNumberForOutput(value, { integer: false, multipleOf }),
+          { category: "numeric" },
         );
         break;
       }
       case "decimal": {
-        const sample = sampleDecimalString(decimalMeta) ?? "0";
-        pushCandidate(sample);
+        const sample = sampleDecimalString(decimalMeta) ?? "1";
+        pushCandidate(sample, { category: "numeric" });
         break;
       }
       case "boolean": {
@@ -1379,13 +1685,15 @@ function prefillValue(f, ctx) {
           : undefined;
         if (logicalType === "duration") {
           const durationHex = sampleDurationHexString(rnd, byteCount);
-          if (durationHex) pushCandidate(durationHex);
+          if (durationHex) pushCandidate(durationHex, { category: "bytes" });
         }
         const zeroHex = zeroFilledHexString(byteCount);
-        if (zeroHex) pushCandidate(zeroHex);
+        if (zeroHex && binaryZeroOnly) {
+          pushCandidate(zeroHex, { category: "bytes" });
+        }
         if (logicalType !== "duration") {
           const randomHex = randomHexString(byteCount ?? 4, rnd);
-          if (randomHex) pushCandidate(randomHex);
+          if (randomHex) pushCandidate(randomHex, { category: "bytes" });
         }
         break;
       }
@@ -1398,14 +1706,18 @@ function prefillValue(f, ctx) {
         if (Number.isFinite(size) && size > 0) {
           if (logicalType === "duration") {
             const durationHex = sampleDurationHexString(rnd, size);
-            if (durationHex) pushCandidate(durationHex);
+            if (durationHex) pushCandidate(durationHex, { category: "bytes" });
             const zeroHex = zeroFilledHexString(size);
-            if (zeroHex) pushCandidate(zeroHex);
+            if (zeroHex && binaryZeroOnly) {
+              pushCandidate(zeroHex, { category: "bytes" });
+            }
           } else {
             const zeroHex = zeroFilledHexString(size);
-            if (zeroHex) pushCandidate(zeroHex);
+            if (zeroHex && binaryZeroOnly) {
+              pushCandidate(zeroHex, { category: "bytes" });
+            }
             const randomHex = randomHexString(size, rnd);
-            if (randomHex) pushCandidate(randomHex);
+            if (randomHex) pushCandidate(randomHex, { category: "bytes" });
           }
         } else {
           pushCandidate(genStrBase());
@@ -1429,7 +1741,7 @@ function prefillValue(f, ctx) {
       }
     }
 
-    if (f.nullable === true) {
+    if (f.nullable === true && (!regenerateMode || !avoidNull)) {
       const nullable = "null";
       const validation = validatePrefillCandidate(nullable, f);
       if (validation?.ok) {
@@ -1503,7 +1815,11 @@ function buildArraySampleValue(spec, context) {
     const info = extractJsonTypeInfo(resolved.schema);
     if (info.type !== "array") return undefined;
     let items = resolved.schema.items;
-    if (Array.isArray(items)) items = items[0];
+    if (Array.isArray(items)) {
+      if (items.length === 0) return [];
+      const index = rotationIndexForList(items.length, context, resolved.path || "");
+      items = items[index % items.length];
+    }
     if (!items || typeof items !== "object") return [];
     const itemResolved = {
       schema: items,
@@ -1736,9 +2052,6 @@ function buildAvroValueFromSchema(schema, pathHint, context) {
       return { sample_key: valueSample };
     }
     case "enum": {
-      if (Array.isArray(base.symbols) && base.symbols.length > 0) {
-        return base.symbols[0];
-      }
       const spec = {
         path: pathHint,
         name: pathHint,
@@ -1746,7 +2059,18 @@ function buildAvroValueFromSchema(schema, pathHint, context) {
         enum: Array.isArray(base.symbols) ? base.symbols.slice() : [],
       };
       const value = prefillValue(spec, context);
-      return value !== undefined ? value : spec.enum?.[0];
+      if (value !== undefined) {
+        return value;
+      }
+      if (Array.isArray(base.symbols) && base.symbols.length > 0) {
+        const index = rotationIndexForList(
+          base.symbols.length,
+          context,
+          pathHint || "",
+        );
+        return base.symbols[index % base.symbols.length];
+      }
+      return undefined;
     }
     default: {
       const spec = avroSchemaToSpec(base, pathHint);
@@ -1973,7 +2297,11 @@ function buildJsonValueFromSchema(schema, pathHint, context) {
   }
   if (info.type === "array") {
     let items = schema.items;
-    if (Array.isArray(items)) items = items[0];
+    if (Array.isArray(items)) {
+      if (items.length === 0) return [];
+      const index = rotationIndexForList(items.length, context, pathHint || "");
+      items = items[index % items.length];
+    }
     if (!items || typeof items !== "object") return [];
     const value = buildSampleFromSchema(
       { schema: items, kind: "json", path: `${pathHint}[]` },
@@ -1981,9 +2309,6 @@ function buildJsonValueFromSchema(schema, pathHint, context) {
     );
     if (value === undefined) return [];
     return [value];
-  }
-  if (Array.isArray(schema.enum) && schema.enum.length > 0) {
-    return schema.enum[0];
   }
   const spec = jsonSchemaNodeToSpec(schema, pathHint);
   if (spec) {
