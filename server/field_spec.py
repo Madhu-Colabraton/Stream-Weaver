@@ -186,11 +186,12 @@ def _walk_json_properties(node, prefix_display, prefix_escaped, out):
                     "name": path_display,
                     "type": ftype or "string",
                     "enum": subschema_dict.get("enum"),
-                    "default": subschema_dict.get("default"),
                     "pattern": subschema_dict.get("pattern"),
                     "required": name in req,
                     "nullable": nullable
                 }
+                if "default" in subschema_dict:
+                    field["default"] = subschema_dict.get("default")
                 if isinstance(subschema_dict, dict) and "const" in subschema_dict:
                     field["const"] = subschema_dict["const"]
                 field.update(_collect_json_facets(subschema_dict))

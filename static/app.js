@@ -10205,7 +10205,32 @@ function populateFieldsFromProvided(raw, options = {}) {
       return;
     }
 
-    const formatted = formatValueForSpec(rawValue, spec);
+    let candidateValue = rawValue;
+    if (spec !== undefined && spec !== null) {
+      let typeLabel = spec.type;
+      if (Array.isArray(typeLabel)) {
+        typeLabel = typeLabel.find((t) => t && String(t).toLowerCase() !== "null") ?? typeLabel[0];
+      }
+      typeLabel = typeLabel ? String(typeLabel).toLowerCase() : "";
+      if (typeLabel === "list") typeLabel = "array";
+      if (typeLabel === "dictionary" || typeLabel === "dict") typeLabel = "map";
+      const allowsNull = spec.nullable === true || typeLabel === "null";
+      const enumValues = Array.isArray(spec.enum) ? spec.enum : null;
+      const allowsLiteralNullString = Array.isArray(enumValues)
+        ? enumValues.some((value) => value === "null") && !enumValues.some((value) => value === null)
+        : false;
+      const avroNullDefault = spec?.avroNullDefault === true;
+      if (
+        allowsNull
+        && candidateValue === "null"
+        && !allowsLiteralNullString
+        && !avroNullDefault
+      ) {
+        candidateValue = null;
+      }
+    }
+
+    const formatted = formatValueForSpec(candidateValue, spec);
     if (formatted === undefined) {
       if (count) missing.push(label);
       return;

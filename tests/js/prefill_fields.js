@@ -210,6 +210,24 @@ function main() {
     } else {
       stringValue = String(value);
     }
+    if (stringValue === 'null') {
+      let typeLabel = field && field.type;
+      if (Array.isArray(typeLabel)) {
+        typeLabel = typeLabel.find((t) => t && String(t).toLowerCase() !== 'null') ?? typeLabel[0];
+      }
+      typeLabel = typeLabel ? String(typeLabel).toLowerCase() : '';
+      if (typeLabel === 'list') typeLabel = 'array';
+      if (typeLabel === 'dictionary' || typeLabel === 'dict') typeLabel = 'map';
+      const allowsNull = field?.nullable === true || typeLabel === 'null';
+      const enumValues = Array.isArray(field?.enum) ? field.enum : null;
+      const literalNullStringOnly = Array.isArray(enumValues)
+        ? enumValues.some((entry) => entry === 'null') && !enumValues.some((entry) => entry === null)
+        : false;
+      const avroNullDefault = field?.avroNullDefault === true;
+      if (allowsNull && !literalNullStringOnly && !avroNullDefault) {
+        stringValue = '';
+      }
+    }
     const validation = validateValueAgainstSpec(stringValue, field);
     if (!validation || validation.ok !== true) {
       throw new Error(`Prefill failed validation for ${field.path}: ${validation && validation.msg}`);
