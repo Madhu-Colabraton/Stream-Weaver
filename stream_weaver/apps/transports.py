@@ -233,9 +233,7 @@ class KafkaTransport:
 
         return config
 
-    def _record_client_property_error(
-        self, exc: Exception, *, context: str
-    ) -> str:
+    def _record_client_property_error(self, exc: Exception, *, context: str) -> str:
         """Store and log configuration issues affecting Kafka access."""
 
         details = str(exc).strip() or exc.__class__.__name__
@@ -246,9 +244,7 @@ class KafkaTransport:
             context,
             exc.__class__.__name__,
         )
-        LOGGER.debug(
-            "Kafka client properties error during %s", context, exc_info=True
-        )
+        LOGGER.debug("Kafka client properties error during %s", context, exc_info=True)
         return message
 
     @staticmethod
@@ -655,9 +651,7 @@ class KafkaTransport:
         try:
             config = self._build_producer_config(client_properties)
         except (TypeError, ValueError, KeyError, AttributeError) as exc:
-            self._record_client_property_error(
-                exc, context="topic metadata lookup"
-            )
+            self._record_client_property_error(exc, context="topic metadata lookup")
             return {}
         if not config:
             return {}
@@ -1082,9 +1076,7 @@ class KafkaTransport:
         try:
             config = self._build_producer_config(client_properties)
         except (TypeError, ValueError, KeyError, AttributeError) as exc:
-            reason = self._record_client_property_error(
-                exc, context="produce request"
-            )
+            reason = self._record_client_property_error(exc, context="produce request")
             base_ack.update({"status": "skipped", "reason": reason})
             return base_ack
 
