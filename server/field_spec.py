@@ -1,5 +1,9 @@
 import base64
 from collections import OrderedDict
+from collections.abc import Mapping, Sequence
+from datetime import date, datetime, time
+from decimal import Decimal
+from uuid import UUID
 
 
 AVRO_INT_MIN = -(2 ** 31)
@@ -27,6 +31,42 @@ def _bytes_to_hex_string(data):
     if not data:
         return ""
     return " ".join(f"{b:02X}" for b in data)
+
+
+_JSON_SAFE_PRIMITIVE_TYPES = (str, int, float, bool, type(None))
+_JSON_SAFE_BYTES_TYPES = (bytes, bytearray, memoryview)
+_JSON_SAFE_TEMPORAL_TYPES = (datetime, date, time)
+_JSON_SAFE_SCALAR_FALLBACK_TYPES = (Decimal, UUID)
+
+
+def _json_field_value(value):
+    if isinstance(value, _JSON_SAFE_PRIMITIVE_TYPES):
+        return value
+
+    if isinstance(value, _JSON_SAFE_BYTES_TYPES):
+        payload = bytes(value)
+        encoded = base64.b64encode(payload).decode("ascii")
+        return f"base64:{encoded}"
+
+    if isinstance(value, _JSON_SAFE_TEMPORAL_TYPES):
+        return value.isoformat()
+
+    if isinstance(value, _JSON_SAFE_SCALAR_FALLBACK_TYPES):
+        return str(value)
+
+    if isinstance(value, OrderedDict):
+        return OrderedDict((str(key), _json_field_value(child)) for key, child in value.items())
+
+    if isinstance(value, Mapping):
+        return {str(key): _json_field_value(child) for key, child in value.items()}
+
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray, memoryview)):
+        return [_json_field_value(child) for child in value]
+
+    if isinstance(value, (set, frozenset)):
+        return [_json_field_value(child) for child in value]
+
+    return str(value)
 
 
 def _safe_int(value, *, minimum=None):
@@ -185,14 +225,15 @@ def _walk_json_properties(node, prefix_display, prefix_escaped, out):
                     "path": path_escaped,
                     "name": path_display,
                     "type": ftype or "string",
-                    "enum": subschema_dict.get("enum"),
-                    "default": subschema_dict.get("default"),
+                    "enum": _json_field_value(subschema_dict.get("enum")),
                     "pattern": subschema_dict.get("pattern"),
                     "required": name in req,
                     "nullable": nullable
                 }
+                if "default" in subschema_dict:
+                    field["default"] = _json_field_value(subschema_dict.get("default"))
                 if isinstance(subschema_dict, dict) and "const" in subschema_dict:
-                    field["const"] = subschema_dict["const"]
+                    field["const"] = _json_field_value(subschema_dict["const"])
                 field.update(_collect_json_facets(subschema_dict))
                 out.append(field)
 
