@@ -318,7 +318,8 @@ def test_kafka_transport_send_uses_subject_specific_topic(
         def offset(self) -> int:
             return self._offset
 
-        def timestamp(self) -> int:
+        @staticmethod
+        def timestamp() -> int:
             return 1_650_000_000
 
     class StubFuture:
@@ -330,7 +331,8 @@ def test_kafka_transport_send_uses_subject_specific_topic(
             return self._metadata
 
     class RecordingProducer:
-        def send(self, topic: str, **kwargs: Any) -> StubFuture:
+        @staticmethod
+        def send(topic: str, **kwargs: Any) -> StubFuture:
             produced_messages.append({"topic": topic, **kwargs})
             partition = kwargs.get("partition")
             partition_value = 0 if partition is None else int(partition)

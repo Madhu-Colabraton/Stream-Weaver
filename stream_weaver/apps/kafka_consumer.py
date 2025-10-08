@@ -109,7 +109,8 @@ class _InMemoryKafkaMessage:
         self._headers = list(headers)
         self._key = key
 
-    def error(self) -> None:  # pragma: no cover - compat shim
+    @staticmethod
+    def error() -> None:  # pragma: no cover - compat shim
         return None
 
     def topic(self) -> str:
@@ -130,7 +131,8 @@ class _InMemoryKafkaMessage:
     def key(self) -> Optional[bytes]:
         return self._key
 
-    def timestamp(self) -> Tuple[int, int]:  # pragma: no cover - compat shim
+    @staticmethod
+    def timestamp() -> Tuple[int, int]:  # pragma: no cover - compat shim
         return (0, int(time.time() * 1000))
 
 
@@ -295,7 +297,8 @@ class _InMemoryKafkaConsumer:
     def close(self) -> None:  # pragma: no cover - compatibility shim
         self._closed = True
 
-    def _latest_transport_message_id(self, key: tuple[str, int]) -> int:
+    @staticmethod
+    def _latest_transport_message_id(key: tuple[str, int]) -> int:
         topic, partition = key
         highest = -1
         for entry in TRANSPORT.messages:
