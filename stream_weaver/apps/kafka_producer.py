@@ -347,7 +347,9 @@ def api_send():
     kafka_partition: Optional[int] = None
     kafka_key: Optional[str] = None
 
-    if schema_metadata_payload is not None and not isinstance(schema_metadata_payload, dict):
+    if schema_metadata_payload is not None and not isinstance(
+        schema_metadata_payload, dict
+    ):
         return jsonify(error="schema_metadata must be a JSON object."), 400
 
     schema_metadata: Optional[Dict[str, Any]] = None
