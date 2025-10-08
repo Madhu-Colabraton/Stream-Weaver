@@ -8,4 +8,3 @@
 - Schema inference examines only the first record (or first non-null array entry) of JSON payloads and returns nothing when no suitable sample is found, limiting support for empty or heterogeneous inputs.
 - The Kafka producer endpoint requires a schema kind plus a flattened schema object and passes that schema through to the queued record, so schema-less inline messages are currently unsupported.
 - Schema Registry connections accept only HTTP(S) URLs and USER_INFO basic-auth credentials parsed from property files; other credential sources or protocols are rejected.
-

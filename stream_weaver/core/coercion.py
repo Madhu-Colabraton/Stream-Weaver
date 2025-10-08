@@ -1,5 +1,7 @@
 """Helpers for coercing instances based on field specifications."""
+
 from __future__ import annotations
+from server.field_spec import build_json_field_specs, build_avro_field_specs
 
 import base64
 import json
@@ -38,7 +40,9 @@ def _decimal_spec(spec: Dict[str, Any]) -> Optional[Tuple[Optional[int], int]]:
     return (precision, scale)
 
 
-def _normalize_decimal_string(value: Any, scale: int, precision: Optional[int]) -> Optional[str]:
+def _normalize_decimal_string(
+    value: Any, scale: int, precision: Optional[int]
+) -> Optional[str]:
     if value is None:
         return None
 
@@ -135,7 +139,11 @@ def _coerce_decimal_bytes(value: Any, spec: Dict[str, Any], base_type: str) -> b
         return b""
     precision, scale = info
     scale = scale or 0
-    size = int(spec.get("size")) if base_type == "fixed" and isinstance(spec.get("size"), int) else None
+    size = (
+        int(spec.get("size"))
+        if base_type == "fixed" and isinstance(spec.get("size"), int)
+        else None
+    )
 
     if isinstance(value, (bytes, bytearray, memoryview)):
         data = bytes(value)
@@ -155,7 +163,7 @@ def _coerce_decimal_bytes(value: Any, spec: Dict[str, Any], base_type: str) -> b
 
     if size is not None:
         if len(data) < size:
-            pad_byte = b"\xFF" if (len(data) > 0 and (data[0] & 0x80)) else b"\x00"
+            pad_byte = b"\xff" if (len(data) > 0 and (data[0] & 0x80)) else b"\x00"
             data = pad_byte * (size - len(data)) + data
         elif len(data) > size:
             data = data[-size:]
@@ -261,9 +269,9 @@ def _ensure_avro_integer_range(value: int, spec: Dict[str, Any] | None) -> None:
 
     type_label = str(spec.get("type") or "").lower()
     if type_label == "int":
-        low, high = -2**31, 2**31 - 1
+        low, high = -(2**31), 2**31 - 1
     elif type_label == "long":
-        low, high = -2**63, 2**63 - 1
+        low, high = -(2**63), 2**63 - 1
     else:
         return
 
@@ -277,13 +285,16 @@ def _ensure_avro_integer_range(value: int, spec: Dict[str, Any] | None) -> None:
         )
 
 
-from server.field_spec import build_json_field_specs, build_avro_field_specs
-
-
-def coerce_instance_by_fields(kind: str, schema: Dict[str, Any], instance: Dict[str, Any]) -> Dict[str, Any]:
+def coerce_instance_by_fields(
+    kind: str, schema: Dict[str, Any], instance: Dict[str, Any]
+) -> Dict[str, Any]:
     """Defensive server-side type coercion using ordered field specs."""
 
-    fields = build_json_field_specs(schema) if kind == "json" else build_avro_field_specs(schema)
+    fields = (
+        build_json_field_specs(schema)
+        if kind == "json"
+        else build_avro_field_specs(schema)
+    )
     by_name = {field["name"]: field for field in fields}
 
     out: Dict[str, Any] = {}

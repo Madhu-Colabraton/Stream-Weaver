@@ -1,4 +1,5 @@
 """General-purpose helpers used across the Stream-Weaver core."""
+
 from __future__ import annotations
 
 from enum import Enum

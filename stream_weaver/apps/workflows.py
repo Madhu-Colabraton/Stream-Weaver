@@ -1,4 +1,5 @@
 """Workflow specialisations for the individual applications."""
+
 from __future__ import annotations
 
 import base64
@@ -30,7 +31,9 @@ def _interpret_app_properties_payload(
         return (None, None, None)
 
     format_value = app_properties.get("format")
-    format_hint = format_value.lower().strip() if isinstance(format_value, str) else None
+    format_hint = (
+        format_value.lower().strip() if isinstance(format_value, str) else None
+    )
 
     json_entries: Dict[str, Any] | None = None
     if "json" in app_properties:
@@ -126,7 +129,9 @@ def _build_avro_app_headers(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     entries = payload.get("entries")
     if isinstance(entries, dict):
-        headers.update({key: value for key, value in entries.items() if isinstance(key, str)})
+        headers.update(
+            {key: value for key, value in entries.items() if isinstance(key, str)}
+        )
 
     binary_value = payload.get("binary")
     if isinstance(binary_value, str) and binary_value:
@@ -175,10 +180,14 @@ class RegistryWorkflow(SchemaWorkflow):
             try:
                 session = self.session_store.get(session_id)
             except KeyError as exc:
-                raise FetchError("Unknown or expired Schema Registry session identifier.") from exc
+                raise FetchError(
+                    "Unknown or expired Schema Registry session identifier."
+                ) from exc
 
             try:
-                schema_text, registry_info = session.get_schema_text(subject, version=version)
+                schema_text, registry_info = session.get_schema_text(
+                    subject, version=version
+                )
             except SchemaRegistryNotFound as exc:
                 raise FetchError(str(exc)) from exc
             except SchemaRegistryAuthError as exc:
@@ -383,7 +392,9 @@ class ConsumerWorkflow(ProducerWorkflow):
             metadata["version"] = version
 
         load_result = self.load(SchemaSource(metadata=metadata))
-        validated = self.prepare_instance(load_result.kind, load_result.flattened_schema, record)
+        validated = self.prepare_instance(
+            load_result.kind, load_result.flattened_schema, record
+        )
         preview_instance = validated
         if load_result.kind == "avro":
             try:
@@ -403,7 +414,11 @@ class ConsumerWorkflow(ProducerWorkflow):
             validated,
             transport_options=transport_options,
         )
-        ack = (delivery.metadata or {}).get("ack") if isinstance(delivery.metadata, dict) else None
+        ack = (
+            (delivery.metadata or {}).get("ack")
+            if isinstance(delivery.metadata, dict)
+            else None
+        )
         return {
             "kind": load_result.kind,
             "ast": load_result.ast,

@@ -1,5 +1,14 @@
 """Stream-Weaver Kafka-Consumer (App D)."""
+
 from __future__ import annotations
+from .registry import (
+    SESSION_STORE,
+    SchemaRegistryConnectionError,
+    SchemaRegistryError,
+)
+from .workflows import ConsumerWorkflow
+from .transports import KAFKA_TRANSPORT, TRANSPORT
+from .topics import collect_subject_topics
 
 import atexit
 import json
@@ -39,7 +48,9 @@ except ImportError:  # pragma: no cover - optional dependency
     class TopicPartition:  # type: ignore[override]
         """Lightweight substitute for :class:`confluent_kafka.TopicPartition`."""
 
-        def __init__(self, topic: str, partition: int, offset: int | None = None) -> None:
+        def __init__(
+            self, topic: str, partition: int, offset: int | None = None
+        ) -> None:
             self.topic = topic
             self.partition = partition
             self.offset = offset if offset is not None else -1
@@ -168,7 +179,9 @@ class _InMemoryKafkaConsumer:
             return None
 
         assigned = {
-            (tp.topic, tp.partition) for tp in self._assignment if isinstance(tp.partition, int)
+            (tp.topic, tp.partition)
+            for tp in self._assignment
+            if isinstance(tp.partition, int)
         }
         if not assigned:
             return None
@@ -304,14 +317,6 @@ class _InMemoryKafkaConsumer:
                 highest = max(highest, int(entry.get("id", 0)))
         return highest
 
-from .registry import (
-    SESSION_STORE,
-    SchemaRegistryConnectionError,
-    SchemaRegistryError,
-)
-from .topics import collect_subject_topics
-from .transports import KAFKA_TRANSPORT, TRANSPORT
-from .workflows import ConsumerWorkflow
 
 kafka_consumer = Blueprint("kafka_consumer", __name__, url_prefix="/kafka-consumer")
 workflow = ConsumerWorkflow(session_store=SESSION_STORE)
@@ -319,7 +324,9 @@ workflow = ConsumerWorkflow(session_store=SESSION_STORE)
 _ALLOW_SUBSCRIPTION_TEARDOWN = False
 
 
-def _teardown_consumer(exception: Optional[BaseException]) -> None:  # pragma: no cover - teardown
+def _teardown_consumer(
+    exception: Optional[BaseException],
+) -> None:  # pragma: no cover - teardown
     if not _ALLOW_SUBSCRIPTION_TEARDOWN:
         return
     SUBSCRIPTIONS.clear()
@@ -332,7 +339,9 @@ def _force_consumer_cleanup() -> None:  # pragma: no cover - process exit hook
 
 
 @kafka_consumer.record_once
-def _register_consumer_teardown(state: Any) -> None:  # pragma: no cover - framework hook
+def _register_consumer_teardown(
+    state: Any,
+) -> None:  # pragma: no cover - framework hook
     app = state.app
     teardown_fn = getattr(app, "teardown_appcontext", None)
     if callable(teardown_fn):
@@ -407,9 +416,7 @@ def _record_subscription_progress(
     offset: Optional[int] = message_entry.get("offset")
     if not isinstance(offset, int):
         message_id = message_entry.get("id")
-        offset = (
-            message_id if isinstance(message_id, int) and message_id >= 0 else None
-        )
+        offset = message_id if isinstance(message_id, int) and message_id >= 0 else None
 
     if offset is None:
         metadata = message_entry.get("metadata")
@@ -515,14 +522,18 @@ def _close_subscription_consumer(
 def _extract_session(payload: Dict[str, Any]) -> str:
     session_id = (payload.get("session") or request.args.get("session") or "").strip()
     if not session_id:
-        raise ValueError("Provide a Schema Registry session identifier using 'session'.")
+        raise ValueError(
+            "Provide a Schema Registry session identifier using 'session'."
+        )
     return session_id
 
 
 def _resolve_session_from_query() -> tuple[str, Any]:
     session_id = (request.args.get("session") or "").strip()
     if not session_id:
-        raise ValueError("Provide a Schema Registry session identifier using 'session'.")
+        raise ValueError(
+            "Provide a Schema Registry session identifier using 'session'."
+        )
     try:
         session = SESSION_STORE.get(session_id)
     except KeyError as exc:
@@ -566,9 +577,7 @@ def _normalise_offset_mode(value: Any) -> str:
 
     normalised = aliases.get(text)
     if normalised is None:
-        raise ValueError(
-            "Kafka offset mode must be one of: beginning, latest, resume."
-        )
+        raise ValueError("Kafka offset mode must be one of: beginning, latest, resume.")
     return normalised
 
 
@@ -586,9 +595,7 @@ def _build_consumer_config(
     builder = getattr(transport, "_build_producer_config", None)
     base_config = builder(client_properties) if callable(builder) else None
     if not base_config and ConfluentConsumer is not None:
-        raise ValueError(
-            "Kafka client configuration for this session is incomplete."
-        )
+        raise ValueError("Kafka client configuration for this session is incomplete.")
 
     config: Dict[str, Any] = dict(base_config or {})
 
@@ -658,9 +665,7 @@ def _create_consumer_instance(config: Dict[str, Any]) -> Any:
 
     bootstrap = str(config.get("bootstrap.servers", "")).strip()
     if not bootstrap:
-        raise RuntimeError(
-            "Kafka consumer configuration requires 'bootstrap.servers'."
-        )
+        raise RuntimeError("Kafka consumer configuration requires 'bootstrap.servers'.")
 
     try:
         return ConfluentConsumer(dict(config))
@@ -822,6 +827,7 @@ def _rewind_polled_message(consumer: Any, message: Any) -> None:
             return
     except Exception:
         return
+
 
 def _should_retry_seek(exc: Exception) -> bool:
     """Determine whether a seek failure warrants retrying after polling."""
@@ -1019,11 +1025,7 @@ def _initialise_consumer_assignment(
                 except Exception as exc:  # pragma: no cover - backend error guard
                     attempts += 1
                     should_retry = _should_retry_seek(exc)
-                    if (
-                        not should_retry
-                        or not callable(poll_fn)
-                        or attempts >= 5
-                    ):
+                    if not should_retry or not callable(poll_fn) or attempts >= 5:
                         raise RuntimeError(
                             f"Kafka consumer seek failed: {exc}"
                         ) from exc
@@ -1069,7 +1071,9 @@ def _build_schema_payload(subscription: SubscriptionState) -> Dict[str, Any]:
     }
 
 
-def _matches_subscription(subscription: SubscriptionState, payload: Dict[str, Any]) -> bool:
+def _matches_subscription(
+    subscription: SubscriptionState, payload: Dict[str, Any]
+) -> bool:
     if not isinstance(payload, dict):
         return False
 
@@ -1089,11 +1093,15 @@ def _matches_subscription(subscription: SubscriptionState, payload: Dict[str, An
         if partition_value is not None and partition_value != subscription.partition:
             return False
 
-    session_candidate = (transport_map.get("session") or payload.get("session") or "").strip()
+    session_candidate = (
+        transport_map.get("session") or payload.get("session") or ""
+    ).strip()
     if session_candidate and session_candidate != subscription.session_id:
         return False
 
-    subject_candidate = (transport_map.get("subject") or payload.get("subject") or "").strip()
+    subject_candidate = (
+        transport_map.get("subject") or payload.get("subject") or ""
+    ).strip()
     if subject_candidate and subject_candidate != subscription.subject:
         return False
 
@@ -1124,6 +1132,7 @@ def _decode_message_value(raw_value: Any) -> Dict[str, Any]:
     if isinstance(decoded, dict):
         return decoded
     return {"value": decoded}
+
 
 def _decode_kafka_headers(raw_headers: Any) -> Dict[str, Any]:
     result: Dict[str, Any] = {}
@@ -1168,14 +1177,12 @@ def _message_entry_is_meaningful(entry: Dict[str, Any]) -> bool:
         return bool(payload)
 
     meaningful_keys = [
-        key
-        for key in payload.keys()
-        if key not in {"transport", "headers", "metadata"}
+        key for key in payload.keys() if key not in {"transport", "headers", "metadata"}
     ]
 
     for key in meaningful_keys:
         value = payload.get(key)
-        if value not in (None, "", {}, [], ()): 
+        if value not in (None, "", {}, [], ()):
             return True
 
     return False
@@ -1199,7 +1206,9 @@ def _assign_record_instance(target: Dict[str, Any], record: Any) -> None:
     target.pop("instance", None)
 
 
-def _expand_message_entry_records(message_entry: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _expand_message_entry_records(
+    message_entry: Dict[str, Any],
+) -> List[Dict[str, Any]]:
     """Split multi-record payloads into separate message entries."""
 
     if not isinstance(message_entry, dict):
@@ -1449,6 +1458,7 @@ def _merge_transport_metadata(
     transport.setdefault("subject", subscription.subject)
     return transport
 
+
 def _find_next_message(
     subscription: SubscriptionState, poll_timeout: float | None = 0.1
 ) -> Optional[Dict[str, Any]]:
@@ -1510,9 +1520,15 @@ def _find_next_message(
     headers_raw = headers_raw_fn() if callable(headers_raw_fn) else headers_raw_fn
     headers_map = _decode_kafka_headers(headers_raw)
 
-    payload_headers = payload.get("headers") if isinstance(payload.get("headers"), dict) else {}
+    payload_headers = (
+        payload.get("headers") if isinstance(payload.get("headers"), dict) else {}
+    )
     if headers_map:
-        kafka_headers = payload_headers.get("kafka") if isinstance(payload_headers.get("kafka"), dict) else {}
+        kafka_headers = (
+            payload_headers.get("kafka")
+            if isinstance(payload_headers.get("kafka"), dict)
+            else {}
+        )
         kafka_headers.update(headers_map)
         payload_headers["kafka"] = kafka_headers
         payload["headers"] = payload_headers
@@ -1521,7 +1537,9 @@ def _find_next_message(
     key_value = key_fn() if callable(key_fn) else None
     key_text = _coerce_text(key_value)
 
-    payload_transport = payload.get("transport") if isinstance(payload.get("transport"), dict) else None
+    payload_transport = (
+        payload.get("transport") if isinstance(payload.get("transport"), dict) else None
+    )
     transport_info = _merge_transport_metadata(
         subscription,
         payload_transport,
@@ -1741,8 +1759,10 @@ def list_topics():
             requested_subjects.append(candidate)
 
     try:
-        topics, subject_topics, topic_partitions, topic_candidates = collect_subject_topics(
-            session, subjects=requested_subjects if requested_subjects else None
+        topics, subject_topics, topic_partitions, topic_candidates = (
+            collect_subject_topics(
+                session, subjects=requested_subjects if requested_subjects else None
+            )
         )
     except SchemaRegistryConnectionError:
         return jsonify(error=_SCHEMA_REGISTRY_CONNECTION_ERROR), 502
@@ -1750,10 +1770,7 @@ def list_topics():
         return jsonify(error=str(exc)), 502
 
     candidate_payload = {
-        subject: [
-            {"topic": topic, "strategy": strategy}
-            for topic, strategy in entries
-        ]
+        subject: [{"topic": topic, "strategy": strategy} for topic, strategy in entries]
         for subject, entries in (topic_candidates or {}).items()
     }
 
@@ -1812,8 +1829,10 @@ def api_subscribe():
     version = payload.get("version")
 
     try:
-        topics, subject_topics, topic_partitions, _topic_candidates = collect_subject_topics(
-            session, subjects=[requested_subject] if requested_subject else None
+        topics, subject_topics, topic_partitions, _topic_candidates = (
+            collect_subject_topics(
+                session, subjects=[requested_subject] if requested_subject else None
+            )
         )
     except SchemaRegistryConnectionError:
         return jsonify(error=_SCHEMA_REGISTRY_CONNECTION_ERROR), 502
@@ -1825,7 +1844,9 @@ def api_subscribe():
     if requested_subject:
         mapped_topic = subject_topics.get(requested_subject)
         if not mapped_topic:
-            return jsonify(error="Requested subject is not available for this session."), 404
+            return jsonify(
+                error="Requested subject is not available for this session."
+            ), 404
         if mapped_topic != topic:
             return jsonify(
                 error="Requested subject does not resolve to the provided topic.",
@@ -1845,7 +1866,9 @@ def api_subscribe():
         and topic_partitions[topic] >= 0
         and partition_value >= topic_partitions[topic]
     ):
-        return jsonify(error="Requested partition is not available for this topic."), 400
+        return jsonify(
+            error="Requested partition is not available for this topic."
+        ), 400
 
     metadata: Dict[str, Any] = {"subject": resolved_subject, "session": session_id}
     if version not in (None, ""):
@@ -1854,9 +1877,9 @@ def api_subscribe():
     try:
         load_result = workflow.load(SchemaSource(metadata=metadata))
     except (FetchError, SchemaProcessingError) as exc:
-        if isinstance(getattr(exc, "__cause__", None), SchemaRegistryConnectionError) or (
-            "failed to reach schema registry" in str(exc).lower()
-        ):
+        if isinstance(
+            getattr(exc, "__cause__", None), SchemaRegistryConnectionError
+        ) or ("failed to reach schema registry" in str(exc).lower()):
             return jsonify(error=_SCHEMA_REGISTRY_CONNECTION_ERROR), 502
         return jsonify(error=str(exc)), 400
 
@@ -1996,7 +2019,9 @@ def api_subscribe():
         partition=partition_value,
         key=key_text,
         offset_mode=offset_mode,
-        group_id=resolved_group_id.strip() if isinstance(resolved_group_id, str) else None,
+        group_id=resolved_group_id.strip()
+        if isinstance(resolved_group_id, str)
+        else None,
         schema=_build_schema_payload(subscription),
         msgNotifiedToJS=False,
     )
@@ -2018,10 +2043,12 @@ def api_unsubscribe():
         "msgNotifiedToJS": False,
     }
     if removed is not None:
-        response.update({
-            "topic": removed.topic,
-            "subject": removed.subject,
-        })
+        response.update(
+            {
+                "topic": removed.topic,
+                "subject": removed.subject,
+            }
+        )
     return jsonify(response)
 
 
@@ -2049,7 +2076,9 @@ def api_next():
     if requested_topic and requested_topic != subscription.topic:
         return jsonify(error="Session is subscribed to a different topic."), 409
 
-    commit_required = (not subscription.auto_commit) or subscription.offset_mode == "resume"
+    commit_required = (
+        not subscription.auto_commit
+    ) or subscription.offset_mode == "resume"
 
     message_entry, error_response = _buffer_next_message(
         subscription, commit_required=commit_required
