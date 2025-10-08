@@ -6,7 +6,6 @@ from stream_weaver.core import (
 )
 from stream_weaver.apps.workflows import ProducerWorkflow
 from typing import Any
-import io
 import base64
 import json
 import pathlib
