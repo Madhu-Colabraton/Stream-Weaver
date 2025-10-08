@@ -3,6 +3,7 @@
 from collections import OrderedDict
 from copy import deepcopy
 from datetime import date, datetime, time, timezone
+from decimal import Decimal
 import traceback
 
 from jsonschema import Draft202012Validator, Draft7Validator, exceptions as js_exc
@@ -10,7 +11,7 @@ from fastavro.schema import parse_schema
 from fastavro.validation import validate as avro_validate
 from fastavro._validate_common import ValidationError
 
-from stream_weaver.core.coercion import coerce_instance_by_fields
+from stream_weaver.core.coercion import coerce_instance_by_fields, _coerce_decimal_bytes
 
 from server.avro_schema import prepare_named_types_for_parsing
 from server.constants import SCHEMA_REFERENCE_RECURSION_LIMIT
@@ -360,6 +361,13 @@ def _normalize_avro_preview_types(
             return datum
 
         if avro_type in {"bytes", "fixed"}:
+            if logical_type == "decimal" and isinstance(datum, Decimal):
+                try:
+                    encoded = _coerce_decimal_bytes(datum, schema_node, avro_type)
+                except Exception:  # pragma: no cover - defensive
+                    encoded = None
+                if isinstance(encoded, (bytes, bytearray, memoryview)):
+                    return _normalize_preview_bytes(encoded)
             return _normalize_preview_bytes(datum)
 
         if avro_type in {"int", "long", "float", "double"}:
