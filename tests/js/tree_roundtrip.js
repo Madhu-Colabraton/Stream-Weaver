@@ -87,7 +87,7 @@ function buildPrefill(fields, sandbox, context = undefined) {
     const validation = validateValueAgainstSpec(stringValue, field);
     if (!validation || validation.ok !== true) {
       throw new Error(
-        `Prefill failed validation for ${field.path}: ${validation && validation.msg}`,
+        `Prefill failed validation for ${field.path}: ${validation?.msg}`,
       );
     }
 
@@ -96,8 +96,7 @@ function buildPrefill(fields, sandbox, context = undefined) {
     if (typeof coerceBySpec === "function") {
       try {
         const coerced = coerceBySpec(stringValue, field);
-        const fieldType =
-          field && field.type ? String(field.type).toLowerCase() : "";
+        const fieldType = field?.type ? String(field.type).toLowerCase() : "";
         if (fieldType === "object" || (sample && typeof sample === "object")) {
           flatTyped[key] = stringValue;
         } else {
@@ -126,10 +125,10 @@ function main() {
     payload &&
     typeof payload.populated === "object" &&
     payload.populated !== null;
-  if (sandbox && sandbox.CURRENT && typeof payload.seedBase === "number") {
+  if (sandbox?.CURRENT && typeof payload.seedBase === "number") {
     sandbox.CURRENT.seedBase = payload.seedBase >>> 0;
   }
-  if (sandbox && sandbox.CURRENT) {
+  if (sandbox?.CURRENT) {
     if (typeof payload.kind === "string") {
       sandbox.CURRENT.kind = payload.kind;
     }
@@ -153,7 +152,7 @@ function main() {
     if (!hasPopulatedData) {
       resetSandboxSeed(sandbox);
     }
-  } else if (sandbox && sandbox.CURRENT) {
+  } else if (sandbox?.CURRENT) {
     const baseSeed =
       typeof sandbox.CURRENT.seedBase === "number"
         ? sandbox.CURRENT.seedBase >>> 0
@@ -206,11 +205,7 @@ function main() {
       if (attempt >= maxAttempts) {
         break;
       }
-      if (
-        sandbox &&
-        sandbox.CURRENT &&
-        typeof sandbox.CURRENT.seedBase === "number"
-      ) {
+      if (sandbox?.CURRENT && typeof sandbox.CURRENT.seedBase === "number") {
         sandbox.CURRENT.seedBase = (sandbox.CURRENT.seedBase + 1) >>> 0;
       }
     } while (attempt < maxAttempts);

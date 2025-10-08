@@ -7,7 +7,7 @@ function prepareKafkaConsumerSandbox() {
   const sandbox = loadAppSandbox({ dataset: { app: "kafka-consumer" } });
   const { document } = sandbox;
   const appRoot = document.body;
-  if (appRoot && appRoot.dataset) {
+  if (appRoot?.dataset) {
     appRoot.dataset.app = "kafka-consumer";
   }
   return sandbox;

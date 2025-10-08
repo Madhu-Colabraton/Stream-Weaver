@@ -1018,7 +1018,7 @@ function prefillValue(f, ctx) {
         deferredDefault = value;
       }
     };
-    const avroNullDefault = Boolean(f && f.avroNullDefault);
+    const avroNullDefault = Boolean(f?.avroNullDefault);
     if (f && Object.prototype.hasOwnProperty.call(f, "default")) {
       const def = f.default;
       if (def === null) {
@@ -1030,7 +1030,7 @@ function prefillValue(f, ctx) {
       } else if (def === "") {
         if (!f.required) {
           const validation = validatePrefillCandidate("", f);
-          if (validation && validation.ok) {
+          if (validation?.ok) {
             if (skipSchemaDefaults) {
               deferDefault("");
             } else {
@@ -1055,7 +1055,7 @@ function prefillValue(f, ctx) {
         })();
         if (candidateDefault !== null) {
           const validation = validatePrefillCandidate(candidateDefault, f);
-          if (validation && validation.ok) {
+          if (validation?.ok) {
             const resolvedDefault =
               formattedDefault !== undefined ? formattedDefault : def;
             const shouldDefer =
@@ -1329,7 +1329,7 @@ function prefillValue(f, ctx) {
           };
         }
         let avoidDefault = skipSchemaDefaults && hasBooleanDefault;
-        if (state && state.avoidedDefault) {
+        if (state?.avoidedDefault) {
           avoidDefault = false;
         }
         if (avoidDefault) {
@@ -1424,7 +1424,7 @@ function prefillValue(f, ctx) {
 
     for (const candidate of candidates) {
       const validation = validatePrefillCandidate(candidate, f);
-      if (validation && validation.ok) {
+      if (validation?.ok) {
         return candidate;
       }
     }
@@ -1432,7 +1432,7 @@ function prefillValue(f, ctx) {
     if (f.nullable === true) {
       const nullable = "null";
       const validation = validatePrefillCandidate(nullable, f);
-      if (validation && validation.ok) {
+      if (validation?.ok) {
         return nullable;
       }
     }
@@ -1473,7 +1473,7 @@ function buildCompoundSampleString(spec, type, context) {
   try {
     const json = JSON.stringify(value);
     const validation = validatePrefillCandidate(json, spec);
-    if (validation && validation.ok) {
+    if (validation?.ok) {
       return json;
     }
   } catch {
@@ -1746,7 +1746,7 @@ function buildAvroValueFromSchema(schema, pathHint, context) {
         enum: Array.isArray(base.symbols) ? base.symbols.slice() : [],
       };
       const value = prefillValue(spec, context);
-      return value !== undefined ? value : spec.enum && spec.enum[0];
+      return value !== undefined ? value : spec.enum?.[0];
     }
     default: {
       const spec = avroSchemaToSpec(base, pathHint);
@@ -1885,9 +1885,9 @@ function jsonSchemaNodeToSpec(schema, pathHint) {
 
 function coercePrefillPrimitive(candidate, spec) {
   if (candidate === undefined) return undefined;
-  const type = spec && spec.type ? String(spec.type).toLowerCase() : "";
+  const type = spec?.type ? String(spec.type).toLowerCase() : "";
   if (candidate === null) {
-    return spec && spec.nullable ? null : candidate;
+    return spec?.nullable ? null : candidate;
   }
   if (type === "boolean") {
     if (candidate === true || candidate === false) return candidate;
@@ -1907,7 +1907,7 @@ function coercePrefillPrimitive(candidate, spec) {
     return null;
   }
   if (typeof candidate === "string") {
-    if (spec && spec.nullable && candidate.trim().toLowerCase() === "null") {
+    if (spec?.nullable && candidate.trim().toLowerCase() === "null") {
       return null;
     }
     return candidate;
@@ -2011,7 +2011,7 @@ function buildJsonValueFromSchema(schema, pathHint, context) {
 }
 
 function extractJsonTypeInfo(schema) {
-  let type = schema && schema.type;
+  let type = schema?.type;
   if (Array.isArray(type)) {
     const flattened = type.map((branch) => {
       if (typeof branch === "string") return branch;

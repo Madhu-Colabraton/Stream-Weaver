@@ -867,7 +867,7 @@ test("renderMergedFormTree displays literal null defaults on initial schema load
 
   const controls = treePane
     .querySelectorAll("[data-path]")
-    .filter((el) => el && el.dataset && el.dataset.path === "maybe");
+    .filter((el) => el?.dataset && el.dataset.path === "maybe");
 
   assert.equal(
     controls.length,

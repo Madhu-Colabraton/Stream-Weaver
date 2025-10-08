@@ -48,9 +48,8 @@ except ModuleNotFoundError:  # pragma: no cover - fallback for minimal environme
         def register_blueprint(self, blueprint: Any) -> None:
             self.blueprints.append(blueprint)
 
-        def run(
-            self, *args: Any, **kwargs: Any
-        ) -> None:  # pragma: no cover - sanity guard
+        @staticmethod
+        def run(*args: Any, **kwargs: Any) -> None:  # pragma: no cover - sanity guard
             raise RuntimeError("The Flask test stub cannot run a server.")
 
     flask_stub.Flask = _Flask
