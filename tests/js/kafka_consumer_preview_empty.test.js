@@ -1,21 +1,25 @@
-import { test } from 'node:test';
-import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import vm from 'node:vm';
-import { fileURLToPath } from 'node:url';
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-const PROJECT_ROOT = resolve(__dirname, '..', '..');
-const APP_SOURCE = readFileSync(join(PROJECT_ROOT, 'static', 'app.js'), 'utf8');
+const PROJECT_ROOT = resolve(__dirname, "..", "..");
+const APP_SOURCE = readFileSync(join(PROJECT_ROOT, "static", "app.js"), "utf8");
 
 function createClassList(initial = []) {
   const values = new Set(initial);
   return {
-    add: (...names) => { names.filter(Boolean).forEach((name) => values.add(name)); },
-    remove: (...names) => { names.filter(Boolean).forEach((name) => values.delete(name)); },
+    add: (...names) => {
+      names.filter(Boolean).forEach((name) => values.add(name));
+    },
+    remove: (...names) => {
+      names.filter(Boolean).forEach((name) => values.delete(name));
+    },
     toggle: (name, force) => {
       if (force === undefined) {
         if (values.has(name)) {
@@ -42,9 +46,9 @@ function createStubElement(initial = {}) {
   const listeners = {};
   const attributes = {};
   const el = {
-    value: initial.value ?? '',
-    textContent: initial.textContent ?? '',
-    innerHTML: initial.innerHTML ?? '',
+    value: initial.value ?? "",
+    textContent: initial.textContent ?? "",
+    innerHTML: initial.innerHTML ?? "",
     disabled: initial.disabled ?? false,
     dataset: { ...(initial.dataset || {}) },
     style: { ...(initial.style || {}) },
@@ -61,11 +65,13 @@ function createStubElement(initial = {}) {
       listeners[type] = listeners[type].filter((fn) => fn !== handler);
     },
     dispatchEvent(eventOrType, maybeEvent) {
-      const type = typeof eventOrType === 'string' ? eventOrType : eventOrType?.type;
+      const type =
+        typeof eventOrType === "string" ? eventOrType : eventOrType?.type;
       if (!type) return;
-      const event = typeof eventOrType === 'string'
-        ? { ...(maybeEvent || {}), type }
-        : (eventOrType || {});
+      const event =
+        typeof eventOrType === "string"
+          ? { ...(maybeEvent || {}), type }
+          : eventOrType || {};
       const handlers = listeners[type] || [];
       handlers.forEach((fn) => fn.call(el, event));
     },
@@ -99,39 +105,39 @@ function createStubElement(initial = {}) {
 
   return el;
 }
-const { test } = require('node:test');
-const assert = require('node:assert/strict');
-const vm = require('node:vm');
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
 
-const { createStubElement, loadAppSandbox } = require('./helpers/app_sandbox');
+const { createStubElement, loadAppSandbox } = require("./helpers/app_sandbox");
 
 function loadConsumerSandbox() {
-  const previewSection = createStubElement({ classList: ['preview-section'] });
+  const previewSection = createStubElement({ classList: ["preview-section"] });
 
   return loadAppSandbox({
-    dataset: { app: 'kafka-consumer' },
+    dataset: { app: "kafka-consumer" },
     initialElements: {
       kafkaMessagePreview: {
-        textContent: '',
+        textContent: "",
         classList: [],
         dataset: {},
         style: {},
       },
       kafkaPreviewTooltip: {
-        textContent: '',
+        textContent: "",
         classList: [],
       },
       kafkaMessageIdLabel: {
-        textContent: '',
+        textContent: "",
         hidden: true,
-        attributes: { 'aria-hidden': 'true' },
+        attributes: { "aria-hidden": "true" },
       },
       kafkaPreviewToggle: {
         classList: [],
       },
-      kafkaTopic: { tagName: 'SELECT' },
-      kafkaPartition: { tagName: 'SELECT' },
-      kafkaOffsetMode: { tagName: 'SELECT' },
+      kafkaTopic: { tagName: "SELECT" },
+      kafkaPartition: { tagName: "SELECT" },
+      kafkaOffsetMode: { tagName: "SELECT" },
       btnSubscribe: { classList: [] },
       btnNext: { classList: [] },
       btnSend: { classList: [] },
@@ -139,22 +145,19 @@ function loadConsumerSandbox() {
       btnRegenerate: { classList: [] },
     },
     documentOverrides: {
-      querySelector: (selector) => (selector === '.preview-section' ? previewSection : null),
+      querySelector: (selector) =>
+        selector === ".preview-section" ? previewSection : null,
     },
   });
 }
 
-test('consumer retains last preview when next response is empty', () => {
+test("consumer retains last preview when next response is empty", () => {
   const sandbox = loadConsumerSandbox();
-  const {
-    document,
-    clearKafkaPreview,
-    handleConsumerMessageEvent,
-  } = sandbox;
-  const kafkaMessagePreview = document.getElementById('kafkaMessagePreview');
-  const kafkaMessageIdLabel = document.getElementById('kafkaMessageIdLabel');
-  const placeholder = vm.runInContext('KAFKA_PREVIEW_PLACEHOLDER', sandbox);
-  const consumerState = vm.runInContext('consumerState', sandbox);
+  const { document, clearKafkaPreview, handleConsumerMessageEvent } = sandbox;
+  const kafkaMessagePreview = document.getElementById("kafkaMessagePreview");
+  const kafkaMessageIdLabel = document.getElementById("kafkaMessageIdLabel");
+  const placeholder = vm.runInContext("KAFKA_PREVIEW_PLACEHOLDER", sandbox);
+  const consumerState = vm.runInContext("consumerState", sandbox);
 
   sandbox.releaseAppPropsMessageHeaderLocks = () => {};
   sandbox.renderMergedFormTree = () => {};
@@ -163,53 +166,58 @@ test('consumer retains last preview when next response is empty', () => {
   sandbox.updateSchemaMetadataDisplay = () => {};
   sandbox.setStatus = () => {};
   sandbox.buildAckMessages = () => [];
-  sandbox.assessKafkaAckStatus = () => 'info';
+  sandbox.assessKafkaAckStatus = () => "info";
 
   let latestInstance = null;
   sandbox.populateFieldsFromProvided = (instance) => {
     latestInstance = instance ? JSON.parse(JSON.stringify(instance)) : null;
   };
-  sandbox.buildInstanceFromForm = () => (latestInstance ? { ...latestInstance } : {});
+  sandbox.buildInstanceFromForm = () =>
+    latestInstance ? { ...latestInstance } : {};
 
   clearKafkaPreview();
   assert.equal(kafkaMessagePreview.textContent, placeholder);
   assert.equal(consumerState.renderedMessageActive, false);
-  assert.equal(kafkaMessageIdLabel.textContent, '');
-  assert.equal(kafkaMessageIdLabel.getAttribute('hidden'), '');
-  assert.equal(kafkaMessageIdLabel.getAttribute('aria-hidden'), 'true');
+  assert.equal(kafkaMessageIdLabel.textContent, "");
+  assert.equal(kafkaMessageIdLabel.getAttribute("hidden"), "");
+  assert.equal(kafkaMessageIdLabel.getAttribute("aria-hidden"), "true");
 
   handleConsumerMessageEvent({
     detail: {
-      status: 'empty',
-      topic: 'topic_0',
-      subject: 'topic_0-value',
+      status: "empty",
+      topic: "topic_0",
+      subject: "topic_0-value",
     },
   });
 
   assert.equal(kafkaMessagePreview.textContent, placeholder);
   assert.equal(consumerState.renderedMessageActive, false);
-  assert.equal(kafkaMessageIdLabel.getAttribute('hidden'), '');
+  assert.equal(kafkaMessageIdLabel.getAttribute("hidden"), "");
 
   handleConsumerMessageEvent({
     detail: {
-      status: 'ok',
-      topic: 'topic_0',
+      status: "ok",
+      topic: "topic_0",
       partition: 0,
-      subject: 'topic_0-value',
-      session: 'session-123',
+      subject: "topic_0-value",
+      session: "session-123",
       message_id: 37,
       payload: {
-        status: 'ok',
-        topic: 'topic_0',
+        status: "ok",
+        topic: "topic_0",
         partition: 0,
-        subject: 'topic_0-value',
-        session: 'session-123',
+        subject: "topic_0-value",
+        session: "session-123",
         schema: {
-          kind: 'record',
-          metadata: { subject: 'topic_0-value', version: 6 },
+          kind: "record",
+          metadata: { subject: "topic_0-value", version: 6 },
         },
-        instance: { greeting: 'hello', id: 42 },
-        metadata: { subject: 'topic_0-value', session: 'session-123', version: 6 },
+        instance: { greeting: "hello", id: 42 },
+        metadata: {
+          subject: "topic_0-value",
+          session: "session-123",
+          version: 6,
+        },
         message_id: 37,
       },
     },
@@ -217,47 +225,45 @@ test('consumer retains last preview when next response is empty', () => {
 
   assert.notEqual(kafkaMessagePreview.textContent, placeholder);
   assert.equal(kafkaMessagePreview.textContent, '{"greeting":"hello","id":42}');
-  assert.equal(kafkaMessageIdLabel.textContent, 'Message ID: 37');
-  assert.equal(kafkaMessageIdLabel.getAttribute('hidden'), undefined);
-  assert.equal(kafkaMessageIdLabel.getAttribute('aria-hidden'), 'false');
+  assert.equal(kafkaMessageIdLabel.textContent, "Message ID: 37");
+  assert.equal(kafkaMessageIdLabel.getAttribute("hidden"), undefined);
+  assert.equal(kafkaMessageIdLabel.getAttribute("aria-hidden"), "false");
   assert.equal(consumerState.renderedMessageActive, true);
 
   const previewResult = sandbox.refreshKafkaPreview();
   assert.equal(previewResult.ok, true);
   assert.equal(previewResult.messageId, 37);
   const previewPayloadClone = JSON.parse(JSON.stringify(previewResult.payload));
-  assert.deepEqual(previewPayloadClone, { greeting: 'hello', id: 42 });
+  assert.deepEqual(previewPayloadClone, { greeting: "hello", id: 42 });
 
   const previewAfterMessage = kafkaMessagePreview.textContent;
 
   handleConsumerMessageEvent({
     detail: {
-      status: 'empty',
-      topic: 'topic_0',
-      subject: 'topic_0-value',
+      status: "empty",
+      topic: "topic_0",
+      subject: "topic_0-value",
     },
   });
 
   assert.equal(kafkaMessagePreview.textContent, previewAfterMessage);
   assert.equal(consumerState.renderedMessageActive, true);
-  assert.equal(kafkaMessageIdLabel.textContent, 'Message ID: 37');
-  assert.equal(kafkaMessageIdLabel.getAttribute('aria-hidden'), 'false');
+  assert.equal(kafkaMessageIdLabel.textContent, "Message ID: 37");
+  assert.equal(kafkaMessageIdLabel.getAttribute("aria-hidden"), "false");
   const previewResultAfterEmpty = sandbox.refreshKafkaPreview();
   assert.equal(previewResultAfterEmpty.ok, true);
   assert.equal(previewResultAfterEmpty.messageId, 37);
-  const payloadAfterEmptyClone = JSON.parse(JSON.stringify(previewResultAfterEmpty.payload));
-  assert.deepEqual(payloadAfterEmptyClone, { greeting: 'hello', id: 42 });
+  const payloadAfterEmptyClone = JSON.parse(
+    JSON.stringify(previewResultAfterEmpty.payload),
+  );
+  assert.deepEqual(payloadAfterEmptyClone, { greeting: "hello", id: 42 });
 });
 
-test('consumer preview falls back to instance when payload value is null', () => {
+test("consumer preview falls back to instance when payload value is null", () => {
   const sandbox = loadConsumerSandbox();
-  const {
-    document,
-    clearKafkaPreview,
-    handleConsumerMessageEvent,
-  } = sandbox;
-  const kafkaMessagePreview = document.getElementById('kafkaMessagePreview');
-  const kafkaMessageIdLabel = document.getElementById('kafkaMessageIdLabel');
+  const { document, clearKafkaPreview, handleConsumerMessageEvent } = sandbox;
+  const kafkaMessagePreview = document.getElementById("kafkaMessagePreview");
+  const kafkaMessageIdLabel = document.getElementById("kafkaMessageIdLabel");
 
   sandbox.releaseAppPropsMessageHeaderLocks = () => {};
   sandbox.renderMergedFormTree = () => {};
@@ -266,53 +272,50 @@ test('consumer preview falls back to instance when payload value is null', () =>
   sandbox.updateSchemaMetadataDisplay = () => {};
   sandbox.setStatus = () => {};
   sandbox.buildAckMessages = () => [];
-  sandbox.assessKafkaAckStatus = () => 'info';
+  sandbox.assessKafkaAckStatus = () => "info";
 
   let latestInstance = null;
   sandbox.populateFieldsFromProvided = (instance) => {
     latestInstance = instance ? JSON.parse(JSON.stringify(instance)) : null;
   };
-  sandbox.buildInstanceFromForm = () => (latestInstance ? { ...latestInstance } : {});
+  sandbox.buildInstanceFromForm = () =>
+    latestInstance ? { ...latestInstance } : {};
 
   clearKafkaPreview();
 
   handleConsumerMessageEvent({
     detail: {
-      status: 'ok',
-      topic: 'topic_0',
+      status: "ok",
+      topic: "topic_0",
       partition: 0,
-      subject: 'topic_0-value',
-      session: 'session-123',
+      subject: "topic_0-value",
+      session: "session-123",
       payload: {
-        status: 'ok',
-        topic: 'topic_0',
+        status: "ok",
+        topic: "topic_0",
         partition: 0,
-        subject: 'topic_0-value',
-        session: 'session-123',
+        subject: "topic_0-value",
+        session: "session-123",
         value: null,
         payload: {
           value: null,
-          instance: { greeting: 'hi', id: 7 },
+          instance: { greeting: "hi", id: 7 },
         },
-        message_id: 'abc-1',
+        message_id: "abc-1",
       },
-      instance: { greeting: 'hi', id: 7 },
+      instance: { greeting: "hi", id: 7 },
     },
   });
 
   assert.equal(kafkaMessagePreview.textContent, '{"greeting":"hi","id":7}');
-  assert.equal(kafkaMessageIdLabel.textContent, 'Message ID: abc-1');
+  assert.equal(kafkaMessageIdLabel.textContent, "Message ID: abc-1");
 });
 
-test('consumer preview caches instance before populating tree', () => {
+test("consumer preview caches instance before populating tree", () => {
   const sandbox = loadConsumerSandbox();
-  const {
-    document,
-    clearKafkaPreview,
-    handleConsumerMessageEvent,
-  } = sandbox;
-  const kafkaMessagePreview = document.getElementById('kafkaMessagePreview');
-  const kafkaMessageIdLabel = document.getElementById('kafkaMessageIdLabel');
+  const { document, clearKafkaPreview, handleConsumerMessageEvent } = sandbox;
+  const kafkaMessagePreview = document.getElementById("kafkaMessagePreview");
+  const kafkaMessageIdLabel = document.getElementById("kafkaMessageIdLabel");
 
   sandbox.releaseAppPropsMessageHeaderLocks = () => {};
   sandbox.renderMergedFormTree = () => {};
@@ -321,52 +324,53 @@ test('consumer preview caches instance before populating tree', () => {
   sandbox.updateSchemaMetadataDisplay = () => {};
   sandbox.setStatus = () => {};
   sandbox.buildAckMessages = () => [];
-  sandbox.assessKafkaAckStatus = () => 'info';
+  sandbox.assessKafkaAckStatus = () => "info";
 
   let latestInstance = null;
   sandbox.populateFieldsFromProvided = (instance) => {
     latestInstance = instance ? JSON.parse(JSON.stringify(instance)) : null;
-    if (instance && typeof instance === 'object') {
+    if (instance && typeof instance === "object") {
       instance.toJSON = () => null; // mutate to simulate downstream alteration
       Object.keys(instance).forEach((key) => {
         instance[key] = `mutated:${key}`;
       });
     }
   };
-  sandbox.buildInstanceFromForm = () => (latestInstance ? { ...latestInstance } : {});
+  sandbox.buildInstanceFromForm = () =>
+    latestInstance ? { ...latestInstance } : {};
 
   clearKafkaPreview();
 
   handleConsumerMessageEvent({
     detail: {
-      status: 'ok',
-      topic: 'topic_0',
+      status: "ok",
+      topic: "topic_0",
       partition: 0,
-      subject: 'topic_0-value',
-      session: 'session-123',
+      subject: "topic_0-value",
+      session: "session-123",
       payload: {
-        status: 'ok',
-        topic: 'topic_0',
+        status: "ok",
+        topic: "topic_0",
         partition: 0,
-        subject: 'topic_0-value',
-        session: 'session-123',
+        subject: "topic_0-value",
+        session: "session-123",
         value: null,
         payload: {
           value: null,
-          instance: { greeting: 'hi', id: 7 },
+          instance: { greeting: "hi", id: 7 },
         },
-        instance: { greeting: 'hi', id: 7 },
-        message_id: 'xyz-2',
+        instance: { greeting: "hi", id: 7 },
+        message_id: "xyz-2",
       },
-      instance: { greeting: 'hi', id: 7 },
+      instance: { greeting: "hi", id: 7 },
     },
   });
 
   assert.equal(kafkaMessagePreview.textContent, '{"greeting":"hi","id":7}');
-  assert.equal(kafkaMessageIdLabel.textContent, 'Message ID: xyz-2');
+  assert.equal(kafkaMessageIdLabel.textContent, "Message ID: xyz-2");
 });
 
-test('consumer preview preserves bigint payloads without mutation bleed-through', () => {
+test("consumer preview preserves bigint payloads without mutation bleed-through", () => {
   const sandbox = loadConsumerSandbox();
   const {
     document,
@@ -374,9 +378,9 @@ test('consumer preview preserves bigint payloads without mutation bleed-through'
     handleConsumerMessageEvent,
     refreshKafkaPreview,
   } = sandbox;
-  const kafkaMessagePreview = document.getElementById('kafkaMessagePreview');
-  const kafkaMessageIdLabel = document.getElementById('kafkaMessageIdLabel');
-  const consumerState = vm.runInContext('consumerState', sandbox);
+  const kafkaMessagePreview = document.getElementById("kafkaMessagePreview");
+  const kafkaMessageIdLabel = document.getElementById("kafkaMessageIdLabel");
+  const consumerState = vm.runInContext("consumerState", sandbox);
 
   sandbox.releaseAppPropsMessageHeaderLocks = () => {};
   sandbox.renderMergedFormTree = () => {};
@@ -385,7 +389,7 @@ test('consumer preview preserves bigint payloads without mutation bleed-through'
   sandbox.updateSchemaMetadataDisplay = () => {};
   sandbox.setStatus = () => {};
   sandbox.buildAckMessages = () => [];
-  sandbox.assessKafkaAckStatus = () => 'info';
+  sandbox.assessKafkaAckStatus = () => "info";
   sandbox.populateFieldsFromProvided = () => {};
 
   clearKafkaPreview();
@@ -396,27 +400,27 @@ test('consumer preview preserves bigint payloads without mutation bleed-through'
       count: bigintValue,
       nested: { flag: true },
     },
-    tags: ['alpha'],
+    tags: ["alpha"],
   };
 
   handleConsumerMessageEvent({
     detail: {
-      status: 'ok',
-      topic: 'topic_0',
+      status: "ok",
+      topic: "topic_0",
       partition: 0,
-      subject: 'topic_0-value',
-      session: 'session-123',
+      subject: "topic_0-value",
+      session: "session-123",
       payload: {
-        status: 'ok',
-        topic: 'topic_0',
+        status: "ok",
+        topic: "topic_0",
         partition: 0,
-        subject: 'topic_0-value',
-        session: 'session-123',
+        subject: "topic_0-value",
+        session: "session-123",
         payload: {
           instance: baseInstance,
         },
         instance: baseInstance,
-        message_id: 'big-int-1',
+        message_id: "big-int-1",
       },
       instance: baseInstance,
     },
@@ -426,123 +430,140 @@ test('consumer preview preserves bigint payloads without mutation bleed-through'
   assert.equal(consumerState.renderedMessageValue.metrics.nested.flag, true);
   assert.equal(Array.isArray(consumerState.renderedMessageValue.tags), true);
   assert.equal(consumerState.renderedMessageValue.tags.length, 1);
-  assert.equal(consumerState.renderedMessageValue.tags[0], 'alpha');
-  assert.equal(consumerState.renderedMessageValue.tags.includes('mutated'), false);
-  assert.equal(Object.is(consumerState.renderedMessageValue, baseInstance), false);
-  assert.equal(Object.is(consumerState.renderedMessageValue.metrics, baseInstance.metrics), false);
+  assert.equal(consumerState.renderedMessageValue.tags[0], "alpha");
+  assert.equal(
+    consumerState.renderedMessageValue.tags.includes("mutated"),
+    false,
+  );
+  assert.equal(
+    Object.is(consumerState.renderedMessageValue, baseInstance),
+    false,
+  );
+  assert.equal(
+    Object.is(consumerState.renderedMessageValue.metrics, baseInstance.metrics),
+    false,
+  );
 
   baseInstance.metrics.count = 1n;
   baseInstance.metrics.nested.flag = false;
-  baseInstance.tags.push('mutated');
+  baseInstance.tags.push("mutated");
 
   assert.equal(consumerState.renderedMessageValue.metrics.count, bigintValue);
   assert.equal(consumerState.renderedMessageValue.metrics.nested.flag, true);
   assert.equal(consumerState.renderedMessageValue.tags.length, 1);
-  assert.equal(consumerState.renderedMessageValue.tags[0], 'alpha');
-  assert.equal(consumerState.renderedMessageValue.tags.includes('mutated'), false);
+  assert.equal(consumerState.renderedMessageValue.tags[0], "alpha");
+  assert.equal(
+    consumerState.renderedMessageValue.tags.includes("mutated"),
+    false,
+  );
 
   assert.equal(
     kafkaMessagePreview.textContent,
     '{"metrics":{"count":"9007199254740993","nested":{"flag":true}},"tags":["alpha"]}',
   );
-  assert.equal(kafkaMessageIdLabel.textContent, 'Message ID: big-int-1');
+  assert.equal(kafkaMessageIdLabel.textContent, "Message ID: big-int-1");
 
   const previewResult = refreshKafkaPreview();
   assert.equal(previewResult.ok, true);
-  assert.equal(typeof previewResult.payload.metrics.count, 'bigint');
+  assert.equal(typeof previewResult.payload.metrics.count, "bigint");
   assert.equal(previewResult.payload.metrics.count, bigintValue);
   assert.equal(Array.isArray(previewResult.payload.tags), true);
   assert.equal(previewResult.payload.tags.length, 1);
-  assert.equal(previewResult.payload.tags[0], 'alpha');
+  assert.equal(previewResult.payload.tags[0], "alpha");
 });
 
-test('consumer next button highlights on message status and resets afterwards', () => {
+test("consumer next button highlights on message status and resets afterwards", () => {
   const sandbox = loadConsumerSandbox();
   const { document, setStatus } = sandbox;
-  const btnNext = document.getElementById('btnNext');
+  const btnNext = document.getElementById("btnNext");
 
-  assert.equal(btnNext.classList.contains('consumer-next-has-message'), false);
+  assert.equal(btnNext.classList.contains("consumer-next-has-message"), false);
 
-  setStatus('Message received for topic_0.', 'ok');
-  assert.equal(btnNext.classList.contains('consumer-next-has-message'), true);
+  setStatus("Message received for topic_0.", "ok");
+  assert.equal(btnNext.classList.contains("consumer-next-has-message"), true);
 
-  setStatus('No messages available for topic_0.', 'info');
-  assert.equal(btnNext.classList.contains('consumer-next-has-message'), false);
+  setStatus("No messages available for topic_0.", "info");
+  assert.equal(btnNext.classList.contains("consumer-next-has-message"), false);
 
-  setStatus('Subscribed to partition 0 of “topic_0”.', 'ok');
-  assert.equal(btnNext.classList.contains('consumer-next-has-message'), false);
-  const previewPayloadCloneAfterEmpty = JSON.parse(JSON.stringify(previewResultAfterEmpty.payload));
-  assert.deepEqual(previewPayloadCloneAfterEmpty, { greeting: 'hello', id: 42 });
+  setStatus("Subscribed to partition 0 of “topic_0”.", "ok");
+  assert.equal(btnNext.classList.contains("consumer-next-has-message"), false);
+  const previewPayloadCloneAfterEmpty = JSON.parse(
+    JSON.stringify(previewResultAfterEmpty.payload),
+  );
+  assert.deepEqual(previewPayloadCloneAfterEmpty, {
+    greeting: "hello",
+    id: 42,
+  });
 
   handleConsumerMessageEvent({
     detail: {
-      status: 'empty',
-      topic: 'topic_0',
-      subject: 'topic_0-value',
+      status: "empty",
+      topic: "topic_0",
+      subject: "topic_0-value",
       message_id: null,
     },
   });
 
   assert.equal(kafkaMessagePreview.textContent, previewAfterMessage);
   assert.equal(consumerState.renderedMessageActive, true);
-  assert.equal(kafkaMessageIdLabel.textContent, 'Message ID: 37');
-  assert.equal(kafkaMessageIdLabel.getAttribute('aria-hidden'), 'false');
+  assert.equal(kafkaMessageIdLabel.textContent, "Message ID: 37");
+  assert.equal(kafkaMessageIdLabel.getAttribute("aria-hidden"), "false");
 
   handleConsumerMessageEvent({
     detail: {
-      status: 'empty',
-      topic: 'topic_0',
-      subject: 'topic_0-value',
+      status: "empty",
+      topic: "topic_0",
+      subject: "topic_0-value",
       message_id: undefined,
     },
   });
 
   assert.equal(kafkaMessagePreview.textContent, previewAfterMessage);
   assert.equal(consumerState.renderedMessageActive, true);
-  assert.equal(kafkaMessageIdLabel.textContent, 'Message ID: 37');
-  assert.equal(kafkaMessageIdLabel.getAttribute('aria-hidden'), 'false');
+  assert.equal(kafkaMessageIdLabel.textContent, "Message ID: 37");
+  assert.equal(kafkaMessageIdLabel.getAttribute("aria-hidden"), "false");
 
   handleConsumerMessageEvent({
     detail: {
-      status: 'empty',
-      topic: 'topic_0',
-      subject: 'topic_0-value',
-      message_id: '',
+      status: "empty",
+      topic: "topic_0",
+      subject: "topic_0-value",
+      message_id: "",
     },
   });
 
   assert.equal(kafkaMessagePreview.textContent, previewAfterMessage);
   assert.equal(consumerState.renderedMessageActive, true);
-  assert.equal(kafkaMessageIdLabel.textContent, 'Message ID: 37');
-  assert.equal(kafkaMessageIdLabel.getAttribute('aria-hidden'), 'false');
+  assert.equal(kafkaMessageIdLabel.textContent, "Message ID: 37");
+  assert.equal(kafkaMessageIdLabel.getAttribute("aria-hidden"), "false");
 
   handleConsumerMessageEvent({
     detail: {
-      status: 'empty',
-      topic: 'topic_0',
-      subject: 'topic_0-value',
+      status: "empty",
+      topic: "topic_0",
+      subject: "topic_0-value",
       payload: {
-        status: 'empty',
-        topic: 'topic_0',
-        subject: 'topic_0-value',
+        status: "empty",
+        topic: "topic_0",
+        subject: "topic_0-value",
       },
     },
   });
 
   assert.equal(kafkaMessagePreview.textContent, previewAfterMessage);
   assert.equal(consumerState.renderedMessageActive, true);
-  assert.equal(kafkaMessageIdLabel.textContent, 'Message ID: 37');
-  assert.equal(kafkaMessageIdLabel.getAttribute('aria-hidden'), 'false');
+  assert.equal(kafkaMessageIdLabel.textContent, "Message ID: 37");
+  assert.equal(kafkaMessageIdLabel.getAttribute("aria-hidden"), "false");
 
   handleConsumerMessageEvent({
     detail: {
-      status: 'empty',
-      topic: 'topic_0',
-      subject: 'topic_0-value',
+      status: "empty",
+      topic: "topic_0",
+      subject: "topic_0-value",
       payload: {
-        status: 'empty',
-        topic: 'topic_0',
-        subject: 'topic_0-value',
+        status: "empty",
+        topic: "topic_0",
+        subject: "topic_0-value",
         message_id: 37,
       },
     },
@@ -550,13 +571,13 @@ test('consumer next button highlights on message status and resets afterwards', 
 
   assert.equal(kafkaMessagePreview.textContent, previewAfterMessage);
   assert.equal(consumerState.renderedMessageActive, true);
-  assert.equal(kafkaMessageIdLabel.textContent, 'Message ID: 37');
-  assert.equal(kafkaMessageIdLabel.getAttribute('aria-hidden'), 'false');
+  assert.equal(kafkaMessageIdLabel.textContent, "Message ID: 37");
+  assert.equal(kafkaMessageIdLabel.getAttribute("aria-hidden"), "false");
 
   sandbox.clearConsumerRenderedMessage({ clearBuffer: true });
   assert.equal(kafkaMessagePreview.textContent, placeholder);
   assert.equal(consumerState.renderedMessageActive, false);
-  assert.equal(kafkaMessageIdLabel.textContent, '');
-  assert.equal(kafkaMessageIdLabel.getAttribute('hidden'), '');
-  assert.equal(kafkaMessageIdLabel.getAttribute('aria-hidden'), 'true');
+  assert.equal(kafkaMessageIdLabel.textContent, "");
+  assert.equal(kafkaMessageIdLabel.getAttribute("hidden"), "");
+  assert.equal(kafkaMessageIdLabel.getAttribute("aria-hidden"), "true");
 });

@@ -1,4 +1,5 @@
 """Core datatypes used by the Stream-Weaver workflow."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field

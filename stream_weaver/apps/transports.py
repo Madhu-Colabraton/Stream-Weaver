@@ -1,4 +1,5 @@
 """Transport helpers for the producer/consumer sample apps."""
+
 from __future__ import annotations
 
 import json
@@ -8,7 +9,17 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
 
 SubjectStrategy = Callable[[str], Optional[str]]
@@ -19,7 +30,9 @@ DEFAULT_ROLE_SUFFIXES: Tuple[Tuple[str, str], ...] = (
     ("-value", "value"),
 )
 
-_RECORD_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
+_RECORD_NAME_PATTERN = re.compile(
+    r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$"
+)
 
 
 def _infer_topic_from_record_name(subject: str) -> Optional[str]:
@@ -133,9 +146,7 @@ class KafkaTransport:
             config[key] = str(env_value).strip()
             env_overrides.add(key)
 
-        alias_pairs = (
-            ("sasl.mechanism", "sasl.mechanisms"),
-        )
+        alias_pairs = (("sasl.mechanism", "sasl.mechanisms"),)
         for primary, alias in alias_pairs:
             primary_value = config.get(primary)
             alias_value = config.get(alias)
@@ -173,9 +184,13 @@ class KafkaTransport:
         protocol_raw = config.get("security.protocol")
         protocol = str(protocol_raw).strip().upper() if protocol_raw is not None else ""
         mechanism_raw = config.get("sasl.mechanisms") or config.get("sasl.mechanism")
-        mechanism = str(mechanism_raw).strip().upper() if mechanism_raw is not None else ""
+        mechanism = (
+            str(mechanism_raw).strip().upper() if mechanism_raw is not None else ""
+        )
 
-        if "SASL" not in protocol or (mechanism and mechanism not in {"GSSAPI", "KERBEROS"}):
+        if "SASL" not in protocol or (
+            mechanism and mechanism not in {"GSSAPI", "KERBEROS"}
+        ):
             for key in list(config):
                 if key.startswith("sasl.kerberos.") and key in env_overrides:
                     config.pop(key, None)
@@ -302,9 +317,7 @@ class KafkaTransport:
         )
         return None, role
 
-    def infer_topic_candidates(
-        self, subject: Optional[str]
-    ) -> List[Tuple[str, str]]:
+    def infer_topic_candidates(self, subject: Optional[str]) -> List[Tuple[str, str]]:
         """Return candidate topics inferred from a Schema Registry subject."""
 
         if not isinstance(subject, str):
@@ -333,7 +346,9 @@ class KafkaTransport:
                     if role is None:
                         role = suffix_role
                     suffix_candidate = candidate
-                    final_topic, resolved_role = self._finalise_topic_candidate(candidate, role)
+                    final_topic, resolved_role = self._finalise_topic_candidate(
+                        candidate, role
+                    )
                     if final_topic:
                         suffix_topic = final_topic
                         role = resolved_role
@@ -368,7 +383,9 @@ class KafkaTransport:
         if record_name_candidate is None and "." in working:
             record_tail = working.rsplit(".", 1)[-1].strip()
             if record_tail and record_tail.lower() not in {"key", "value"}:
-                base_topic, resolved_role = self._finalise_topic_candidate(record_tail, role)
+                base_topic, resolved_role = self._finalise_topic_candidate(
+                    record_tail, role
+                )
                 if base_topic:
                     record_name_candidate = base_topic
                     role = resolved_role
@@ -377,7 +394,9 @@ class KafkaTransport:
         if suffix_topic:
             topic_name_candidate = suffix_topic
         elif suffix_candidate:
-            base_topic, _resolved_role = self._finalise_topic_candidate(suffix_candidate, role)
+            base_topic, _resolved_role = self._finalise_topic_candidate(
+                suffix_candidate, role
+            )
             if base_topic:
                 topic_name_candidate = base_topic
 
@@ -423,7 +442,8 @@ class KafkaTransport:
 
         return final_candidate, role
 
-    def _looks_like_topic_record_suffix(self, candidate: str) -> bool:
+    @staticmethod
+    def _looks_like_topic_record_suffix(candidate: str) -> bool:
         pivot = candidate.rfind("-")
         while pivot > 0:
             record_name = candidate[pivot + 1 :]
@@ -435,9 +455,7 @@ class KafkaTransport:
         return False
 
     @staticmethod
-    def _strip_role_prefix(
-        text: str, role: Optional[str]
-    ) -> Tuple[str, Optional[str]]:
+    def _strip_role_prefix(text: str, role: Optional[str]) -> Tuple[str, Optional[str]]:
         lowered = text.lower()
         for prefix_role in ("key", "value"):
             prefix = f"{prefix_role}."
@@ -620,7 +638,9 @@ class KafkaTransport:
         if callable(list_topics_fn) and remaining:
             metadata = self._invoke_list_topics(list_topics_fn)
             if metadata is not None:
-                extracted = self._extract_partition_counts_from_metadata(metadata, remaining)
+                extracted = self._extract_partition_counts_from_metadata(
+                    metadata, remaining
+                )
                 partition_counts.update(extracted)
 
             missing = [topic for topic in remaining if topic not in partition_counts]
@@ -636,9 +656,7 @@ class KafkaTransport:
         remaining = [topic for topic in cleaned if topic not in partition_counts]
 
         if remaining:
-            admin_counts = self._fetch_partitions_with_admin_client(
-                config, remaining
-            )
+            admin_counts = self._fetch_partitions_with_admin_client(config, remaining)
             partition_counts.update(admin_counts)
 
         return {
@@ -749,7 +767,9 @@ class KafkaTransport:
             return factory
         except ImportError:  # pragma: no cover - optional dependency
             self._admin_load_error = "No Kafka admin client backend is available."
-            LOGGER.debug("Kafka admin client unavailable: confluent_kafka not installed")
+            LOGGER.debug(
+                "Kafka admin client unavailable: confluent_kafka not installed"
+            )
             return None
 
     @staticmethod
@@ -904,7 +924,11 @@ class KafkaTransport:
             for entry in topics_value:
                 name: Optional[str] = None
                 topic_meta: Any = entry
-                if isinstance(entry, tuple) and len(entry) == 2 and isinstance(entry[0], str):
+                if (
+                    isinstance(entry, tuple)
+                    and len(entry) == 2
+                    and isinstance(entry[0], str)
+                ):
                     name = entry[0]
                     topic_meta = entry[1]
                 else:
@@ -982,7 +1006,9 @@ class KafkaTransport:
         config = self._build_producer_config(client_properties)
         resolved_topic = self._resolve_topic(topic, subject, client_properties)
         if topic is None:
-            configured_topic = self._extract_configured_topic(subject, client_properties)
+            configured_topic = self._extract_configured_topic(
+                subject, client_properties
+            )
             if configured_topic:
                 resolved_topic = configured_topic
 
@@ -1058,7 +1084,8 @@ class KafkaTransport:
             return payload.encode("utf-8")
         return self._serialise(record)
 
-    def _serialise(self, record: Mapping[str, Any]) -> bytes:
+    @staticmethod
+    def _serialise(record: Mapping[str, Any]) -> bytes:
         if isinstance(record, Mapping):
             existing = record.get("payload")
             if isinstance(existing, (bytes, bytearray, memoryview)):
@@ -1073,8 +1100,13 @@ class KafkaTransport:
 
         return json.dumps(record, default=_default, ensure_ascii=False).encode("utf-8")
 
-    def _normalise_headers(self, record: Mapping[str, Any]) -> List[Tuple[str, Optional[bytes]]]:
-        headers_container = record.get("headers") if isinstance(record, Mapping) else None
+    @staticmethod
+    def _normalise_headers(
+        record: Mapping[str, Any],
+    ) -> List[Tuple[str, Optional[bytes]]]:
+        headers_container = (
+            record.get("headers") if isinstance(record, Mapping) else None
+        )
         kafka_headers: Mapping[str, Any] = {}
         if isinstance(headers_container, Mapping):
             candidate = headers_container.get("kafka")
@@ -1315,7 +1347,9 @@ class KafkaTransport:
         timestamp_accessor = getattr(metadata, "timestamp", None)
 
         ack_topic = topic_accessor() if callable(topic_accessor) else topic
-        ack_partition = partition_accessor() if callable(partition_accessor) else partition
+        ack_partition = (
+            partition_accessor() if callable(partition_accessor) else partition
+        )
         ack_offset = offset_accessor() if callable(offset_accessor) else None
 
         result: Dict[str, Any] = {
@@ -1329,11 +1363,12 @@ class KafkaTransport:
             try:
                 result["timestamp"] = timestamp_accessor()
             except Exception:  # pragma: no cover - defensive
-                LOGGER.debug("Kafka metadata timestamp extraction failed", exc_info=True)
+                LOGGER.debug(
+                    "Kafka metadata timestamp extraction failed", exc_info=True
+                )
 
         return result
 
 
 TRANSPORT = InMemoryTransport()
 KAFKA_TRANSPORT = KafkaTransport()
-

@@ -1,4 +1,5 @@
 """Custom exceptions for the shared workflow."""
+
 from __future__ import annotations
 
 

@@ -1,28 +1,28 @@
-import io
-import base64
-import json
-import pathlib
-import sys
-import zipfile
-
-import pytest
-import requests
-
-from fastavro import writer as avro_writer
-
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
-from typing import Any
-
-from stream_weaver.apps.workflows import ProducerWorkflow
 from stream_weaver.core import (
     FetchError,
     FieldValidationError,
     SchemaSource,
     SchemaWorkflow,
 )
+from stream_weaver.apps.workflows import ProducerWorkflow
+from typing import Any
+import io
+import base64
+import json
+import pathlib
+import sys
+import zipfile
+import io
+import struct
+
+import pytest
+import requests
+
+from fastavro import parse_schema, schemaless_reader, writer as avro_writer
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 
 def test_workflow_load_and_export_json():
@@ -203,13 +203,20 @@ def test_workflow_resolves_fully_qualified_avro_named_type():
 
     assert result.kind == "avro"
     fields = result.flattened_schema["fields"]
-    shipping = next(field for field in fields if field.get("name") == "shipping_address")
+    shipping = next(
+        field for field in fields if field.get("name") == "shipping_address"
+    )
     shipping_type = shipping.get("type")
 
     assert isinstance(shipping_type, dict)
     assert shipping_type.get("type") == "record"
-    inner_names = {inner.get("name") for inner in shipping_type.get("fields", []) if isinstance(inner, dict)}
+    inner_names = {
+        inner.get("name")
+        for inner in shipping_type.get("fields", [])
+        if isinstance(inner, dict)
+    }
     assert {"line1", "city"} <= inner_names
+
 
 def test_schema_workflow_default_limit_is_5mb():
     workflow = SchemaWorkflow()
@@ -264,7 +271,9 @@ def test_fetch_schema_detects_proto_schema():
     """
 
     result = workflow.fetch_schema(
-        SchemaSource(file_bytes=proto_text.encode("utf-8"), metadata={"name": "event.proto"})
+        SchemaSource(
+            file_bytes=proto_text.encode("utf-8"), metadata={"name": "event.proto"}
+        )
     )
 
     assert result.avro_container is None
@@ -281,7 +290,11 @@ def test_fetch_schema_detects_schema_payload_bundle():
     workflow = SchemaWorkflow()
 
     payload = {
-        "schema": {"type": "struct", "name": "Value", "fields": [{"field": "id", "type": "string"}]},
+        "schema": {
+            "type": "struct",
+            "name": "Value",
+            "fields": [{"field": "id", "type": "string"}],
+        },
         "payload": {"id": "123"},
         "topic": "orders",
     }
@@ -410,7 +423,8 @@ def test_export_returns_debug_zip_when_deliver_crashes():
 
 def test_export_returns_debug_zip_when_prepare_crashes():
     class BrokenWorkflow(SchemaWorkflow):
-        def prepare_instance(self, kind, schema, instance):  # type: ignore[override]
+        # type: ignore[override]
+        def prepare_instance(self, kind, schema, instance):
             raise RuntimeError("prepare fail")
 
     schema = {
@@ -583,3 +597,45 @@ def test_producer_workflow_applies_avro_app_headers():
     assert metadata.get("avro", {}).get("binary") == binary
     assert metadata.get("json", {}).get("alpha") == "one"
     assert metadata.get("kafka", {}).get("app.properties.avro") == binary
+
+
+def test_producer_workflow_encodes_avro_with_schema_id():
+    transport = _StubTransport()
+    kafka = _StubKafka()
+    workflow = ProducerWorkflow(transport=transport, kafka_transport=kafka)
+
+    schema = {
+        "type": "record",
+        "name": "Order",
+        "fields": [
+            {"name": "order_id", "type": "string"},
+            {"name": "amount", "type": "double"},
+        ],
+    }
+    instance = {"order_id": "abc-123", "amount": 42.5}
+
+    result = workflow.deliver(
+        "avro",
+        schema,
+        instance,
+        transport_options={"schema_metadata": {"schema_id": "27"}},
+    )
+
+    assert kafka.calls, "Expected Kafka transport to be invoked"
+    kafka_call = kafka.calls[-1]
+    payload = kafka_call["kwargs"].get("payload")
+    assert isinstance(payload, (bytes, bytearray, memoryview))
+    payload_bytes = bytes(payload)
+    assert payload_bytes[:1] == b"\x00"
+    assert payload_bytes[1:5] == struct.pack(">I", 27)
+
+    decoded = schemaless_reader(io.BytesIO(payload_bytes[5:]), parse_schema(schema))
+    assert decoded == instance
+
+    headers = kafka_call["record"]["headers"]["kafka"]
+    assert headers["schemaId"] == "27"
+
+    metadata = result.metadata or {}
+    assert metadata.get("schema_id") == 27
+    headers_meta = metadata.get("headers", {}).get("kafka", {})
+    assert headers_meta.get("schemaId") == "27"

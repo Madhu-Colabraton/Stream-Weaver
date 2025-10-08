@@ -1,13 +1,15 @@
-const { test } = require('node:test');
-const assert = require('node:assert/strict');
-const vm = require('node:vm');
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
 
-const { loadAppSandbox } = require('./helpers/app_sandbox');
+const { loadAppSandbox } = require("./helpers/app_sandbox");
 
-test('handleLoadResponse applies inferred populated values', async () => {
+test("handleLoadResponse applies inferred populated values", async () => {
   const sandbox = loadAppSandbox();
 
-  sandbox.renderMergedFormTree = () => { sandbox.__renderCalled = true; };
+  sandbox.renderMergedFormTree = () => {
+    sandbox.__renderCalled = true;
+  };
   sandbox.refreshRecordSummarySnapshots = () => {};
   sandbox.refreshAppPropertiesBindings = () => {};
   sandbox.refreshKafkaPreview = () => {};
@@ -19,28 +21,28 @@ test('handleLoadResponse applies inferred populated values', async () => {
   };
 
   const payload = {
-    kind: 'json',
+    kind: "json",
     ast: {},
     flattened_schema: {
-      type: 'object',
+      type: "object",
       properties: {
-        name: { type: 'string' },
+        name: { type: "string" },
         details: {
-          type: 'object',
+          type: "object",
           properties: {
-            city: { type: 'string' },
+            city: { type: "string" },
           },
         },
       },
     },
     fields: [
-      { name: 'name', path: 'name', type: 'string' },
-      { name: 'details.city', path: 'details.city', type: 'string' },
+      { name: "name", path: "name", type: "string" },
+      { name: "details.city", path: "details.city", type: "string" },
     ],
     metadata: {},
     populated: {
-      name: 'Ada',
-      details: { city: 'Paris' },
+      name: "Ada",
+      details: { city: "Paris" },
     },
   };
 
@@ -54,15 +56,22 @@ test('handleLoadResponse applies inferred populated values', async () => {
   const result = await sandbox.handleLoadResponse(response);
 
   assert.equal(result.ok, true);
-  const currentKind = vm.runInContext('CURRENT.kind', sandbox);
-  const currentSchema = vm.runInContext('CURRENT.flattened_schema', sandbox);
-  const currentFields = vm.runInContext('CURRENT.fields', sandbox);
-  assert.equal(currentKind, 'json');
+  const currentKind = vm.runInContext("CURRENT.kind", sandbox);
+  const currentSchema = vm.runInContext("CURRENT.flattened_schema", sandbox);
+  const currentFields = vm.runInContext("CURRENT.fields", sandbox);
+  assert.equal(currentKind, "json");
   assert.deepEqual(currentSchema, payload.flattened_schema);
   assert.ok(Array.isArray(currentFields));
-  assert.equal(sandbox.__renderCalled, true, 'renderMergedFormTree should be called');
-  assert.ok(populatedArg, 'populateFieldsFromProvided should be called with values');
+  assert.equal(
+    sandbox.__renderCalled,
+    true,
+    "renderMergedFormTree should be called",
+  );
+  assert.ok(
+    populatedArg,
+    "populateFieldsFromProvided should be called with values",
+  );
   assert.deepEqual(populatedArg.nested, payload.populated);
-  assert.equal(populatedArg.flat['name'], 'Ada');
-  assert.equal(populatedArg.flat['details.city'], 'Paris');
+  assert.equal(populatedArg.flat.name, "Ada");
+  assert.equal(populatedArg.flat["details.city"], "Paris");
 });

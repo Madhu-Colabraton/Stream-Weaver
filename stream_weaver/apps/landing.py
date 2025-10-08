@@ -1,4 +1,5 @@
 """Landing page listing all Stream-Weaver applications."""
+
 from __future__ import annotations
 
 from flask import Blueprint, current_app, render_template, url_for

@@ -1,4 +1,5 @@
 """Schema inference helpers for raw instance payloads."""
+
 from __future__ import annotations
 
 import json
@@ -110,7 +111,9 @@ def _infer_json_node(value: Any) -> Any:
     return OrderedDict([("type", "string")])
 
 
-def _build_avro_schema(record: Any, source_name: str | None) -> OrderedDict[str, Any] | None:
+def _build_avro_schema(
+    record: Any, source_name: str | None
+) -> OrderedDict[str, Any] | None:
     if not isinstance(record, Mapping):
         return None
 
@@ -143,7 +146,9 @@ def _infer_avro_type(value: Any, path: Sequence[str]) -> Any:
                 entry["default"] = None
             fields.append(entry)
         name = _build_nested_record_name(path)
-        return OrderedDict([("type", "record"), ("name", name), ("fields", fields or [])])
+        return OrderedDict(
+            [("type", "record"), ("name", name), ("fields", fields or [])]
+        )
 
     if isinstance(value, list):
         branch = None
@@ -203,4 +208,3 @@ def _sanitize_avro_name(name: str) -> str:
     if cleaned[0].isdigit():
         cleaned.insert(0, "_")
     return "".join(cleaned)
-

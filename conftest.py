@@ -5,7 +5,8 @@ try:
 except ModuleNotFoundError:
     import pytest
 
-    def pytest_addoption(parser: pytest.Parser) -> None:  # type: ignore[name-defined]
+    # type: ignore[name-defined]
+    def pytest_addoption(parser: pytest.Parser) -> None:
         """Register no-op coverage options when pytest-cov is unavailable."""
         group = parser.getgroup("cov", "coverage reporting")
         group.addoption(
@@ -29,7 +30,8 @@ except ModuleNotFoundError:
             help="No-op coverage option when pytest-cov is not installed.",
         )
 
-    def pytest_configure(config: pytest.Config) -> None:  # type: ignore[name-defined]
+    # type: ignore[name-defined]
+    def pytest_configure(config: pytest.Config) -> None:
         warnings.warn(
             "pytest-cov is not installed; coverage options will be ignored.",
             RuntimeWarning,

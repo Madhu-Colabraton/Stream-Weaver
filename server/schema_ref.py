@@ -14,6 +14,7 @@ FETCH_LIMIT = 5 * 1024 * 1024  # 5 MB
 
 # ---------- Public ----------
 
+
 def flatten_refs_or_fail(schema: OrderedDict, kind: str) -> OrderedDict:
     """
     JSON: inline http(s) $ref (no auth), abort if unreachable or unresolved after ≤5 passes.
@@ -53,7 +54,9 @@ def flatten_refs_or_fail(schema: OrderedDict, kind: str) -> OrderedDict:
                 detail = ", ".join(missing)
                 error_msg = f"Unresolved Avro named references: {detail}."
                 raise ValueError(error_msg)
-            remaining = sorted({name for name in unresolved if name not in resolved_names})
+            remaining = sorted(
+                {name for name in unresolved if name not in resolved_names}
+            )
             if remaining:
                 detail = ", ".join(remaining)
                 error_msg = (
@@ -63,7 +66,9 @@ def flatten_refs_or_fail(schema: OrderedDict, kind: str) -> OrderedDict:
                 raise ValueError(error_msg)
     return work
 
+
 # ---------- JSON Schema ----------
+
 
 def _contains_json_ref(obj) -> bool:
     if isinstance(obj, dict):
@@ -74,7 +79,10 @@ def _contains_json_ref(obj) -> bool:
         return any(_contains_json_ref(x) for x in obj)
     return False
 
-def _resolve_json_refs_once(schema: OrderedDict, depth=0, base_uri=None, document_root=None):
+
+def _resolve_json_refs_once(
+    schema: OrderedDict, depth=0, base_uri=None, document_root=None
+):
     progress = False
     if document_root is None:
         document_root = schema
@@ -88,15 +96,20 @@ def _resolve_json_refs_once(schema: OrderedDict, depth=0, base_uri=None, documen
                 ref = node["$ref"]
                 target, target_root, next_base = _fetch_json_ref(ref, base_uri, root)
                 progress = True
-                merged = _merge_override(target, {k: v for k, v in node.items() if k != "$ref"})
+                merged = _merge_override(
+                    target, {k: v for k, v in node.items() if k != "$ref"}
+                )
                 return deref(merged, depth + 1, next_base, target_root)
-            return OrderedDict((k, deref(v, depth, base_uri, root)) for k, v in node.items())
+            return OrderedDict(
+                (k, deref(v, depth, base_uri, root)) for k, v in node.items()
+            )
         if isinstance(node, list):
             return [deref(x, depth, base_uri, root) for x in node]
         return node
 
     out = deref(schema, depth, base_uri, document_root)
     return progress, out
+
 
 def _fetch_json_ref(ref: str, base_uri: str | None, document_root: OrderedDict):
     if ref.startswith("#"):
@@ -113,20 +126,26 @@ def _fetch_json_ref(ref: str, base_uri: str | None, document_root: OrderedDict):
             target = remote_root
         return target, remote_root, url
 
-    raise ValueError(f"Unreachable $ref (only http/https or local fragments supported): {ref}")
+    raise ValueError(
+        f"Unreachable $ref (only http/https or local fragments supported): {ref}"
+    )
 
 
 def _resolve_local_fragment(document: OrderedDict, ref: str):
     if ref == "#":
         return deepcopy(document)
     if not ref.startswith("#/"):
-        raise ValueError(f"Unreachable $ref: fragment must start with '#/' or be '#': {ref}")
+        raise ValueError(
+            f"Unreachable $ref: fragment must start with '#/' or be '#': {ref}"
+        )
 
     pointer = ref[1:]
     try:
         return _resolve_json_pointer(document, pointer)
     except ValueError as exc:
-        raise ValueError(f"Unreachable $ref: fragment '{ref}' not found ({exc}).") from exc
+        raise ValueError(
+            f"Unreachable $ref: fragment '{ref}' not found ({exc})."
+        ) from exc
 
 
 def _resolve_json_pointer(document, pointer: str):
@@ -154,9 +173,12 @@ def _resolve_json_pointer(document, pointer: str):
                 raise ValueError(f"list index '{token}' out of range")
             current = current[index]
         else:
-            raise ValueError(f"cannot descend into non-container node for token '{token}'")
+            raise ValueError(
+                f"cannot descend into non-container node for token '{token}'"
+            )
 
     return deepcopy(current)
+
 
 def _merge_override(base: OrderedDict, override: OrderedDict) -> OrderedDict:
     if not override:
@@ -176,7 +198,9 @@ def _merge_override(base: OrderedDict, override: OrderedDict) -> OrderedDict:
         container[k] = v
     return container
 
+
 # ---------- Avro ----------
+
 
 # server/schema_ref.py — safer unresolved reference detector
 PRIMITIVES = {
@@ -372,7 +396,9 @@ def _namespace_hint(node) -> str | None:
     return None
 
 
-def _resolve_avro_fullname(name: str, namespace, enclosing_namespace: str | None) -> str:
+def _resolve_avro_fullname(
+    name: str, namespace, enclosing_namespace: str | None
+) -> str:
     if not isinstance(name, str) or name == "":
         return name
     if "." in name:
@@ -386,7 +412,9 @@ def _resolve_avro_fullname(name: str, namespace, enclosing_namespace: str | None
     return f"{ns}.{name}" if ns else name
 
 
-def _namespace_for_children(node, full_name: str | None, enclosing_namespace: str | None) -> str | None:
+def _namespace_for_children(
+    node, full_name: str | None, enclosing_namespace: str | None
+) -> str | None:
     namespace = None
     if isinstance(node, dict):
         raw = node.get("namespace")
@@ -408,6 +436,7 @@ def _normalize_avro_fullname(name: str, enclosing_namespace: str | None) -> str:
     if "." in trimmed or not enclosing_namespace:
         return trimmed
     return f"{enclosing_namespace}.{trimmed}"
+
 
 def _contains_avro_refs(node) -> bool:
     """
@@ -646,7 +675,13 @@ def _resolve_avro_named_once(schema: OrderedDict):
                     fields = []
                     for field in value:
                         if isinstance(field, dict):
-                            fields.append(deref(field, depth, field_scope_base.push(field.get("name"))))
+                            fields.append(
+                                deref(
+                                    field,
+                                    depth,
+                                    field_scope_base.push(field.get("name")),
+                                )
+                            )
                         else:
                             fields.append(field)
                     out[key] = fields
@@ -659,7 +694,8 @@ def _resolve_avro_named_once(schema: OrderedDict):
                         out[key] = [deref(x, depth + 1, named_scope) for x in value]
                     elif isinstance(value, dict):
                         out[key] = value.__class__(
-                            (k, deref(v, depth + 1, named_scope)) for k, v in value.items()
+                            (k, deref(v, depth + 1, named_scope))
+                            for k, v in value.items()
                         )
                     else:
                         out[key] = value
@@ -672,4 +708,3 @@ def _resolve_avro_named_once(schema: OrderedDict):
 
     out = deref(schema, 0, AvroScope())
     return progress, out, resolved
-

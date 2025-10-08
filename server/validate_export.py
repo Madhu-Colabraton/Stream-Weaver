@@ -58,7 +58,8 @@ def _validate_avro_instance(schema, instance):
             return _normalize_avro_nulls(schema, coerced)
         except Exception:
             raise ValueError(
-                "Avro validation error: schema parsing failed, and fallback coercion also failed.\n" + traceback.format_exc()
+                "Avro validation error: schema parsing failed, and fallback coercion also failed.\n"
+                + traceback.format_exc()
             )
 
     try:
@@ -99,7 +100,7 @@ def _describe_validation_error_data(err) -> str | None:
     field = getattr(err, "field", "$") or "$"
 
     if schema == "int" and isinstance(datum, int):
-        low, high = -2**31, 2**31 - 1
+        low, high = -(2**31), 2**31 - 1
         if datum < low or datum > high:
             return (
                 f"Avro validation error at '{field}': {datum} is outside the valid range "
@@ -107,7 +108,7 @@ def _describe_validation_error_data(err) -> str | None:
             )
 
     if schema == "long" and isinstance(datum, int):
-        low, high = -2**63, 2**63 - 1
+        low, high = -(2**63), 2**63 - 1
         if datum < low or datum > high:
             return (
                 f"Avro validation error at '{field}': {datum} is outside the valid range "
@@ -260,9 +261,13 @@ def _value_matches_schema(schema_node, value, named_schemas=None, *, depth: int 
             if label == "null":
                 return value is None
         if isinstance(type_decl, (list, tuple)):
-            return _value_matches_schema(type_decl, value, named_schemas, depth=depth + 1)
+            return _value_matches_schema(
+                type_decl, value, named_schemas, depth=depth + 1
+            )
         if isinstance(type_decl, dict):
-            return _value_matches_schema(type_decl, value, named_schemas, depth=depth + 1)
+            return _value_matches_schema(
+                type_decl, value, named_schemas, depth=depth + 1
+            )
         return True
 
     if isinstance(schema_node, (list, tuple)):
@@ -310,7 +315,9 @@ def _normalize_avro_preview_types(
             )
             if converted is not datum:
                 return converted
-            if _value_matches_schema(branch, converted, named_schemas, depth=next_depth):
+            if _value_matches_schema(
+                branch, converted, named_schemas, depth=next_depth
+            ):
                 return converted
         return datum
 
@@ -557,6 +564,7 @@ def _normalize_avro_nulls(
 
     return datum
 
+
 def _is_null_branch(branch, named_schemas=None, *, depth: int = 0):
     if depth >= SCHEMA_REFERENCE_RECURSION_LIMIT:
         return False
@@ -687,7 +695,11 @@ def _strip_multiple_of_zero(node):
                 if numeric == 0:
                     continue
             cleaned = _strip_multiple_of_zero(value)
-            if key == "not" and isinstance(cleaned, (dict, OrderedDict)) and not cleaned:
+            if (
+                key == "not"
+                and isinstance(cleaned, (dict, OrderedDict))
+                and not cleaned
+            ):
                 continue
             clone[key] = cleaned
         return clone

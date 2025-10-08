@@ -14,7 +14,8 @@ class _MessageStub:
         self._partition = partition
         self._offset = offset
 
-    def error(self):  # pragma: no cover - compat shim
+    @staticmethod
+    def error():  # pragma: no cover - compat shim
         return None
 
     def topic(self) -> str:
@@ -43,7 +44,9 @@ class _ConsumerStub:
             (topic_partition.topic, topic_partition.partition, topic_partition.offset)
         )
 
-    def assignment(self) -> list[TopicPartition]:  # pragma: no cover - signature compatibility
+    def assignment(
+        self,
+    ) -> list[TopicPartition]:  # pragma: no cover - signature compatibility
         if self._polled:
             return [TopicPartition("demo", 3)]
         return []
@@ -55,4 +58,3 @@ def test_prime_consumer_assignment_rewinds_polled_message():
     _prime_consumer_assignment(consumer, [TopicPartition("demo", 3)])
 
     assert consumer.seeks == [("demo", 3, 42)]
-

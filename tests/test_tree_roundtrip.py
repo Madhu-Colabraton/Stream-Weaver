@@ -93,7 +93,9 @@ def _flatten(value: Any, prefix: tuple[str, ...] = ()) -> Dict[str, Any]:
 def _normalised_flat_keys(
     flat: Dict[str, Any], field_map: Dict[tuple[str, ...], Dict[str, Any]]
 ) -> set[str]:
-    array_paths = {path for path, spec in field_map.items() if spec.get("type") == "array"}
+    array_paths = {
+        path for path, spec in field_map.items() if spec.get("type") == "array"
+    }
     map_paths = {path for path, spec in field_map.items() if spec.get("type") == "map"}
     normalised: set[str] = set()
 
@@ -118,7 +120,9 @@ def _normalised_flat_keys(
     return normalised
 
 
-def _should_skip_value_check(key: str, field_map: Dict[tuple[str, ...], Dict[str, Any]]) -> bool:
+def _should_skip_value_check(
+    key: str, field_map: Dict[tuple[str, ...], Dict[str, Any]]
+) -> bool:
     segments = key.split(".")
     while segments:
         spec = field_map.get(tuple(segments))
@@ -144,7 +148,9 @@ def _should_skip_value_check(key: str, field_map: Dict[tuple[str, ...], Dict[str
 
 
 def _apply_json_multiples(
-    value: Any, field_map: Dict[tuple[str, ...], Dict[str, Any]], path: tuple[str, ...] = ()
+    value: Any,
+    field_map: Dict[tuple[str, ...], Dict[str, Any]],
+    path: tuple[str, ...] = (),
 ) -> Any:
     spec = field_map.get(path)
     if isinstance(value, dict):
@@ -192,7 +198,9 @@ def _pythonize(value: Any) -> Any:
     return value
 
 
-def _build_field_map(fields: list[Dict[str, Any]]) -> Dict[tuple[str, ...], Dict[str, Any]]:
+def _build_field_map(
+    fields: list[Dict[str, Any]],
+) -> Dict[tuple[str, ...], Dict[str, Any]]:
     field_map: Dict[tuple[str, ...], Dict[str, Any]] = {}
     for spec in fields:
         path = spec.get("path")
@@ -283,7 +291,9 @@ def _format_time(value: Any, logical_type: str) -> Any:
     seconds %= 24 * 3600
     hours, remainder = divmod(seconds, 3600)
     minutes, seconds = divmod(remainder, 60)
-    return time(hour=hours, minute=minutes, second=seconds, microsecond=micros).isoformat()
+    return time(
+        hour=hours, minute=minutes, second=seconds, microsecond=micros
+    ).isoformat()
 
 
 def _format_timestamp(value: Any, logical_type: str) -> Any:
@@ -331,7 +341,9 @@ def _canonicalize_scalar(value: Any, spec: Dict[str, Any] | None) -> Any:
 
 
 def _canonicalize_with_fields(
-    value: Any, field_map: Dict[tuple[str, ...], Dict[str, Any]], path: tuple[str, ...] = ()
+    value: Any,
+    field_map: Dict[tuple[str, ...], Dict[str, Any]],
+    path: tuple[str, ...] = (),
 ) -> Any:
     spec = field_map.get(path)
     logical = str((spec or {}).get("logicalType") or "").lower()
@@ -415,9 +427,7 @@ def test_tree_export_and_regenerate_roundtrip(sample_path: Path) -> None:
         payload = _pythonize(instance)
         if load_result.kind == "json":
             payload = _apply_json_multiples(payload, field_map)
-        return workflow.export(
-            load_result.kind, load_result.flattened_schema, payload
-        )
+        return workflow.export(load_result.kind, load_result.flattened_schema, payload)
 
     def canonicalize(instance: Dict[str, Any]) -> Dict[str, Any]:
         adjusted = instance
@@ -469,9 +479,9 @@ def test_tree_export_and_regenerate_roundtrip(sample_path: Path) -> None:
     for key in set(flat_m1) & set(flat_m4):
         if _should_skip_value_check(key, field_map):
             continue
-        assert (
-            flat_m1[key] != flat_m4[key]
-        ), f"Field {key!r} reused value after regenerate"
+        assert flat_m1[key] != flat_m4[key], (
+            f"Field {key!r} reused value after regenerate"
+        )
 
     # Phase 3
     second_regenerated_tree = run_tree(reason="regenerate", avoidInstance=m4)
@@ -501,9 +511,9 @@ def test_tree_export_and_regenerate_roundtrip(sample_path: Path) -> None:
     for key in set(flat_m4) & set(flat_m7):
         if _should_skip_value_check(key, field_map):
             continue
-        assert (
-            flat_m4[key] != flat_m7[key]
-        ), f"Field {key!r} reused value between regenerations"
+        assert flat_m4[key] != flat_m7[key], (
+            f"Field {key!r} reused value between regenerations"
+        )
 
 
 def test_json_safe_and_pythonize_handle_edge_cases() -> None:
@@ -544,7 +554,9 @@ def test_flatten_orders_nested_structures() -> None:
     }
 
 
-def test_run_tree_script_reports_subprocess_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_run_tree_script_reports_subprocess_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     class DummyCompleted:
         def __init__(self) -> None:
             self.returncode = 1

@@ -1,3 +1,6 @@
+from server.schema_ref import flatten_refs_or_fail
+import server.schema_ref as schema_ref_module
+from server.constants import SCHEMA_REFERENCE_RECURSION_LIMIT
 from collections import OrderedDict
 import json
 import pathlib
@@ -8,10 +11,6 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-
-from server.constants import SCHEMA_REFERENCE_RECURSION_LIMIT
-import server.schema_ref as schema_ref_module
-from server.schema_ref import flatten_refs_or_fail
 
 
 def test_flatten_avro_recursive_type_allows_cycles():
@@ -298,7 +297,9 @@ def test_flatten_json_refs_cycle_respects_pass_limit(
     monkeypatch.setattr(schema_ref_module, "MAX_DEPTH", 1)
     monkeypatch.setattr(schema_ref_module, "MAX_PASSES", 1)
 
-    with pytest.raises(ValueError, match=r"Unresolved \$ref remain after \d+ passes") as excinfo:
+    with pytest.raises(
+        ValueError, match=r"Unresolved \$ref remain after \d+ passes"
+    ) as excinfo:
         flatten_refs_or_fail(schema, "json")
 
     message = str(excinfo.value)
