@@ -748,7 +748,10 @@ class KafkaTransport:
 
             self._producer_factory = factory
             return factory
-        except (ImportError, SyntaxError) as exc:  # pragma: no cover - optional dependency
+        except (
+            ImportError,
+            SyntaxError,
+        ) as exc:  # pragma: no cover - optional dependency
             self._load_error = (
                 "Kafka python backend could not be loaded. Install confluent-kafka "
                 "or a kafka-python distribution compatible with this Python version."
