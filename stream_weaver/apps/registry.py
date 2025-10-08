@@ -1,4 +1,5 @@
 """Helpers for configuring and interacting with a Schema Registry."""
+
 from __future__ import annotations
 
 import secrets
@@ -142,7 +143,9 @@ def build_registry_settings(properties: Mapping[str, str]) -> RegistrySettings:
     username = username.strip()
     password = password.strip()
     if not username or not password:
-        raise SchemaRegistryConfigError("Schema Registry credentials must not be empty.")
+        raise SchemaRegistryConfigError(
+            "Schema Registry credentials must not be empty."
+        )
 
     client_id = properties.get("client.id")
     if client_id is not None:
@@ -251,7 +254,9 @@ class SchemaRegistrySessionProtocol:
     def list_subjects(self) -> Sequence[str]:  # pragma: no cover - structural typing
         raise NotImplementedError
 
-    def list_versions(self, subject: str) -> Sequence[int]:  # pragma: no cover - structural typing
+    def list_versions(
+        self, subject: str
+    ) -> Sequence[int]:  # pragma: no cover - structural typing
         raise NotImplementedError
 
     def get_schema(
@@ -294,7 +299,9 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
                 timeout=self._timeout,
                 headers=headers,
             )
-        except requests.RequestException as exc:  # pragma: no cover - network failure guard
+        except (
+            requests.RequestException
+        ) as exc:  # pragma: no cover - network failure guard
             raise SchemaRegistryConnectionError(
                 f"Failed to reach Schema Registry: {exc}"
             ) from exc
@@ -306,12 +313,17 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
 
         if response.status_code == 404:
             message = self._extract_error_message(response)
-            detail = message or "Requested resource was not found in the Schema Registry."
+            detail = (
+                message or "Requested resource was not found in the Schema Registry."
+            )
             raise SchemaRegistryNotFound(detail)
 
         if response.status_code >= 400:
             message = self._extract_error_message(response)
-            detail = message or f"Schema Registry request failed with HTTP {response.status_code}."
+            detail = (
+                message
+                or f"Schema Registry request failed with HTTP {response.status_code}."
+            )
             raise SchemaRegistryError(detail)
 
         return response
@@ -378,7 +390,9 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
 
         return versions
 
-    def get_schema(self, subject: str, version: Optional[str | int] = None) -> Mapping[str, Any]:
+    def get_schema(
+        self, subject: str, version: Optional[str | int] = None
+    ) -> Mapping[str, Any]:
         version_segment = "latest" if version in (None, "latest") else str(version)
         encoded_subject = quote(subject, safe="")
         response = self._request(
@@ -439,7 +453,9 @@ class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
             ) from exc
         return list(range(1, len(schemas) + 1))
 
-    def _resolve_schema(self, subject: str, version: Optional[str | int]) -> Tuple[int, str]:
+    def _resolve_schema(
+        self, subject: str, version: Optional[str | int]
+    ) -> Tuple[int, str]:
         try:
             schemas = self._subjects[subject]
         except KeyError as exc:
@@ -471,7 +487,9 @@ class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
 
         return version_number, schemas[version_index]
 
-    def get_schema(self, subject: str, version: Optional[str | int] = None) -> Mapping[str, Any]:
+    def get_schema(
+        self, subject: str, version: Optional[str | int] = None
+    ) -> Mapping[str, Any]:
         version_number, schema_text = self._resolve_schema(subject, version)
         return {
             "subject": subject,
@@ -495,7 +513,10 @@ class SchemaRegistrySessionStore:
         self._lock = threading.RLock()
 
     def create(
-        self, session: SchemaRegistrySessionProtocol, *, session_id: Optional[str] = None
+        self,
+        session: SchemaRegistrySessionProtocol,
+        *,
+        session_id: Optional[str] = None,
     ) -> str:
         key = session_id or secrets.token_urlsafe(16)
         with self._lock:
@@ -507,7 +528,9 @@ class SchemaRegistrySessionStore:
             try:
                 return self._sessions[session_id]
             except KeyError as exc:
-                raise KeyError(f"Unknown Schema Registry session '{session_id}'.") from exc
+                raise KeyError(
+                    f"Unknown Schema Registry session '{session_id}'."
+                ) from exc
 
     def remove(self, session_id: str) -> None:
         with self._lock:
@@ -530,4 +553,3 @@ class SchemaRegistrySessionStore:
 
 # Global session store shared across blueprints.
 SESSION_STORE = SchemaRegistrySessionStore()
-

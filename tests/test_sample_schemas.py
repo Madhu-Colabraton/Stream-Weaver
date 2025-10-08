@@ -6,7 +6,14 @@ pipeline.  The goal is to make sure that adding a new schema automatically
 participates in the integration tests without needing to remember to wire the
 file into a bespoke test function.
 """
+
 from __future__ import annotations
+from server.validate_export import _normalize_avro_nulls
+from stream_weaver.core.workflow import SchemaWorkflow
+from stream_weaver.core.types import SchemaSource, WorkflowLoadResult
+from stream_weaver.core.errors import FieldValidationError
+from stream_weaver.core.coercion import coerce_instance_by_fields
+from fastavro import reader as avro_reader, writer as avro_writer
 
 import base64
 import datetime
@@ -49,15 +56,6 @@ except ModuleNotFoundError:  # pragma: no cover - fallback for minimal environme
     sys.modules["flask"] = flask_stub
 
 
-from fastavro import reader as avro_reader, writer as avro_writer
-
-from stream_weaver.core.coercion import coerce_instance_by_fields
-from stream_weaver.core.errors import FieldValidationError
-from stream_weaver.core.types import SchemaSource, WorkflowLoadResult
-from stream_weaver.core.workflow import SchemaWorkflow
-from server.validate_export import _normalize_avro_nulls
-
-
 PROJECT_ROOT = ROOT
 PREFILL_SCRIPT = PROJECT_ROOT / "tests" / "js" / "prefill_fields.js"
 SCHEMA_DIR = PROJECT_ROOT / "tests" / "schemas"
@@ -92,7 +90,9 @@ def _assert_mapping_covers(
     extra = mapped_names - file_names
 
     assert not missing, f"{label} schema expectations missing for: {sorted(missing)}"
-    assert not extra, f"{label} schema expectations defined for unknown schemas: {sorted(extra)}"
+    assert not extra, (
+        f"{label} schema expectations defined for unknown schemas: {sorted(extra)}"
+    )
 
 
 def _run_prefill(fields: Any) -> PrefillPayload:
@@ -118,12 +118,14 @@ def _run_prefill(fields: Any) -> PrefillPayload:
     assert first_brace != -1 and last_brace != -1 and last_brace >= first_brace, (
         f"Unexpected script output: {stdout}"
     )
-    data = json.loads(stdout[first_brace:last_brace + 1])
+    data = json.loads(stdout[first_brace : last_brace + 1])
     assert {"flat", "typed", "nested"} <= data.keys()
     return data
 
 
-def _load_schema(workflow: SchemaWorkflow, schema_path: pathlib.Path) -> Tuple[WorkflowLoadResult, PrefillPayload]:
+def _load_schema(
+    workflow: SchemaWorkflow, schema_path: pathlib.Path
+) -> Tuple[WorkflowLoadResult, PrefillPayload]:
     """Load ``schema_path`` into the workflow and return the prefill payload."""
 
     schema_text = schema_path.read_text()
@@ -133,7 +135,9 @@ def _load_schema(workflow: SchemaWorkflow, schema_path: pathlib.Path) -> Tuple[W
 
 
 def _prepare_instance(
-    workflow: SchemaWorkflow, load_result: WorkflowLoadResult, nested_payload: Dict[str, Any]
+    workflow: SchemaWorkflow,
+    load_result: WorkflowLoadResult,
+    nested_payload: Dict[str, Any],
 ) -> Dict[str, Any]:
     """Invoke :meth:`SchemaWorkflow.prepare_instance` with the provided payload."""
 
@@ -150,9 +154,7 @@ def _prepare_instance(
             coerced = coerce_instance_by_fields(
                 load_result.kind, load_result.flattened_schema, nested_payload
             )
-            return _normalize_avro_nulls(
-                load_result.flattened_schema, coerced
-            )
+            return _normalize_avro_nulls(load_result.flattened_schema, coerced)
         raise
 
 
@@ -411,7 +413,9 @@ def workflow() -> SchemaWorkflow:
 
 
 @pytest.mark.parametrize("schema_path", JSON_SCHEMA_FILES, ids=_schema_id)
-def test_json_schema_sample_prefill_and_prepare(workflow: SchemaWorkflow, schema_path: pathlib.Path) -> None:
+def test_json_schema_sample_prefill_and_prepare(
+    workflow: SchemaWorkflow, schema_path: pathlib.Path
+) -> None:
     """Ensure each JSON schema fixture can be prefetched and prepared."""
 
     load_result, prefill = _load_schema(workflow, schema_path)
@@ -420,7 +424,9 @@ def test_json_schema_sample_prefill_and_prepare(workflow: SchemaWorkflow, schema
 
 
 @pytest.mark.parametrize("schema_path", AVRO_SCHEMA_FILES, ids=_schema_id)
-def test_avro_schema_sample_prefill_and_prepare(workflow: SchemaWorkflow, schema_path: pathlib.Path) -> None:
+def test_avro_schema_sample_prefill_and_prepare(
+    workflow: SchemaWorkflow, schema_path: pathlib.Path
+) -> None:
     """Ensure each Avro schema fixture can be prefetched and prepared."""
 
     load_result, prefill = _load_schema(workflow, schema_path)
@@ -429,7 +435,9 @@ def test_avro_schema_sample_prefill_and_prepare(workflow: SchemaWorkflow, schema
 
 
 @pytest.mark.parametrize("schema_path", AVRO_SCHEMA_FILES, ids=_schema_id)
-def test_avro_enum_placeholder_uses_default(workflow: SchemaWorkflow, schema_path: pathlib.Path) -> None:
+def test_avro_enum_placeholder_uses_default(
+    workflow: SchemaWorkflow, schema_path: pathlib.Path
+) -> None:
     """Verify enum placeholder coercion for every Avro schema that defines it."""
 
     validator = AVRO_ENUM_PLACEHOLDER_VALIDATORS.get(schema_path.name)
@@ -441,7 +449,9 @@ def test_avro_enum_placeholder_uses_default(workflow: SchemaWorkflow, schema_pat
 
 
 @pytest.mark.parametrize("schema_path", AVRO_SCHEMA_FILES, ids=_schema_id)
-def test_avro_union_placeholder_treated_as_null(workflow: SchemaWorkflow, schema_path: pathlib.Path) -> None:
+def test_avro_union_placeholder_treated_as_null(
+    workflow: SchemaWorkflow, schema_path: pathlib.Path
+) -> None:
     """Verify union placeholder coercion for every Avro schema that defines it."""
 
     validator = AVRO_UNION_PLACEHOLDER_VALIDATORS.get(schema_path.name)
@@ -452,7 +462,9 @@ def test_avro_union_placeholder_treated_as_null(workflow: SchemaWorkflow, schema
     validator(workflow, load_result, prefill)
 
 
-def test_avro_export_preview_matches_validated_payload(workflow: SchemaWorkflow) -> None:
+def test_avro_export_preview_matches_validated_payload(
+    workflow: SchemaWorkflow,
+) -> None:
     schema_path = SCHEMA_DIR / "avro_mega_root.avsc"
     load_result, prefill = _load_schema(workflow, schema_path)
 
@@ -584,9 +596,7 @@ def test_avro_container_preview_handles_named_logical_types(
     buffer = io.BytesIO()
     avro_writer(buffer, parse_schema(event_schema), [payload])
 
-    fetch_result = workflow.fetch_schema(
-        SchemaSource(file_bytes=buffer.getvalue())
-    )
+    fetch_result = workflow.fetch_schema(SchemaSource(file_bytes=buffer.getvalue()))
     container_preview = fetch_result.avro_container
     assert container_preview is not None
 
@@ -641,7 +651,10 @@ def test_avro_container_preview_handles_named_logical_type_references(
                     "type": "record",
                     "name": "EventRecord",
                     "fields": [
-                        {"name": "event_date", "type": {"type": "int", "logicalType": "date"}},
+                        {
+                            "name": "event_date",
+                            "type": {"type": "int", "logicalType": "date"},
+                        },
                         {
                             "name": "event_time",
                             "type": {"type": "long", "logicalType": "time-micros"},
@@ -690,9 +703,7 @@ def test_avro_container_preview_handles_named_logical_type_references(
     buffer = io.BytesIO()
     avro_writer(buffer, parse_schema(event_schema), [record])
 
-    fetch_result = workflow.fetch_schema(
-        SchemaSource(file_bytes=buffer.getvalue())
-    )
+    fetch_result = workflow.fetch_schema(SchemaSource(file_bytes=buffer.getvalue()))
     container_preview = fetch_result.avro_container
     assert container_preview is not None
 
@@ -727,7 +738,4 @@ def test_avro_container_preview_handles_named_logical_type_references(
     safe_preview = _json_safe_populated(preview)
     expected_base64 = base64.b64encode(expected_decimal_bytes).decode("ascii")
     for branch_name in ("first", "second", "third"):
-        assert (
-            safe_preview[branch_name]["event_amount"]
-            == f"base64:{expected_base64}"
-        )
+        assert safe_preview[branch_name]["event_amount"] == f"base64:{expected_base64}"

@@ -1,4 +1,5 @@
 """Shared A1–A6 workflow used across Stream-Weaver apps."""
+
 from __future__ import annotations
 
 import json
@@ -212,13 +213,17 @@ class SchemaWorkflow:
         return "".join(chars)
 
     @staticmethod
-    def build_view_model(kind: str, flattened_schema: Dict[str, Any]) -> WorkflowLoadResult:
+    def build_view_model(
+        kind: str, flattened_schema: Dict[str, Any]
+    ) -> WorkflowLoadResult:
         ast = normalize_to_ordered_ast(flattened_schema, kind)
         if kind == "json":
             fields = build_json_field_specs(flattened_schema)
         else:
             fields = build_avro_field_specs(flattened_schema)
-        return WorkflowLoadResult(kind=kind, flattened_schema=flattened_schema, ast=ast, fields=fields)
+        return WorkflowLoadResult(
+            kind=kind, flattened_schema=flattened_schema, ast=ast, fields=fields
+        )
 
     def load(self, source: SchemaSource) -> WorkflowLoadResult:
         fetch_result = self.fetch_schema(source)
@@ -231,7 +236,9 @@ class SchemaWorkflow:
 
     # --------- A5 ---------
     @staticmethod
-    def prepare_instance(kind: str, schema: Dict[str, Any], instance: Dict[str, Any]) -> Dict[str, Any]:
+    def prepare_instance(
+        kind: str, schema: Dict[str, Any], instance: Dict[str, Any]
+    ) -> Dict[str, Any]:
         try:
             coerced = coerce_instance_by_fields(kind, schema, instance)
             validated = validate_and_render_export(kind, schema, coerced)
@@ -243,10 +250,14 @@ class SchemaWorkflow:
 
     # --------- A6 ---------
     @staticmethod
-    def deliver(kind: str, schema: Dict[str, Any], instance: Dict[str, Any]) -> DeliveryResult:
+    def deliver(
+        kind: str, schema: Dict[str, Any], instance: Dict[str, Any]
+    ) -> DeliveryResult:
         if kind == "json":
             payload = json.dumps(instance, indent=2, ensure_ascii=False).encode("utf-8")
-            return DeliveryResult(payload=payload, mimetype="application/json", filename="export.json")
+            return DeliveryResult(
+                payload=payload, mimetype="application/json", filename="export.json"
+            )
 
         try:
             prepared = prepare_named_types_for_parsing(schema)
@@ -254,13 +265,17 @@ class SchemaWorkflow:
             buffer = BytesIO()
             avro_writer(buffer, parsed, [instance])
             payload = buffer.getvalue()
-            return DeliveryResult(payload=payload, mimetype="application/avro", filename="export.avro")
+            return DeliveryResult(
+                payload=payload, mimetype="application/avro", filename="export.avro"
+            )
         except Exception as exc:
             payload, header = build_debug_zip_bytes(
                 kind, schema, instance, f"Writer error: {type(exc).__name__}: {exc}"
             )
             headers = {"X-Validation-Error": header}
-            raise DeliveryError("Failed to deliver Avro payload", headers=headers) from exc
+            raise DeliveryError(
+                "Failed to deliver Avro payload", headers=headers
+            ) from exc
 
     @staticmethod
     def _is_avro_object_container(data: bytes) -> bool:
@@ -279,7 +294,9 @@ class SchemaWorkflow:
             else:  # pragma: no cover - compatibility fallback
                 schema = getattr(reader, "schema", None)
             if not isinstance(schema, dict):
-                raise FetchError("Avro container did not include a valid schema header.")
+                raise FetchError(
+                    "Avro container did not include a valid schema header."
+                )
             try:
                 first_record = next(reader)
             except StopIteration:
@@ -317,7 +334,9 @@ class SchemaWorkflow:
             except Exception:
                 pass
             else:
-                candidates = parsed.get("__named_schemas") if isinstance(parsed, dict) else None
+                candidates = (
+                    parsed.get("__named_schemas") if isinstance(parsed, dict) else None
+                )
                 if isinstance(candidates, dict):
                     for name, definition in candidates.items():
                         if (
@@ -347,7 +366,9 @@ class SchemaWorkflow:
                 flattened_schema = None
             if flattened_schema is not None and isinstance(preview_ready, dict):
                 try:
-                    coerced = coerce_instance_by_fields("avro", flattened_schema, preview_ready)
+                    coerced = coerce_instance_by_fields(
+                        "avro", flattened_schema, preview_ready
+                    )
                     normalized_record = _normalize_avro_nulls(flattened_schema, coerced)
                 except Exception:
                     normalized_record = preview_ready
@@ -362,7 +383,9 @@ class SchemaWorkflow:
             )
         return fetch_result.text
 
-    def export(self, kind: str, schema: Dict[str, Any], instance: Dict[str, Any]) -> WorkflowExportResult:
+    def export(
+        self, kind: str, schema: Dict[str, Any], instance: Dict[str, Any]
+    ) -> WorkflowExportResult:
         validated: Dict[str, Any] = instance
         try:
             validated = self.prepare_instance(kind, schema, instance)
@@ -413,7 +436,9 @@ class SchemaWorkflow:
 
     def _format_unexpected_error(self, exc: BaseException) -> str:
         headline = self._error_headline(exc)
-        stack = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)).strip()
+        stack = "".join(
+            traceback.format_exception(type(exc), exc, exc.__traceback__)
+        ).strip()
         if stack:
             return f"{headline}\n\n{stack}"
         return headline

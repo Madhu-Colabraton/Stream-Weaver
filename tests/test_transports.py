@@ -13,23 +13,29 @@ MODULE_PATH = BASE_DIR / "stream_weaver" / "apps" / "transports.py"
 
 if "stream_weaver" not in sys.modules:
     stream_weaver_pkg = types.ModuleType("stream_weaver")
-    stream_weaver_pkg.__path__ = [str(BASE_DIR / "stream_weaver")]  # type: ignore[attr-defined]
+    # type: ignore[attr-defined]
+    stream_weaver_pkg.__path__ = [str(BASE_DIR / "stream_weaver")]
     sys.modules["stream_weaver"] = stream_weaver_pkg
 
 if "stream_weaver.apps" not in sys.modules:
     apps_pkg = types.ModuleType("stream_weaver.apps")
-    apps_pkg.__path__ = [str(BASE_DIR / "stream_weaver" / "apps")]  # type: ignore[attr-defined]
+    # type: ignore[attr-defined]
+    apps_pkg.__path__ = [str(BASE_DIR / "stream_weaver" / "apps")]
     sys.modules["stream_weaver.apps"] = apps_pkg
 
 spec = importlib.util.spec_from_file_location(MODULE_NAME, MODULE_PATH)
 if spec is None or spec.loader is None:  # pragma: no cover - defensive guard
-    raise ImportError(f"Unable to load module spec for {MODULE_NAME} from {MODULE_PATH}")
+    raise ImportError(
+        f"Unable to load module spec for {MODULE_NAME} from {MODULE_PATH}"
+    )
 
 transports = importlib.util.module_from_spec(spec)
 sys.modules[MODULE_NAME] = transports
 spec.loader.exec_module(transports)
-sys.modules["stream_weaver.apps"].transports = transports  # type: ignore[attr-defined]
-sys.modules["stream_weaver"].apps = sys.modules["stream_weaver.apps"]  # type: ignore[attr-defined]
+# type: ignore[attr-defined]
+sys.modules["stream_weaver.apps"].transports = transports
+# type: ignore[attr-defined]
+sys.modules["stream_weaver"].apps = sys.modules["stream_weaver.apps"]
 
 KafkaTransport = transports.KafkaTransport
 
@@ -128,9 +134,7 @@ def test_resolve_topic_infers_when_no_explicit_override(
     caplog.set_level(logging.WARNING)
     caplog.clear()
 
-    result = transport._resolve_topic(
-        None, subject, client_properties
-    )
+    result = transport._resolve_topic(None, subject, client_properties)
 
     assert result == expected_topic
     assert not caplog.records
@@ -153,9 +157,7 @@ def test_resolve_topic_respects_explicit_override(
     caplog.set_level(logging.WARNING)
     caplog.clear()
 
-    result = transport._resolve_topic(
-        "manual-topic", subject, client_properties
-    )
+    result = transport._resolve_topic("manual-topic", subject, client_properties)
 
     assert result == "manual-topic"
     assert not caplog.records
@@ -195,9 +197,7 @@ def test_resolve_topic_configuration_precedence(
 
     caplog.clear()
     assert (
-        transport_with_subject._resolve_topic(
-            None, subject, properties_with_defaults
-        )
+        transport_with_subject._resolve_topic(None, subject, properties_with_defaults)
         == "env-subject"
     )
     assert not caplog.records
@@ -209,24 +209,18 @@ def test_resolve_topic_configuration_precedence(
     transport_env_default = KafkaTransport(env=env_without_subject)
 
     properties_with_subject = dict(properties_with_defaults)
-    properties_with_subject[
-        f"streamweaver.producer.topic.{subject}"
-    ] = "props-subject"
+    properties_with_subject[f"streamweaver.producer.topic.{subject}"] = "props-subject"
 
     caplog.clear()
     assert (
-        transport_env_default._resolve_topic(
-            explicit, subject, properties_with_subject
-        )
+        transport_env_default._resolve_topic(explicit, subject, properties_with_subject)
         == explicit
     )
     assert not caplog.records
 
     caplog.clear()
     assert (
-        transport_env_default._resolve_topic(
-            None, subject, properties_with_subject
-        )
+        transport_env_default._resolve_topic(None, subject, properties_with_subject)
         == "props-subject"
     )
     assert not caplog.records
@@ -234,27 +228,21 @@ def test_resolve_topic_configuration_precedence(
     properties_topic_only = {"topic": "legacy-topic"}
     caplog.clear()
     assert (
-        transport_env_default._resolve_topic(
-            explicit, subject, properties_topic_only
-        )
+        transport_env_default._resolve_topic(explicit, subject, properties_topic_only)
         == explicit
     )
     assert not caplog.records
 
     caplog.clear()
     assert (
-        transport_env_default._resolve_topic(
-            None, subject, properties_with_defaults
-        )
+        transport_env_default._resolve_topic(None, subject, properties_with_defaults)
         == "props-default"
     )
     assert not caplog.records
 
     caplog.clear()
     assert (
-        transport_env_default._resolve_topic(
-            None, subject, properties_prefix_only
-        )
+        transport_env_default._resolve_topic(None, subject, properties_prefix_only)
         == "env-default"
     )
     assert not caplog.records
@@ -264,18 +252,14 @@ def test_resolve_topic_configuration_precedence(
 
     caplog.clear()
     assert (
-        transport_env_prefix._resolve_topic(
-            explicit, subject, properties_prefix_only
-        )
+        transport_env_prefix._resolve_topic(explicit, subject, properties_prefix_only)
         == explicit
     )
     assert not caplog.records
 
     caplog.clear()
     assert (
-        transport_env_prefix._resolve_topic(
-            None, subject, properties_prefix_only
-        )
+        transport_env_prefix._resolve_topic(None, subject, properties_prefix_only)
         == f"props-prefix-{normalised_subject}"
     )
     assert not caplog.records
@@ -289,11 +273,9 @@ def test_resolve_topic_configuration_precedence(
 
     transport_manual = KafkaTransport(env={})
     caplog.clear()
-    assert (
-        transport_manual._resolve_topic(explicit, subject, {})
-        == explicit
-    )
+    assert transport_manual._resolve_topic(explicit, subject, {}) == explicit
     assert not caplog.records
+
 
 def test_kafka_transport_skips_without_bootstrap(
     caplog: pytest.LogCaptureFixture,
