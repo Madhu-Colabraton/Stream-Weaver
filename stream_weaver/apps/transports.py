@@ -753,7 +753,13 @@ class KafkaTransport:
 
         try:  # pragma: no cover - import guarded for optional dependency
             from confluent_kafka import Producer as ConfluentProducer  # type: ignore
-            from confluent_kafka import AdminClient as ConfluentAdminClient  # type: ignore
+
+            try:  # pragma: no cover - optional dependency
+                from confluent_kafka import AdminClient as ConfluentAdminClient  # type: ignore
+            except ImportError:  # pragma: no cover - optional dependency
+                from confluent_kafka.admin import (  # type: ignore
+                    AdminClient as ConfluentAdminClient,
+                )
 
             def factory(config: Mapping[str, Any]) -> Any:
                 self._backend_name = "confluent-kafka"
@@ -796,7 +802,12 @@ class KafkaTransport:
             return self._admin_client_factory
 
         try:  # pragma: no cover - import guarded for optional dependency
-            from confluent_kafka import AdminClient as ConfluentAdminClient  # type: ignore
+            try:  # pragma: no cover - optional dependency
+                from confluent_kafka import AdminClient as ConfluentAdminClient  # type: ignore
+            except ImportError:  # pragma: no cover - optional dependency
+                from confluent_kafka.admin import (  # type: ignore
+                    AdminClient as ConfluentAdminClient,
+                )
 
             def factory(config: Mapping[str, Any]) -> Any:
                 return ConfluentAdminClient(dict(config))

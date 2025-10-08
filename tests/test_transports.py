@@ -4,7 +4,7 @@ import logging
 import sys
 import types
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Mapping
 
 import pytest
 
@@ -435,6 +435,47 @@ def test_kafka_python_syntax_error_is_handled(
         "Kafka transport disabled: no producer backend available" in record.getMessage()
         for record in caplog.records
     )
+
+
+def test_kafka_transport_supports_confluent_admin_submodule(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transport = KafkaTransport(env={})
+    transport._producer_factory = None
+    transport._admin_client_factory = None
+
+    fake_confluent = types.ModuleType("confluent_kafka")
+
+    class FakeProducer:  # pragma: no cover - simple test double
+        def __init__(self, config: Mapping[str, Any]):
+            self.config = dict(config)
+
+    fake_confluent.Producer = FakeProducer  # type: ignore[attr-defined]
+
+    fake_admin_module = types.ModuleType("confluent_kafka.admin")
+
+    class FakeAdminClient:  # pragma: no cover - simple test double
+        def __init__(self, config: Mapping[str, Any]):
+            self.config = dict(config)
+
+    # type: ignore[attr-defined]
+    fake_admin_module.AdminClient = FakeAdminClient
+
+    monkeypatch.setitem(sys.modules, "confluent_kafka", fake_confluent)
+    monkeypatch.setitem(sys.modules, "confluent_kafka.admin", fake_admin_module)
+
+    factory = transport._load_default_factory()
+
+    assert factory is not None
+    assert transport._admin_client_factory is not None
+
+    producer = factory({"bootstrap.servers": "example:9092"})
+    assert isinstance(producer, FakeProducer)
+
+    admin_client = transport._admin_client_factory(
+        {"bootstrap.servers": "example:9092"}
+    )
+    assert isinstance(admin_client, FakeAdminClient)
 
 
 def test_kafka_transport_performs_startup_check(
