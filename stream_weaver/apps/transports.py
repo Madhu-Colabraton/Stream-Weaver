@@ -102,6 +102,9 @@ class KafkaTransport:
         self._producer_lock = threading.RLock()
         self._backend_name: Optional[str] = None
         self._load_error: Optional[str] = None
+        self._admin_client_factory: Callable[[Mapping[str, Any]], Any] | None = None
+        self._admin_client_cache: Dict[Tuple[Tuple[str, str], ...], Any] = {}
+        self._admin_load_error: Optional[str] = None
 
     # ------------------------------------------------------------------
     # Configuration helpers
@@ -630,6 +633,14 @@ class KafkaTransport:
                 )
                 partition_counts.update(extracted)
 
+        remaining = [topic for topic in cleaned if topic not in partition_counts]
+
+        if remaining:
+            admin_counts = self._fetch_partitions_with_admin_client(
+                config, remaining
+            )
+            partition_counts.update(admin_counts)
+
         return {
             topic: count
             for topic, count in partition_counts.items()
@@ -665,21 +676,49 @@ class KafkaTransport:
             self._producer_cache[key] = producer
             return producer
 
+    def _get_admin_client(self, config: Mapping[str, str]) -> Any | None:
+        key = tuple(sorted((k, v) for k, v in config.items()))
+        with self._producer_lock:
+            admin_client = self._admin_client_cache.get(key)
+            if admin_client is not None:
+                return admin_client
+
+            factory = self._admin_client_factory or self._load_admin_factory()
+            if factory is None:
+                return None
+
+            try:
+                admin_client = factory(dict(config))
+            except Exception as exc:  # pragma: no cover - defensive
+                self._admin_load_error = str(exc) or exc.__class__.__name__
+                LOGGER.debug("Kafka admin client factory failed: %s", exc)
+                return None
+
+            self._admin_client_cache[key] = admin_client
+            return admin_client
+
     def _load_default_factory(self) -> Callable[[Mapping[str, Any]], Any] | None:
         if self._producer_factory is not None:
             return self._producer_factory
 
         try:  # pragma: no cover - import guarded for optional dependency
             from confluent_kafka import Producer as ConfluentProducer  # type: ignore
+            from confluent_kafka import AdminClient as ConfluentAdminClient  # type: ignore
 
             def factory(config: Mapping[str, Any]) -> Any:
                 self._backend_name = "confluent-kafka"
                 return ConfluentProducer(dict(config))
 
             self._producer_factory = factory
+
+            def admin_factory(config: Mapping[str, Any]) -> Any:
+                return ConfluentAdminClient(dict(config))
+
+            self._admin_client_factory = admin_factory
             return factory
         except ImportError:  # pragma: no cover - optional dependency
             ConfluentProducer = None  # noqa: F841
+            ConfluentAdminClient = None  # noqa: F841
 
         try:  # pragma: no cover - import guarded for optional dependency
             from kafka import KafkaProducer as KafkaPythonProducer  # type: ignore
@@ -694,6 +733,23 @@ class KafkaTransport:
         except ImportError:  # pragma: no cover - optional dependency
             self._load_error = "No Kafka producer backend is available."
             LOGGER.info("Kafka transport disabled: no producer backend available")
+            return None
+
+    def _load_admin_factory(self) -> Callable[[Mapping[str, Any]], Any] | None:
+        if self._admin_client_factory is not None:
+            return self._admin_client_factory
+
+        try:  # pragma: no cover - import guarded for optional dependency
+            from confluent_kafka import AdminClient as ConfluentAdminClient  # type: ignore
+
+            def factory(config: Mapping[str, Any]) -> Any:
+                return ConfluentAdminClient(dict(config))
+
+            self._admin_client_factory = factory
+            return factory
+        except ImportError:  # pragma: no cover - optional dependency
+            self._admin_load_error = "No Kafka admin client backend is available."
+            LOGGER.debug("Kafka admin client unavailable: confluent_kafka not installed")
             return None
 
     @staticmethod
@@ -715,6 +771,36 @@ class KafkaTransport:
         if config.get("client.id"):
             kwargs["client_id"] = config["client.id"]
         return kwargs
+
+    def _fetch_partitions_with_admin_client(
+        self, config: Mapping[str, str], topics: Iterable[str]
+    ) -> Dict[str, int]:
+        admin_client = self._get_admin_client(config)
+        if admin_client is None:
+            return {}
+
+        list_topics_fn = getattr(admin_client, "list_topics", None)
+        if not callable(list_topics_fn):
+            return {}
+
+        partition_counts: Dict[str, int] = {}
+
+        metadata = self._invoke_list_topics(list_topics_fn)
+        if metadata is not None:
+            extracted = self._extract_partition_counts_from_metadata(metadata, topics)
+            partition_counts.update(extracted)
+
+        remaining = [topic for topic in topics if topic not in partition_counts]
+        for topic in remaining:
+            topic_metadata = self._invoke_list_topics(list_topics_fn, topic=topic)
+            if topic_metadata is None:
+                continue
+            extracted = self._extract_partition_counts_from_metadata(
+                topic_metadata, [topic]
+            )
+            partition_counts.update(extracted)
+
+        return partition_counts
 
     def _invoke_list_topics(
         self,
