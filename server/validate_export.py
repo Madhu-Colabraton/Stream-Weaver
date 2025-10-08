@@ -280,9 +280,15 @@ def _normalize_avro_preview_types(
     named_schemas=None,
     *,
     depth: int = 0,
+    root_named_schemas=None,
 ):
     if depth >= SCHEMA_REFERENCE_RECURSION_LIMIT:
         return datum
+
+    if root_named_schemas is None:
+        root_named_schemas = named_schemas
+    elif named_schemas is None and root_named_schemas is not None:
+        named_schemas = root_named_schemas
 
     next_depth = depth + 1
 
@@ -296,7 +302,11 @@ def _normalize_avro_preview_types(
             if _is_null_branch(branch, named_schemas, depth=depth):
                 continue
             converted = _normalize_avro_preview_types(
-                branch, datum, named_schemas, depth=next_depth
+                branch,
+                datum,
+                named_schemas,
+                depth=next_depth,
+                root_named_schemas=root_named_schemas,
             )
             if converted is not datum:
                 return converted
@@ -309,15 +319,27 @@ def _normalize_avro_preview_types(
 
         if named_schemas is None and "__named_schemas" in schema_node:
             named_schemas = schema_node.get("__named_schemas")
+            if root_named_schemas is None:
+                root_named_schemas = named_schemas
+        elif named_schemas is None and root_named_schemas is not None:
+            named_schemas = root_named_schemas
 
         if isinstance(type_decl, (list, tuple)):
             return _normalize_avro_preview_types(
-                type_decl, datum, named_schemas, depth=next_depth
+                type_decl,
+                datum,
+                named_schemas,
+                depth=next_depth,
+                root_named_schemas=root_named_schemas,
             )
 
         if isinstance(type_decl, dict):
             return _normalize_avro_preview_types(
-                type_decl, datum, named_schemas, depth=next_depth
+                type_decl,
+                datum,
+                named_schemas,
+                depth=next_depth,
+                root_named_schemas=root_named_schemas,
             )
 
         avro_type = type_decl.lower() if isinstance(type_decl, str) else None
@@ -333,6 +355,7 @@ def _normalize_avro_preview_types(
                             datum[name],
                             named_schemas,
                             depth=next_depth,
+                            root_named_schemas=root_named_schemas,
                         )
             return datum
 
@@ -345,6 +368,7 @@ def _normalize_avro_preview_types(
                         datum[idx],
                         named_schemas,
                         depth=next_depth,
+                        root_named_schemas=root_named_schemas,
                     )
             return datum
 
@@ -357,6 +381,7 @@ def _normalize_avro_preview_types(
                         datum[key],
                         named_schemas,
                         depth=next_depth,
+                        root_named_schemas=root_named_schemas,
                     )
             return datum
 
@@ -378,12 +403,22 @@ def _normalize_avro_preview_types(
     if isinstance(schema_node, str):
         if schema_node.lower() == "null":
             return None
+        candidate_maps = []
         if named_schemas and schema_node in named_schemas:
+            candidate_maps.append(named_schemas)
+        if (
+            root_named_schemas
+            and schema_node in root_named_schemas
+            and (not named_schemas or schema_node not in named_schemas)
+        ):
+            candidate_maps.append(root_named_schemas)
+        for mapping in candidate_maps:
             return _normalize_avro_preview_types(
-                named_schemas[schema_node],
+                mapping[schema_node],
                 datum,
-                named_schemas,
+                mapping,
                 depth=next_depth,
+                root_named_schemas=root_named_schemas or mapping,
             )
 
     return datum

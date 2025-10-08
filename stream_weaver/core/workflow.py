@@ -288,8 +288,41 @@ class SchemaWorkflow:
         normalized_record = first_record
         if first_record is not None and isinstance(schema, dict):
             preview_ready = deepcopy(first_record)
+            named_schemas_map: Dict[str, Any] | None = None
+            raw_named = getattr(reader, "_named_schemas", None)
+            if isinstance(raw_named, dict) and raw_named:
+                flattened: Dict[str, Any] = {}
+                for key, value in raw_named.items():
+                    if key in {"writer", "reader"} and isinstance(value, dict):
+                        for inner_name, inner_schema in value.items():
+                            if isinstance(inner_name, str) and isinstance(inner_schema, dict):
+                                flattened[inner_name] = inner_schema
+                    elif isinstance(key, str) and isinstance(value, dict):
+                        flattened[key] = value
+                if flattened:
+                    named_schemas_map = flattened
+
+            if named_schemas_map is None:
+                try:
+                    prepared = prepare_named_types_for_parsing(schema)
+                    parsed = parse_schema(prepared)
+                except Exception:
+                    named_schemas_map = None
+                else:
+                    candidates = parsed.get("__named_schemas") if isinstance(parsed, dict) else None
+                    if isinstance(candidates, dict):
+                        flattened: Dict[str, Any] = {
+                            name: definition
+                            for name, definition in candidates.items()
+                            if isinstance(name, str) and isinstance(definition, dict)
+                        }
+                        if flattened:
+                            named_schemas_map = flattened
+
             try:
-                preview_ready = _normalize_avro_preview_types(schema, preview_ready)
+                preview_ready = _normalize_avro_preview_types(
+                    schema, preview_ready, named_schemas_map
+                )
             except Exception:
                 # Consider logging the exception to aid in debugging, e.g.:
                 # import logging
