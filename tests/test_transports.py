@@ -435,3 +435,102 @@ def test_kafka_python_syntax_error_is_handled(
         "Kafka transport disabled: no producer backend available" in record.getMessage()
         for record in caplog.records
     )
+
+
+def test_kafka_transport_performs_startup_check(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    attempts: list[str] = []
+    real_import = builtins.__import__
+
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "confluent_kafka":
+            attempts.append(name)
+            raise ImportError("missing confluent_kafka")
+        if name == "kafka":
+            attempts.append(name)
+            raise SyntaxError("invalid syntax")
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    caplog.set_level(logging.INFO)
+    caplog.clear()
+
+    transport = KafkaTransport(env={})
+
+    assert "kafka" in attempts, "expected startup check to attempt kafka import"
+    assert (
+        transport._load_error
+        == transports._KAFKA_PYTHON_UNAVAILABLE_MESSAGE
+    )
+    assert any(
+        "Kafka transport disabled: no producer backend available" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_fetch_topic_partitions_handles_client_property_errors(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    transport = KafkaTransport(env={})
+    transport._load_error = None
+
+    def bad_config(self, client_properties):
+        raise ValueError("missing bootstrap")
+
+    monkeypatch.setattr(
+        KafkaTransport,
+        "_build_producer_config",
+        bad_config,
+        raising=False,
+    )
+
+    caplog.set_level(logging.INFO)
+    caplog.clear()
+
+    result = transport.fetch_topic_partitions(["orders"], client_properties={})
+
+    assert result == {}
+    assert transport._load_error
+    assert transport._load_error.startswith("Invalid Kafka client configuration")
+    assert any(
+        "invalid client properties" in record.getMessage().lower()
+        for record in caplog.records
+    )
+
+
+def test_send_reports_client_property_errors(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    transport = KafkaTransport(env={})
+    transport._load_error = None
+
+    def bad_config(self, client_properties):
+        raise KeyError("bootstrap.servers")
+
+    monkeypatch.setattr(
+        KafkaTransport,
+        "_build_producer_config",
+        bad_config,
+        raising=False,
+    )
+
+    caplog.set_level(logging.INFO)
+    caplog.clear()
+
+    ack = transport.send(
+        {},
+        subject="orders-value",
+        session_id="session-1",
+        client_properties={},
+    )
+
+    assert ack["status"] == "skipped"
+    assert ack["reason"].startswith("Invalid Kafka client configuration")
+    assert ack["session"] == "session-1"
+    assert ack["topic"] == "orders"
+    assert transport._load_error == ack["reason"]
+    assert any(
+        "invalid client properties" in record.getMessage().lower()
+        for record in caplog.records
+    )

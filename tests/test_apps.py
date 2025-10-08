@@ -563,6 +563,69 @@ def test_kafka_producer_topics_endpoint_returns_subject_topics(client):
     assert candidates["stream-weaver.customer-value"][0]["strategy"] == "configured"
 
 
+def test_kafka_producer_topics_handles_kafka_python_syntax_error(client, monkeypatch):
+    session = InMemorySchemaRegistrySession(
+        SAMPLE_REGISTRY_SCHEMAS,
+        client_properties={"bootstrap.servers": "localhost:9092"},
+    )
+    session_id = SESSION_STORE.create(session, session_id="topics-syntax-error")
+
+    from stream_weaver.apps import transports as transports_module
+
+    def boom(_self, _config):
+        raise SyntaxError("bad syntax")
+
+    monkeypatch.setattr(transports_module.KafkaTransport, "_get_producer", boom)
+
+    subject = "stream-weaver.customer-value"
+    response = client.get(
+        f"/kafka-producer/api/topics?session={session_id}&subject={subject}"
+    )
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["topics"] == ["stream-weaver.customer"]
+    assert payload["topic_partitions"] == {}
+    assert payload["subject_topics"][subject] == "stream-weaver.customer"
+    assert transports_module.KAFKA_TRANSPORT._load_error in {
+        None,
+        transports_module._KAFKA_PYTHON_UNAVAILABLE_MESSAGE,
+    }
+
+
+def test_kafka_producer_topics_handles_client_property_errors(client):
+    session = InMemorySchemaRegistrySession(
+        SAMPLE_REGISTRY_SCHEMAS,
+        client_properties={"bootstrap.servers": "localhost:9092"},
+    )
+    session.client_properties = "bootstrap.servers=localhost:9092"
+    session_id = SESSION_STORE.create(
+        session, session_id="topics-client-properties"
+    )
+
+    from stream_weaver.apps import transports as transports_module
+
+    original_error = transports_module.KAFKA_TRANSPORT._load_error
+    transports_module.KAFKA_TRANSPORT._load_error = None
+
+    subject = "stream-weaver.customer-value"
+    response = client.get(
+        f"/kafka-producer/api/topics?session={session_id}&subject={subject}"
+    )
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["topics"] == ["stream-weaver.customer"]
+    assert payload["topic_partitions"] == {}
+    assert payload["subject_topics"][subject] == "stream-weaver.customer"
+    try:
+        message = transports_module.KAFKA_TRANSPORT._load_error
+        if message is not None:
+            assert message.startswith("Invalid Kafka client configuration")
+    finally:
+        transports_module.KAFKA_TRANSPORT._load_error = original_error
+
+
 def test_kafka_producer_app_properties_json_upload(client):
     body = json.dumps({"alpha": 1, "nested": {"flag": True}})
     response = client.post(
