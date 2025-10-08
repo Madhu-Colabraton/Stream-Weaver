@@ -620,9 +620,7 @@ function pickNumberWithinConstraints(
           replaced = true;
           break;
         }
-        const shifted = integer
-          ? Math.trunc(candidate + alt)
-          : candidate + alt;
+        const shifted = integer ? Math.trunc(candidate + alt) : candidate + alt;
         if (respectsNumericConstraints(shifted, augmented)) {
           candidate = shifted;
           replaced = true;
@@ -1365,12 +1363,14 @@ function prefillValue(f, ctx) {
     const onlyNullType =
       normalizedTypes.length > 0 &&
       normalizedTypes.every((type) => type === "null");
-    const enumAllNull = enumHasValues && enumStringValues.every((value) => isNullLiteral(value));
+    const enumAllNull =
+      enumHasValues && enumStringValues.every((value) => isNullLiteral(value));
     const nullOnly = onlyNullType || enumAllNull;
 
     const lengthForcesEmpty =
       exactLen === 0 || (maxL === 0 && (minL === undefined || minL === 0));
-    const enumAllEmpty = enumHasValues && enumStringValues.every((value) => value === "");
+    const enumAllEmpty =
+      enumHasValues && enumStringValues.every((value) => value === "");
     const emptyStringOnly = lengthForcesEmpty || enumAllEmpty;
 
     const numericTypes = new Set([
@@ -1385,9 +1385,11 @@ function prefillValue(f, ctx) {
     const isNumericLike = numericTypes.has(t);
     const isBinaryType = originalType === "bytes" || originalType === "fixed";
     const enumAllZeroNumeric =
-      enumHasValues && enumStringValues.every((value) => isZeroLikeString(value));
+      enumHasValues &&
+      enumStringValues.every((value) => isZeroLikeString(value));
     const enumAllZeroHex =
-      enumHasValues && enumStringValues.every((value) => isZeroHexString(value));
+      enumHasValues &&
+      enumStringValues.every((value) => isZeroHexString(value));
     const numericRangeZeroOnly =
       isNumericLike &&
       Number.isFinite(minimum) &&
@@ -1404,7 +1406,8 @@ function prefillValue(f, ctx) {
 
     const avoidNull = regenerateMode && !nullOnly;
     const avoidEmpty = regenerateMode && !emptyStringOnly;
-    const avoidNumericZero = regenerateMode && isNumericLike && !numericZeroOnly;
+    const avoidNumericZero =
+      regenerateMode && isNumericLike && !numericZeroOnly;
     const avoidBinaryZero = regenerateMode && isBinaryType && !binaryZeroOnly;
 
     const candidates = [];
@@ -1485,7 +1488,11 @@ function prefillValue(f, ctx) {
         return filtered.length > 0 ? filtered : enumStringValues;
       })();
       if (enumCandidates.length > 0) {
-        const startIndex = rotationIndexForList(enumCandidates.length, context, path);
+        const startIndex = rotationIndexForList(
+          enumCandidates.length,
+          context,
+          path,
+        );
         const enumCategory = isBinaryType
           ? "bytes"
           : isNumericLike || t === "decimal"
@@ -1817,7 +1824,11 @@ function buildArraySampleValue(spec, context) {
     let items = resolved.schema.items;
     if (Array.isArray(items)) {
       if (items.length === 0) return [];
-      const index = rotationIndexForList(items.length, context, resolved.path || "");
+      const index = rotationIndexForList(
+        items.length,
+        context,
+        resolved.path || "",
+      );
       items = items[index % items.length];
     }
     if (!items || typeof items !== "object") return [];
