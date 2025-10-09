@@ -1,23 +1,24 @@
+import base64
+import io
+import json
+import pathlib
+import struct
+import sys
+import zipfile
+from typing import Any
+
+import pytest
+import requests
+from fastavro import parse_schema, schemaless_reader
+from fastavro import writer as avro_writer
+
+from stream_weaver.apps.workflows import ProducerWorkflow
 from stream_weaver.core import (
     FetchError,
     FieldValidationError,
     SchemaSource,
     SchemaWorkflow,
 )
-from stream_weaver.apps.workflows import ProducerWorkflow
-from typing import Any
-import base64
-import json
-import pathlib
-import sys
-import zipfile
-import io
-import struct
-
-import pytest
-import requests
-
-from fastavro import parse_schema, schemaless_reader, writer as avro_writer
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -69,6 +70,13 @@ def test_workflow_load_field_only_json_schema():
     assert response_payload["flattened_schema"] == schema
     assert response_payload["dummy_envelope"]["active"] is True
     assert response_payload["dummy_envelope"].get("protocol") == "json"
+    assert response_payload["dummy_envelope"].get("wrapper") == "object"
+    assert response_payload["dummy_envelope"].get("field_names") == [
+        "order_id",
+        "amount",
+    ]
+    assert response_payload["dummy_envelope"].get("original_schema") == schema
+    assert response_payload.get("original_schema") == schema
 
     field_names = {field["name"] for field in load_result.fields}
     assert field_names == {"order_id", "amount"}
@@ -85,6 +93,40 @@ def test_workflow_load_field_only_json_schema():
         "amount": 42.5,
     }
     assert response_payload["flattened_schema"] == schema
+
+
+def test_workflow_load_field_map_json_schema():
+    schema = {
+        "order_id": {"type": "string"},
+        "amount": {"type": "number"},
+    }
+
+    workflow = SchemaWorkflow()
+    load_result = workflow.load(SchemaSource(inline=json.dumps(schema)))
+
+    assert load_result.flattened_schema.get("type") == "object"
+    assert "properties" in load_result.flattened_schema
+    response_payload = load_result.as_dict()
+    assert response_payload["flattened_schema"] == schema
+    dummy_info = response_payload["dummy_envelope"]
+    assert dummy_info["active"] is True
+    assert dummy_info.get("protocol") == "json"
+    assert dummy_info.get("wrapper") == "object"
+    assert dummy_info.get("field_names") == ["order_id", "amount"]
+    assert dummy_info.get("original_schema") == schema
+    assert response_payload.get("original_schema") == schema
+
+    export_result = workflow.export(
+        load_result.kind,
+        response_payload["flattened_schema"],
+        {"order_id": "abc-123", "amount": "42.5"},
+        dummy_envelope=dummy_info,
+    )
+
+    assert export_result.validated_instance == {
+        "order_id": "abc-123",
+        "amount": 42.5,
+    }
 
 
 def test_workflow_preserves_json_const_fields():
@@ -227,6 +269,10 @@ def test_workflow_load_field_only_avro_schema():
     dummy_info = response_payload["dummy_envelope"]
     assert dummy_info["active"] is True
     assert dummy_info.get("protocol") == "avro"
+    assert dummy_info.get("wrapper") == "record"
+    assert dummy_info.get("field_names") == ["order_id", "amount"]
+    assert dummy_info.get("original_schema") == schema
+    assert response_payload.get("original_schema") == schema
 
     field_names = {field["name"] for field in load_result.fields}
     assert field_names == {"order_id", "amount"}

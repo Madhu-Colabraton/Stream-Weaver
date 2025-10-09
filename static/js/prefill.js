@@ -1891,18 +1891,20 @@ function buildObjectSampleValue(spec, context) {
 }
 
 function resolveSchemaForField(spec) {
-  if (!spec || !CURRENT || !CURRENT.flattened_schema) return null;
+  if (!spec || !CURRENT) return null;
+  const rootSchema = CURRENT.effective_schema || CURRENT.flattened_schema;
+  if (!rootSchema) return null;
   const path = spec.path || spec.name;
   if (!path) return null;
   const kind = (CURRENT.kind || "").toLowerCase();
   const segments = splitPathSegments(path);
   if (kind === "avro") {
-    const schema = resolveAvroSubschema(CURRENT.flattened_schema, segments);
+    const schema = resolveAvroSubschema(rootSchema, segments);
     if (!schema) return null;
     return { schema, kind: "avro", path };
   }
   if (kind === "json") {
-    const schema = resolveJsonSubschema(CURRENT.flattened_schema, segments);
+    const schema = resolveJsonSubschema(rootSchema, segments);
     if (!schema) return null;
     return { schema, kind: "json", path };
   }

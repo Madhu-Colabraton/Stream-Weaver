@@ -1,11 +1,11 @@
-from pathlib import Path
-from server.field_spec import build_json_field_specs
-from server.schema_ref import flatten_refs_or_fail
-from server.field_spec import build_avro_field_specs
-from collections import OrderedDict
 import json
 import pathlib
 import sys
+from collections import OrderedDict
+from pathlib import Path
+
+from server.field_spec import build_avro_field_specs, build_json_field_specs
+from server.schema_ref import flatten_refs_or_fail
 
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:

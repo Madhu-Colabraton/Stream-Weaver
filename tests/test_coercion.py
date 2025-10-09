@@ -1,8 +1,9 @@
-from stream_weaver.core.coercion import coerce_instance_by_fields
 import pathlib
 import sys
 
 import pytest
+
+from stream_weaver.core.coercion import coerce_instance_by_fields
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
