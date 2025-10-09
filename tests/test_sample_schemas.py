@@ -376,7 +376,7 @@ def _validate_avro_no_records(
 
     field_name = "price_decimal_bytes"
     expected_hex = "02 DD DE FA 4C"
-    expected_bytes = [2, 221, 222, 250, 76]
+    expected_bytes = [int(b, 16) for b in expected_hex.split()]
 
     assert len(load_result.fields) == 1
     spec = load_result.fields[0]
