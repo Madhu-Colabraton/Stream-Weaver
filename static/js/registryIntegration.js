@@ -298,7 +298,11 @@
         typeof safeRegistryState.selectedSubject === "string"
           ? safeRegistryState.selectedSubject.trim()
           : "";
-      if (targetSubject && selectedSubject && targetSubject !== selectedSubject) {
+      if (
+        targetSubject &&
+        selectedSubject &&
+        targetSubject !== selectedSubject
+      ) {
         return null;
       }
       const details = Array.isArray(safeRegistryState.versionDetails)

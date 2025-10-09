@@ -599,9 +599,7 @@ def _build_consumer_config(
     base_config = None
     if callable(builder):
         try:
-            base_config = builder(
-                client_properties, include_consumer_tuning=True
-            )
+            base_config = builder(client_properties, include_consumer_tuning=True)
         except TypeError:
             base_config = builder(client_properties)
     if not base_config and ConfluentConsumer is not None:

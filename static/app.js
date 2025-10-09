@@ -3275,7 +3275,11 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         typeof safeRegistryState.selectedSubject === "string"
           ? safeRegistryState.selectedSubject.trim()
           : "";
-      if (targetSubject && selectedSubject && targetSubject !== selectedSubject) {
+      if (
+        targetSubject &&
+        selectedSubject &&
+        targetSubject !== selectedSubject
+      ) {
         return null;
       }
       const details = Array.isArray(safeRegistryState.versionDetails)
@@ -6938,7 +6942,9 @@ async function ensureConsumerSchemaForMessage(options = {}) {
   }
 
   const currentSchemaId = normalizeSchemaIdValue(
-    CURRENT?.metadata?.schema_id ?? CURRENT?.metadata?.schemaId ?? CURRENT?.metadata?.id,
+    CURRENT?.metadata?.schema_id ??
+      CURRENT?.metadata?.schemaId ??
+      CURRENT?.metadata?.id,
   );
   if (
     currentSchemaId &&
@@ -6982,10 +6988,12 @@ async function ensureConsumerSchemaForMessage(options = {}) {
   if (!versionDetail) {
     const metadataResult = await ensureSubjectSchemaMetadata(subjectCandidate);
     if (!metadataResult || !metadataResult.ok) {
-      return metadataResult || {
-        ok: false,
-        reason: "schema-metadata-unavailable",
-      };
+      return (
+        metadataResult || {
+          ok: false,
+          reason: "schema-metadata-unavailable",
+        }
+      );
     }
     versionDetail = findVersionForSchemaId(schemaIdText, {
       subject: subjectCandidate,
@@ -6998,7 +7006,9 @@ async function ensureConsumerSchemaForMessage(options = {}) {
   }
 
   if (
-    (versionToLoad === null || versionToLoad === undefined || versionToLoad === "") &&
+    (versionToLoad === null ||
+      versionToLoad === undefined ||
+      versionToLoad === "") &&
     options.versionHint !== undefined &&
     options.versionHint !== null &&
     options.versionHint !== ""
@@ -7006,7 +7016,11 @@ async function ensureConsumerSchemaForMessage(options = {}) {
     versionToLoad = options.versionHint;
   }
 
-  if (versionToLoad === null || versionToLoad === undefined || versionToLoad === "") {
+  if (
+    versionToLoad === null ||
+    versionToLoad === undefined ||
+    versionToLoad === ""
+  ) {
     return { ok: false, reason: "schema-version-unresolved" };
   }
 
@@ -7642,11 +7656,7 @@ async function renderKafkaConsumerRecord(entry) {
         CURRENT?.metadata?.schemaId ??
         CURRENT?.metadata?.id,
     );
-    if (
-      schemaIdValue &&
-      currentSchemaId &&
-      schemaIdValue === currentSchemaId
-    ) {
+    if (schemaIdValue && currentSchemaId && schemaIdValue === currentSchemaId) {
       const fallbackSchema = buildSchemaPayloadFromCurrent();
       if (fallbackSchema) {
         schemaPayload = fallbackSchema;
@@ -7659,7 +7669,9 @@ async function renderKafkaConsumerRecord(entry) {
     if (ensureSchemaResult && !ensureSchemaResult.ok) {
       console.warn(
         "Unable to ensure schema for consumer message:",
-        ensureSchemaResult.reason || ensureSchemaResult.error || ensureSchemaResult,
+        ensureSchemaResult.reason ||
+          ensureSchemaResult.error ||
+          ensureSchemaResult,
       );
     }
   }
@@ -7675,7 +7687,9 @@ async function renderKafkaConsumerRecord(entry) {
     subject = metadata.subject.trim();
   }
   if (
-    (versionValue === undefined || versionValue === null || versionValue === "") &&
+    (versionValue === undefined ||
+      versionValue === null ||
+      versionValue === "") &&
     schemaMetadata &&
     schemaMetadata.version !== undefined &&
     schemaMetadata.version !== null &&
@@ -7684,7 +7698,9 @@ async function renderKafkaConsumerRecord(entry) {
     versionValue = schemaMetadata.version;
   }
   if (
-    (versionValue === undefined || versionValue === null || versionValue === "") &&
+    (versionValue === undefined ||
+      versionValue === null ||
+      versionValue === "") &&
     CURRENT.metadata &&
     CURRENT.metadata.version !== undefined &&
     CURRENT.metadata.version !== null &&
@@ -9189,7 +9205,11 @@ async function handleConsumerSubscribeEvent(event) {
       if (typeof detail.subject === "string" && detail.subject.trim()) {
         return detail.subject.trim();
       }
-      if (body && typeof body === "object" && typeof body.subject === "string") {
+      if (
+        body &&
+        typeof body === "object" &&
+        typeof body.subject === "string"
+      ) {
         const trimmedSubject = body.subject.trim();
         if (trimmedSubject) {
           return trimmedSubject;
@@ -16353,4 +16373,3 @@ if (
 
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
-
