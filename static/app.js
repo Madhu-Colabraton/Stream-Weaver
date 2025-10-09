@@ -12507,7 +12507,9 @@ function unwrapAvroUnionEnvelope(candidate, prefixSegments = []) {
     return { matched: false };
   }
 
-  const nonNullEntries = entries.filter(([, child]) => child !== null && child !== undefined);
+  const nonNullEntries = entries.filter(
+    ([, child]) => child !== null && child !== undefined,
+  );
   if (nonNullEntries.length === 0) {
     return { matched: true, value: null };
   }
@@ -12517,10 +12519,14 @@ function unwrapAvroUnionEnvelope(candidate, prefixSegments = []) {
 
   const [branchKeyRaw, branchValue] = nonNullEntries[0];
   const branchKey = String(branchKeyRaw);
-  const primitiveBranch = AVRO_UNION_PRIMITIVE_BRANCHES.has(branchKey.toLowerCase());
+  const primitiveBranch = AVRO_UNION_PRIMITIVE_BRANCHES.has(
+    branchKey.toLowerCase(),
+  );
   const namespacedBranch = branchKey.includes(".") || branchKey.includes("::");
   const capitalisedBranch =
-    prefixSegments.length > 0 && branchKey && branchKey[0] === branchKey[0].toUpperCase();
+    prefixSegments.length > 0 &&
+    branchKey &&
+    branchKey[0] === branchKey[0].toUpperCase();
 
   if (!primitiveBranch && !namespacedBranch && !capitalisedBranch) {
     return { matched: false };
@@ -16673,4 +16679,3 @@ if (
 
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
-
