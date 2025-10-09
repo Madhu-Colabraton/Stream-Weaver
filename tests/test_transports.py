@@ -496,7 +496,9 @@ def test_fetch_topic_partitions_handles_client_property_errors(
     )
 
 
-def test_fetch_topic_partitions_uses_admin_client(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_fetch_topic_partitions_uses_admin_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     transport = KafkaTransport(env={})
     transport._load_error = None
 

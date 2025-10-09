@@ -591,9 +591,7 @@ def test_kafka_producer_topics_endpoint_returns_subject_topics(client, monkeypat
     assert candidates["stream-weaver.customer-value"][0]["strategy"] == "configured"
 
 
-def test_kafka_producer_topics_excludes_missing_partition_topics(
-    client, monkeypatch
-):
+def test_kafka_producer_topics_excludes_missing_partition_topics(client, monkeypatch):
     session = InMemorySchemaRegistrySession(SAMPLE_REGISTRY_SCHEMAS)
     session_id = SESSION_STORE.create(session, session_id="topics-missing-partitions")
 
@@ -633,7 +631,10 @@ def test_kafka_producer_topics_handles_kafka_python_syntax_error(client, monkeyp
     )
     session_id = SESSION_STORE.create(session, session_id="topics-syntax-error")
 
-    from stream_weaver.apps import topics as topics_module, transports as transports_module
+    from stream_weaver.apps import (
+        topics as topics_module,
+        transports as transports_module,
+    )
 
     def boom(_self, _config):
         raise SyntaxError("bad syntax")
@@ -664,7 +665,10 @@ def test_kafka_producer_topics_handles_client_property_errors(client):
     session.client_properties = "bootstrap.servers=localhost:9092"
     session_id = SESSION_STORE.create(session, session_id="topics-client-properties")
 
-    from stream_weaver.apps import topics as topics_module, transports as transports_module
+    from stream_weaver.apps import (
+        topics as topics_module,
+        transports as transports_module,
+    )
 
     original_error = transports_module.KAFKA_TRANSPORT._load_error
     transports_module.KAFKA_TRANSPORT._load_error = None
@@ -883,7 +887,10 @@ def test_kafka_consumer_topics_endpoint_returns_subject_topics(client, monkeypat
     )
     session_id = SESSION_STORE.create(session, session_id="consumer-topics-session")
 
-    from stream_weaver.apps import topics as topics_module, transports as transports_module
+    from stream_weaver.apps import (
+        topics as topics_module,
+        transports as transports_module,
+    )
 
     def fake_fetch_partitions(self, topics, *, client_properties=None):
         available = {
