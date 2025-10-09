@@ -390,7 +390,8 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
                 continue
             if capacity > 0:
                 return capacity
-            return None
+            if capacity > 0:
+                return capacity
         return None
 
     def _cache_lookup(self, key: str) -> Optional[Mapping[str, Any]]:
