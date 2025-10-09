@@ -10901,34 +10901,86 @@ function base64DecodedLength(str) {
   return (str.length / 4) * 3 - padding;
 }
 
+const RX_ASCII_WHITESPACE = /[\t\n\f\r\v ]+/g;
+
 function decodeBase64ToBytes(str) {
   const raw = typeof str === "string" ? str.trim() : "";
   if (raw === "") return [];
-  const prefixMatch = /^base64:/i.test(raw);
-  const payload = prefixMatch ? raw.slice(7).trim() : raw;
-  if (payload === "") return [];
-  if (payload.length % 4 !== 0) {
-    throw new Error("Invalid base64 length");
-  }
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(payload)) {
-    throw new Error("Invalid base64 alphabet");
-  }
 
-  if (typeof atob === "function") {
-    const binary = atob(payload);
-    const out = new Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      out[i] = binary.charCodeAt(i);
+  const segments = [];
+  if (/base64:/i.test(raw)) {
+    const sanitized = raw.replace(RX_ASCII_WHITESPACE, "");
+    if (sanitized === "") {
+      throw new Error("Invalid base64 alphabet");
     }
-    return out;
+    const lower = sanitized.toLowerCase();
+    let cursor = 0;
+    while (cursor < sanitized.length) {
+      const prefixIndex = lower.indexOf("base64:", cursor);
+      if (prefixIndex === -1) {
+        const leftover = sanitized.slice(cursor);
+        if (leftover !== "") {
+          throw new Error("Invalid base64 alphabet");
+        }
+        break;
+      }
+      if (prefixIndex !== cursor) {
+        throw new Error("Invalid base64 alphabet");
+      }
+      const segmentStart = prefixIndex + 7;
+      const nextPrefix = lower.indexOf("base64:", segmentStart);
+      const segment =
+        nextPrefix === -1
+          ? sanitized.slice(segmentStart)
+          : sanitized.slice(segmentStart, nextPrefix);
+      if (segment === "") {
+        throw new Error("Invalid base64 alphabet");
+      }
+      segments.push(segment);
+      if (nextPrefix === -1) {
+        cursor = sanitized.length;
+      } else {
+        cursor = nextPrefix;
+      }
+    }
+  } else {
+    const collapsed = raw.replace(RX_ASCII_WHITESPACE, "");
+    if (collapsed !== "") {
+      segments.push(collapsed);
+    }
   }
 
-  if (typeof Buffer !== "undefined") {
-    const buf = Buffer.from(payload, "base64");
-    return Array.from(buf.values());
+  if (segments.length === 0) {
+    return [];
   }
 
-  throw new Error("Base64 decoder unavailable");
+  const output = [];
+  segments.forEach((payload) => {
+    if (payload.length % 4 !== 0) {
+      throw new Error("Invalid base64 length");
+    }
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(payload)) {
+      throw new Error("Invalid base64 alphabet");
+    }
+
+    if (typeof atob === "function") {
+      const binary = atob(payload);
+      for (let i = 0; i < binary.length; i += 1) {
+        output.push(binary.charCodeAt(i));
+      }
+      return;
+    }
+
+    if (typeof Buffer !== "undefined") {
+      const buf = Buffer.from(payload, "base64");
+      buf.forEach((byte) => output.push(byte));
+      return;
+    }
+
+    throw new Error("Base64 decoder unavailable");
+  });
+
+  return output;
 }
 
 function encodeBytesToBase64(bytes) {
@@ -11377,6 +11429,18 @@ function parseDecimalByteInputFromString(literal, details) {
   }
   const normalizedDecimal = normalizeDecimalInput(trimmed, details.decimalMeta);
   if (!normalizedDecimal) {
+    try {
+      const bytes = decodeBase64ToBytes(trimmed);
+      if (bytes && bytes.length > 0) {
+        return {
+          bytes,
+          hex: prefillBytesToHexString(bytes),
+          source: "base64",
+        };
+      }
+    } catch {
+      // Ignore invalid base64 input and fall back to decimal parsing failure.
+    }
     return null;
   }
   const bytes = decimalNormalizedToBytes(normalizedDecimal.normalized, details);
