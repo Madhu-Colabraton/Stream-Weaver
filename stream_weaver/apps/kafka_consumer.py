@@ -10,15 +10,15 @@ import threading
 import time
 from collections import deque
 from contextlib import suppress
-from dataclasses import dataclass, field
 from copy import deepcopy
+from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Any, Deque, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-from flask import Blueprint, current_app, jsonify, render_template, request, url_for
-from werkzeug.routing import BuildError
-
 from fastavro import parse_schema, schemaless_reader
+from flask import Blueprint, current_app, jsonify, render_template, request, url_for
+from server.validate_export import _normalize_avro_nulls, _normalize_avro_preview_types
+from werkzeug.routing import BuildError
 
 from stream_weaver.core import (
     FetchError,
@@ -37,8 +37,6 @@ from .session_helpers import extract_session_id, resolve_session_from_query
 from .topics import collect_subject_topics
 from .transports import KAFKA_TRANSPORT, TRANSPORT
 from .workflows import ConsumerWorkflow
-
-from server.validate_export import _normalize_avro_nulls, _normalize_avro_preview_types
 
 try:  # pragma: no cover - optional dependency
     from confluent_kafka import (
@@ -1581,9 +1579,8 @@ def _find_next_message(
             except (TypeError, ValueError):
                 payload["value"] = decoded_instance
         avro_bytes = avro_details.get("bytes")
-        if (
-            (decoded_instance is not None or avro_schema_id is not None)
-            and isinstance(avro_bytes, (bytes, bytearray))
+        if (decoded_instance is not None or avro_schema_id is not None) and isinstance(
+            avro_bytes, (bytes, bytearray)
         ):
             try:
                 payload.setdefault(
