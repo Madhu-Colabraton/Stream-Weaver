@@ -19,6 +19,7 @@ import importlib
 import json
 import pathlib
 import sys
+import types
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from io import BytesIO
@@ -528,7 +529,7 @@ def test_registry_viewer_load(client, registry_session_id):
     assert payload["metadata"]["session"] == registry_session_id
 
 
-def test_kafka_producer_topics_endpoint_returns_subject_topics(client):
+def test_kafka_producer_topics_endpoint_returns_subject_topics(client, monkeypatch):
     properties = {
         "streamweaver.producer.topic.stream-weaver.customer-value": "customers-topic",
         "streamweaver.producer.topic": "default-topic",
@@ -539,9 +540,30 @@ def test_kafka_producer_topics_endpoint_returns_subject_topics(client):
     )
     session_id = SESSION_STORE.create(session, session_id="topics-session")
 
+    from stream_weaver.apps import topics as topics_module
+
+    calls: list[list[str]] = []
+
+    def fake_fetch_partitions(self, topics, *, client_properties=None):
+        calls.append(list(topics))
+        available = {
+            "stream-weaver.customer": 4,
+            "stream-weaver.order": 2,
+        }
+        return {topic: available[topic] for topic in topics if topic in available}
+
+    import types
+
+    monkeypatch.setattr(
+        topics_module.KAFKA_TRANSPORT,
+        "fetch_topic_partitions",
+        types.MethodType(fake_fetch_partitions, topics_module.KAFKA_TRANSPORT),
+    )
+
     response = client.get(f"/kafka-producer/api/topics?session={session_id}")
     assert response.status_code == 200
     payload = response.get_json()
+    assert calls, "expected fetch_topic_partitions to be invoked"
     assert payload["session"] == session_id
     assert payload["topics"] == ["stream-weaver.customer", "stream-weaver.order"]
     assert (
@@ -551,7 +573,10 @@ def test_kafka_producer_topics_endpoint_returns_subject_topics(client):
     assert (
         payload["subject_topics"]["stream-weaver.order-json"] == "stream-weaver.order"
     )
-    assert payload["topic_partitions"] == {}
+    assert payload["topic_partitions"] == {
+        "stream-weaver.customer": 4,
+        "stream-weaver.order": 2,
+    }
     candidates = payload["subject_topic_candidates"]
     assert (
         candidates["stream-weaver.customer-value"][0]["topic"]
@@ -564,6 +589,39 @@ def test_kafka_producer_topics_endpoint_returns_subject_topics(client):
         == "stream-weaver.customer"
     )
     assert candidates["stream-weaver.customer-value"][0]["strategy"] == "configured"
+
+
+def test_kafka_producer_topics_excludes_missing_partition_topics(client, monkeypatch):
+    session = InMemorySchemaRegistrySession(SAMPLE_REGISTRY_SCHEMAS)
+    session_id = SESSION_STORE.create(session, session_id="topics-missing-partitions")
+
+    from stream_weaver.apps import topics as topics_module
+
+    def fake_fetch_partitions(self, topics, *, client_properties=None):
+        return {"stream-weaver.customer": 3}
+
+    import types
+
+    monkeypatch.setattr(
+        topics_module.KAFKA_TRANSPORT,
+        "fetch_topic_partitions",
+        types.MethodType(fake_fetch_partitions, topics_module.KAFKA_TRANSPORT),
+    )
+
+    response = client.get(f"/kafka-producer/api/topics?session={session_id}")
+    assert response.status_code == 200
+    payload = response.get_json()
+
+    assert payload["topics"] == ["stream-weaver.customer"]
+    assert payload["topic_partitions"] == {"stream-weaver.customer": 3}
+    assert payload["subject_topics"] == {
+        "stream-weaver.customer-value": "stream-weaver.customer"
+    }
+    assert payload["subject_topic_candidates"] == {
+        "stream-weaver.customer-value": [
+            {"topic": "stream-weaver.customer", "strategy": "topic-name"}
+        ]
+    }
 
 
 def test_kafka_producer_topics_handles_kafka_python_syntax_error(client, monkeypatch):
@@ -573,7 +631,10 @@ def test_kafka_producer_topics_handles_kafka_python_syntax_error(client, monkeyp
     )
     session_id = SESSION_STORE.create(session, session_id="topics-syntax-error")
 
-    from stream_weaver.apps import transports as transports_module
+    from stream_weaver.apps import (
+        topics as topics_module,
+        transports as transports_module,
+    )
 
     def boom(_self, _config):
         raise SyntaxError("bad syntax")
@@ -587,7 +648,7 @@ def test_kafka_producer_topics_handles_kafka_python_syntax_error(client, monkeyp
 
     assert response.status_code == 200
     payload = response.get_json()
-    assert payload["topics"] == ["stream-weaver.customer"]
+    assert payload["topics"] == []
     assert payload["topic_partitions"] == {}
     assert payload["subject_topics"][subject] == "stream-weaver.customer"
     assert transports_module.KAFKA_TRANSPORT._load_error in {
@@ -604,7 +665,10 @@ def test_kafka_producer_topics_handles_client_property_errors(client):
     session.client_properties = "bootstrap.servers=localhost:9092"
     session_id = SESSION_STORE.create(session, session_id="topics-client-properties")
 
-    from stream_weaver.apps import transports as transports_module
+    from stream_weaver.apps import (
+        topics as topics_module,
+        transports as transports_module,
+    )
 
     original_error = transports_module.KAFKA_TRANSPORT._load_error
     transports_module.KAFKA_TRANSPORT._load_error = None
@@ -616,7 +680,7 @@ def test_kafka_producer_topics_handles_client_property_errors(client):
 
     assert response.status_code == 200
     payload = response.get_json()
-    assert payload["topics"] == ["stream-weaver.customer"]
+    assert payload["topics"] == []
     assert payload["topic_partitions"] == {}
     assert payload["subject_topics"][subject] == "stream-weaver.customer"
     try:
@@ -812,7 +876,7 @@ def test_kafka_producer_send_normalises_app_properties(
     assert normalised.get("avro", {}).get("entries") == {"alpha": "1"}
 
 
-def test_kafka_consumer_topics_endpoint_returns_subject_topics(client):
+def test_kafka_consumer_topics_endpoint_returns_subject_topics(client, monkeypatch):
     properties = {
         "streamweaver.producer.topic.stream-weaver.customer-value": "customers-topic",
         "streamweaver.producer.topic": "default-topic",
@@ -822,6 +886,26 @@ def test_kafka_consumer_topics_endpoint_returns_subject_topics(client):
         client_properties=properties,
     )
     session_id = SESSION_STORE.create(session, session_id="consumer-topics-session")
+
+    from stream_weaver.apps import (
+        topics as topics_module,
+        transports as transports_module,
+    )
+
+    def fake_fetch_partitions(self, topics, *, client_properties=None):
+        available = {
+            "stream-weaver.customer": 4,
+            "stream-weaver.order": 2,
+        }
+        return {topic: available[topic] for topic in topics if topic in available}
+
+    import types
+
+    monkeypatch.setattr(
+        topics_module.KAFKA_TRANSPORT,
+        "fetch_topic_partitions",
+        types.MethodType(fake_fetch_partitions, topics_module.KAFKA_TRANSPORT),
+    )
 
     response = client.get(f"/kafka-consumer/api/topics?session={session_id}")
     assert response.status_code == 200
@@ -835,7 +919,10 @@ def test_kafka_consumer_topics_endpoint_returns_subject_topics(client):
     assert (
         payload["subject_topics"]["stream-weaver.order-json"] == "stream-weaver.order"
     )
-    assert payload["topic_partitions"] == {}
+    assert payload["topic_partitions"] == {
+        "stream-weaver.customer": 4,
+        "stream-weaver.order": 2,
+    }
 
 
 def test_kafka_consumer_topics_handles_schema_registry_connection_error(
