@@ -1,0 +1,11 @@
+    {
+      "name": "price_decimal_bytes",
+      "type": {
+        "type": "bytes",
+        "logicalType": "decimal",
+        "precision": 38,
+        "scale": 4
+      },
+      "doc": "Decimal stored in bytes (big-endian two's complement).",
+      "default": "\u0002\u00dd\u00de\u00fa\u004c"
+    }
