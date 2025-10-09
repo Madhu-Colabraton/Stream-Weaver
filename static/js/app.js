@@ -10121,6 +10121,11 @@ if (btnRegenerate) {
       return;
     }
 
+    const validation = enforceFormValidity();
+    if (!validation?.ok) {
+      return;
+    }
+
     CURRENT.regenerateHits = (CURRENT.regenerateHits + 1) >>> 0;
     try {
       CURRENT.seedBase = prefillComputeDynamicSeedBase({
