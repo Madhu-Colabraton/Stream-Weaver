@@ -5,7 +5,6 @@ from __future__ import annotations
 from importlib import import_module
 from typing import Dict, Iterable, Iterator, Tuple
 
-
 _BLUEPRINT_NAMES: Dict[str, str] = {
     "landing": "landing",
     "schema_studio": "schema_studio",
