@@ -7,20 +7,20 @@ from typing import Iterable, Optional
 
 from flask import Flask, current_app
 
-from .apps import (
-    kafka_consumer,
-    kafka_producer,
-    kafka_registry_schema_viewer,
-    landing,
-    schema_studio,
-)
-
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 def create_app(
     config: Optional[dict] = None, *, enable: Optional[Iterable[str]] = None
 ) -> Flask:
+    from .apps import (
+        kafka_consumer,
+        kafka_producer,
+        kafka_registry_schema_viewer,
+        landing,
+        schema_studio,
+    )
+
     app = Flask(
         __name__,
         static_folder=str(BASE_DIR / "static"),

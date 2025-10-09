@@ -1,23 +1,5 @@
 """Shared workflow core for Stream-Weaver applications."""
 
-from .errors import (
-    DeliveryError,
-    FetchError,
-    FieldValidationError,
-    SchemaProcessingError,
-    WorkflowError,
-)
-from .types import (
-    AvroContainerPreview,
-    DeliveryResult,
-    MessagingDetection,
-    SchemaFetchResult,
-    SchemaSource,
-    WorkflowExportResult,
-    WorkflowLoadResult,
-)
-from .workflow import SchemaWorkflow
-
 __all__ = [
     "SchemaWorkflow",
     "AvroContainerPreview",
@@ -33,3 +15,36 @@ __all__ = [
     "SchemaProcessingError",
     "DeliveryError",
 ]
+
+
+def __getattr__(name):
+    if name == "SchemaWorkflow":
+        from .workflow import SchemaWorkflow as obj
+
+        return obj
+
+    if name in {
+        "DeliveryError",
+        "FetchError",
+        "FieldValidationError",
+        "SchemaProcessingError",
+        "WorkflowError",
+    }:
+        from . import errors as module
+
+        return getattr(module, name)
+
+    if name in {
+        "AvroContainerPreview",
+        "DeliveryResult",
+        "MessagingDetection",
+        "SchemaFetchResult",
+        "SchemaSource",
+        "WorkflowExportResult",
+        "WorkflowLoadResult",
+    }:
+        from . import types as module
+
+        return getattr(module, name)
+
+    raise AttributeError(name)
