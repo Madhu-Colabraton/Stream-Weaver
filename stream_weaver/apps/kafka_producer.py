@@ -400,11 +400,18 @@ def api_send():
     if not isinstance(flattened_schema, dict):
         return jsonify(error="Provide the flattened schema from the tree pane."), 400
 
+    dummy_envelope = payload.get("dummy_envelope")
+
     if not isinstance(instance, dict):
         return jsonify(error="Instance must be a JSON object."), 400
 
     try:
-        validated = workflow.prepare_instance(kind_value, flattened_schema, instance)
+        validated = workflow.prepare_instance(
+            kind_value,
+            flattened_schema,
+            instance,
+            dummy_envelope=dummy_envelope,
+        )
     except FieldValidationError as exc:
         return jsonify(error=str(exc)), 400
 
@@ -424,6 +431,7 @@ def api_send():
             kind_value,
             flattened_schema,
             validated,
+            dummy_envelope=dummy_envelope,
             app_properties=normalised_app_properties,
             transport_options={
                 "session_id": session_id,

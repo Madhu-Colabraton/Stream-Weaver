@@ -258,13 +258,16 @@ def api_export():
     payload = request.get_json(force=True, silent=False)
     kind = payload.get("kind")
     schema = payload.get("flattened_schema") or {}
+    dummy_envelope = payload.get("dummy_envelope")
     instance = payload.get("instance") or {}
 
     if kind not in {"json", "avro"}:
         return jsonify(error="Invalid 'kind'. Must be 'json' or 'avro'."), 400
 
     try:
-        export_result = workflow.export(kind, schema, instance)
+        export_result = workflow.export(
+            kind, schema, instance, dummy_envelope=dummy_envelope
+        )
     except FieldValidationError as exc:
         return jsonify(error=str(exc)), 400
 

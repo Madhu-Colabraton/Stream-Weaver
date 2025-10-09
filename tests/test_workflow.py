@@ -50,6 +50,43 @@ def test_workflow_load_and_export_json():
     assert export_result.delivery.mimetype == "application/json"
 
 
+def test_workflow_load_field_only_json_schema():
+    schema = {
+        "properties": {
+            "order_id": {"type": "string"},
+            "amount": {"type": "number"},
+        },
+        "required": ["order_id", "amount"],
+    }
+
+    workflow = SchemaWorkflow()
+    load_result = workflow.load(SchemaSource(inline=json.dumps(schema)))
+
+    # Internal flattened schema gains a synthetic object type while the response
+    # preserves the original field-only shape.
+    assert load_result.flattened_schema.get("type") == "object"
+    response_payload = load_result.as_dict()
+    assert response_payload["flattened_schema"] == schema
+    assert response_payload["dummy_envelope"]["active"] is True
+    assert response_payload["dummy_envelope"].get("protocol") == "json"
+
+    field_names = {field["name"] for field in load_result.fields}
+    assert field_names == {"order_id", "amount"}
+
+    export_result = workflow.export(
+        load_result.kind,
+        response_payload["flattened_schema"],
+        {"order_id": "abc-123", "amount": "42.5"},
+        dummy_envelope=response_payload["dummy_envelope"],
+    )
+
+    assert export_result.validated_instance == {
+        "order_id": "abc-123",
+        "amount": 42.5,
+    }
+    assert response_payload["flattened_schema"] == schema
+
+
 def test_workflow_preserves_json_const_fields():
     schema = {
         "type": "object",
@@ -171,6 +208,40 @@ def test_workflow_load_avro_with_comments():
     fields = result.flattened_schema["fields"]
     assert any(field["name"] == "order_id" for field in fields)
     assert any(field["name"] == "amount" for field in fields)
+
+
+def test_workflow_load_field_only_avro_schema():
+    schema = {
+        "fields": [
+            {"name": "order_id", "type": "string"},
+            {"name": "amount", "type": "double"},
+        ]
+    }
+
+    workflow = SchemaWorkflow()
+    load_result = workflow.load(SchemaSource(inline=json.dumps(schema)))
+
+    assert load_result.flattened_schema.get("type") == "record"
+    response_payload = load_result.as_dict()
+    assert response_payload["flattened_schema"] == schema
+    dummy_info = response_payload["dummy_envelope"]
+    assert dummy_info["active"] is True
+    assert dummy_info.get("protocol") == "avro"
+
+    field_names = {field["name"] for field in load_result.fields}
+    assert field_names == {"order_id", "amount"}
+
+    export_result = workflow.export(
+        load_result.kind,
+        response_payload["flattened_schema"],
+        {"order_id": "abc-123", "amount": 42.5},
+        dummy_envelope=dummy_info,
+    )
+
+    assert export_result.validated_instance == {
+        "order_id": "abc-123",
+        "amount": 42.5,
+    }
 
 
 def test_workflow_resolves_fully_qualified_avro_named_type():

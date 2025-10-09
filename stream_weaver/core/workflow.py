@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import inspect
 import traceback
 from collections import OrderedDict
 from copy import deepcopy
@@ -212,17 +213,28 @@ class SchemaWorkflow:
 
         return "".join(chars)
 
-    @staticmethod
     def build_view_model(
-        kind: str, flattened_schema: Dict[str, Any]
+        self, kind: str, flattened_schema: Dict[str, Any]
     ) -> WorkflowLoadResult:
-        ast = normalize_to_ordered_ast(flattened_schema, kind)
+        (
+            effective_schema,
+            dummy_envelope,
+            display_schema,
+        ) = self._ensure_schema_envelope(kind, flattened_schema)
+
+        ast_source = display_schema if display_schema is not None else effective_schema
+        ast = normalize_to_ordered_ast(ast_source, kind)
         if kind == "json":
-            fields = build_json_field_specs(flattened_schema)
+            fields = build_json_field_specs(effective_schema)
         else:
-            fields = build_avro_field_specs(flattened_schema)
+            fields = build_avro_field_specs(effective_schema)
         return WorkflowLoadResult(
-            kind=kind, flattened_schema=flattened_schema, ast=ast, fields=fields
+            kind=kind,
+            flattened_schema=effective_schema,
+            ast=ast,
+            fields=fields,
+            dummy_envelope=dummy_envelope,
+            display_schema=display_schema,
         )
 
     def load(self, source: SchemaSource) -> WorkflowLoadResult:
@@ -237,11 +249,18 @@ class SchemaWorkflow:
     # --------- A5 ---------
     @staticmethod
     def prepare_instance(
-        kind: str, schema: Dict[str, Any], instance: Dict[str, Any]
+        kind: str,
+        schema: Dict[str, Any],
+        instance: Dict[str, Any],
+        *,
+        dummy_envelope: Dict[str, Any] | None = None,
     ) -> Dict[str, Any]:
+        effective_schema, _ = SchemaWorkflow._resolve_effective_schema(
+            kind, schema, dummy_envelope
+        )
         try:
-            coerced = coerce_instance_by_fields(kind, schema, instance)
-            validated = validate_and_render_export(kind, schema, coerced)
+            coerced = coerce_instance_by_fields(kind, effective_schema, instance)
+            validated = validate_and_render_export(kind, effective_schema, coerced)
         except ValueError as exc:
             message = str(exc) or "Validation failed"
             raise FieldValidationError(message) from exc
@@ -251,8 +270,15 @@ class SchemaWorkflow:
     # --------- A6 ---------
     @staticmethod
     def deliver(
-        kind: str, schema: Dict[str, Any], instance: Dict[str, Any]
+        kind: str,
+        schema: Dict[str, Any],
+        instance: Dict[str, Any],
+        *,
+        dummy_envelope: Dict[str, Any] | None = None,
     ) -> DeliveryResult:
+        effective_schema, _ = SchemaWorkflow._resolve_effective_schema(
+            kind, schema, dummy_envelope
+        )
         if kind == "json":
             payload = json.dumps(instance, indent=2, ensure_ascii=False).encode("utf-8")
             return DeliveryResult(
@@ -260,7 +286,7 @@ class SchemaWorkflow:
             )
 
         try:
-            prepared = prepare_named_types_for_parsing(schema)
+            prepared = prepare_named_types_for_parsing(effective_schema)
             parsed = parse_schema(prepared)
             buffer = BytesIO()
             avro_writer(buffer, parsed, [instance])
@@ -270,7 +296,10 @@ class SchemaWorkflow:
             )
         except Exception as exc:
             payload, header = build_debug_zip_bytes(
-                kind, schema, instance, f"Writer error: {type(exc).__name__}: {exc}"
+                kind,
+                effective_schema,
+                instance,
+                f"Writer error: {type(exc).__name__}: {exc}",
             )
             headers = {"X-Validation-Error": header}
             raise DeliveryError(
@@ -384,30 +413,197 @@ class SchemaWorkflow:
         return fetch_result.text
 
     def export(
-        self, kind: str, schema: Dict[str, Any], instance: Dict[str, Any]
+        self,
+        kind: str,
+        schema: Dict[str, Any],
+        instance: Dict[str, Any],
+        *,
+        dummy_envelope: Dict[str, Any] | None = None,
     ) -> WorkflowExportResult:
         validated: Dict[str, Any] = instance
         try:
-            validated = self.prepare_instance(kind, schema, instance)
-            delivery = self.deliver(kind, schema, validated)
+            validated = self._call_prepare_instance(
+                kind, schema, instance, dummy_envelope
+            )
+            delivery = self._call_deliver(kind, schema, validated, dummy_envelope)
         except FieldValidationError:
             raise
         except DeliveryError as exc:
+            effective_schema = self._resolve_effective_schema(
+                kind, schema, dummy_envelope
+            )[0]
             delivery = self._build_debug_delivery(
                 kind,
-                schema,
+                effective_schema,
                 validated,
                 self._format_delivery_error(exc),
                 exc.headers,
             )
         except Exception as exc:
+            effective_schema = self._resolve_effective_schema(
+                kind, schema, dummy_envelope
+            )[0]
             delivery = self._build_debug_delivery(
                 kind,
-                schema,
+                effective_schema,
                 validated,
                 self._format_unexpected_error(exc),
             )
         return WorkflowExportResult(validated_instance=validated, delivery=delivery)
+
+    @staticmethod
+    def _resolve_effective_schema(
+        kind: str,
+        schema: Dict[str, Any],
+        dummy_envelope: Dict[str, Any] | None,
+    ) -> tuple[Dict[str, Any], Dict[str, Any] | None]:
+        if not dummy_envelope or not dummy_envelope.get("active"):
+            return schema, None
+
+        effective, metadata, _ = SchemaWorkflow._ensure_schema_envelope(kind, schema)
+        if metadata is None:
+            return schema, None
+        return effective, metadata
+
+    def _call_prepare_instance(
+        self,
+        kind: str,
+        schema: Dict[str, Any],
+        instance: Dict[str, Any],
+        dummy_envelope: Dict[str, Any] | None,
+    ) -> Dict[str, Any]:
+        prepare_callable = getattr(self, "prepare_instance")
+        accepts_dummy = True
+        try:
+            signature = inspect.signature(prepare_callable)
+        except (TypeError, ValueError):
+            signature = None
+        if signature is not None:
+            accepts_dummy = any(
+                param.kind == inspect.Parameter.VAR_KEYWORD or name == "dummy_envelope"
+                for name, param in signature.parameters.items()
+            )
+        if accepts_dummy:
+            return prepare_callable(
+                kind, schema, instance, dummy_envelope=dummy_envelope
+            )
+        return prepare_callable(kind, schema, instance)
+
+    def _call_deliver(
+        self,
+        kind: str,
+        schema: Dict[str, Any],
+        instance: Dict[str, Any],
+        dummy_envelope: Dict[str, Any] | None,
+    ) -> DeliveryResult:
+        deliver_callable = getattr(self, "deliver")
+        accepts_dummy = True
+        try:
+            signature = inspect.signature(deliver_callable)
+        except (TypeError, ValueError):
+            signature = None
+        if signature is not None:
+            accepts_dummy = any(
+                param.kind == inspect.Parameter.VAR_KEYWORD or name == "dummy_envelope"
+                for name, param in signature.parameters.items()
+            )
+        if accepts_dummy:
+            return deliver_callable(
+                kind, schema, instance, dummy_envelope=dummy_envelope
+            )
+        return deliver_callable(kind, schema, instance)
+
+    @staticmethod
+    def _ensure_schema_envelope(
+        kind: str, flattened_schema: Dict[str, Any]
+    ) -> tuple[Dict[str, Any], Dict[str, Any] | None, Dict[str, Any] | None]:
+        if kind == "json":
+            return SchemaWorkflow._ensure_json_envelope(flattened_schema)
+        if kind == "avro":
+            return SchemaWorkflow._ensure_avro_envelope(flattened_schema)
+        return flattened_schema, None, None
+
+    @staticmethod
+    def _ensure_json_envelope(
+        flattened_schema: Dict[str, Any],
+    ) -> tuple[Dict[str, Any], Dict[str, Any] | None, Dict[str, Any] | None]:
+        if not isinstance(flattened_schema, dict):
+            return flattened_schema, None, None
+
+        has_type = isinstance(flattened_schema.get("type"), str)
+        properties = flattened_schema.get("properties")
+        if has_type or not isinstance(properties, dict):
+            return flattened_schema, None, None
+
+        display_schema = deepcopy(flattened_schema)
+        effective_schema = deepcopy(flattened_schema)
+        effective_schema["type"] = "object"
+        metadata = {
+            "active": True,
+            "protocol": "json",
+        }
+        return effective_schema, metadata, display_schema
+
+    @staticmethod
+    def _ensure_avro_envelope(
+        flattened_schema: Dict[str, Any],
+    ) -> tuple[Dict[str, Any], Dict[str, Any] | None, Dict[str, Any] | None]:
+        dummy_name = "StreamWeaverRecord"
+        if isinstance(flattened_schema, list):
+            if flattened_schema and all(
+                isinstance(item, dict)
+                and "name" in item
+                and "type" in item
+                and not (
+                    isinstance(item.get("type"), str)
+                    and item["type"] in {"record", "enum", "fixed"}
+                    and any(
+                        key in item
+                        for key in (
+                            "fields",
+                            "symbols",
+                            "size",
+                        )
+                    )
+                )
+                for item in flattened_schema
+            ):
+                wrapped = OrderedDict(
+                    [
+                        ("type", "record"),
+                        ("name", dummy_name),
+                        ("fields", deepcopy(flattened_schema)),
+                    ]
+                )
+                metadata = {
+                    "active": True,
+                    "protocol": "avro",
+                    "record_name": dummy_name,
+                }
+                display_schema = deepcopy(flattened_schema)
+                return wrapped, metadata, display_schema
+            return flattened_schema, None, None
+
+        if not isinstance(flattened_schema, dict):
+            return flattened_schema, None, None
+
+        if isinstance(flattened_schema.get("type"), str):
+            return flattened_schema, None, None
+
+        fields = flattened_schema.get("fields")
+        if not isinstance(fields, list):
+            return flattened_schema, None, None
+
+        wrapped = OrderedDict([("type", "record")])
+        wrapped["name"] = dummy_name
+        for key, value in flattened_schema.items():
+            if key in {"type", "fields", "name"}:
+                continue
+            wrapped[key] = deepcopy(value)
+        wrapped["fields"] = deepcopy(fields)
+        metadata = {"active": True, "protocol": "avro", "record_name": dummy_name}
+        display_schema = deepcopy(flattened_schema)
+        return wrapped, metadata, display_schema
 
     @staticmethod
     def _build_debug_delivery(
