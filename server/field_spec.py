@@ -327,6 +327,23 @@ def build_avro_field_specs(schema: OrderedDict):
         _emit_or_recurse_avro_field(schema.get("type"), "", "", out, field_meta=schema)
         return out
 
+    if (
+        isinstance(schema, dict)
+        and "name" in schema
+        and "type" in schema
+        and not isinstance(schema.get("fields"), list)
+    ):
+        name = schema.get("name")
+        path_display, path_escaped = _join_path("", "", name)
+        _emit_or_recurse_avro_field(
+            schema.get("type"),
+            path_display,
+            path_escaped,
+            out,
+            field_meta=schema,
+        )
+        return out
+
     _walk_avro(
         schema,
         prefix_display="",
