@@ -5670,7 +5670,7 @@ function parseDecimalByteInputFromString(literal, details) {
   if (!normalizedDecimal) {
     try {
       const bytes = decodeBase64ToBytes(trimmed);
-      if (bytes) {
+      if (bytes && bytes.length > 0) {
         return {
           bytes,
           hex: prefillBytesToHexString(bytes),
