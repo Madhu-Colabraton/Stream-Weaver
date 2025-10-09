@@ -4,7 +4,7 @@ import logging
 import sys
 import types
 from pathlib import Path
-from typing import Any, Dict, List, Mapping
+from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 import pytest
 
@@ -494,6 +494,54 @@ def test_fetch_topic_partitions_handles_client_property_errors(
         "invalid client properties" in record.getMessage().lower()
         for record in caplog.records
     )
+
+
+def test_fetch_topic_partitions_uses_admin_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transport = KafkaTransport(env={})
+    transport._load_error = None
+
+    def fake_build_config(self, client_properties):
+        return {"bootstrap.servers": "localhost:9092"}
+
+    class DummyProducer:
+        pass
+
+    def fake_get_producer(self, config):
+        return DummyProducer()
+
+    admin_calls: List[Optional[Iterable[str]]] = []
+
+    def fake_fetch_with_admin(self, config, topics=None):
+        admin_calls.append(topics)
+        if topics is None:
+            return {}
+        return {topic: 7 for topic in topics}
+
+    monkeypatch.setattr(
+        KafkaTransport,
+        "_build_producer_config",
+        fake_build_config,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        KafkaTransport,
+        "_get_producer",
+        fake_get_producer,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        KafkaTransport,
+        "_fetch_partitions_with_admin_client",
+        fake_fetch_with_admin,
+        raising=False,
+    )
+
+    result = transport.fetch_topic_partitions(["orders"], client_properties={})
+
+    assert result == {"orders": 7}
+    assert admin_calls and admin_calls[-1] == ["orders"]
 
 
 def test_send_reports_client_property_errors(
