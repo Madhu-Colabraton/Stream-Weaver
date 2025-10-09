@@ -506,10 +506,7 @@ function buildPayloadForTransport(previewPayload) {
   ) {
     payload.flattened_schema = CURRENT.flattened_schema;
   }
-  if (
-    CURRENT?.dummy_envelope &&
-    typeof CURRENT.dummy_envelope === "object"
-  ) {
+  if (CURRENT?.dummy_envelope && typeof CURRENT.dummy_envelope === "object") {
     payload.dummy_envelope = { ...CURRENT.dummy_envelope };
   }
   if (CURRENT?.metadata && typeof CURRENT.metadata === "object") {

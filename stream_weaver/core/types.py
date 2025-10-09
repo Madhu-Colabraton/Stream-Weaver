@@ -58,7 +58,9 @@ class WorkflowLoadResult:
 
     def as_dict(self) -> Dict[str, Any]:
         flattened = (
-            self.display_schema if self.display_schema is not None else self.flattened_schema
+            self.display_schema
+            if self.display_schema is not None
+            else self.flattened_schema
         )
         data = {
             "kind": self.kind,

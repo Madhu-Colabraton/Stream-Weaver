@@ -425,9 +425,7 @@ class SchemaWorkflow:
             validated = self._call_prepare_instance(
                 kind, schema, instance, dummy_envelope
             )
-            delivery = self._call_deliver(
-                kind, schema, validated, dummy_envelope
-            )
+            delivery = self._call_deliver(kind, schema, validated, dummy_envelope)
         except FieldValidationError:
             raise
         except DeliveryError as exc:
@@ -482,8 +480,7 @@ class SchemaWorkflow:
             signature = None
         if signature is not None:
             accepts_dummy = any(
-                param.kind == inspect.Parameter.VAR_KEYWORD
-                or name == "dummy_envelope"
+                param.kind == inspect.Parameter.VAR_KEYWORD or name == "dummy_envelope"
                 for name, param in signature.parameters.items()
             )
         if accepts_dummy:
@@ -507,8 +504,7 @@ class SchemaWorkflow:
             signature = None
         if signature is not None:
             accepts_dummy = any(
-                param.kind == inspect.Parameter.VAR_KEYWORD
-                or name == "dummy_envelope"
+                param.kind == inspect.Parameter.VAR_KEYWORD or name == "dummy_envelope"
                 for name, param in signature.parameters.items()
             )
         if accepts_dummy:
@@ -529,7 +525,7 @@ class SchemaWorkflow:
 
     @staticmethod
     def _ensure_json_envelope(
-        flattened_schema: Dict[str, Any]
+        flattened_schema: Dict[str, Any],
     ) -> tuple[Dict[str, Any], Dict[str, Any] | None, Dict[str, Any] | None]:
         if not isinstance(flattened_schema, dict):
             return flattened_schema, None, None
@@ -550,7 +546,7 @@ class SchemaWorkflow:
 
     @staticmethod
     def _ensure_avro_envelope(
-        flattened_schema: Dict[str, Any]
+        flattened_schema: Dict[str, Any],
     ) -> tuple[Dict[str, Any], Dict[str, Any] | None, Dict[str, Any] | None]:
         dummy_name = "StreamWeaverRecord"
         if isinstance(flattened_schema, list):
