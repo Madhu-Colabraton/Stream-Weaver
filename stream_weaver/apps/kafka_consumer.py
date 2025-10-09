@@ -13,7 +13,18 @@ from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, field
 from io import BytesIO
-from typing import Any, Deque, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import (
+    Any,
+    Deque,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+)
 
 from fastavro import parse_schema, schemaless_reader
 from flask import Blueprint, current_app, jsonify, render_template, request, url_for
@@ -1129,6 +1140,76 @@ def _decode_message_value(raw_value: Any) -> Dict[str, Any]:
     return {"value": decoded}
 
 
+def _coerce_avro_schema_node(candidate: Any) -> Any:
+    if candidate is None:
+        return None
+
+    if isinstance(candidate, Mapping):
+        return dict(candidate)
+
+    if isinstance(candidate, list):
+        return [item for item in candidate]
+
+    if isinstance(candidate, tuple):
+        return [item for item in candidate]
+
+    if isinstance(candidate, (bytes, bytearray)):
+        try:
+            text = candidate.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+        return _coerce_avro_schema_node(text)
+
+    if isinstance(candidate, str):
+        stripped = candidate.strip()
+        if not stripped:
+            return candidate
+        try:
+            loaded = json.loads(stripped)
+        except ValueError:
+            return candidate
+        return loaded
+
+    return None
+
+
+def _fetch_registry_avro_schema(
+    subscription: "SubscriptionState", schema_id: Optional[int]
+) -> Any:
+    if schema_id is None:
+        return None
+
+    session_id = getattr(subscription, "session_id", None)
+    if not isinstance(session_id, str) or not session_id:
+        return None
+
+    try:
+        session = SESSION_STORE.get(session_id)
+    except KeyError:
+        return None
+
+    fetch_fn = getattr(session, "get_schema_by_id", None)
+    if not callable(fetch_fn):
+        return None
+
+    try:
+        payload = fetch_fn(schema_id)
+    except (SchemaRegistryError, SchemaRegistryConnectionError):
+        return None
+
+    if isinstance(payload, Mapping):
+        schema_type = payload.get("schemaType") or payload.get("schema_type")
+        if schema_type and str(schema_type).strip().lower() not in {"", "avro"}:
+            return None
+        schema_value = payload.get("schema")
+        document = _coerce_avro_schema_node(schema_value)
+        if document is not None:
+            return document
+        return _coerce_avro_schema_node(payload)
+
+    return _coerce_avro_schema_node(payload)
+
+
 def _decode_avro_consumer_value(
     subscription: "SubscriptionState", raw_value: Any
 ) -> Optional[Dict[str, Any]]:
@@ -1139,10 +1220,6 @@ def _decode_avro_consumer_value(
 
     kind = getattr(subscription, "kind", "")
     if not isinstance(kind, str) or kind.lower() != "avro":
-        return None
-
-    schema = getattr(subscription, "flattened_schema", None)
-    if not isinstance(schema, dict) or not schema:
         return None
 
     payload_bytes = bytes(raw_value)
@@ -1156,8 +1233,19 @@ def _decode_avro_consumer_value(
         else:
             payload_bytes = payload_bytes[5:]
 
+    registry_schema = _fetch_registry_avro_schema(subscription, schema_id)
+    subscription_schema = getattr(subscription, "flattened_schema", None)
+
+    schema_candidate = _coerce_avro_schema_node(registry_schema)
+    if schema_candidate is None:
+        schema_candidate = _coerce_avro_schema_node(subscription_schema)
+    preview_schema = _coerce_avro_schema_node(subscription_schema)
+
+    if schema_candidate is None:
+        return {"schema_id": schema_id, "bytes": bytes(raw_value)}
+
     try:
-        parsed_schema = parse_schema(schema)
+        parsed_schema = parse_schema(deepcopy(schema_candidate))
     except Exception:
         return {"schema_id": schema_id, "bytes": bytes(raw_value)}
 
@@ -1167,16 +1255,23 @@ def _decode_avro_consumer_value(
     except Exception:
         return {"schema_id": schema_id, "bytes": bytes(raw_value)}
 
-    preview_ready = datum
-    try:
-        preview_ready = _normalize_avro_preview_types(schema, deepcopy(datum))
-    except Exception:
-        preview_ready = deepcopy(datum)
+    schema_for_preview = preview_schema or schema_candidate
 
-    try:
-        normalized = _normalize_avro_nulls(schema, preview_ready)
-    except Exception:
-        normalized = preview_ready
+    preview_ready = deepcopy(datum)
+    if schema_for_preview is not None:
+        try:
+            preview_ready = _normalize_avro_preview_types(
+                schema_for_preview, deepcopy(datum)
+            )
+        except Exception:
+            preview_ready = deepcopy(datum)
+
+    normalized = preview_ready
+    if schema_for_preview is not None:
+        try:
+            normalized = _normalize_avro_nulls(schema_for_preview, preview_ready)
+        except Exception:
+            normalized = preview_ready
 
     return {
         "instance": normalized,

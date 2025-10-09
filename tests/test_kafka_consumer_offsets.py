@@ -201,6 +201,63 @@ def test_find_next_message_decodes_confluent_avro_payload() -> None:
     assert message_entry["metadata"]["schema_id"] == schema_id
 
 
+def test_decode_avro_prefers_registry_schema_id() -> None:
+    writer_schema = {
+        "type": "record",
+        "name": "LegacyCustomer",
+        "fields": [
+            {"name": "Name", "type": "string"},
+            {"name": "Address", "type": "string"},
+        ],
+    }
+    reader_schema = {
+        "type": "record",
+        "name": "LegacyCustomer",
+        "fields": [
+            {"name": "Name", "type": "string"},
+            {
+                "name": "Address",
+                "type": ["null", "string"],
+                "default": None,
+            },
+            {
+                "name": "Pincode",
+                "type": ["null", "int"],
+                "default": None,
+            },
+        ],
+    }
+    instance = {"Name": "Test Name", "Address": "Test Address"}
+    schema_id = 912
+    payload_bytes = _encode_avro_with_schema_id(
+        writer_schema, instance, schema_id
+    )
+
+    session = InMemorySchemaRegistrySession({"legacy": [json.dumps(reader_schema)]})
+    session.register_schema_id(schema_id, writer_schema)
+    session_id = SESSION_STORE.create(session, session_id="avro-schema-id")
+
+    subscription = kafka_consumer_module.SubscriptionState(
+        session_id=session_id,
+        topic="legacy-topic",
+        subject="legacy-value",
+        partition=0,
+        kind="avro",
+        flattened_schema=reader_schema,
+        consumer=None,
+    )
+
+    details = kafka_consumer_module._decode_avro_consumer_value(
+        subscription, payload_bytes
+    )
+    assert details is not None
+    assert details["schema_id"] == schema_id
+    assert details["bytes"] == payload_bytes
+    assert details["instance"]["Name"] == instance["Name"]
+    assert details["instance"]["Address"] == instance["Address"]
+    assert details["instance"]["Pincode"] is None
+
+
 def test_subscribe_beginning_replays_from_start(
     client: FlaskClient, registry_session_id: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
