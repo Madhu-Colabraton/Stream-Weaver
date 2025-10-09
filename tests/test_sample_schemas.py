@@ -8,8 +8,8 @@ file into a bespoke test function.
 """
 
 from __future__ import annotations
-from server.validate_export import _normalize_avro_nulls
 from stream_weaver.core.workflow import SchemaWorkflow
+from server.validate_export import _normalize_avro_nulls
 from stream_weaver.core.types import SchemaSource, WorkflowLoadResult
 from stream_weaver.core.errors import FieldValidationError
 from stream_weaver.core.coercion import coerce_instance_by_fields
@@ -362,6 +362,29 @@ def _validate_avro_union_placeholder(
     assert prepared.get("nullable_string") is None
 
 
+def _validate_avro_no_records(
+    workflow: SchemaWorkflow, load_result: WorkflowLoadResult, prefill: PrefillPayload
+) -> None:
+    """Ensure single-field Avro schemas expose byte defaults."""
+
+    field_name = "price_decimal_bytes"
+    expected_hex = "02 DD DE FA 4C"
+    expected_bytes = [2, 221, 222, 250, 76]
+
+    assert len(load_result.fields) == 1
+    spec = load_result.fields[0]
+    assert spec["name"] == field_name
+    assert spec["default"] == expected_hex
+
+    flat = prefill["flat"]
+    typed = prefill["typed"]
+    nested = prefill["nested"]
+
+    assert flat[field_name] == expected_hex
+    assert typed[field_name] == expected_bytes
+    assert nested[field_name] == expected_bytes
+
+
 def _validate_avro_record_z(
     workflow: SchemaWorkflow, load_result: WorkflowLoadResult, prefill: PrefillPayload
 ) -> None:
@@ -387,6 +410,7 @@ def _validate_avro_record_z(
 AVRO_SCHEMA_VALIDATORS: Dict[str, SchemaValidator] = {
     "avro_mega_root.avsc": _validate_avro_mega_root,
     "com.example.MyTest.RecordZ.avsc": _validate_avro_record_z,
+    "no-records.avsc": _validate_avro_no_records,
 }
 
 AVRO_ENUM_PLACEHOLDER_VALIDATORS: Dict[str, SchemaValidator] = {
