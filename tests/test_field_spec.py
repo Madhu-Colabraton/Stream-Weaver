@@ -290,6 +290,41 @@ def test_decimal_byte_defaults_preserve_original_bytes():
     assert balance_spec["default"] == "00 00 04 D2"
 
 
+def test_wrapped_single_avro_field_produces_specs() -> None:
+    schema = OrderedDict(
+        {
+            "type": "record",
+            "name": "StreamWeaverRecord",
+            "fields": [
+                OrderedDict(
+                    {
+                        "name": "price_decimal_bytes",
+                        "type": OrderedDict(
+                            {
+                                "type": "bytes",
+                                "logicalType": "decimal",
+                                "precision": 38,
+                                "scale": 4,
+                            }
+                        ),
+                        "doc": "Decimal stored in bytes (big-endian two's complement).",
+                        "default": "\u0002\u00dd\u00de\u00fa\u004c",
+                    }
+                )
+            ],
+        }
+    )
+
+    specs = build_avro_field_specs(schema)
+    by_name = _spec_by_name(specs)
+
+    assert "price_decimal_bytes" in by_name
+    price_spec = by_name["price_decimal_bytes"]
+    assert price_spec["type"] == "bytes"
+    assert price_spec.get("precision") == 38
+    assert price_spec.get("scale") == 4
+
+
 def test_avro_top_level_union_of_named_records_builds_field_specs() -> None:
     schema = json.loads(
         """

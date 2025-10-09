@@ -587,6 +587,42 @@ class SchemaWorkflow:
         if not isinstance(flattened_schema, dict):
             return flattened_schema, None, None
 
+        name = flattened_schema.get("name")
+        type_value = flattened_schema.get("type")
+        has_fields = isinstance(flattened_schema.get("fields"), list)
+
+        if (
+            isinstance(name, str)
+            and not has_fields
+            and type_value is not None
+            and not (
+                isinstance(type_value, str)
+                and type_value in {"record", "enum", "fixed"}
+                and any(
+                    key in flattened_schema
+                    for key in (
+                        "fields",
+                        "symbols",
+                        "size",
+                    )
+                )
+            )
+        ):
+            wrapped = OrderedDict(
+                [
+                    ("type", "record"),
+                    ("name", dummy_name),
+                    ("fields", [deepcopy(flattened_schema)]),
+                ]
+            )
+            metadata = {
+                "active": True,
+                "protocol": "avro",
+                "record_name": dummy_name,
+            }
+            display_schema = [deepcopy(flattened_schema)]
+            return wrapped, metadata, display_schema
+
         if isinstance(flattened_schema.get("type"), str):
             return flattened_schema, None, None
 
