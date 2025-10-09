@@ -13,6 +13,8 @@ from urllib.parse import unquote, urlparse
 
 from flask import Blueprint, jsonify, render_template, request
 
+from server.schema_infer import infer_schema_from_payload
+from server.schema_ref import flatten_refs_or_fail
 from stream_weaver.core import (
     FetchError,
     FieldValidationError,
@@ -23,9 +25,6 @@ from stream_weaver.core import (
     WorkflowLoadResult,
 )
 from stream_weaver.core.utils import enum_value
-
-from server.schema_infer import infer_schema_from_payload
-from server.schema_ref import flatten_refs_or_fail
 
 from .json_utils import json_safe_populated
 from .utils import send_delivery

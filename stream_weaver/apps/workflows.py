@@ -13,6 +13,8 @@ from typing import Any, Dict, Optional
 
 from fastavro import parse_schema, schemaless_writer
 
+from server.avro_schema import prepare_named_types_for_parsing
+from server.validate_export import _normalize_avro_preview_types
 from stream_weaver.core import (
     DeliveryResult,
     FetchError,
@@ -21,9 +23,6 @@ from stream_weaver.core import (
     SchemaWorkflow,
 )
 from stream_weaver.core.types import WorkflowLoadResult
-
-from server.avro_schema import prepare_named_types_for_parsing
-from server.validate_export import _normalize_avro_preview_types
 
 from .registry import (
     SESSION_STORE,

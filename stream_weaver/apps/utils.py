@@ -8,7 +8,8 @@ import math
 from io import BytesIO
 from typing import Any, Dict, Iterable, Mapping, Tuple
 
-from fastavro import reader as avro_reader, writer as avro_writer
+from fastavro import reader as avro_reader
+from fastavro import writer as avro_writer
 from fastavro.schema import parse_schema
 from flask import Response, current_app, send_file
 

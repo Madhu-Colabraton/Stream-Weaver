@@ -1,16 +1,18 @@
-from stream_weaver.apps.transports import TRANSPORT
-from stream_weaver.apps.registry import (
-    InMemorySchemaRegistrySession,
-    SESSION_STORE,
-)
-from stream_weaver.apps.kafka_consumer import SUBSCRIPTIONS
-from stream_weaver import create_app
-from flask.testing import FlaskClient
-import pytest
-import json
 import importlib
+import json
 import pathlib
 import sys
+
+import pytest
+from flask.testing import FlaskClient
+
+from stream_weaver import create_app
+from stream_weaver.apps.kafka_consumer import SUBSCRIPTIONS
+from stream_weaver.apps.registry import (
+    SESSION_STORE,
+    InMemorySchemaRegistrySession,
+)
+from stream_weaver.apps.transports import TRANSPORT
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
