@@ -13,13 +13,13 @@ name = "python"
   runtime_version = "3.x.x"
 
 [[transformers]]
-name = "prettier"
+name = "black"
 
 [[transformers]]
-name = "standardjs"
+name = "isort"
 
 [[transformers]]
 name = "ruff"
 
 [[transformers]]
-name = "autopep8"
+name = "prettier"
