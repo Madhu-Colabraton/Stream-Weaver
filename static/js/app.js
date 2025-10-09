@@ -6743,6 +6743,58 @@ function buildSpecByPath() {
   return specByPath;
 }
 
+const AVRO_UNION_PRIMITIVE_BRANCHES = new Set([
+  "boolean",
+  "bytes",
+  "double",
+  "fixed",
+  "float",
+  "int",
+  "long",
+  "map",
+  "null",
+  "record",
+  "string",
+]);
+
+function unwrapAvroUnionEnvelope(candidate, prefixSegments = []) {
+  if (!isPlainObject(candidate)) {
+    return { matched: false };
+  }
+
+  const entries = Object.entries(candidate);
+  if (entries.length === 0) {
+    return { matched: false };
+  }
+
+  const nonNullEntries = entries.filter(
+    ([, child]) => child !== null && child !== undefined,
+  );
+  if (nonNullEntries.length === 0) {
+    return { matched: true, value: null };
+  }
+  if (nonNullEntries.length > 1) {
+    return { matched: false };
+  }
+
+  const [branchKeyRaw, branchValue] = nonNullEntries[0];
+  const branchKey = String(branchKeyRaw);
+  const primitiveBranch = AVRO_UNION_PRIMITIVE_BRANCHES.has(
+    branchKey.toLowerCase(),
+  );
+  const namespacedBranch = branchKey.includes(".") || branchKey.includes("::");
+  const capitalisedBranch =
+    prefixSegments.length > 0 &&
+    branchKey &&
+    branchKey[0] === branchKey[0].toUpperCase();
+
+  if (!primitiveBranch && !namespacedBranch && !capitalisedBranch) {
+    return { matched: false };
+  }
+
+  return { matched: true, value: branchValue };
+}
+
 function flattenRecordForPrefill(value, prefix = [], out = {}) {
   if (!Array.isArray(prefix)) prefix = [];
 
@@ -6755,6 +6807,19 @@ function flattenRecordForPrefill(value, prefix = [], out = {}) {
       flattenRecordForPrefill(item, prefix.concat(String(index)), out);
     });
     return out;
+  }
+
+  if (isObject) {
+    const union = unwrapAvroUnionEnvelope(value, prefix);
+    if (union.matched) {
+      if (union.value === null || union.value === undefined) {
+        if (prefix.length > 0) {
+          out[prefix.join(".")] = null;
+        }
+        return out;
+      }
+      return flattenRecordForPrefill(union.value, prefix, out);
+    }
   }
 
   if (isObject && !Array.isArray(value)) {
