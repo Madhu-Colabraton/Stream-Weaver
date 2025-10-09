@@ -7,8 +7,8 @@ from copy import deepcopy
 from typing import Any, Dict, List, Optional, Set
 
 from flask import Blueprint, jsonify, render_template, request, url_for
-
 from server.validate_export import _normalize_avro_preview_types
+
 from stream_weaver.core import FieldValidationError, SchemaProcessingError
 
 from .json_utils import json_safe_data

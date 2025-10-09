@@ -13,7 +13,6 @@ from typing import Any, Dict
 from fastavro import reader as avro_reader
 from fastavro import writer as avro_writer
 from fastavro.schema import parse_schema
-
 from server.avro_schema import prepare_named_types_for_parsing
 from server.field_spec import build_avro_field_specs, build_json_field_specs
 from server.messaging_detect import detect_messaging_file
