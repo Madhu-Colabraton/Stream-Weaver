@@ -5163,34 +5163,63 @@ function base64DecodedLength(str) {
   return (str.length / 4) * 3 - padding;
 }
 
+const RX_ASCII_WHITESPACE = /[\t\n\f\r\v ]+/g;
+const RX_BASE64_SEGMENT =
+  /(?:base64:)?([A-Za-z0-9+/=\t\n\f\r\v ]+?)(?=(?:base64:)|$)/gi;
+
 function decodeBase64ToBytes(str) {
   const raw = typeof str === "string" ? str.trim() : "";
   if (raw === "") return [];
-  const prefixMatch = /^base64:/i.test(raw);
-  const payload = prefixMatch ? raw.slice(7).trim() : raw;
-  if (payload === "") return [];
-  if (payload.length % 4 !== 0) {
-    throw new Error("Invalid base64 length");
-  }
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(payload)) {
-    throw new Error("Invalid base64 alphabet");
-  }
 
-  if (typeof atob === "function") {
-    const binary = atob(payload);
-    const out = new Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      out[i] = binary.charCodeAt(i);
+  const segments = [];
+  if (/base64:/i.test(raw)) {
+    RX_BASE64_SEGMENT.lastIndex = 0;
+    let match;
+    while ((match = RX_BASE64_SEGMENT.exec(raw)) !== null) {
+      const [, segmentRaw] = match;
+      if (!segmentRaw) continue;
+      const segment = segmentRaw.replace(RX_ASCII_WHITESPACE, "");
+      if (segment === "") continue;
+      segments.push(segment);
     }
-    return out;
+  } else {
+    const collapsed = raw.replace(RX_ASCII_WHITESPACE, "");
+    if (collapsed !== "") {
+      segments.push(collapsed);
+    }
   }
 
-  if (typeof Buffer !== "undefined") {
-    const buf = Buffer.from(payload, "base64");
-    return Array.from(buf.values());
+  if (segments.length === 0) {
+    return [];
   }
 
-  throw new Error("Base64 decoder unavailable");
+  const output = [];
+  segments.forEach((payload) => {
+    if (payload.length % 4 !== 0) {
+      throw new Error("Invalid base64 length");
+    }
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(payload)) {
+      throw new Error("Invalid base64 alphabet");
+    }
+
+    if (typeof atob === "function") {
+      const binary = atob(payload);
+      for (let i = 0; i < binary.length; i += 1) {
+        output.push(binary.charCodeAt(i));
+      }
+      return;
+    }
+
+    if (typeof Buffer !== "undefined") {
+      const buf = Buffer.from(payload, "base64");
+      buf.forEach((byte) => output.push(byte));
+      return;
+    }
+
+    throw new Error("Base64 decoder unavailable");
+  });
+
+  return output;
 }
 
 function encodeBytesToBase64(bytes) {
@@ -5639,6 +5668,18 @@ function parseDecimalByteInputFromString(literal, details) {
   }
   const normalizedDecimal = normalizeDecimalInput(trimmed, details.decimalMeta);
   if (!normalizedDecimal) {
+    try {
+      const bytes = decodeBase64ToBytes(trimmed);
+      if (bytes) {
+        return {
+          bytes,
+          hex: prefillBytesToHexString(bytes),
+          source: "base64",
+        };
+      }
+    } catch {
+      // Ignore invalid base64 input and fall back to decimal parsing failure.
+    }
     return null;
   }
   const bytes = decimalNormalizedToBytes(normalizedDecimal.normalized, details);
