@@ -159,6 +159,42 @@ def test_schema_studio_load_and_export(client):
     assert export_response.mimetype == "application/json"
 
 
+def test_schema_studio_field_map_schema_export(client):
+    schema = json.dumps(
+        {
+            "order_id": {"type": "string"},
+            "amount": {"type": "number"},
+        }
+    )
+
+    data = {
+        "file": (BytesIO(schema.encode("utf-8")), "schema.json"),
+    }
+
+    load_response = client.post(
+        "/api/load", data=data, content_type="multipart/form-data"
+    )
+    assert load_response.status_code == 200
+    payload = load_response.get_json()
+    assert payload["dummy_envelope"]["active"] is True
+    assert payload["dummy_envelope"]["field_names"] == ["order_id", "amount"]
+    assert payload.get("original_schema") == json.loads(schema)
+
+    export_response = client.post(
+        "/api/export",
+        json={
+            "kind": payload["kind"],
+            "flattened_schema": payload["flattened_schema"],
+            "dummy_envelope": payload["dummy_envelope"],
+            "instance": {"order_id": "abc-123", "amount": "42.5"},
+        },
+    )
+    assert export_response.status_code == 200
+    assert export_response.mimetype == "application/json"
+    exported = json.loads(export_response.data.decode("utf-8"))
+    assert exported == {"order_id": "abc-123", "amount": 42.5}
+
+
 def test_schema_studio_load_uses_filename_when_title_missing(client):
     schema = json.dumps(
         {

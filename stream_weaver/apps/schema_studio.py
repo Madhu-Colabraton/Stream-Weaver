@@ -310,6 +310,9 @@ def _build_inferred_result(raw_text: str, metadata: dict[str, Any]):
 
 
 def _looks_like_raw_payload(result: WorkflowLoadResult) -> bool:
+    dummy = getattr(result, "dummy_envelope", None)
+    if isinstance(dummy, Mapping) and dummy.get("active"):
+        return False
     flattened = (
         result.display_schema
         if getattr(result, "display_schema", None) is not None

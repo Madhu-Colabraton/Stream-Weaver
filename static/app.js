@@ -2470,18 +2470,20 @@ function buildObjectSampleValue(spec, context) {
 }
 
 function resolveSchemaForField(spec) {
-  if (!spec || !CURRENT || !CURRENT.flattened_schema) return null;
+  if (!spec || !CURRENT) return null;
+  const rootSchema = CURRENT.effective_schema || CURRENT.flattened_schema;
+  if (!rootSchema) return null;
   const path = spec.path || spec.name;
   if (!path) return null;
   const kind = (CURRENT.kind || "").toLowerCase();
   const segments = splitPathSegments(path);
   if (kind === "avro") {
-    const schema = resolveAvroSubschema(CURRENT.flattened_schema, segments);
+    const schema = resolveAvroSubschema(rootSchema, segments);
     if (!schema) return null;
     return { schema, kind: "avro", path };
   }
   if (kind === "json") {
-    const schema = resolveJsonSubschema(CURRENT.flattened_schema, segments);
+    const schema = resolveJsonSubschema(rootSchema, segments);
     if (!schema) return null;
     return { schema, kind: "json", path };
   }
@@ -5829,6 +5831,8 @@ const CURRENT = {
   kind: null,
   ast: null,
   flattened_schema: null,
+  effective_schema: null,
+  original_schema: null,
   dummy_envelope: null,
   fields: null,
   seedBase: 0,
@@ -5901,6 +5905,106 @@ function fallbackBytesToHexString(bytes) {
       return n.toString(16).padStart(2, "0").toUpperCase();
     })
     .join(" ");
+}
+
+function cloneSchemaValue(value) {
+  if (Array.isArray(value)) {
+    return value.map((item) => cloneSchemaValue(item));
+  }
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [key, val] of Object.entries(value)) {
+      out[key] = cloneSchemaValue(val);
+    }
+    return out;
+  }
+  return value;
+}
+
+function buildEffectiveJsonSchema(flattened, dummyEnvelope) {
+  if (!flattened || typeof flattened !== "object" || Array.isArray(flattened)) {
+    return flattened;
+  }
+  if (typeof flattened.type === "string") {
+    return flattened;
+  }
+  if (flattened.properties && typeof flattened.properties === "object") {
+    const effective = cloneSchemaValue(flattened);
+    effective.type =
+      typeof effective.type === "string" ? effective.type : "object";
+    return effective;
+  }
+  const fieldNames = Array.isArray(dummyEnvelope?.field_names)
+    ? dummyEnvelope.field_names.filter((name) => typeof name === "string")
+    : Object.keys(flattened);
+  if (fieldNames.length === 0) {
+    return flattened;
+  }
+  const effective = {};
+  for (const [key, value] of Object.entries(flattened)) {
+    if (key === "type") continue;
+    if (fieldNames.includes(key)) continue;
+    effective[key] = cloneSchemaValue(value);
+  }
+  effective.type = "object";
+  const properties = {};
+  for (const name of fieldNames) {
+    if (Object.prototype.hasOwnProperty.call(flattened, name)) {
+      properties[name] = cloneSchemaValue(flattened[name]);
+    }
+  }
+  effective.properties = properties;
+  return effective;
+}
+
+function buildEffectiveAvroSchema(flattened, dummyEnvelope) {
+  const recordName =
+    dummyEnvelope && typeof dummyEnvelope.record_name === "string"
+      ? dummyEnvelope.record_name
+      : "StreamWeaverRecord";
+  if (Array.isArray(flattened)) {
+    return {
+      type: "record",
+      name: recordName,
+      fields: flattened.map((field) => cloneSchemaValue(field)),
+    };
+  }
+  if (!flattened || typeof flattened !== "object") {
+    return flattened;
+  }
+  if (typeof flattened.type === "string") {
+    return flattened;
+  }
+  const effective = {};
+  for (const [key, value] of Object.entries(flattened)) {
+    if (key === "type" || key === "fields" || key === "name") {
+      continue;
+    }
+    effective[key] = cloneSchemaValue(value);
+  }
+  effective.type = "record";
+  effective.name = recordName;
+  const fields = Array.isArray(flattened.fields) ? flattened.fields : [];
+  effective.fields = fields.map((field) => cloneSchemaValue(field));
+  return effective;
+}
+
+function buildEffectiveSchema(kind, flattened, dummyEnvelope) {
+  const protocol = (dummyEnvelope?.protocol || kind || "").toLowerCase();
+  if (
+    !dummyEnvelope ||
+    typeof dummyEnvelope !== "object" ||
+    !dummyEnvelope.active
+  ) {
+    return flattened;
+  }
+  if (protocol === "json") {
+    return buildEffectiveJsonSchema(flattened, dummyEnvelope);
+  }
+  if (protocol === "avro") {
+    return buildEffectiveAvroSchema(flattened, dummyEnvelope);
+  }
+  return flattened;
 }
 
 const prefillFallback = {
@@ -6079,6 +6183,8 @@ function clearConsumerRenderedMessage({
   CURRENT.fields = null;
   CURRENT.ast = null;
   CURRENT.flattened_schema = null;
+  CURRENT.effective_schema = null;
+  CURRENT.original_schema = null;
   CURRENT.dummy_envelope = null;
   CURRENT.seedBase = 0;
   CURRENT.regenerateHits = 0;
@@ -6916,8 +7022,8 @@ function buildSchemaPayloadFromCurrent() {
   }
   const flattened =
     CURRENT.flattened_schema && typeof CURRENT.flattened_schema === "object"
-      ? CURRENT.flattened_schema
-      : {};
+      ? cloneSchemaValue(CURRENT.flattened_schema)
+      : CURRENT.flattened_schema;
   const metadata =
     CURRENT.metadata && typeof CURRENT.metadata === "object"
       ? { ...CURRENT.metadata }
@@ -6930,6 +7036,10 @@ function buildSchemaPayloadFromCurrent() {
       CURRENT.dummy_envelope && typeof CURRENT.dummy_envelope === "object"
         ? { ...CURRENT.dummy_envelope }
         : null,
+    original_schema:
+      CURRENT.original_schema && typeof CURRENT.original_schema === "object"
+        ? cloneSchemaValue(CURRENT.original_schema)
+        : CURRENT.original_schema,
     ast: CURRENT.ast,
     metadata,
   };
@@ -7752,6 +7862,15 @@ async function renderKafkaConsumerRecord(entry) {
       ? schemaPayload.flattened_schema || schemaPayload.flattenedSchema
       : null) ||
     CURRENT.flattened_schema;
+  const originalSchema =
+    payload.original_schema ||
+    payload.originalSchema ||
+    eventDetail.original_schema ||
+    eventDetail.originalSchema ||
+    (schemaPayload
+      ? schemaPayload.original_schema || schemaPayload.originalSchema
+      : null) ||
+    CURRENT.original_schema;
   const dummyEnvelope =
     payload.dummy_envelope ||
     payload.dummyEnvelope ||
@@ -7949,14 +8068,22 @@ async function renderKafkaConsumerRecord(entry) {
 
   CURRENT.kind = kindValue || CURRENT.kind;
   CURRENT.ast = ast;
-  if (flattened && typeof flattened === "object") {
-    CURRENT.flattened_schema = flattened;
-    CURRENT.regenerateHits = 0;
+  if (flattened !== undefined) {
+    CURRENT.flattened_schema = cloneSchemaValue(flattened);
+    if (flattened && typeof flattened === "object") {
+      CURRENT.regenerateHits = 0;
+    }
   }
+  CURRENT.original_schema = cloneSchemaValue(originalSchema);
   CURRENT.dummy_envelope =
     dummyEnvelope && typeof dummyEnvelope === "object"
       ? { ...dummyEnvelope }
       : null;
+  CURRENT.effective_schema = buildEffectiveSchema(
+    CURRENT.kind,
+    CURRENT.flattened_schema,
+    CURRENT.dummy_envelope,
+  );
   CURRENT.fields = Array.isArray(fields) ? fields : CURRENT.fields;
   const payloadGroupId = (() => {
     const fromMetadata =
@@ -8008,9 +8135,8 @@ async function renderKafkaConsumerRecord(entry) {
 
   if (flattened && typeof flattened === "object") {
     try {
-      CURRENT.seedBase = prefillComputeDynamicSeedBase(
-        CURRENT.flattened_schema,
-      );
+      const seedTarget = CURRENT.effective_schema || CURRENT.flattened_schema;
+      CURRENT.seedBase = prefillComputeDynamicSeedBase(seedTarget);
       CURRENT.seedBase = CURRENT.seedBase >>> 0;
     } catch {
       CURRENT.seedBase = CURRENT.seedBase >>> 0;
@@ -11723,11 +11849,24 @@ async function handleLoadResponse(res) {
 
   CURRENT.kind = schemaKind;
   CURRENT.ast = data.ast;
-  CURRENT.flattened_schema = data.flattened_schema;
-  CURRENT.dummy_envelope =
+  CURRENT.flattened_schema = cloneSchemaValue(data.flattened_schema);
+  const dummyEnvelope =
     data.dummy_envelope && typeof data.dummy_envelope === "object"
       ? { ...data.dummy_envelope }
       : null;
+  CURRENT.dummy_envelope = dummyEnvelope;
+  const originalCandidate = Object.prototype.hasOwnProperty.call(
+    data,
+    "original_schema",
+  )
+    ? data.original_schema
+    : null;
+  CURRENT.original_schema = cloneSchemaValue(originalCandidate);
+  CURRENT.effective_schema = buildEffectiveSchema(
+    schemaKind,
+    CURRENT.flattened_schema,
+    dummyEnvelope,
+  );
   CURRENT.fields = Array.isArray(data.fields) ? data.fields : [];
   const meta =
     data.metadata && typeof data.metadata === "object" ? data.metadata : {};
@@ -11774,7 +11913,8 @@ async function handleLoadResponse(res) {
       applyKafkaTopicSuggestionForSubject(metadataSubject);
     }
   }
-  CURRENT.seedBase = prefillComputeDynamicSeedBase(CURRENT.flattened_schema);
+  const seedSource = CURRENT.effective_schema || CURRENT.flattened_schema;
+  CURRENT.seedBase = prefillComputeDynamicSeedBase(seedSource);
   CURRENT.seedBase = CURRENT.seedBase >>> 0;
 
   syncTreeDependentActionAvailability(false);
@@ -15918,7 +16058,8 @@ function expandFlat(map) {
 // ---------- Regenerate ----------
 if (btnRegenerate) {
   btnRegenerate.addEventListener("click", () => {
-    if (!CURRENT.flattened_schema) {
+    const seedSchema = CURRENT.effective_schema || CURRENT.flattened_schema;
+    if (!seedSchema) {
       setStatus("Load a schema first.", "err");
       return;
     }
@@ -15931,7 +16072,7 @@ if (btnRegenerate) {
     CURRENT.regenerateHits = (CURRENT.regenerateHits + 1) >>> 0;
     try {
       CURRENT.seedBase = prefillComputeDynamicSeedBase({
-        schema: CURRENT.flattened_schema,
+        schema: seedSchema,
         hits: CURRENT.regenerateHits,
         timestamp: Date.now(),
       });
