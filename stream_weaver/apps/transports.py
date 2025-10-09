@@ -22,7 +22,6 @@ from typing import (
     Tuple,
 )
 
-
 SubjectStrategy = Callable[[str], Optional[str]]
 
 
@@ -785,10 +784,12 @@ class KafkaTransport:
             from confluent_kafka import Producer as ConfluentProducer  # type: ignore
 
             try:  # pragma: no cover - optional dependency
-                from confluent_kafka import AdminClient as ConfluentAdminClient  # type: ignore
+                from confluent_kafka import (
+                    AdminClient as ConfluentAdminClient,  # type: ignore
+                )
             except ImportError:  # pragma: no cover - optional dependency
-                from confluent_kafka.admin import (  # type: ignore
-                    AdminClient as ConfluentAdminClient,
+                from confluent_kafka.admin import (
+                    AdminClient as ConfluentAdminClient,  # type: ignore
                 )
 
             def factory(config: Mapping[str, Any]) -> Any:
@@ -833,10 +834,12 @@ class KafkaTransport:
 
         try:  # pragma: no cover - import guarded for optional dependency
             try:  # pragma: no cover - optional dependency
-                from confluent_kafka import AdminClient as ConfluentAdminClient  # type: ignore
+                from confluent_kafka import (
+                    AdminClient as ConfluentAdminClient,  # type: ignore
+                )
             except ImportError:  # pragma: no cover - optional dependency
-                from confluent_kafka.admin import (  # type: ignore
-                    AdminClient as ConfluentAdminClient,
+                from confluent_kafka.admin import (
+                    AdminClient as ConfluentAdminClient,  # type: ignore
                 )
 
             def factory(config: Mapping[str, Any]) -> Any:

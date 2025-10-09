@@ -1,19 +1,3 @@
-from stream_weaver.apps.workflows import ProducerWorkflow
-from stream_weaver.apps.utils import APP_PROPERTIES_SCHEMA
-from stream_weaver.apps.transports import TRANSPORT
-from stream_weaver.apps.registry import (
-    InMemorySchemaRegistrySession,
-    SESSION_STORE,
-    SchemaRegistryConnectionError,
-)
-from stream_weaver.apps.kafka_consumer import (
-    SUBSCRIPTIONS,
-    _SCHEMA_REGISTRY_CONNECTION_ERROR,
-    _build_consumer_config,
-)
-from stream_weaver.core import DeliveryResult, FetchError, SchemaSource
-from stream_weaver.apps.schema_studio import _json_safe_populated
-from stream_weaver import create_app
 import base64
 import importlib
 import json
@@ -26,8 +10,26 @@ from io import BytesIO
 from typing import Any
 
 import pytest
-from fastavro import reader as avro_reader, writer as avro_writer
+from fastavro import reader as avro_reader
+from fastavro import writer as avro_writer
 from fastavro.schema import parse_schema
+
+from stream_weaver import create_app
+from stream_weaver.apps.kafka_consumer import (
+    _SCHEMA_REGISTRY_CONNECTION_ERROR,
+    SUBSCRIPTIONS,
+    _build_consumer_config,
+)
+from stream_weaver.apps.registry import (
+    SESSION_STORE,
+    InMemorySchemaRegistrySession,
+    SchemaRegistryConnectionError,
+)
+from stream_weaver.apps.schema_studio import _json_safe_populated
+from stream_weaver.apps.transports import TRANSPORT
+from stream_weaver.apps.utils import APP_PROPERTIES_SCHEMA
+from stream_weaver.apps.workflows import ProducerWorkflow
+from stream_weaver.core import DeliveryResult, FetchError, SchemaSource
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -155,6 +157,42 @@ def test_schema_studio_load_and_export(client):
     )
     assert export_response.status_code == 200
     assert export_response.mimetype == "application/json"
+
+
+def test_schema_studio_field_map_schema_export(client):
+    schema = json.dumps(
+        {
+            "order_id": {"type": "string"},
+            "amount": {"type": "number"},
+        }
+    )
+
+    data = {
+        "file": (BytesIO(schema.encode("utf-8")), "schema.json"),
+    }
+
+    load_response = client.post(
+        "/api/load", data=data, content_type="multipart/form-data"
+    )
+    assert load_response.status_code == 200
+    payload = load_response.get_json()
+    assert payload["dummy_envelope"]["active"] is True
+    assert payload["dummy_envelope"]["field_names"] == ["order_id", "amount"]
+    assert payload.get("original_schema") == json.loads(schema)
+
+    export_response = client.post(
+        "/api/export",
+        json={
+            "kind": payload["kind"],
+            "flattened_schema": payload["flattened_schema"],
+            "dummy_envelope": payload["dummy_envelope"],
+            "instance": {"order_id": "abc-123", "amount": "42.5"},
+        },
+    )
+    assert export_response.status_code == 200
+    assert export_response.mimetype == "application/json"
+    exported = json.loads(export_response.data.decode("utf-8"))
+    assert exported == {"order_id": "abc-123", "amount": 42.5}
 
 
 def test_schema_studio_load_uses_filename_when_title_missing(client):
@@ -631,10 +669,8 @@ def test_kafka_producer_topics_handles_kafka_python_syntax_error(client, monkeyp
     )
     session_id = SESSION_STORE.create(session, session_id="topics-syntax-error")
 
-    from stream_weaver.apps import (
-        topics as topics_module,
-        transports as transports_module,
-    )
+    from stream_weaver.apps import topics as topics_module
+    from stream_weaver.apps import transports as transports_module
 
     def boom(_self, _config):
         raise SyntaxError("bad syntax")
@@ -665,10 +701,8 @@ def test_kafka_producer_topics_handles_client_property_errors(client):
     session.client_properties = "bootstrap.servers=localhost:9092"
     session_id = SESSION_STORE.create(session, session_id="topics-client-properties")
 
-    from stream_weaver.apps import (
-        topics as topics_module,
-        transports as transports_module,
-    )
+    from stream_weaver.apps import topics as topics_module
+    from stream_weaver.apps import transports as transports_module
 
     original_error = transports_module.KAFKA_TRANSPORT._load_error
     transports_module.KAFKA_TRANSPORT._load_error = None
@@ -887,10 +921,8 @@ def test_kafka_consumer_topics_endpoint_returns_subject_topics(client, monkeypat
     )
     session_id = SESSION_STORE.create(session, session_id="consumer-topics-session")
 
-    from stream_weaver.apps import (
-        topics as topics_module,
-        transports as transports_module,
-    )
+    from stream_weaver.apps import topics as topics_module
+    from stream_weaver.apps import transports as transports_module
 
     def fake_fetch_partitions(self, topics, *, client_properties=None):
         available = {

@@ -3,22 +3,20 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from typing import Any, Dict, List, Optional, Set
 
-from copy import deepcopy
-
 from flask import Blueprint, jsonify, render_template, request, url_for
+from server.validate_export import _normalize_avro_preview_types
 
 from stream_weaver.core import FieldValidationError, SchemaProcessingError
 
-from .registry import SESSION_STORE, SchemaRegistryError
-from .topics import collect_subject_topics
-from .workflows import ProducerWorkflow
-from .utils import convert_app_properties_payload
 from .json_utils import json_safe_data
+from .registry import SESSION_STORE, SchemaRegistryError
 from .session_helpers import extract_session_id, resolve_session_from_query
-
-from server.validate_export import _normalize_avro_preview_types
+from .topics import collect_subject_topics
+from .utils import convert_app_properties_payload
+from .workflows import ProducerWorkflow
 
 kafka_producer = Blueprint("kafka_producer", __name__, url_prefix="/kafka-producer")
 workflow = ProducerWorkflow(session_store=SESSION_STORE)
@@ -258,9 +256,12 @@ def api_app_properties():
             except json.JSONDecodeError as exc:
                 return jsonify(error=f"App-properties JSON is invalid: {exc}"), 400
             if not isinstance(parsed, dict):
-                return jsonify(
-                    error="App-properties JSON must contain an object of key/value pairs."
-                ), 400
+                return (
+                    jsonify(
+                        error="App-properties JSON must contain an object of key/value pairs."
+                    ),
+                    400,
+                )
             try:
                 json_payload, avro_payload = convert_app_properties_payload(
                     json_source=parsed
@@ -274,9 +275,10 @@ def api_app_properties():
         except Exception:
             payload = None
         if not isinstance(payload, dict):
-            return jsonify(
-                error="Provide a JSON body or file upload for app-properties."
-            ), 400
+            return (
+                jsonify(error="Provide a JSON body or file upload for app-properties."),
+                400,
+            )
         raw_json = payload.get("json")
         if not isinstance(raw_json, dict):
             return jsonify(error="JSON payload must include a 'json' object."), 400
@@ -352,13 +354,15 @@ def api_send():
             try:
                 kafka_partition_candidate = int(partition_value)
             except (TypeError, ValueError):
-                return jsonify(
-                    error="Kafka partition must be a non-negative integer."
-                ), 400
+                return (
+                    jsonify(error="Kafka partition must be a non-negative integer."),
+                    400,
+                )
             if kafka_partition_candidate < 0:
-                return jsonify(
-                    error="Kafka partition must be a non-negative integer."
-                ), 400
+                return (
+                    jsonify(error="Kafka partition must be a non-negative integer."),
+                    400,
+                )
             kafka_partition = kafka_partition_candidate
 
         key_value = kafka_payload.get("key")

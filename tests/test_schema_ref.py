@@ -1,12 +1,13 @@
-from server.schema_ref import flatten_refs_or_fail
-import server.schema_ref as schema_ref_module
-from server.constants import SCHEMA_REFERENCE_RECURSION_LIMIT
-from collections import OrderedDict
 import json
 import pathlib
 import sys
+from collections import OrderedDict
 
 import pytest
+
+import server.schema_ref as schema_ref_module
+from server.constants import SCHEMA_REFERENCE_RECURSION_LIMIT
+from server.schema_ref import flatten_refs_or_fail
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
