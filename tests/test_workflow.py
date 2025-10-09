@@ -1,23 +1,24 @@
+import base64
+import io
+import json
+import pathlib
+import struct
+import sys
+import zipfile
+from typing import Any
+
+import pytest
+import requests
+from fastavro import parse_schema, schemaless_reader
+from fastavro import writer as avro_writer
+
+from stream_weaver.apps.workflows import ProducerWorkflow
 from stream_weaver.core import (
     FetchError,
     FieldValidationError,
     SchemaSource,
     SchemaWorkflow,
 )
-from stream_weaver.apps.workflows import ProducerWorkflow
-from typing import Any
-import base64
-import json
-import pathlib
-import sys
-import zipfile
-import io
-import struct
-
-import pytest
-import requests
-
-from fastavro import parse_schema, schemaless_reader, writer as avro_writer
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:

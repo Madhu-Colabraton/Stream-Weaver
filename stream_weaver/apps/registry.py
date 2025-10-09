@@ -2,19 +2,19 @@
 
 from __future__ import annotations
 
-import secrets
 import json
+import secrets
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, Mapping, Optional, Sequence, Tuple
+from urllib.parse import quote
 
 import requests
 from requests import Response
 from requests import Session as RequestsSession
 from requests.adapters import HTTPAdapter
 from urllib3.util import Retry
-from urllib.parse import quote
 
 __all__ = [
     "SchemaRegistryError",

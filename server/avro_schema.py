@@ -10,7 +10,6 @@ from typing import Any, Dict
 
 from server.constants import SCHEMA_REFERENCE_RECURSION_LIMIT
 
-
 _SENTINEL = object()
 _NAMED_TYPES = {"record", "enum", "fixed"}
 _PRIMITIVE_TYPES = {

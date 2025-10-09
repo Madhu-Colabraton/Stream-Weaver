@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Iterable, List, Tuple, Dict, Set, Optional
+from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from .registry import SchemaRegistrySessionProtocol
 from .transports import KAFKA_TRANSPORT, KafkaTransport

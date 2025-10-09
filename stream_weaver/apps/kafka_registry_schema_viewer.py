@@ -23,8 +23,8 @@ from .registry import (
     SchemaRegistrySession,
     SchemaRegistrySessionProtocol,
     build_registry_settings,
-    parse_properties,
     extract_schema_display_name,
+    parse_properties,
 )
 from .utils import send_delivery
 from .workflows import RegistryWorkflow

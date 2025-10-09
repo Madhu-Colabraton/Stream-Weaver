@@ -1,14 +1,6 @@
 """Stream-Weaver Kafka-Consumer (App D)."""
 
 from __future__ import annotations
-from .registry import (
-    SESSION_STORE,
-    SchemaRegistryConnectionError,
-    SchemaRegistryError,
-)
-from .workflows import ConsumerWorkflow
-from .transports import KAFKA_TRANSPORT, TRANSPORT
-from .topics import collect_subject_topics
 
 import atexit
 import json
@@ -19,7 +11,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, Deque, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-from flask import Blueprint, jsonify, render_template, request, url_for, current_app
+from flask import Blueprint, current_app, jsonify, render_template, request, url_for
 from werkzeug.routing import BuildError
 
 from stream_weaver.core import (
@@ -30,16 +22,26 @@ from stream_weaver.core import (
 )
 
 from .json_utils import json_safe_data
+from .registry import (
+    SESSION_STORE,
+    SchemaRegistryConnectionError,
+    SchemaRegistryError,
+)
 from .session_helpers import extract_session_id, resolve_session_from_query
+from .topics import collect_subject_topics
+from .transports import KAFKA_TRANSPORT, TRANSPORT
+from .workflows import ConsumerWorkflow
 
 try:  # pragma: no cover - optional dependency
     from confluent_kafka import (
-        Consumer as ConfluentConsumer,
         OFFSET_BEGINNING,
         OFFSET_END,
-        TopicPartition,
+    )
+    from confluent_kafka import Consumer as ConfluentConsumer
+    from confluent_kafka import (
         KafkaError,
         KafkaException,
+        TopicPartition,
     )
 except ImportError:  # pragma: no cover - optional dependency
     ConfluentConsumer = None  # type: ignore[assignment]
@@ -1831,21 +1833,28 @@ def api_subscribe():
     if requested_subject:
         mapped_topic = subject_topics.get(requested_subject)
         if not mapped_topic:
-            return jsonify(
-                error="Requested subject is not available for this session."
-            ), 404
+            return (
+                jsonify(error="Requested subject is not available for this session."),
+                404,
+            )
         if mapped_topic != topic:
-            return jsonify(
-                error="Requested subject does not resolve to the provided topic.",
-            ), 400
+            return (
+                jsonify(
+                    error="Requested subject does not resolve to the provided topic.",
+                ),
+                400,
+            )
         resolved_subject = requested_subject
     else:
         resolved_subject = inferred_subject
 
     if not resolved_subject:
-        return jsonify(
-            error="Unable to resolve the Schema Registry subject for the selected topic.",
-        ), 404
+        return (
+            jsonify(
+                error="Unable to resolve the Schema Registry subject for the selected topic.",
+            ),
+            404,
+        )
 
     if (
         partition_value is not None
@@ -1853,9 +1862,10 @@ def api_subscribe():
         and topic_partitions[topic] >= 0
         and partition_value >= topic_partitions[topic]
     ):
-        return jsonify(
-            error="Requested partition is not available for this topic."
-        ), 400
+        return (
+            jsonify(error="Requested partition is not available for this topic."),
+            400,
+        )
 
     metadata: Dict[str, Any] = {"subject": resolved_subject, "session": session_id}
     if version not in (None, ""):
@@ -2006,9 +2016,9 @@ def api_subscribe():
         partition=partition_value,
         key=key_text,
         offset_mode=offset_mode,
-        group_id=resolved_group_id.strip()
-        if isinstance(resolved_group_id, str)
-        else None,
+        group_id=(
+            resolved_group_id.strip() if isinstance(resolved_group_id, str) else None
+        ),
         schema=_build_schema_payload(subscription),
         msgNotifiedToJS=False,
     )

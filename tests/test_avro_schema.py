@@ -1,8 +1,9 @@
-from server.avro_schema import dedupe_named_types
-import pytest
 import pathlib
 import sys
 
+import pytest
+
+from server.avro_schema import dedupe_named_types
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
