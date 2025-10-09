@@ -5,11 +5,15 @@ from __future__ import annotations
 import secrets
 import json
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, Mapping, Optional, Sequence, Tuple
 
 import requests
 from requests import Response
+from requests import Session as RequestsSession
+from requests.adapters import HTTPAdapter
+from urllib3.util import Retry
 from urllib.parse import quote
 
 __all__ = [
@@ -251,6 +255,9 @@ class SchemaRegistrySessionProtocol:
     client_id: Optional[str]
     client_properties: Optional[Mapping[str, str]]
 
+    def close(self) -> None:  # pragma: no cover - structural typing
+        raise NotImplementedError
+
     def list_subjects(self) -> Sequence[str]:  # pragma: no cover - structural typing
         raise NotImplementedError
 
@@ -283,21 +290,135 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
         self._settings = settings
         self.base_url = settings.url.rstrip("/")
         self.client_id = settings.client_id
-        self._timeout = timeout
         self.client_properties = dict(client_properties or {})
+        self._timeout = self._resolve_timeout(timeout)
+        self._max_retries = self._resolve_max_retries()
+        self._retry_backoff = self._resolve_retry_backoff()
+        self._cache_capacity = self._resolve_cache_capacity()
+        self._schema_cache: "OrderedDict[str, Mapping[str, Any]]" = OrderedDict()
+        self._session = self._build_http_session()
+        self._closed = False
         self.kafka_resume_offsets: Dict[str, Dict[int, int]] = {}
 
     # ----------------- HTTP helpers -----------------
-    def _request(self, method: str, path: str) -> Response:
-        url = self._build_url(path)
-        headers = {"Accept": "application/json"}
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self._session.close()
+
+    def _assert_open(self) -> None:
+        if self._closed:
+            raise SchemaRegistryConnectionError(
+                "Schema Registry session has been closed."
+            )
+
+    def _build_http_session(self) -> RequestsSession:
+        session = RequestsSession()
+        if self._settings.auth:
+            session.auth = self._settings.auth
+        session.headers.update({"Accept": "application/json"})
+
+        retry = Retry(
+            total=self._max_retries,
+            connect=self._max_retries,
+            read=self._max_retries,
+            backoff_factor=self._retry_backoff,
+            status_forcelist={500, 502, 503, 504},
+            allowed_methods=frozenset(
+                {
+                    "GET",
+                    "POST",
+                    "PUT",
+                    "DELETE",
+                    "PATCH",
+                    "OPTIONS",
+                    "HEAD",
+                }
+            ),
+        )
+        adapter = HTTPAdapter(max_retries=retry)
+        session.mount("http://", adapter)
+        session.mount("https://", adapter)
+        return session
+
+    def _resolve_timeout(self, default_timeout: int) -> float:
+        timeout_value = self.client_properties.get("schema.registry.request.timeout.ms")
+        if timeout_value is None:
+            return float(default_timeout)
         try:
-            response = requests.request(
+            timeout_ms = float(timeout_value)
+        except (TypeError, ValueError):
+            return float(default_timeout)
+        if timeout_ms <= 0:
+            return float(default_timeout)
+        return timeout_ms / 1000.0
+
+    def _resolve_max_retries(self) -> int:
+        value = self.client_properties.get("schema.registry.max.retries")
+        if value is None:
+            return 0
+        try:
+            retries = int(value)
+        except (TypeError, ValueError):
+            return 0
+        return max(retries, 0)
+
+    def _resolve_retry_backoff(self) -> float:
+        value = self.client_properties.get("schema.registry.retry.backoff.ms")
+        if value is None:
+            return 0.1
+        try:
+            backoff_ms = float(value)
+        except (TypeError, ValueError):
+            return 0.1
+        if backoff_ms < 0:
+            return 0.1
+        return backoff_ms / 1000.0
+
+    def _resolve_cache_capacity(self) -> Optional[int]:
+        for key in (
+            "schema.registry.cache.capacity",
+            "schema.registry.max.cached.schemas",
+        ):
+            value = self.client_properties.get(key)
+            if value is None:
+                continue
+            try:
+                capacity = int(value)
+            except (TypeError, ValueError):
+                continue
+            if capacity > 0:
+                return capacity
+            return None
+        return None
+
+    def _cache_lookup(self, key: str) -> Optional[Mapping[str, Any]]:
+        if not self._cache_capacity:
+            return None
+        try:
+            cached = self._schema_cache[key]
+        except KeyError:
+            return None
+        self._schema_cache.move_to_end(key)
+        return cached
+
+    def _cache_store(self, key: str, payload: Mapping[str, Any]) -> None:
+        if not self._cache_capacity:
+            return
+        self._schema_cache[key] = dict(payload)
+        self._schema_cache.move_to_end(key)
+        while len(self._schema_cache) > self._cache_capacity:
+            self._schema_cache.popitem(last=False)
+
+    def _request(self, method: str, path: str) -> Response:
+        self._assert_open()
+        url = self._build_url(path)
+        try:
+            response = self._session.request(
                 method,
                 url,
-                auth=self._settings.auth,
                 timeout=self._timeout,
-                headers=headers,
             )
         except (
             requests.RequestException
@@ -395,6 +516,11 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
     ) -> Mapping[str, Any]:
         version_segment = "latest" if version in (None, "latest") else str(version)
         encoded_subject = quote(subject, safe="")
+        cache_key = f"schema:{encoded_subject}:{version_segment}"
+        cached_payload = self._cache_lookup(cache_key)
+        if cached_payload is not None:
+            return dict(cached_payload)
+
         response = self._request(
             "GET", f"/subjects/{encoded_subject}/versions/{version_segment}"
         )
@@ -409,8 +535,9 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
             raise SchemaRegistryError(
                 "Schema Registry returned an unexpected response while fetching schema."
             )
-
-        return dict(payload)
+        payload_dict = dict(payload)
+        self._cache_store(cache_key, payload_dict)
+        return payload_dict
 
     def get_schema_text(
         self, subject: str, version: Optional[str | int] = None
@@ -440,6 +567,9 @@ class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
             subject: list(versions) for subject, versions in subjects.items()
         }
         self.kafka_resume_offsets: Dict[str, Dict[int, int]] = {}
+
+    def close(self) -> None:
+        return None
 
     def list_subjects(self) -> Sequence[str]:
         return sorted(self._subjects.keys())
@@ -520,7 +650,13 @@ class SchemaRegistrySessionStore:
     ) -> str:
         key = session_id or secrets.token_urlsafe(16)
         with self._lock:
+            previous = self._sessions.get(key)
             self._sessions[key] = session
+        if previous is not None:
+            try:
+                previous.close()
+            except Exception:  # pragma: no cover - defensive cleanup
+                pass
         return key
 
     def get(self, session_id: str) -> SchemaRegistrySessionProtocol:
@@ -534,11 +670,22 @@ class SchemaRegistrySessionStore:
 
     def remove(self, session_id: str) -> None:
         with self._lock:
-            self._sessions.pop(session_id, None)
+            session = self._sessions.pop(session_id, None)
+        if session is not None:
+            try:
+                session.close()
+            except Exception:  # pragma: no cover - defensive cleanup
+                pass
 
     def clear(self) -> None:
         with self._lock:
+            sessions = list(self._sessions.values())
             self._sessions.clear()
+        for session in sessions:
+            try:
+                session.close()
+            except Exception:  # pragma: no cover - defensive cleanup
+                pass
 
     def __contains__(self, session_id: object) -> bool:
         if not isinstance(session_id, str):
