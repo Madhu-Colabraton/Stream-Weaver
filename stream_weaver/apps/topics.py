@@ -172,5 +172,7 @@ def collect_subject_topics(
                 subject_candidates.pop(subject, None)
 
     sorted_topics = sorted(filtered_partitions.keys())
+    if not sorted_topics and subject_topics:
+        sorted_topics = sorted(set(subject_topics.values()))
 
     return sorted_topics, subject_topics, filtered_partitions, subject_candidates
