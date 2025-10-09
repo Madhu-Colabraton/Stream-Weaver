@@ -560,9 +560,7 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
         try:
             schema_key = int(schema_id)
         except (TypeError, ValueError) as exc:
-            raise SchemaRegistryError(
-                f"Invalid schema id '{schema_id}'."
-            ) from exc
+            raise SchemaRegistryError(f"Invalid schema id '{schema_id}'.") from exc
 
         cache_key = f"schema_id:{schema_key}"
         cached_payload = self._cache_lookup(cache_key)
@@ -685,9 +683,7 @@ class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
         try:
             key = int(schema_id)
         except (TypeError, ValueError) as exc:
-            raise SchemaRegistryError(
-                f"Invalid schema id '{schema_id}'."
-            ) from exc
+            raise SchemaRegistryError(f"Invalid schema id '{schema_id}'.") from exc
 
         if isinstance(schema, Mapping):
             schema_text = json.dumps(schema)
@@ -709,9 +705,7 @@ class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
         try:
             key = int(schema_id)
         except (TypeError, ValueError) as exc:
-            raise SchemaRegistryError(
-                f"Invalid schema id '{schema_id}'."
-            ) from exc
+            raise SchemaRegistryError(f"Invalid schema id '{schema_id}'.") from exc
 
         try:
             payload = self._schemas_by_id[key]
