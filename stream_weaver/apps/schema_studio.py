@@ -12,6 +12,8 @@ from typing import Any, Dict, Optional
 from urllib.parse import unquote, urlparse
 
 from flask import Blueprint, jsonify, render_template, request
+from server.schema_infer import infer_schema_from_payload
+from server.schema_ref import flatten_refs_or_fail
 
 from stream_weaver.core import (
     FetchError,
@@ -23,9 +25,6 @@ from stream_weaver.core import (
     WorkflowLoadResult,
 )
 from stream_weaver.core.utils import enum_value
-
-from server.schema_infer import infer_schema_from_payload
-from server.schema_ref import flatten_refs_or_fail
 
 from .json_utils import json_safe_populated
 from .utils import send_delivery
@@ -311,6 +310,9 @@ def _build_inferred_result(raw_text: str, metadata: dict[str, Any]):
 
 
 def _looks_like_raw_payload(result: WorkflowLoadResult) -> bool:
+    dummy = getattr(result, "dummy_envelope", None)
+    if isinstance(dummy, Mapping) and dummy.get("active"):
+        return False
     flattened = (
         result.display_schema
         if getattr(result, "display_schema", None) is not None

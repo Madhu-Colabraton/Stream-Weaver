@@ -27,7 +27,14 @@ from decimal import Decimal
 from typing import Any, Callable, Dict, Iterable, Tuple
 
 import pytest
+from fastavro import reader as avro_reader
+from fastavro import writer as avro_writer
 
+from server.validate_export import _normalize_avro_nulls
+from stream_weaver.core.coercion import coerce_instance_by_fields
+from stream_weaver.core.errors import FieldValidationError
+from stream_weaver.core.types import SchemaSource, WorkflowLoadResult
+from stream_weaver.core.workflow import SchemaWorkflow
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -551,6 +558,7 @@ def test_avro_container_preview_handles_named_logical_types(
     workflow: SchemaWorkflow,
 ) -> None:
     from fastavro.schema import parse_schema
+
     from stream_weaver.apps.schema_studio import _json_safe_populated
     from stream_weaver.core.coercion import _coerce_decimal_bytes
 
@@ -662,6 +670,7 @@ def test_avro_container_preview_handles_named_logical_type_references(
     workflow: SchemaWorkflow,
 ) -> None:
     from fastavro.schema import parse_schema
+
     from stream_weaver.apps.schema_studio import _json_safe_populated
     from stream_weaver.core.coercion import _coerce_decimal_bytes
 

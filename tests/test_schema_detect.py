@@ -1,8 +1,9 @@
-from server.schema_detect import detect_schema_kind_or_fail
 import pathlib
 import sys
 
 import pytest
+
+from server.schema_detect import detect_schema_kind_or_fail
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:

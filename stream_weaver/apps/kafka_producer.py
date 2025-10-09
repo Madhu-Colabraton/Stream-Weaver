@@ -3,21 +3,20 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from typing import Any, Dict, List, Optional, Set
 
-from copy import deepcopy
-
 from flask import Blueprint, jsonify, render_template, request, url_for
+from server.validate_export import _normalize_avro_preview_types
 
 from stream_weaver.core import FieldValidationError, SchemaProcessingError
 
-from .registry import SESSION_STORE, SchemaRegistryError
-from .topics import collect_subject_topics
-from .workflows import ProducerWorkflow
-from .utils import convert_app_properties_payload
 from .json_utils import json_safe_data
-
-from server.validate_export import _normalize_avro_preview_types
+from .registry import SESSION_STORE, SchemaRegistryError
+from .session_helpers import extract_session_id, resolve_session_from_query
+from .topics import collect_subject_topics
+from .utils import convert_app_properties_payload
+from .workflows import ProducerWorkflow
 
 kafka_producer = Blueprint("kafka_producer", __name__, url_prefix="/kafka-producer")
 workflow = ProducerWorkflow(session_store=SESSION_STORE)
@@ -35,28 +34,6 @@ def _normalise_json_field(value: Any) -> Any:
     if isinstance(value, (bytes, bytearray)):
         return bytes(value).decode("utf-8", errors="replace")
     return value
-
-
-def _extract_session(payload: Dict[str, Any]) -> str:
-    session_id = (payload.get("session") or request.args.get("session") or "").strip()
-    if not session_id:
-        raise ValueError(
-            "Provide a Schema Registry session identifier using 'session'."
-        )
-    return session_id
-
-
-def _resolve_session_from_query() -> tuple[str, Any]:
-    session_id = (request.args.get("session") or "").strip()
-    if not session_id:
-        raise ValueError(
-            "Provide a Schema Registry session identifier using 'session'."
-        )
-    try:
-        session = SESSION_STORE.get(session_id)
-    except KeyError as exc:
-        raise ValueError("Unknown Schema Registry session identifier.") from exc
-    return session_id, session
 
 
 def _normalise_app_properties_payload(
@@ -209,7 +186,7 @@ def index():
 @kafka_producer.get("/api/topics")
 def list_topics():
     try:
-        session_id, session = _resolve_session_from_query()
+        session_id, session = resolve_session_from_query(SESSION_STORE)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
@@ -279,9 +256,12 @@ def api_app_properties():
             except json.JSONDecodeError as exc:
                 return jsonify(error=f"App-properties JSON is invalid: {exc}"), 400
             if not isinstance(parsed, dict):
-                return jsonify(
-                    error="App-properties JSON must contain an object of key/value pairs."
-                ), 400
+                return (
+                    jsonify(
+                        error="App-properties JSON must contain an object of key/value pairs."
+                    ),
+                    400,
+                )
             try:
                 json_payload, avro_payload = convert_app_properties_payload(
                     json_source=parsed
@@ -295,9 +275,10 @@ def api_app_properties():
         except Exception:
             payload = None
         if not isinstance(payload, dict):
-            return jsonify(
-                error="Provide a JSON body or file upload for app-properties."
-            ), 400
+            return (
+                jsonify(error="Provide a JSON body or file upload for app-properties."),
+                400,
+            )
         raw_json = payload.get("json")
         if not isinstance(raw_json, dict):
             return jsonify(error="JSON payload must include a 'json' object."), 400
@@ -331,7 +312,7 @@ def api_send():
         return jsonify(error="Provide a registry subject."), 400
 
     try:
-        session_id = _extract_session(payload)
+        session_id = extract_session_id(payload)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
@@ -373,13 +354,15 @@ def api_send():
             try:
                 kafka_partition_candidate = int(partition_value)
             except (TypeError, ValueError):
-                return jsonify(
-                    error="Kafka partition must be a non-negative integer."
-                ), 400
+                return (
+                    jsonify(error="Kafka partition must be a non-negative integer."),
+                    400,
+                )
             if kafka_partition_candidate < 0:
-                return jsonify(
-                    error="Kafka partition must be a non-negative integer."
-                ), 400
+                return (
+                    jsonify(error="Kafka partition must be a non-negative integer."),
+                    400,
+                )
             kafka_partition = kafka_partition_candidate
 
         key_value = kafka_payload.get("key")

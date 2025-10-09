@@ -1,9 +1,9 @@
 import json
-import subprocess
 import struct
+import subprocess
 import zipfile
-from decimal import Decimal, InvalidOperation, localcontext
 from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal, InvalidOperation, localcontext
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Dict
@@ -514,6 +514,43 @@ def test_tree_export_and_regenerate_roundtrip(sample_path: Path) -> None:
         assert flat_m4[key] != flat_m7[key], (
             f"Field {key!r} reused value between regenerations"
         )
+
+
+def test_avro_schema_without_top_level_record_regenerates_unique() -> None:
+    schema_path = SCHEMAS_DIR / "no-records.avsc"
+    schema_text = schema_path.read_text()
+
+    workflow = SchemaWorkflow()
+    load_result = workflow.load(SchemaSource(inline=schema_text))
+
+    assert load_result.kind == "avro"
+    assert load_result.fields
+    field_names = {field.get("name") for field in load_result.fields}
+    assert "price_decimal_bytes" in field_names
+
+    payload: Dict[str, Any] = {
+        "kind": load_result.kind,
+        "flattened_schema": load_result.flattened_schema,
+        "fields": load_result.fields,
+        "metadata": load_result.metadata,
+        "ast": load_result.ast,
+    }
+
+    base_tree = _run_tree_script(payload)
+    seed_base = base_tree.get("seedBase")
+    base_instance = _pythonize(base_tree["instance"])
+
+    regen_payload = dict(payload)
+    if isinstance(seed_base, int):
+        regen_payload["seedBase"] = seed_base
+    regen_payload.update({"reason": "regenerate", "avoidInstance": base_instance})
+    regen_tree = _run_tree_script(regen_payload)
+    regen_instance = _pythonize(regen_tree["instance"])
+
+    assert base_instance != regen_instance
+    assert base_instance.get("price_decimal_bytes") is not None
+    assert regen_instance.get("price_decimal_bytes") is not None
+    assert base_instance["price_decimal_bytes"] != regen_instance["price_decimal_bytes"]
 
 
 def test_json_safe_and_pythonize_handle_edge_cases() -> None:
