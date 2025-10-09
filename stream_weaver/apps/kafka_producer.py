@@ -16,6 +16,7 @@ from .topics import collect_subject_topics
 from .workflows import ProducerWorkflow
 from .utils import convert_app_properties_payload
 from .json_utils import json_safe_data
+from .session_helpers import extract_session_id, resolve_session_from_query
 
 from server.validate_export import _normalize_avro_preview_types
 
@@ -35,28 +36,6 @@ def _normalise_json_field(value: Any) -> Any:
     if isinstance(value, (bytes, bytearray)):
         return bytes(value).decode("utf-8", errors="replace")
     return value
-
-
-def _extract_session(payload: Dict[str, Any]) -> str:
-    session_id = (payload.get("session") or request.args.get("session") or "").strip()
-    if not session_id:
-        raise ValueError(
-            "Provide a Schema Registry session identifier using 'session'."
-        )
-    return session_id
-
-
-def _resolve_session_from_query() -> tuple[str, Any]:
-    session_id = (request.args.get("session") or "").strip()
-    if not session_id:
-        raise ValueError(
-            "Provide a Schema Registry session identifier using 'session'."
-        )
-    try:
-        session = SESSION_STORE.get(session_id)
-    except KeyError as exc:
-        raise ValueError("Unknown Schema Registry session identifier.") from exc
-    return session_id, session
 
 
 def _normalise_app_properties_payload(
@@ -209,7 +188,7 @@ def index():
 @kafka_producer.get("/api/topics")
 def list_topics():
     try:
-        session_id, session = _resolve_session_from_query()
+        session_id, session = resolve_session_from_query(SESSION_STORE)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
@@ -331,7 +310,7 @@ def api_send():
         return jsonify(error="Provide a registry subject."), 400
 
     try:
-        session_id = _extract_session(payload)
+        session_id = extract_session_id(payload)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
