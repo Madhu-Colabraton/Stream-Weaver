@@ -1,13 +1,13 @@
 """Helpers for coercing instances based on field specifications."""
 
 from __future__ import annotations
-from server.field_spec import build_json_field_specs, build_avro_field_specs
 
 import base64
 import json
 from datetime import date, datetime, time, timezone
 from typing import Any, Dict, Optional, Tuple
 
+from server.field_spec import build_avro_field_specs, build_json_field_specs
 
 _EPOCH_DATE = date(1970, 1, 1)
 _EPOCH_DATETIME_UTC = datetime(1970, 1, 1, tzinfo=timezone.utc)

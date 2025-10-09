@@ -5,7 +5,6 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from uuid import UUID
 
-
 AVRO_INT_MIN = -(2**31)
 AVRO_INT_MAX = (2**31) - 1
 AVRO_LONG_MIN = -(2**63)
