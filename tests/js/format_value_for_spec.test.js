@@ -73,3 +73,41 @@ test("formatValueForSpec pads fixed decimal bytes to the declared size", () => {
     "fixed decimal bytes should be padded to the declared size",
   );
 });
+
+test("formatValueForSpec decodes multiline base64 decimal byte strings", () => {
+  const value = "BASE64:CXZBEQ==\nBASE64:ZDKGVQ5IMPUVVKWVNHZ4LQ==";
+  const expectedHex =
+    "09 76 41 11 64 32 86 55 0E 48 30 F5 15 54 A5 95 34 76 78 2D";
+
+  const bytesSpec = {
+    name: "payload",
+    path: "payload",
+    type: "bytes",
+    logicalType: "decimal",
+    precision: 36,
+    scale: 6,
+  };
+  const fixedSpec = {
+    name: "payload",
+    path: "payload",
+    type: "fixed",
+    logicalType: "decimal",
+    precision: 36,
+    scale: 6,
+    size: 20,
+  };
+
+  const formattedBytes = formatValueForSpec(value, bytesSpec);
+  const formattedFixed = formatValueForSpec(value, fixedSpec);
+
+  assert.equal(
+    formattedBytes,
+    expectedHex,
+    "byte decimal specs should decode multiline base64 payloads",
+  );
+  assert.equal(
+    formattedFixed,
+    expectedHex,
+    "fixed decimal specs should decode multiline base64 payloads",
+  );
+});

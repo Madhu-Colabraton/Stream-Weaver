@@ -205,6 +205,22 @@ test("prefillValue produces base64 for byte string format", () => {
   assert.ok(bytes.length > 0, "decoded byte array should not be empty");
 });
 
+test("decodeBase64ToBytes rejects invalid characters in prefixed payloads", () => {
+  assert.throws(
+    () => decodeBase64ToBytes("base64:////!"),
+    /Invalid base64/,
+    "prefixed payloads with stray characters should throw",
+  );
+});
+
+test("decodeBase64ToBytes rejects empty prefixed payloads", () => {
+  assert.throws(
+    () => decodeBase64ToBytes("base64:   "),
+    /Invalid base64/,
+    "prefixed payloads without data should throw",
+  );
+});
+
 test("prefillValue encodes 12-byte payloads for duration logical bytes", () => {
   resetSeed();
   const spec = {
