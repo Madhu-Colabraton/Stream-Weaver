@@ -10902,8 +10902,6 @@ function base64DecodedLength(str) {
 }
 
 const RX_ASCII_WHITESPACE = /[\t\n\f\r\v ]+/g;
-const RX_BASE64_SEGMENT =
-  /(?:base64:)?([A-Za-z0-9+/=\t\n\f\r\v ]+?)(?=(?:base64:)|$)/gi;
 
 function decodeBase64ToBytes(str) {
   const raw = typeof str === "string" ? str.trim() : "";
@@ -10911,14 +10909,39 @@ function decodeBase64ToBytes(str) {
 
   const segments = [];
   if (/base64:/i.test(raw)) {
-    RX_BASE64_SEGMENT.lastIndex = 0;
-    let match;
-    while ((match = RX_BASE64_SEGMENT.exec(raw)) !== null) {
-      const [, segmentRaw] = match;
-      if (!segmentRaw) continue;
-      const segment = segmentRaw.replace(RX_ASCII_WHITESPACE, "");
-      if (segment === "") continue;
+    const sanitized = raw.replace(RX_ASCII_WHITESPACE, "");
+    if (sanitized === "") {
+      throw new Error("Invalid base64 alphabet");
+    }
+    const lower = sanitized.toLowerCase();
+    let cursor = 0;
+    while (cursor < sanitized.length) {
+      const prefixIndex = lower.indexOf("base64:", cursor);
+      if (prefixIndex === -1) {
+        const leftover = sanitized.slice(cursor);
+        if (leftover !== "") {
+          throw new Error("Invalid base64 alphabet");
+        }
+        break;
+      }
+      if (prefixIndex !== cursor) {
+        throw new Error("Invalid base64 alphabet");
+      }
+      const segmentStart = prefixIndex + 7;
+      const nextPrefix = lower.indexOf("base64:", segmentStart);
+      const segment =
+        nextPrefix === -1
+          ? sanitized.slice(segmentStart)
+          : sanitized.slice(segmentStart, nextPrefix);
+      if (segment === "") {
+        throw new Error("Invalid base64 alphabet");
+      }
       segments.push(segment);
+      if (nextPrefix === -1) {
+        cursor = sanitized.length;
+      } else {
+        cursor = nextPrefix;
+      }
     }
   } else {
     const collapsed = raw.replace(RX_ASCII_WHITESPACE, "");
@@ -16450,3 +16473,4 @@ if (
 
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
+
