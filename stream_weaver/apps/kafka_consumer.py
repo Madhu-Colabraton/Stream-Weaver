@@ -27,6 +27,8 @@ from typing import (
 )
 
 from fastavro import parse_schema, schemaless_reader
+from fastavro.read import SchemaResolutionError
+from fastavro.schema import SchemaParseException
 from flask import Blueprint, current_app, jsonify, render_template, request, url_for
 from server.validate_export import _normalize_avro_nulls, _normalize_avro_preview_types
 from werkzeug.routing import BuildError
@@ -1246,13 +1248,13 @@ def _decode_avro_consumer_value(
 
     try:
         parsed_schema = parse_schema(deepcopy(schema_candidate))
-    except Exception:
+    except (SchemaParseException, TypeError):
         return {"schema_id": schema_id, "bytes": bytes(raw_value)}
 
     buffer = BytesIO(payload_bytes)
     try:
         datum = schemaless_reader(buffer, parsed_schema)
-    except Exception:
+    except (SchemaResolutionError, ValueError, TypeError, StopIteration):
         return {"schema_id": schema_id, "bytes": bytes(raw_value)}
 
     schema_for_preview = preview_schema or schema_candidate
@@ -1269,7 +1271,9 @@ def _decode_avro_consumer_value(
     normalized = preview_ready
     if schema_for_preview is not None:
         try:
-            normalized = _normalize_avro_nulls(schema_for_preview, preview_ready)
+            normalized = _normalize_avro_nulls(
+                schema_for_preview, deepcopy(preview_ready)
+            )
         except Exception:
             normalized = preview_ready
 
@@ -1682,7 +1686,7 @@ def _find_next_message(
                     "value_base64",
                     base64.b64encode(bytes(avro_bytes)).decode("ascii"),
                 )
-            except Exception:
+            except (TypeError, UnicodeDecodeError):
                 pass
 
     headers_raw_fn = getattr(message, "headers", None)
