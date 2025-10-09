@@ -276,6 +276,11 @@ class SchemaRegistrySessionProtocol:
     ) -> Tuple[str, Mapping[str, Any]]:  # pragma: no cover - structural typing
         raise NotImplementedError
 
+    def get_schema_by_id(
+        self, schema_id: int
+    ) -> Mapping[str, Any]:  # pragma: no cover - structural typing
+        raise NotImplementedError
+
 
 class SchemaRegistrySession(SchemaRegistrySessionProtocol):
     """Session that talks to a remote Schema Registry over HTTP."""
@@ -551,6 +556,39 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
             )
         return schema, payload
 
+    def get_schema_by_id(self, schema_id: int) -> Mapping[str, Any]:
+        try:
+            schema_key = int(schema_id)
+        except (TypeError, ValueError) as exc:
+            raise SchemaRegistryError(
+                f"Invalid schema id '{schema_id}'."
+            ) from exc
+
+        cache_key = f"schema_id:{schema_key}"
+        cached_payload = self._cache_lookup(cache_key)
+        if cached_payload is not None:
+            return dict(cached_payload)
+
+        response = self._request("GET", f"/schemas/ids/{schema_key}")
+        try:
+            payload = response.json()
+        except ValueError as exc:  # pragma: no cover - defensive
+            raise SchemaRegistryError(
+                "Schema Registry returned an invalid JSON payload while "
+                "fetching schema by id."
+            ) from exc
+
+        if not isinstance(payload, Mapping):
+            raise SchemaRegistryError(
+                "Schema Registry returned an unexpected response while "
+                "fetching schema by id."
+            )
+
+        payload_dict = dict(payload)
+        payload_dict.setdefault("id", schema_key)
+        self._cache_store(cache_key, payload_dict)
+        return payload_dict
+
 
 class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
     """Test helper that mimics a Schema Registry in memory."""
@@ -568,6 +606,7 @@ class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
             subject: list(versions) for subject, versions in subjects.items()
         }
         self.kafka_resume_offsets: Dict[str, Dict[int, int]] = {}
+        self._schemas_by_id: Dict[int, Mapping[str, Any]] = {}
 
     def close(self) -> None:
         return None
@@ -634,6 +673,54 @@ class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
     ) -> Tuple[str, Mapping[str, Any]]:
         payload = self.get_schema(subject, version=version)
         return payload["schema"], payload
+
+    def register_schema_id(
+        self,
+        schema_id: int,
+        schema: Mapping[str, Any] | str,
+        *,
+        schema_type: str | None = "AVRO",
+        references: Optional[Sequence[Mapping[str, Any]]] = None,
+    ) -> None:
+        try:
+            key = int(schema_id)
+        except (TypeError, ValueError) as exc:
+            raise SchemaRegistryError(
+                f"Invalid schema id '{schema_id}'."
+            ) from exc
+
+        if isinstance(schema, Mapping):
+            schema_text = json.dumps(schema)
+        else:
+            schema_text = str(schema)
+
+        payload: Dict[str, Any] = {
+            "id": key,
+            "schema": schema_text,
+        }
+        if schema_type is not None:
+            payload["schemaType"] = schema_type
+        if references is not None:
+            payload["references"] = list(references)
+
+        self._schemas_by_id[key] = payload
+
+    def get_schema_by_id(self, schema_id: int) -> Mapping[str, Any]:
+        try:
+            key = int(schema_id)
+        except (TypeError, ValueError) as exc:
+            raise SchemaRegistryError(
+                f"Invalid schema id '{schema_id}'."
+            ) from exc
+
+        try:
+            payload = self._schemas_by_id[key]
+        except KeyError as exc:
+            raise SchemaRegistryNotFound(
+                f"Schema id '{schema_id}' was not found in the Schema Registry."
+            ) from exc
+
+        return dict(payload)
 
 
 class SchemaRegistrySessionStore:
