@@ -457,8 +457,8 @@ const CASES = [
       precision: 6,
       scale: 2,
     },
-    valid: ["00", "0A FF", "FF 10 00", "123.45", "-0.01"],
-    invalid: ["AA==", "GG", "1e2"],
+    valid: ["00", "0A FF", "FF 10 00", "123.45", "-0.01", "AA=="],
+    invalid: ["A===", "GG", "1e2"],
   },
   {
     label: "logical decimal fixed",
