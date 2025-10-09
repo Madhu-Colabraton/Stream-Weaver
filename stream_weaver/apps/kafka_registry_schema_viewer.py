@@ -105,8 +105,10 @@ def create_session():
     try:
         subjects = session.list_subjects()
     except SchemaRegistryAuthError as exc:
+        session.close()
         return jsonify(error=str(exc)), 401
     except SchemaRegistryError as exc:
+        session.close()
         return jsonify(error=str(exc)), 502
 
     session_id = SESSION_STORE.create(session)
