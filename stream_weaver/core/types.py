@@ -55,6 +55,7 @@ class WorkflowLoadResult:
     populated: Optional[Dict[str, Any]] = None
     dummy_envelope: Optional[Dict[str, Any]] = None
     display_schema: Optional[Dict[str, Any]] = None
+    original_schema: Optional[Dict[str, Any]] = None
 
     def as_dict(self) -> Dict[str, Any]:
         flattened = (
@@ -74,9 +75,13 @@ class WorkflowLoadResult:
         if self.dummy_envelope is not None:
             payload = dict(self.dummy_envelope)
             payload.setdefault("active", True)
+            if self.original_schema is not None:
+                payload.setdefault("original_schema", self.original_schema)
         else:
             payload = {"active": False}
         data["dummy_envelope"] = payload
+        if self.original_schema is not None:
+            data.setdefault("original_schema", self.original_schema)
         return data
 
 

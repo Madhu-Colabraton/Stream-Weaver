@@ -16,7 +16,11 @@ from fastavro.schema import parse_schema
 from server.avro_schema import prepare_named_types_for_parsing
 from server.messaging_detect import detect_messaging_file
 from server.utils import fetch_bytes_limit, fetch_text_limit, format_size_limit
-from server.schema_detect import detect_schema_kind_or_fail
+from server.schema_detect import (
+    detect_schema_kind_or_fail,
+    JSON_KEYWORDS,
+    JSON_METADATA_ONLY_KEYS,
+)
 from server.schema_ref import flatten_refs_or_fail
 from server.schema_normalize import normalize_to_ordered_ast
 from server.field_spec import build_json_field_specs, build_avro_field_specs
@@ -144,7 +148,14 @@ class SchemaWorkflow:
         try:
             kind = detect_schema_kind_or_fail(document)
         except ValueError as exc:
-            raise SchemaProcessingError(str(exc)) from exc
+            fallback_kind = None
+            if isinstance(document, dict):
+                candidates = self._extract_json_property_candidates(document)
+                if candidates:
+                    fallback_kind = "json"
+            if fallback_kind is None:
+                raise SchemaProcessingError(str(exc)) from exc
+            kind = fallback_kind
         flattened = flatten_refs_or_fail(document, kind)
         return kind, flattened
 
@@ -222,7 +233,12 @@ class SchemaWorkflow:
             display_schema,
         ) = self._ensure_schema_envelope(kind, flattened_schema)
 
-        ast_source = display_schema if display_schema is not None else effective_schema
+        ast_source = effective_schema
+        if display_schema is not None:
+            if isinstance(display_schema, dict) and "type" not in display_schema:
+                ast_source = effective_schema
+            else:
+                ast_source = display_schema
         ast = normalize_to_ordered_ast(ast_source, kind)
         if kind == "json":
             fields = build_json_field_specs(effective_schema)
@@ -235,6 +251,7 @@ class SchemaWorkflow:
             fields=fields,
             dummy_envelope=dummy_envelope,
             display_schema=display_schema,
+            original_schema=display_schema,
         )
 
     def load(self, source: SchemaSource) -> WorkflowLoadResult:
@@ -259,13 +276,21 @@ class SchemaWorkflow:
             kind, schema, dummy_envelope
         )
         try:
-            coerced = coerce_instance_by_fields(kind, effective_schema, instance)
+            coerced = coerce_instance_by_fields(
+                kind,
+                effective_schema,
+                SchemaWorkflow._strip_dummy_envelope_instance(
+                    kind, instance, dummy_envelope
+                ),
+            )
             validated = validate_and_render_export(kind, effective_schema, coerced)
         except ValueError as exc:
             message = str(exc) or "Validation failed"
             raise FieldValidationError(message) from exc
 
-        return validated
+        return SchemaWorkflow._strip_dummy_envelope_instance(
+            kind, validated, dummy_envelope
+        )
 
     # --------- A6 ---------
     @staticmethod
@@ -279,8 +304,13 @@ class SchemaWorkflow:
         effective_schema, _ = SchemaWorkflow._resolve_effective_schema(
             kind, schema, dummy_envelope
         )
+        normalized_instance = SchemaWorkflow._strip_dummy_envelope_instance(
+            kind, instance, dummy_envelope
+        )
         if kind == "json":
-            payload = json.dumps(instance, indent=2, ensure_ascii=False).encode("utf-8")
+            payload = json.dumps(
+                normalized_instance, indent=2, ensure_ascii=False
+            ).encode("utf-8")
             return DeliveryResult(
                 payload=payload, mimetype="application/json", filename="export.json"
             )
@@ -289,7 +319,7 @@ class SchemaWorkflow:
             prepared = prepare_named_types_for_parsing(effective_schema)
             parsed = parse_schema(prepared)
             buffer = BytesIO()
-            avro_writer(buffer, parsed, [instance])
+            avro_writer(buffer, parsed, [normalized_instance])
             payload = buffer.getvalue()
             return DeliveryResult(
                 payload=payload, mimetype="application/avro", filename="export.avro"
@@ -460,10 +490,30 @@ class SchemaWorkflow:
         if not dummy_envelope or not dummy_envelope.get("active"):
             return schema, None
 
-        effective, metadata, _ = SchemaWorkflow._ensure_schema_envelope(kind, schema)
+        protocol_hint = dummy_envelope.get("protocol") if dummy_envelope else None
+        effective, metadata, _ = SchemaWorkflow._ensure_schema_envelope(
+            protocol_hint or kind, schema
+        )
         if metadata is None:
             return schema, None
         return effective, metadata
+
+    @staticmethod
+    def _strip_dummy_envelope_instance(
+        kind: str,
+        instance: Dict[str, Any],
+        dummy_envelope: Dict[str, Any] | None,
+    ) -> Dict[str, Any]:
+        if not dummy_envelope or not dummy_envelope.get("active"):
+            return instance
+
+        sentinel = dummy_envelope.get("sentinel_field")
+        if sentinel and isinstance(instance, dict):
+            inner = instance.get(sentinel)
+            if isinstance(inner, dict) and len(instance) == 1:
+                return inner
+
+        return instance
 
     def _call_prepare_instance(
         self,
@@ -517,9 +567,18 @@ class SchemaWorkflow:
     def _ensure_schema_envelope(
         kind: str, flattened_schema: Dict[str, Any]
     ) -> tuple[Dict[str, Any], Dict[str, Any] | None, Dict[str, Any] | None]:
-        if kind == "json":
+        protocol = kind
+        try:
+            detected = detect_schema_kind_or_fail(flattened_schema)
+        except ValueError:
+            detected = None
+
+        if detected in {"json", "avro"}:
+            protocol = detected
+
+        if protocol == "json":
             return SchemaWorkflow._ensure_json_envelope(flattened_schema)
-        if kind == "avro":
+        if protocol == "avro":
             return SchemaWorkflow._ensure_avro_envelope(flattened_schema)
         return flattened_schema, None, None
 
@@ -533,16 +592,69 @@ class SchemaWorkflow:
         has_type = isinstance(flattened_schema.get("type"), str)
         properties = flattened_schema.get("properties")
         if has_type or not isinstance(properties, dict):
-            return flattened_schema, None, None
+            candidates = SchemaWorkflow._extract_json_property_candidates(
+                flattened_schema
+            )
+            if not candidates:
+                return flattened_schema, None, None
+
+            display_schema = deepcopy(flattened_schema)
+            original = deepcopy(flattened_schema)
+            effective_schema = OrderedDict()
+            effective_schema["type"] = "object"
+            for key, value in flattened_schema.items():
+                if key in JSON_KEYWORDS or key in JSON_METADATA_ONLY_KEYS:
+                    effective_schema[key] = deepcopy(value)
+            effective_schema["properties"] = OrderedDict(
+                (name, deepcopy(value)) for name, value in candidates
+            )
+            field_names = [name for name, _ in candidates]
+            metadata = {
+                "active": True,
+                "protocol": "json",
+                "wrapper": "object",
+                "original_schema": original,
+                "field_names": field_names,
+            }
+            return effective_schema, metadata, display_schema
 
         display_schema = deepcopy(flattened_schema)
+        original = deepcopy(flattened_schema)
         effective_schema = deepcopy(flattened_schema)
         effective_schema["type"] = "object"
+        field_names: list[str] = []
+        if isinstance(flattened_schema.get("properties"), dict):
+            field_names = [
+                name
+                for name in flattened_schema["properties"].keys()
+                if isinstance(name, str)
+            ]
         metadata = {
             "active": True,
             "protocol": "json",
+            "wrapper": "object",
+            "original_schema": original,
+            "field_names": field_names,
         }
         return effective_schema, metadata, display_schema
+
+    @staticmethod
+    def _extract_json_property_candidates(
+        flattened_schema: Dict[str, Any]
+    ) -> list[tuple[str, Any]]:
+        if not isinstance(flattened_schema, dict):
+            return []
+
+        candidates: list[tuple[str, Any]] = []
+        for key, value in flattened_schema.items():
+            if key in JSON_KEYWORDS or key in JSON_METADATA_ONLY_KEYS:
+                continue
+            if key == "type":
+                return []
+            if not isinstance(value, (dict, OrderedDict)):
+                return []
+            candidates.append((key, value))
+        return candidates
 
     @staticmethod
     def _ensure_avro_envelope(
@@ -575,12 +687,19 @@ class SchemaWorkflow:
                         ("fields", deepcopy(flattened_schema)),
                     ]
                 )
+                display_schema = deepcopy(flattened_schema)
                 metadata = {
                     "active": True,
                     "protocol": "avro",
                     "record_name": dummy_name,
+                    "wrapper": "record",
+                    "original_schema": deepcopy(flattened_schema),
+                    "field_names": [
+                        item.get("name")
+                        for item in flattened_schema
+                        if isinstance(item, dict) and isinstance(item.get("name"), str)
+                    ],
                 }
-                display_schema = deepcopy(flattened_schema)
                 return wrapped, metadata, display_schema
             return flattened_schema, None, None
 
@@ -601,8 +720,19 @@ class SchemaWorkflow:
                 continue
             wrapped[key] = deepcopy(value)
         wrapped["fields"] = deepcopy(fields)
-        metadata = {"active": True, "protocol": "avro", "record_name": dummy_name}
         display_schema = deepcopy(flattened_schema)
+        metadata = {
+            "active": True,
+            "protocol": "avro",
+            "record_name": dummy_name,
+            "wrapper": "record",
+            "original_schema": deepcopy(flattened_schema),
+            "field_names": [
+                field.get("name")
+                for field in fields
+                if isinstance(field, dict) and isinstance(field.get("name"), str)
+            ],
+        }
         return wrapped, metadata, display_schema
 
     @staticmethod
