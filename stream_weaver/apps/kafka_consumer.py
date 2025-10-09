@@ -3,16 +3,22 @@
 from __future__ import annotations
 
 import atexit
+import base64
 import json
+import struct
 import threading
 import time
 from collections import deque
 from contextlib import suppress
 from dataclasses import dataclass, field
-from typing import Any, Deque, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from copy import deepcopy
+from io import BytesIO
+from typing import Any, Deque, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 from flask import Blueprint, current_app, jsonify, render_template, request, url_for
 from werkzeug.routing import BuildError
+
+from fastavro import parse_schema, schemaless_reader
 
 from stream_weaver.core import (
     FetchError,
@@ -31,6 +37,8 @@ from .session_helpers import extract_session_id, resolve_session_from_query
 from .topics import collect_subject_topics
 from .transports import KAFKA_TRANSPORT, TRANSPORT
 from .workflows import ConsumerWorkflow
+
+from server.validate_export import _normalize_avro_nulls, _normalize_avro_preview_types
 
 try:  # pragma: no cover - optional dependency
     from confluent_kafka import (
@@ -1123,6 +1131,146 @@ def _decode_message_value(raw_value: Any) -> Dict[str, Any]:
     return {"value": decoded}
 
 
+def _coerce_avro_schema_node(candidate: Any) -> Any:
+    if candidate is None:
+        return None
+
+    if isinstance(candidate, Mapping):
+        return dict(candidate)
+
+    if isinstance(candidate, list):
+        return [item for item in candidate]
+
+    if isinstance(candidate, tuple):
+        return [item for item in candidate]
+
+    if isinstance(candidate, (bytes, bytearray)):
+        try:
+            text = candidate.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+        return _coerce_avro_schema_node(text)
+
+    if isinstance(candidate, str):
+        stripped = candidate.strip()
+        if not stripped:
+            return candidate
+        try:
+            loaded = json.loads(stripped)
+        except ValueError:
+            return candidate
+        return loaded
+
+    return None
+
+
+def _fetch_registry_avro_schema(
+    subscription: "SubscriptionState", schema_id: Optional[int]
+) -> Any:
+    if schema_id is None:
+        return None
+
+    session_id = getattr(subscription, "session_id", None)
+    if not isinstance(session_id, str) or not session_id:
+        return None
+
+    try:
+        session = SESSION_STORE.get(session_id)
+    except KeyError:
+        return None
+
+    fetch_fn = getattr(session, "get_schema_by_id", None)
+    if not callable(fetch_fn):
+        return None
+
+    try:
+        payload = fetch_fn(schema_id)
+    except (SchemaRegistryError, SchemaRegistryConnectionError):
+        return None
+
+    if isinstance(payload, Mapping):
+        schema_type = payload.get("schemaType") or payload.get("schema_type")
+        if schema_type and str(schema_type).strip().lower() not in {"", "avro"}:
+            return None
+        schema_value = payload.get("schema")
+        document = _coerce_avro_schema_node(schema_value)
+        if document is not None:
+            return document
+        return _coerce_avro_schema_node(payload)
+
+    return _coerce_avro_schema_node(payload)
+
+
+def _decode_avro_consumer_value(
+    subscription: "SubscriptionState", raw_value: Any
+) -> Optional[Dict[str, Any]]:
+    """Return a decoded Avro instance for Confluent wire-format payloads."""
+
+    if not isinstance(raw_value, (bytes, bytearray)):
+        return None
+
+    kind = getattr(subscription, "kind", "")
+    if not isinstance(kind, str) or kind.lower() != "avro":
+        return None
+
+    payload_bytes = bytes(raw_value)
+    schema_id: Optional[int] = None
+
+    if len(payload_bytes) >= 5 and payload_bytes[0] == 0:
+        try:
+            schema_id = struct.unpack(">I", payload_bytes[1:5])[0]
+        except struct.error:
+            schema_id = None
+        else:
+            payload_bytes = payload_bytes[5:]
+
+    registry_schema = _fetch_registry_avro_schema(subscription, schema_id)
+    subscription_schema = getattr(subscription, "flattened_schema", None)
+
+    schema_candidate = _coerce_avro_schema_node(registry_schema)
+    if schema_candidate is None:
+        schema_candidate = _coerce_avro_schema_node(subscription_schema)
+    preview_schema = _coerce_avro_schema_node(subscription_schema)
+
+    if schema_candidate is None:
+        return {"schema_id": schema_id, "bytes": bytes(raw_value)}
+
+    try:
+        parsed_schema = parse_schema(deepcopy(schema_candidate))
+    except Exception:
+        return {"schema_id": schema_id, "bytes": bytes(raw_value)}
+
+    buffer = BytesIO(payload_bytes)
+    try:
+        datum = schemaless_reader(buffer, parsed_schema)
+    except Exception:
+        return {"schema_id": schema_id, "bytes": bytes(raw_value)}
+
+    schema_for_preview = preview_schema or schema_candidate
+
+    preview_ready = deepcopy(datum)
+    if schema_for_preview is not None:
+        try:
+            preview_ready = _normalize_avro_preview_types(
+                schema_for_preview, deepcopy(datum)
+            )
+        except Exception:
+            preview_ready = deepcopy(datum)
+
+    normalized = preview_ready
+    if schema_for_preview is not None:
+        try:
+            normalized = _normalize_avro_nulls(schema_for_preview, preview_ready)
+        except Exception:
+            normalized = preview_ready
+
+    return {
+        "instance": normalized,
+        "schema_id": schema_id,
+        "bytes": bytes(raw_value),
+    }
+
+
 def _decode_kafka_headers(raw_headers: Any) -> Dict[str, Any]:
     result: Dict[str, Any] = {}
     if not raw_headers:
@@ -1505,6 +1653,30 @@ def _find_next_message(
     raw_value = raw_value_fn() if callable(raw_value_fn) else None
     payload = _decode_message_value(raw_value)
 
+    avro_details = _decode_avro_consumer_value(subscription, raw_value)
+    avro_schema_id = None
+    if isinstance(avro_details, dict):
+        avro_schema_id = avro_details.get("schema_id")
+        decoded_instance = avro_details.get("instance")
+        if decoded_instance is not None and "instance" not in payload:
+            payload["instance"] = decoded_instance
+            try:
+                payload["value"] = json.dumps(decoded_instance)
+            except (TypeError, ValueError):
+                payload["value"] = decoded_instance
+        avro_bytes = avro_details.get("bytes")
+        if (
+            (decoded_instance is not None or avro_schema_id is not None)
+            and isinstance(avro_bytes, (bytes, bytearray))
+        ):
+            try:
+                payload.setdefault(
+                    "value_base64",
+                    base64.b64encode(bytes(avro_bytes)).decode("ascii"),
+                )
+            except Exception:
+                pass
+
     headers_raw_fn = getattr(message, "headers", None)
     headers_raw = headers_raw_fn() if callable(headers_raw_fn) else headers_raw_fn
     headers_map = _decode_kafka_headers(headers_raw)
@@ -1545,6 +1717,8 @@ def _find_next_message(
         metadata["partition"] = partition
     if isinstance(offset, int):
         metadata["offset"] = offset
+    if avro_schema_id is not None:
+        metadata.setdefault("schema_id", avro_schema_id)
 
     timestamp_fn = getattr(message, "timestamp", None)
     if callable(timestamp_fn):
