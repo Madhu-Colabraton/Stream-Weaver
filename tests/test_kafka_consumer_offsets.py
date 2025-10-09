@@ -1,3 +1,4 @@
+import base64
 import importlib
 import json
 import pathlib
@@ -13,6 +14,7 @@ from stream_weaver.apps.registry import (
     InMemorySchemaRegistrySession,
 )
 from stream_weaver.apps.transports import TRANSPORT
+from stream_weaver.apps.workflows import _encode_avro_with_schema_id
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -117,6 +119,86 @@ def _seed_committed_offset(monkeypatch: pytest.MonkeyPatch, topic: str) -> None:
         return consumer
 
     monkeypatch.setattr(kafka_consumer_module, "_create_consumer_instance", _wrapped)
+
+
+def test_find_next_message_decodes_confluent_avro_payload() -> None:
+    instance = {
+        "customer_id": "c-900",
+        "email": "decoded@example.com",
+        "is_premium": True,
+    }
+    schema_id = 37
+    payload_bytes = _encode_avro_with_schema_id(
+        CUSTOMER_AVRO_SCHEMA, instance, schema_id
+    )
+
+    class FakeMessage:
+        def __init__(self, value: bytes) -> None:
+            self._value = value
+
+        @staticmethod
+        def error() -> None:
+            return None
+
+        @staticmethod
+        def topic() -> str:
+            return "stream-weaver.customer"
+
+        @staticmethod
+        def partition() -> int:
+            return 0
+
+        @staticmethod
+        def offset() -> int:
+            return 12
+
+        def value(self) -> bytes:
+            return self._value
+
+        @staticmethod
+        def headers():
+            return []
+
+        @staticmethod
+        def key() -> None:
+            return None
+
+        @staticmethod
+        def timestamp() -> tuple[int, int]:
+            return (0, 1_697_000_000_000)
+
+    class FakeConsumer:
+        def __init__(self, message: FakeMessage) -> None:
+            self._message = message
+            self._delivered = False
+
+        def poll(self, timeout: float | None = None):
+            if self._delivered:
+                return None
+            self._delivered = True
+            return self._message
+
+    subscription = kafka_consumer_module.SubscriptionState(
+        session_id="test-session",
+        topic="stream-weaver.customer",
+        subject="stream-weaver.customer-value",
+        partition=0,
+        kind="avro",
+        flattened_schema=CUSTOMER_AVRO_SCHEMA,
+        consumer=FakeConsumer(FakeMessage(payload_bytes)),
+    )
+
+    message_entry = kafka_consumer_module._find_next_message(subscription, 0.1)
+    assert message_entry is not None
+    payload = message_entry["payload"]
+    assert payload["instance"] == instance
+    expected_base64 = base64.b64encode(payload_bytes).decode("ascii")
+    assert payload["value_base64"] == expected_base64
+    if isinstance(payload["value"], str):
+        assert json.loads(payload["value"]) == instance
+    else:
+        assert payload["value"] == instance
+    assert message_entry["metadata"]["schema_id"] == schema_id
 
 
 def test_subscribe_beginning_replays_from_start(

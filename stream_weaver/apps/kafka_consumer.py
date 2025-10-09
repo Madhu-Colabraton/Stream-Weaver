@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import atexit
+import base64
 import json
+import struct
 import threading
 import time
 from collections import deque
 from contextlib import suppress
+from copy import deepcopy
 from dataclasses import dataclass, field
+from io import BytesIO
 from typing import Any, Deque, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
+from fastavro import parse_schema, schemaless_reader
 from flask import Blueprint, current_app, jsonify, render_template, request, url_for
+from server.validate_export import _normalize_avro_nulls, _normalize_avro_preview_types
 from werkzeug.routing import BuildError
 
 from stream_weaver.core import (
@@ -1123,6 +1129,62 @@ def _decode_message_value(raw_value: Any) -> Dict[str, Any]:
     return {"value": decoded}
 
 
+def _decode_avro_consumer_value(
+    subscription: "SubscriptionState", raw_value: Any
+) -> Optional[Dict[str, Any]]:
+    """Return a decoded Avro instance for Confluent wire-format payloads."""
+
+    if not isinstance(raw_value, (bytes, bytearray)):
+        return None
+
+    kind = getattr(subscription, "kind", "")
+    if not isinstance(kind, str) or kind.lower() != "avro":
+        return None
+
+    schema = getattr(subscription, "flattened_schema", None)
+    if not isinstance(schema, dict) or not schema:
+        return None
+
+    payload_bytes = bytes(raw_value)
+    schema_id: Optional[int] = None
+
+    if len(payload_bytes) >= 5 and payload_bytes[0] == 0:
+        try:
+            schema_id = struct.unpack(">I", payload_bytes[1:5])[0]
+        except struct.error:
+            schema_id = None
+        else:
+            payload_bytes = payload_bytes[5:]
+
+    try:
+        parsed_schema = parse_schema(schema)
+    except Exception:
+        return {"schema_id": schema_id, "bytes": bytes(raw_value)}
+
+    buffer = BytesIO(payload_bytes)
+    try:
+        datum = schemaless_reader(buffer, parsed_schema)
+    except Exception:
+        return {"schema_id": schema_id, "bytes": bytes(raw_value)}
+
+    preview_ready = datum
+    try:
+        preview_ready = _normalize_avro_preview_types(schema, deepcopy(datum))
+    except Exception:
+        preview_ready = deepcopy(datum)
+
+    try:
+        normalized = _normalize_avro_nulls(schema, preview_ready)
+    except Exception:
+        normalized = preview_ready
+
+    return {
+        "instance": normalized,
+        "schema_id": schema_id,
+        "bytes": bytes(raw_value),
+    }
+
+
 def _decode_kafka_headers(raw_headers: Any) -> Dict[str, Any]:
     result: Dict[str, Any] = {}
     if not raw_headers:
@@ -1505,6 +1567,29 @@ def _find_next_message(
     raw_value = raw_value_fn() if callable(raw_value_fn) else None
     payload = _decode_message_value(raw_value)
 
+    avro_details = _decode_avro_consumer_value(subscription, raw_value)
+    avro_schema_id = None
+    if isinstance(avro_details, dict):
+        avro_schema_id = avro_details.get("schema_id")
+        decoded_instance = avro_details.get("instance")
+        if decoded_instance is not None and "instance" not in payload:
+            payload["instance"] = decoded_instance
+            try:
+                payload["value"] = json.dumps(decoded_instance)
+            except (TypeError, ValueError):
+                payload["value"] = decoded_instance
+        avro_bytes = avro_details.get("bytes")
+        if (decoded_instance is not None or avro_schema_id is not None) and isinstance(
+            avro_bytes, (bytes, bytearray)
+        ):
+            try:
+                payload.setdefault(
+                    "value_base64",
+                    base64.b64encode(bytes(avro_bytes)).decode("ascii"),
+                )
+            except Exception:
+                pass
+
     headers_raw_fn = getattr(message, "headers", None)
     headers_raw = headers_raw_fn() if callable(headers_raw_fn) else headers_raw_fn
     headers_map = _decode_kafka_headers(headers_raw)
@@ -1545,6 +1630,8 @@ def _find_next_message(
         metadata["partition"] = partition
     if isinstance(offset, int):
         metadata["offset"] = offset
+    if avro_schema_id is not None:
+        metadata.setdefault("schema_id", avro_schema_id)
 
     timestamp_fn = getattr(message, "timestamp", None)
     if callable(timestamp_fn):
