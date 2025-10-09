@@ -7,20 +7,14 @@ from typing import Iterable, Optional
 
 from flask import Flask, current_app
 
+from .apps import BLUEPRINT_NAMES, load_blueprint
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 def create_app(
     config: Optional[dict] = None, *, enable: Optional[Iterable[str]] = None
 ) -> Flask:
-    from .apps import (
-        kafka_consumer,
-        kafka_producer,
-        kafka_registry_schema_viewer,
-        landing,
-        schema_studio,
-    )
-
     app = Flask(
         __name__,
         static_folder=str(BASE_DIR / "static"),
@@ -40,19 +34,19 @@ def create_app(
         }
 
     # Always expose the landing page so users can discover enabled apps.
-    app.register_blueprint(landing)
+    app.register_blueprint(load_blueprint("landing"))
 
-    blueprints = {
-        "schema_studio": schema_studio,
-        "kafka_registry_schema_viewer": kafka_registry_schema_viewer,
-        "kafka_producer": kafka_producer,
-        "kafka_consumer": kafka_consumer,
+    available = {
+        name: module_name
+        for name, module_name in BLUEPRINT_NAMES.items()
+        if name != "landing"
     }
 
-    enabled = set(enable) if enable else set(blueprints.keys())
-    for name, blueprint in blueprints.items():
-        if name in enabled:
-            app.register_blueprint(blueprint)
+    enabled = set(enable) if enable else set(available.keys())
+    for name, module_name in available.items():
+        if name not in enabled:
+            continue
+        app.register_blueprint(load_blueprint(module_name))
 
     return app
 
