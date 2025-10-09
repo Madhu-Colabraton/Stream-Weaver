@@ -36,6 +36,8 @@ def _normalise_json_field(value: Any) -> Any:
     if isinstance(value, (bytes, bytearray)):
         return bytes(value).decode("utf-8", errors="replace")
     return value
+
+
 def _normalise_app_properties_payload(
     raw: Dict[str, Any] | None,
 ) -> Dict[str, Any] | None:

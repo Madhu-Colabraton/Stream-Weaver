@@ -521,6 +521,8 @@ def _close_subscription_consumer(
     if callable(close_fn):
         with suppress(Exception):  # pragma: no cover - defensive cleanup
             close_fn()
+
+
 def _coerce_partition(value: Any) -> Optional[int]:
     if value in (None, ""):
         return None
