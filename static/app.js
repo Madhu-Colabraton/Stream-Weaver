@@ -3234,6 +3234,85 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       return mergeRegistryVersionDetails(merged, fallback);
     }
 
+    function normalizeSchemaIdValue(candidate) {
+      if (candidate === null || candidate === undefined) {
+        return "";
+      }
+      if (typeof candidate === "number" && Number.isFinite(candidate)) {
+        return String(Math.trunc(candidate));
+      }
+      if (typeof candidate === "bigint") {
+        return candidate.toString();
+      }
+      if (typeof candidate === "string") {
+        const trimmed = candidate.trim();
+        if (!trimmed) {
+          return "";
+        }
+        const parsed = Number(trimmed);
+        if (!Number.isNaN(parsed) && Number.isFinite(parsed)) {
+          return String(Math.trunc(parsed));
+        }
+        return trimmed;
+      }
+      try {
+        return JSON.stringify(candidate);
+      } catch {
+        return String(candidate);
+      }
+    }
+
+    function findVersionForSchemaId(schemaId, options = {}) {
+      const normalizedId = normalizeSchemaIdValue(schemaId);
+      if (!normalizedId) {
+        return null;
+      }
+      const targetSubject =
+        typeof options.subject === "string" && options.subject.trim()
+          ? options.subject.trim()
+          : null;
+      const selectedSubject =
+        typeof safeRegistryState.selectedSubject === "string"
+          ? safeRegistryState.selectedSubject.trim()
+          : "";
+      if (
+        targetSubject &&
+        selectedSubject &&
+        targetSubject !== selectedSubject
+      ) {
+        return null;
+      }
+      const details = Array.isArray(safeRegistryState.versionDetails)
+        ? safeRegistryState.versionDetails
+        : [];
+      for (const entry of details) {
+        if (!entry || typeof entry !== "object") {
+          continue;
+        }
+        const detailId = normalizeSchemaIdValue(
+          entry.schemaId ?? entry.schema_id ?? entry.id,
+        );
+        if (detailId && detailId === normalizedId) {
+          return entry;
+        }
+      }
+      return null;
+    }
+
+    function ensureSelectHasOption(selectEl, value) {
+      if (!selectEl || !value) {
+        return;
+      }
+      const options = Array.from(selectEl.options || []);
+      if (options.some((opt) => opt.value === value)) {
+        return;
+      }
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = value;
+      selectEl.appendChild(option);
+    }
+
     function populateRegistrySchemaSelectWithVersions(
       versions,
       { selected, defaultToLatest = false, details } = {},
@@ -3444,6 +3523,83 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         );
         return { ok: false, versions: [], details: [], error: err };
       }
+    }
+
+    async function ensureSubjectSchemaMetadata(subject, options = {}) {
+      const normalizedSubject =
+        typeof subject === "string" && subject.trim() ? subject.trim() : "";
+      if (!normalizedSubject) {
+        return {
+          ok: false,
+          versions: [],
+          details: [],
+          error: "Provide a schema subject to load metadata.",
+        };
+      }
+      const selectedSubject =
+        typeof safeRegistryState.selectedSubject === "string"
+          ? safeRegistryState.selectedSubject.trim()
+          : "";
+      const versionDetails = Array.isArray(safeRegistryState.versionDetails)
+        ? safeRegistryState.versionDetails
+        : [];
+      const hasSchemaMetadata = versionDetails.some((detail) =>
+        Boolean(
+          detail &&
+            normalizeSchemaIdValue(
+              detail.schemaId ?? detail.schema_id ?? detail.id,
+            ),
+        ),
+      );
+      if (
+        normalizedSubject === selectedSubject &&
+        versionDetails.length > 0 &&
+        hasSchemaMetadata
+      ) {
+        return {
+          ok: true,
+          versions: safeRegistryState.availableVersions.slice(),
+          details: versionDetails.slice(),
+        };
+      }
+
+      const result = await fetchRegistrySubjectVersions(normalizedSubject);
+      if (!result || !result.ok) {
+        return (
+          result || {
+            ok: false,
+            versions: [],
+            details: [],
+            error: "Failed to fetch schema metadata.",
+          }
+        );
+      }
+
+      const updateSelect = options && options.updateSelect !== false;
+      safeRegistryState.selectedSubject = normalizedSubject;
+      if (updateSelect && registrySubjectSelect) {
+        ensureSelectHasOption(registrySubjectSelect, normalizedSubject);
+        populateRegistrySchemaSelectWithVersions(result.versions, {
+          details: result.details,
+        });
+      } else {
+        const normalizedVersions = normalizeRegistryVersions(result.versions);
+        const normalizedDetails = normalizeRegistryVersionDetails(
+          result.details,
+          normalizedVersions,
+        );
+        safeRegistryState.availableVersions = normalizedVersions;
+        safeRegistryState.versionDetails = mergeRegistryVersionDetails(
+          [],
+          normalizedDetails,
+        );
+      }
+
+      return {
+        ok: true,
+        versions: safeRegistryState.availableVersions.slice(),
+        details: safeRegistryState.versionDetails.slice(),
+      };
     }
 
     function resetRegistrySchemaSelect(placeholderText) {
@@ -4423,6 +4579,10 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       updateClientLoadButtonState,
       storeRegistryTopicsFromResponse,
       setRegistrySchemaSelectValue,
+      loadRegistrySubject,
+      fetchRegistrySubjectVersions,
+      ensureSubjectSchemaMetadata,
+      findVersionForSchemaId,
     };
   }
 
@@ -5645,6 +5805,19 @@ const registryIntegrationFallback = {
     refreshKafkaTopics: async () => {},
     updateClientLoadButtonState: () => {},
     storeRegistryTopicsFromResponse: () => {},
+    setRegistrySchemaSelectValue: () => {},
+    loadRegistrySubject: async () => ({ ok: false }),
+    fetchRegistrySubjectVersions: async () => ({
+      ok: false,
+      versions: [],
+      details: [],
+    }),
+    ensureSubjectSchemaMetadata: async () => ({
+      ok: false,
+      versions: [],
+      details: [],
+    }),
+    findVersionForSchemaId: () => null,
   }),
 };
 
@@ -6614,7 +6787,7 @@ async function handleConsumerNextClick(event) {
     return;
   }
   if (hasBufferedConsumerMessages()) {
-    if (deliverNextBufferedConsumerMessage()) {
+    if (await deliverNextBufferedConsumerMessage()) {
       consumerState.awaitingNextRecord = false;
       consumerState.isAdvancing = false;
       consumerState.pendingRequest = false;
@@ -6646,6 +6819,228 @@ function ensureSelectHasOption(selectEl, value) {
   option.value = value;
   option.textContent = value;
   selectEl.appendChild(option);
+}
+
+function normalizeSchemaIdValue(candidate) {
+  if (candidate === null || candidate === undefined) {
+    return "";
+  }
+  if (typeof candidate === "number" && Number.isFinite(candidate)) {
+    return String(Math.trunc(candidate));
+  }
+  if (typeof candidate === "bigint") {
+    return candidate.toString();
+  }
+  if (typeof candidate === "string") {
+    const trimmed = candidate.trim();
+    if (!trimmed) {
+      return "";
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isNaN(parsed) && Number.isFinite(parsed)) {
+      return String(Math.trunc(parsed));
+    }
+    return trimmed;
+  }
+  try {
+    return JSON.stringify(candidate);
+  } catch {
+    return String(candidate);
+  }
+}
+
+function resolveSchemaIdFromSources(...sources) {
+  const visited = new Set();
+  const queue = [];
+  sources.forEach((source) => {
+    if (source && typeof source === "object") {
+      queue.push(source);
+    }
+  });
+  const keys = ["schema_id", "schemaId", "schemaID", "id"];
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current || typeof current !== "object" || visited.has(current)) {
+      continue;
+    }
+    visited.add(current);
+    for (const key of keys) {
+      if (!Object.prototype.hasOwnProperty.call(current, key)) {
+        continue;
+      }
+      const normalized = normalizeSchemaIdValue(current[key]);
+      if (normalized) {
+        return normalized;
+      }
+    }
+    if (current.metadata && typeof current.metadata === "object") {
+      queue.push(current.metadata);
+    }
+    if (current.schema && typeof current.schema === "object") {
+      queue.push(current.schema);
+    }
+    if (current.transport && typeof current.transport === "object") {
+      queue.push(current.transport);
+    }
+  }
+  return "";
+}
+
+function consumerSchemaPayloadHasAst(schemaPayload) {
+  if (!schemaPayload || typeof schemaPayload !== "object") {
+    return false;
+  }
+  const astCandidate =
+    schemaPayload.ast ?? schemaPayload.AST ?? schemaPayload.schemaAst ?? null;
+  if (!astCandidate || typeof astCandidate !== "object") {
+    return false;
+  }
+  if (Array.isArray(astCandidate)) {
+    return astCandidate.length > 0;
+  }
+  return (
+    Object.keys(astCandidate).length > 0 ||
+    (typeof Object.getOwnPropertySymbols === "function" &&
+      Object.getOwnPropertySymbols(astCandidate).length > 0)
+  );
+}
+
+function buildSchemaPayloadFromCurrent() {
+  if (!CURRENT || !CURRENT.ast || typeof CURRENT.ast !== "object") {
+    return null;
+  }
+  const flattened =
+    CURRENT.flattened_schema && typeof CURRENT.flattened_schema === "object"
+      ? CURRENT.flattened_schema
+      : {};
+  const metadata =
+    CURRENT.metadata && typeof CURRENT.metadata === "object"
+      ? { ...CURRENT.metadata }
+      : {};
+  return {
+    kind: CURRENT.kind,
+    fields: Array.isArray(CURRENT.fields) ? CURRENT.fields.slice() : [],
+    flattened_schema: flattened,
+    ast: CURRENT.ast,
+    metadata,
+  };
+}
+
+async function ensureConsumerSchemaForMessage(options = {}) {
+  if (!isKafkaConsumer) {
+    return { ok: false, reason: "not-consumer" };
+  }
+
+  const schemaPayload = options.schemaPayload || null;
+  if (consumerSchemaPayloadHasAst(schemaPayload)) {
+    return { ok: true, reason: "schema-present" };
+  }
+
+  const schemaIdText = normalizeSchemaIdValue(options.schemaId);
+  if (!schemaIdText) {
+    return { ok: false, reason: "missing-schema-id" };
+  }
+
+  const currentSchemaId = normalizeSchemaIdValue(
+    CURRENT?.metadata?.schema_id ??
+      CURRENT?.metadata?.schemaId ??
+      CURRENT?.metadata?.id,
+  );
+  if (
+    currentSchemaId &&
+    currentSchemaId === schemaIdText &&
+    CURRENT &&
+    typeof CURRENT.ast === "object" &&
+    CURRENT.ast !== null
+  ) {
+    return { ok: true, reason: "current-schema" };
+  }
+
+  if (!hasRegistrySession()) {
+    return { ok: false, reason: "missing-session" };
+  }
+
+  if (options.sessionId && !registryState.sessionId) {
+    registryState.sessionId = options.sessionId;
+  }
+
+  const subjectCandidate = (() => {
+    if (typeof options.subject === "string" && options.subject.trim()) {
+      return options.subject.trim();
+    }
+    if (
+      typeof registryState.selectedSubject === "string" &&
+      registryState.selectedSubject.trim()
+    ) {
+      return registryState.selectedSubject.trim();
+    }
+    return "";
+  })();
+
+  if (!subjectCandidate) {
+    return { ok: false, reason: "missing-subject" };
+  }
+
+  let versionDetail = findVersionForSchemaId(schemaIdText, {
+    subject: subjectCandidate,
+  });
+
+  if (!versionDetail) {
+    const metadataResult = await ensureSubjectSchemaMetadata(subjectCandidate);
+    if (!metadataResult || !metadataResult.ok) {
+      return (
+        metadataResult || {
+          ok: false,
+          reason: "schema-metadata-unavailable",
+        }
+      );
+    }
+    versionDetail = findVersionForSchemaId(schemaIdText, {
+      subject: subjectCandidate,
+    });
+  }
+
+  let versionToLoad = null;
+  if (versionDetail && versionDetail.version !== undefined) {
+    versionToLoad = versionDetail.version;
+  }
+
+  if (
+    (versionToLoad === null ||
+      versionToLoad === undefined ||
+      versionToLoad === "") &&
+    options.versionHint !== undefined &&
+    options.versionHint !== null &&
+    options.versionHint !== ""
+  ) {
+    versionToLoad = options.versionHint;
+  }
+
+  if (
+    versionToLoad === null ||
+    versionToLoad === undefined ||
+    versionToLoad === ""
+  ) {
+    return { ok: false, reason: "schema-version-unresolved" };
+  }
+
+  const versionText = String(versionToLoad);
+
+  if (registrySubjectSelect) {
+    ensureSelectHasOption(registrySubjectSelect, subjectCandidate);
+    registrySubjectSelect.value = subjectCandidate;
+  }
+  registryState.selectedSubject = subjectCandidate;
+  registryState.subjectManuallySelected = false;
+
+  const loadResult = await loadRegistrySubject(subjectCandidate, versionText);
+  if (!loadResult || !loadResult.ok) {
+    return loadResult || { ok: false, reason: "schema-load-failed" };
+  }
+
+  setRegistrySchemaSelectValue(versionText);
+
+  return { ok: true, reason: "schema-loaded", data: loadResult.data };
 }
 
 function resolveConsumerMessageContext(detail, payload) {
@@ -6755,7 +7150,7 @@ function shouldProcessStaleConsumerMessage(detail, payload, statusRaw) {
   return consumerMessageMatchesActiveSubscription(detail, payload);
 }
 
-function handleConsumerMessageEvent(event) {
+async function handleConsumerMessageEvent(event) {
   if (!isKafkaConsumer) {
     return;
   }
@@ -6887,7 +7282,7 @@ function handleConsumerMessageEvent(event) {
     ? 0
     : CONSUMER_NEXT_AUTO_POLL_DELAY_MS;
 
-  const rendered = renderKafkaConsumerRecord({
+  const rendered = await renderKafkaConsumerRecord({
     detail: messageDetail,
     payload,
   });
@@ -7138,7 +7533,7 @@ function resolveConsumerMessageId(payload, eventDetail) {
   return null;
 }
 
-function renderKafkaConsumerRecord(entry) {
+async function renderKafkaConsumerRecord(entry) {
   if (!isKafkaConsumer) {
     return false;
   }
@@ -7159,7 +7554,7 @@ function renderKafkaConsumerRecord(entry) {
         ? entry
         : {};
 
-  const schemaPayload = (() => {
+  let schemaPayload = (() => {
     if (payload && typeof payload.schema === "object") {
       return payload.schema;
     }
@@ -7168,7 +7563,7 @@ function renderKafkaConsumerRecord(entry) {
     }
     return null;
   })();
-  const schemaMetadata =
+  let schemaMetadata =
     schemaPayload && typeof schemaPayload.metadata === "object"
       ? schemaPayload.metadata
       : null;
@@ -7182,7 +7577,14 @@ function renderKafkaConsumerRecord(entry) {
   if (payload.metadata && typeof payload.metadata === "object") {
     Object.assign(metadata, payload.metadata);
   }
-  const subject = (() => {
+  const schemaIdValue = resolveSchemaIdFromSources(
+    schemaMetadata,
+    schemaPayload,
+    metadata,
+    payload,
+    eventDetail,
+  );
+  let subject = (() => {
     if (typeof metadata.subject === "string") {
       return metadata.subject.trim();
     }
@@ -7224,13 +7626,102 @@ function renderKafkaConsumerRecord(entry) {
     }
     return activeSession;
   })();
-  const versionValue =
+  let versionValue =
     metadata.version ??
     payload.version ??
     eventDetail.version ??
     metadata.schema_version ??
     metadata.schemaVersion ??
     schemaMetadata?.version;
+  const ensureSchemaResult = await ensureConsumerSchemaForMessage({
+    schemaPayload,
+    schemaId: schemaIdValue,
+    subject,
+    sessionId,
+    versionHint: versionValue,
+  });
+
+  if (ensureSchemaResult && ensureSchemaResult.ok) {
+    const updatedSchema = buildSchemaPayloadFromCurrent();
+    if (updatedSchema) {
+      schemaPayload = updatedSchema;
+      schemaMetadata =
+        updatedSchema && typeof updatedSchema.metadata === "object"
+          ? updatedSchema.metadata
+          : null;
+    }
+  } else if (!consumerSchemaPayloadHasAst(schemaPayload)) {
+    const currentSchemaId = normalizeSchemaIdValue(
+      CURRENT?.metadata?.schema_id ??
+        CURRENT?.metadata?.schemaId ??
+        CURRENT?.metadata?.id,
+    );
+    if (schemaIdValue && currentSchemaId && schemaIdValue === currentSchemaId) {
+      const fallbackSchema = buildSchemaPayloadFromCurrent();
+      if (fallbackSchema) {
+        schemaPayload = fallbackSchema;
+        schemaMetadata =
+          fallbackSchema && typeof fallbackSchema.metadata === "object"
+            ? fallbackSchema.metadata
+            : null;
+      }
+    }
+    if (ensureSchemaResult && !ensureSchemaResult.ok) {
+      console.warn(
+        "Unable to ensure schema for consumer message:",
+        ensureSchemaResult.reason ||
+          ensureSchemaResult.error ||
+          ensureSchemaResult,
+      );
+    }
+  }
+
+  if (schemaMetadata && typeof schemaMetadata === "object") {
+    Object.assign(metadata, schemaMetadata);
+  }
+  if (
+    !subject &&
+    typeof metadata.subject === "string" &&
+    metadata.subject.trim()
+  ) {
+    subject = metadata.subject.trim();
+  }
+  if (
+    (versionValue === undefined ||
+      versionValue === null ||
+      versionValue === "") &&
+    schemaMetadata &&
+    schemaMetadata.version !== undefined &&
+    schemaMetadata.version !== null &&
+    schemaMetadata.version !== ""
+  ) {
+    versionValue = schemaMetadata.version;
+  }
+  if (
+    (versionValue === undefined ||
+      versionValue === null ||
+      versionValue === "") &&
+    CURRENT.metadata &&
+    CURRENT.metadata.version !== undefined &&
+    CURRENT.metadata.version !== null &&
+    CURRENT.metadata.version !== ""
+  ) {
+    versionValue = CURRENT.metadata.version;
+  }
+
+  if (
+    schemaIdValue &&
+    !Object.prototype.hasOwnProperty.call(metadata, "schema_id") &&
+    !Object.prototype.hasOwnProperty.call(metadata, "schemaId")
+  ) {
+    const numericSchemaId = Number(schemaIdValue);
+    if (!Number.isNaN(numericSchemaId) && Number.isFinite(numericSchemaId)) {
+      metadata.schema_id = Math.trunc(numericSchemaId);
+    } else {
+      metadata.schema_id = schemaIdValue;
+    }
+  }
+
   const kindValue = (() => {
     if (typeof payload.kind === "string") {
       return payload.kind;
@@ -7600,7 +8091,7 @@ function renderKafkaConsumerRecord(entry) {
   return true;
 }
 
-function deliverNextBufferedConsumerMessage() {
+async function deliverNextBufferedConsumerMessage() {
   if (!isKafkaConsumer) {
     return false;
   }
@@ -7610,7 +8101,7 @@ function deliverNextBufferedConsumerMessage() {
     if (!entry) {
       continue;
     }
-    delivered = Boolean(renderKafkaConsumerRecord(entry));
+    delivered = Boolean(await renderKafkaConsumerRecord(entry));
   }
   return delivered;
 }
@@ -8709,6 +9200,28 @@ async function handleConsumerSubscribeEvent(event) {
     }
 
     const body = result.body;
+
+    const subscribeSubject = (() => {
+      if (typeof detail.subject === "string" && detail.subject.trim()) {
+        return detail.subject.trim();
+      }
+      if (
+        body &&
+        typeof body === "object" &&
+        typeof body.subject === "string"
+      ) {
+        const trimmedSubject = body.subject.trim();
+        if (trimmedSubject) {
+          return trimmedSubject;
+        }
+      }
+      return "";
+    })();
+
+    if (subscribeSubject) {
+      await ensureSubjectSchemaMetadata(subscribeSubject);
+    }
+
     if (body && typeof body === "object") {
       const messageDetail = { ...body };
       messageDetail.requestSequence = requestSequence;
@@ -8915,7 +9428,7 @@ async function handleConsumerNextEvent(event) {
           ? messageDetail.status.trim().toLowerCase()
           : "";
       if (statusText === "empty") {
-        handleConsumerMessageEvent({ detail: messageDetail });
+        await handleConsumerMessageEvent({ detail: messageDetail });
         return;
       }
       dispatchConsumerEvent(CONSUMER_EVENT_NAMES.message, messageDetail);
@@ -11274,6 +11787,10 @@ const {
   updateClientLoadButtonState,
   storeRegistryTopicsFromResponse,
   setRegistrySchemaSelectValue,
+  loadRegistrySubject,
+  fetchRegistrySubjectVersions,
+  ensureSubjectSchemaMetadata,
+  findVersionForSchemaId,
 } = createRegistryIntegration({
   apiEndpoints: API_ENDPOINTS,
   registryState,
@@ -15721,10 +16238,11 @@ if (isKafkaConsumer) {
       handleConsumerUnsubscribeEvent,
     );
     window.addEventListener(CONSUMER_EVENT_NAMES.next, handleConsumerNextEvent);
-    window.addEventListener(
-      CONSUMER_EVENT_NAMES.message,
-      handleConsumerMessageEvent,
-    );
+    window.addEventListener(CONSUMER_EVENT_NAMES.message, (messageEvent) => {
+      Promise.resolve(handleConsumerMessageEvent(messageEvent)).catch((err) => {
+        console.error("Failed to handle consumer message event:", err);
+      });
+    });
   }
 }
 

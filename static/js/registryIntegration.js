@@ -257,6 +257,85 @@
       return mergeRegistryVersionDetails(merged, fallback);
     }
 
+    function normalizeSchemaIdValue(candidate) {
+      if (candidate === null || candidate === undefined) {
+        return "";
+      }
+      if (typeof candidate === "number" && Number.isFinite(candidate)) {
+        return String(Math.trunc(candidate));
+      }
+      if (typeof candidate === "bigint") {
+        return candidate.toString();
+      }
+      if (typeof candidate === "string") {
+        const trimmed = candidate.trim();
+        if (!trimmed) {
+          return "";
+        }
+        const parsed = Number(trimmed);
+        if (!Number.isNaN(parsed) && Number.isFinite(parsed)) {
+          return String(Math.trunc(parsed));
+        }
+        return trimmed;
+      }
+      try {
+        return JSON.stringify(candidate);
+      } catch {
+        return String(candidate);
+      }
+    }
+
+    function findVersionForSchemaId(schemaId, options = {}) {
+      const normalizedId = normalizeSchemaIdValue(schemaId);
+      if (!normalizedId) {
+        return null;
+      }
+      const targetSubject =
+        typeof options.subject === "string" && options.subject.trim()
+          ? options.subject.trim()
+          : null;
+      const selectedSubject =
+        typeof safeRegistryState.selectedSubject === "string"
+          ? safeRegistryState.selectedSubject.trim()
+          : "";
+      if (
+        targetSubject &&
+        selectedSubject &&
+        targetSubject !== selectedSubject
+      ) {
+        return null;
+      }
+      const details = Array.isArray(safeRegistryState.versionDetails)
+        ? safeRegistryState.versionDetails
+        : [];
+      for (const entry of details) {
+        if (!entry || typeof entry !== "object") {
+          continue;
+        }
+        const detailId = normalizeSchemaIdValue(
+          entry.schemaId ?? entry.schema_id ?? entry.id,
+        );
+        if (detailId && detailId === normalizedId) {
+          return entry;
+        }
+      }
+      return null;
+    }
+
+    function ensureSelectHasOption(selectEl, value) {
+      if (!selectEl || !value) {
+        return;
+      }
+      const options = Array.from(selectEl.options || []);
+      if (options.some((opt) => opt.value === value)) {
+        return;
+      }
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = value;
+      selectEl.appendChild(option);
+    }
+
     function populateRegistrySchemaSelectWithVersions(
       versions,
       { selected, defaultToLatest = false, details } = {},
@@ -467,6 +546,83 @@
         );
         return { ok: false, versions: [], details: [], error: err };
       }
+    }
+
+    async function ensureSubjectSchemaMetadata(subject, options = {}) {
+      const normalizedSubject =
+        typeof subject === "string" && subject.trim() ? subject.trim() : "";
+      if (!normalizedSubject) {
+        return {
+          ok: false,
+          versions: [],
+          details: [],
+          error: "Provide a schema subject to load metadata.",
+        };
+      }
+      const selectedSubject =
+        typeof safeRegistryState.selectedSubject === "string"
+          ? safeRegistryState.selectedSubject.trim()
+          : "";
+      const versionDetails = Array.isArray(safeRegistryState.versionDetails)
+        ? safeRegistryState.versionDetails
+        : [];
+      const hasSchemaMetadata = versionDetails.some((detail) =>
+        Boolean(
+          detail &&
+            normalizeSchemaIdValue(
+              detail.schemaId ?? detail.schema_id ?? detail.id,
+            ),
+        ),
+      );
+      if (
+        normalizedSubject === selectedSubject &&
+        versionDetails.length > 0 &&
+        hasSchemaMetadata
+      ) {
+        return {
+          ok: true,
+          versions: safeRegistryState.availableVersions.slice(),
+          details: versionDetails.slice(),
+        };
+      }
+
+      const result = await fetchRegistrySubjectVersions(normalizedSubject);
+      if (!result || !result.ok) {
+        return (
+          result || {
+            ok: false,
+            versions: [],
+            details: [],
+            error: "Failed to fetch schema metadata.",
+          }
+        );
+      }
+
+      const updateSelect = options && options.updateSelect !== false;
+      safeRegistryState.selectedSubject = normalizedSubject;
+      if (updateSelect && registrySubjectSelect) {
+        ensureSelectHasOption(registrySubjectSelect, normalizedSubject);
+        populateRegistrySchemaSelectWithVersions(result.versions, {
+          details: result.details,
+        });
+      } else {
+        const normalizedVersions = normalizeRegistryVersions(result.versions);
+        const normalizedDetails = normalizeRegistryVersionDetails(
+          result.details,
+          normalizedVersions,
+        );
+        safeRegistryState.availableVersions = normalizedVersions;
+        safeRegistryState.versionDetails = mergeRegistryVersionDetails(
+          [],
+          normalizedDetails,
+        );
+      }
+
+      return {
+        ok: true,
+        versions: safeRegistryState.availableVersions.slice(),
+        details: safeRegistryState.versionDetails.slice(),
+      };
     }
 
     function resetRegistrySchemaSelect(placeholderText) {
@@ -1446,6 +1602,10 @@
       updateClientLoadButtonState,
       storeRegistryTopicsFromResponse,
       setRegistrySchemaSelectValue,
+      loadRegistrySubject,
+      fetchRegistrySubjectVersions,
+      ensureSubjectSchemaMetadata,
+      findVersionForSchemaId,
     };
   }
 
