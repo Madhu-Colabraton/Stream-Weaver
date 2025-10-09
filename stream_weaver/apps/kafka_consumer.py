@@ -30,6 +30,7 @@ from stream_weaver.core import (
 )
 
 from .json_utils import json_safe_data
+from .session_helpers import extract_session_id, resolve_session_from_query
 
 try:  # pragma: no cover - optional dependency
     from confluent_kafka import (
@@ -520,28 +521,6 @@ def _close_subscription_consumer(
     if callable(close_fn):
         with suppress(Exception):  # pragma: no cover - defensive cleanup
             close_fn()
-
-
-def _extract_session(payload: Dict[str, Any]) -> str:
-    session_id = (payload.get("session") or request.args.get("session") or "").strip()
-    if not session_id:
-        raise ValueError(
-            "Provide a Schema Registry session identifier using 'session'."
-        )
-    return session_id
-
-
-def _resolve_session_from_query() -> tuple[str, Any]:
-    session_id = (request.args.get("session") or "").strip()
-    if not session_id:
-        raise ValueError(
-            "Provide a Schema Registry session identifier using 'session'."
-        )
-    try:
-        session = SESSION_STORE.get(session_id)
-    except KeyError as exc:
-        raise ValueError("Unknown Schema Registry session identifier.") from exc
-    return session_id, session
 
 
 def _coerce_partition(value: Any) -> Optional[int]:
@@ -1755,7 +1734,7 @@ def index():
 @kafka_consumer.get("/api/topics")
 def list_topics():
     try:
-        session_id, session = _resolve_session_from_query()
+        session_id, session = resolve_session_from_query(SESSION_STORE)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
@@ -1796,7 +1775,7 @@ def api_subscribe():
     payload = request.get_json(force=True, silent=False)
 
     try:
-        session_id = _extract_session(payload)
+        session_id = extract_session_id(payload)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
@@ -2039,7 +2018,7 @@ def api_subscribe():
 def api_unsubscribe():
     payload = request.get_json(force=True, silent=False)
     try:
-        session_id = _extract_session(payload)
+        session_id = extract_session_id(payload)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
@@ -2064,7 +2043,7 @@ def api_unsubscribe():
 def api_next():
     payload = request.get_json(force=True, silent=False)
     try:
-        session_id = _extract_session(payload)
+        session_id = extract_session_id(payload)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
@@ -2199,7 +2178,7 @@ def api_consume():
         return jsonify(error="Provide a registry subject."), 400
 
     try:
-        session_id = _extract_session(payload)
+        session_id = extract_session_id(payload)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
