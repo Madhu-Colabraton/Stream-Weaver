@@ -68,6 +68,17 @@
     const safeRegistryState =
       registryState && typeof registryState === "object" ? registryState : {};
 
+    const initialRegistrySubjects = (() => {
+      if (!registrySubjectSelect) return [];
+      const options = Array.from(registrySubjectSelect.options || []);
+      const values = options
+        .map((opt) =>
+          opt && typeof opt.value === "string" ? opt.value.trim() : "",
+        )
+        .filter((value) => value.length > 0);
+      return Array.from(new Set(values));
+    })();
+
     function updateSchemaMetadataDisplay(metadata) {
       if (!registrySchemaMeta) return;
       const meta = metadata && typeof metadata === "object" ? metadata : null;
@@ -953,7 +964,7 @@
       }
     }
 
-    function populateRegistrySubjects(subjects) {
+    function populateRegistrySubjects(subjects, options = {}) {
       if (!registrySubjectSelect) return;
       const previous = registrySubjectSelect.value;
       const candidates = Array.isArray(subjects) ? subjects : [];
@@ -968,6 +979,9 @@
       unique.sort((a, b) => a.localeCompare(b));
 
       const sessionActive = hasRegistrySession();
+      const allowWhenInactive = Boolean(options && options.allowWhenInactive);
+      const showInactiveSubjects =
+        !sessionActive && allowWhenInactive && unique.length > 0;
 
       registrySubjectSelect.innerHTML = "";
       const placeholder = document.createElement("option");
@@ -984,11 +998,14 @@
       registrySubjectSelect.appendChild(placeholder);
 
       let matched = "";
-      if (sessionActive) {
+      if (sessionActive || showInactiveSubjects) {
         unique.forEach((subject) => {
           const opt = document.createElement("option");
           opt.value = subject;
           opt.textContent = subject;
+          if (showInactiveSubjects) {
+            opt.disabled = true;
+          }
           registrySubjectSelect.appendChild(opt);
           if (!matched && subject === previous) {
             matched = subject;
@@ -1004,8 +1021,11 @@
       const allowManualSelection = !isKafkaConsumer;
       const canSelect =
         sessionActive && unique.length > 0 && allowManualSelection;
-      registrySubjectSelect.disabled = !canSelect;
+      const shouldEnable = canSelect || showInactiveSubjects;
+      registrySubjectSelect.disabled = !shouldEnable;
       if (registrySubjectSelect.disabled) {
+        registrySubjectSelect.setAttribute("aria-disabled", "true");
+      } else if (showInactiveSubjects && !canSelect) {
         registrySubjectSelect.setAttribute("aria-disabled", "true");
       } else {
         removeAttributeIfPossible(registrySubjectSelect, "aria-disabled");
@@ -1289,6 +1309,11 @@
 
       resetRegistrySchemaSelect();
       populateRegistrySubjects([]);
+      if (!hasRegistrySession() && initialRegistrySubjects.length > 0) {
+        populateRegistrySubjects(initialRegistrySubjects, {
+          allowWhenInactive: true,
+        });
+      }
       updateClientLoadButtonState();
 
       if (clientPropsInput) {

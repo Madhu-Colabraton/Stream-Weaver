@@ -2274,6 +2274,46 @@ function resolveConsumerRequestDetail(rawDetail) {
   return normalized;
 }
 
+function formatPartitionStatusText(baseText, topic, partition, options = {}) {
+  const action =
+    typeof baseText === "string" && baseText.trim() ? baseText.trim() : "";
+  const topicText = typeof topic === "string" ? topic.trim() : "";
+  let partitionText = "";
+  if (typeof partition === "number" && Number.isFinite(partition)) {
+    partitionText = String(Math.trunc(partition));
+  } else if (typeof partition === "string" && partition.trim()) {
+    partitionText = partition.trim();
+  }
+  const punctuation = options && options.ellipsis ? "…" : ".";
+
+  if (partitionText && topicText) {
+    if (action) {
+      return `${action} partition ${partitionText} of “${topicText}”${punctuation}`;
+    }
+    return `Partition ${partitionText} of “${topicText}”${punctuation}`;
+  }
+
+  if (topicText) {
+    if (action) {
+      return `${action} “${topicText}”${punctuation}`;
+    }
+    return `“${topicText}”${punctuation}`;
+  }
+
+  if (partitionText) {
+    if (action) {
+      return `${action} partition ${partitionText}${punctuation}`;
+    }
+    return `Partition ${partitionText}${punctuation}`;
+  }
+
+  if (action) {
+    return `${action}${punctuation}`;
+  }
+
+  return punctuation;
+}
+
 function buildConsumerRequestPayload(detail) {
   const payload = {};
   if (detail && typeof detail === "object") {

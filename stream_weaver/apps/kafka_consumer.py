@@ -596,7 +596,12 @@ def _build_consumer_config(
     client_properties = getattr(session, "client_properties", None)
     transport = KAFKA_TRANSPORT
     builder = getattr(transport, "_build_producer_config", None)
-    base_config = builder(client_properties) if callable(builder) else None
+    base_config = None
+    if callable(builder):
+        try:
+            base_config = builder(client_properties, include_consumer_tuning=True)
+        except TypeError:
+            base_config = builder(client_properties)
     if not base_config and ConfluentConsumer is not None:
         raise ValueError("Kafka client configuration for this session is incomplete.")
 
