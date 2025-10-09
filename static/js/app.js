@@ -190,7 +190,8 @@ function buildEffectiveJsonSchema(flattened, dummyEnvelope) {
   }
   if (flattened.properties && typeof flattened.properties === "object") {
     const effective = cloneSchemaValue(flattened);
-    effective.type = typeof effective.type === "string" ? effective.type : "object";
+    effective.type =
+      typeof effective.type === "string" ? effective.type : "object";
     return effective;
   }
   const fieldNames = Array.isArray(dummyEnvelope?.field_names)
@@ -218,9 +219,9 @@ function buildEffectiveJsonSchema(flattened, dummyEnvelope) {
 
 function buildEffectiveAvroSchema(flattened, dummyEnvelope) {
   const recordName =
-    (dummyEnvelope && typeof dummyEnvelope.record_name === "string"
+    dummyEnvelope && typeof dummyEnvelope.record_name === "string"
       ? dummyEnvelope.record_name
-      : "StreamWeaverRecord");
+      : "StreamWeaverRecord";
   if (Array.isArray(flattened)) {
     return {
       type: "record",
@@ -250,7 +251,11 @@ function buildEffectiveAvroSchema(flattened, dummyEnvelope) {
 
 function buildEffectiveSchema(kind, flattened, dummyEnvelope) {
   const protocol = (dummyEnvelope?.protocol || kind || "").toLowerCase();
-  if (!dummyEnvelope || typeof dummyEnvelope !== "object" || !dummyEnvelope.active) {
+  if (
+    !dummyEnvelope ||
+    typeof dummyEnvelope !== "object" ||
+    !dummyEnvelope.active
+  ) {
     return flattened;
   }
   if (protocol === "json") {
