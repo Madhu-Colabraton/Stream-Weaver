@@ -51,8 +51,7 @@ def collect_subject_topics(
 
     subject_topics: Dict[str, str] = {}
     subject_candidates: Dict[str, List[Tuple[str, str]]] = {}
-    unique_topics: List[str] = []
-    seen_topics: Set[str] = set()
+    candidate_topics: Set[str] = set()
 
     for subject in resolved_subjects:
         resolved_topic = transport_instance.resolve_topic(
@@ -130,19 +129,17 @@ def collect_subject_topics(
 
         if formatted_candidates:
             subject_candidates[subject] = formatted_candidates
+            for topic, _strategy in formatted_candidates:
+                candidate_topics.add(topic)
 
         if not chosen_topic:
             continue
 
         subject_topics[subject] = chosen_topic
-        if chosen_topic not in seen_topics:
-            seen_topics.add(chosen_topic)
-            unique_topics.append(chosen_topic)
-
-    unique_topics.sort()
+        candidate_topics.add(chosen_topic)
 
     topic_partitions = transport_instance.fetch_topic_partitions(
-        unique_topics, client_properties=client_properties
+        list(candidate_topics), client_properties=client_properties
     )
 
     zero_partition_topics = {
@@ -171,8 +168,24 @@ def collect_subject_topics(
             else:
                 subject_candidates.pop(subject, None)
 
+    available_topics = set(filtered_partitions)
+    if available_topics:
+        filtered_candidates: Dict[str, List[Tuple[str, str]]] = {}
+        for subject, candidates in subject_candidates.items():
+            filtered = [
+                (topic, strategy)
+                for topic, strategy in candidates
+                if topic in available_topics
+            ]
+            if filtered:
+                filtered_candidates[subject] = filtered
+
+        subject_candidates = filtered_candidates
+        subject_topics = {
+            subject: candidates[0][0]
+            for subject, candidates in subject_candidates.items()
+        }
+
     sorted_topics = sorted(filtered_partitions.keys())
-    if not sorted_topics and subject_topics:
-        sorted_topics = sorted(set(subject_topics.values()))
 
     return sorted_topics, subject_topics, filtered_partitions, subject_candidates
