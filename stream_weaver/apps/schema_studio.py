@@ -311,7 +311,11 @@ def _build_inferred_result(raw_text: str, metadata: dict[str, Any]):
 
 
 def _looks_like_raw_payload(result: WorkflowLoadResult) -> bool:
-    flattened = result.flattened_schema
+    flattened = (
+        result.display_schema
+        if getattr(result, "display_schema", None) is not None
+        else result.flattened_schema
+    )
     if result.kind == "json":
         return not _is_json_schema_like(flattened)
     if result.kind == "avro":
@@ -359,13 +363,16 @@ def api_export():
     payload = request.get_json(force=True, silent=False)
     kind = payload.get("kind")
     schema = payload.get("flattened_schema") or {}
+    dummy_envelope = payload.get("dummy_envelope")
     instance = payload.get("instance") or {}
 
     if kind not in {"json", "avro"}:
         return jsonify(error="Invalid 'kind'. Must be 'json' or 'avro'."), 400
 
     try:
-        export_result = workflow.export(kind, schema, instance)
+        export_result = workflow.export(
+            kind, schema, instance, dummy_envelope=dummy_envelope
+        )
     except FieldValidationError as exc:
         return jsonify(error=str(exc)), 400
 

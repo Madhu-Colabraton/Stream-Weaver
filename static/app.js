@@ -5829,6 +5829,7 @@ const CURRENT = {
   kind: null,
   ast: null,
   flattened_schema: null,
+  dummy_envelope: null,
   fields: null,
   seedBase: 0,
   regenerateHits: 0,
@@ -6078,6 +6079,7 @@ function clearConsumerRenderedMessage({
   CURRENT.fields = null;
   CURRENT.ast = null;
   CURRENT.flattened_schema = null;
+  CURRENT.dummy_envelope = null;
   CURRENT.seedBase = 0;
   CURRENT.regenerateHits = 0;
   if (!preserveMetadata) {
@@ -6241,6 +6243,12 @@ function buildPayloadForTransport(previewPayload) {
     typeof CURRENT.flattened_schema === "object"
   ) {
     payload.flattened_schema = CURRENT.flattened_schema;
+  }
+  if (
+    CURRENT?.dummy_envelope &&
+    typeof CURRENT.dummy_envelope === "object"
+  ) {
+    payload.dummy_envelope = { ...CURRENT.dummy_envelope };
   }
   if (CURRENT?.metadata && typeof CURRENT.metadata === "object") {
     const clonedMetadata = { ...CURRENT.metadata };
@@ -6921,6 +6929,10 @@ function buildSchemaPayloadFromCurrent() {
     kind: CURRENT.kind,
     fields: Array.isArray(CURRENT.fields) ? CURRENT.fields.slice() : [],
     flattened_schema: flattened,
+    dummy_envelope:
+      CURRENT.dummy_envelope && typeof CURRENT.dummy_envelope === "object"
+        ? { ...CURRENT.dummy_envelope }
+        : null,
     ast: CURRENT.ast,
     metadata,
   };
@@ -7743,6 +7755,15 @@ async function renderKafkaConsumerRecord(entry) {
       ? schemaPayload.flattened_schema || schemaPayload.flattenedSchema
       : null) ||
     CURRENT.flattened_schema;
+  const dummyEnvelope =
+    payload.dummy_envelope ||
+    payload.dummyEnvelope ||
+    eventDetail.dummy_envelope ||
+    eventDetail.dummyEnvelope ||
+    (schemaPayload
+      ? schemaPayload.dummy_envelope || schemaPayload.dummyEnvelope
+      : null) ||
+    CURRENT.dummy_envelope;
   const fields = (() => {
     if (Array.isArray(payload.fields)) {
       return payload.fields;
@@ -7935,6 +7956,10 @@ async function renderKafkaConsumerRecord(entry) {
     CURRENT.flattened_schema = flattened;
     CURRENT.regenerateHits = 0;
   }
+  CURRENT.dummy_envelope =
+    dummyEnvelope && typeof dummyEnvelope === "object"
+      ? { ...dummyEnvelope }
+      : null;
   CURRENT.fields = Array.isArray(fields) ? fields : CURRENT.fields;
   const payloadGroupId = (() => {
     const fromMetadata =
@@ -11638,6 +11663,10 @@ async function handleLoadResponse(res) {
   CURRENT.kind = schemaKind;
   CURRENT.ast = data.ast;
   CURRENT.flattened_schema = data.flattened_schema;
+  CURRENT.dummy_envelope =
+    data.dummy_envelope && typeof data.dummy_envelope === "object"
+      ? { ...data.dummy_envelope }
+      : null;
   CURRENT.fields = Array.isArray(data.fields) ? data.fields : [];
   const meta =
     data.metadata && typeof data.metadata === "object" ? data.metadata : {};
@@ -15911,6 +15940,7 @@ if (primaryActionButton && usesLegacyExport) {
     console.log("Export payload ->", {
       kind: CURRENT.kind,
       schema: CURRENT.flattened_schema,
+      dummy_envelope: CURRENT.dummy_envelope,
       instance,
     });
 
@@ -15919,6 +15949,10 @@ if (primaryActionButton && usesLegacyExport) {
       const payload = {
         kind: CURRENT.kind,
         flattened_schema: CURRENT.flattened_schema,
+        dummy_envelope:
+          CURRENT.dummy_envelope && typeof CURRENT.dummy_envelope === "object"
+            ? { ...CURRENT.dummy_envelope }
+            : null,
         instance,
       };
       const serializedBody = serializeExportPayload(payload);
@@ -16373,3 +16407,4 @@ if (
 
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
+

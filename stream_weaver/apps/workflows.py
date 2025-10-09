@@ -313,6 +313,7 @@ class ProducerWorkflow(RegistryWorkflow):
         schema: Dict[str, object],
         instance: Dict[str, object],
         *,
+        dummy_envelope: Optional[Dict[str, Any]] = None,
         app_properties: Optional[Dict[str, object]] = None,
         transport_options: Optional[Dict[str, Any]] = None,
     ) -> DeliveryResult:
@@ -344,7 +345,12 @@ class ProducerWorkflow(RegistryWorkflow):
         if avro_payload is not None:
             headers_metadata["avro"] = dict(avro_payload)
 
-        base_delivery = super().deliver(kind, schema, instance)
+        base_delivery = super().deliver(
+            kind,
+            schema,
+            instance,
+            dummy_envelope=dummy_envelope,
+        )
 
         payload_bytes = base_delivery.payload
         payload_mimetype = base_delivery.mimetype
@@ -479,7 +485,10 @@ class ConsumerWorkflow(ProducerWorkflow):
 
         load_result = self.load(SchemaSource(metadata=metadata))
         validated = self.prepare_instance(
-            load_result.kind, load_result.flattened_schema, record
+            load_result.kind,
+            load_result.flattened_schema,
+            record,
+            dummy_envelope=load_result.dummy_envelope,
         )
         preview_instance = validated
         if load_result.kind == "avro":
@@ -498,6 +507,7 @@ class ConsumerWorkflow(ProducerWorkflow):
             load_result.kind,
             load_result.flattened_schema,
             validated,
+            dummy_envelope=load_result.dummy_envelope,
             transport_options=transport_options,
         )
         ack = (

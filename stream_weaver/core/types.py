@@ -53,17 +53,28 @@ class WorkflowLoadResult:
     fields: Any
     metadata: Dict[str, Any] = field(default_factory=dict)
     populated: Optional[Dict[str, Any]] = None
+    dummy_envelope: Optional[Dict[str, Any]] = None
+    display_schema: Optional[Dict[str, Any]] = None
 
     def as_dict(self) -> Dict[str, Any]:
+        flattened = (
+            self.display_schema if self.display_schema is not None else self.flattened_schema
+        )
         data = {
             "kind": self.kind,
-            "flattened_schema": self.flattened_schema,
+            "flattened_schema": flattened,
             "ast": self.ast,
             "fields": self.fields,
             "metadata": self.metadata,
         }
         if self.populated is not None:
             data["populated"] = self.populated
+        if self.dummy_envelope is not None:
+            payload = dict(self.dummy_envelope)
+            payload.setdefault("active", True)
+        else:
+            payload = {"active": False}
+        data["dummy_envelope"] = payload
         return data
 
 
