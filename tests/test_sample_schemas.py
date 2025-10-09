@@ -414,6 +414,39 @@ def _validate_avro_record_z(
     assert isinstance(current["next_a"], str)
 
 
+def _validate_avro_decimal_field_only(
+    workflow: SchemaWorkflow, load_result: WorkflowLoadResult, prefill: PrefillPayload
+) -> None:
+    """Validate Avro schemas that expose only top-level decimal fields."""
+
+    flat = prefill["flat"]
+    typed = prefill["typed"]
+    nested = _deep_copy(prefill["nested"])
+
+    expected_hex = "02 DD DE FA 4C"
+    expected_bytes = [2, 221, 222, 250, 76]
+
+    assert flat["price_decimal_bytes"] == expected_hex
+    assert typed["price_decimal_bytes"] == expected_bytes
+
+    prepared = _prepare_instance(workflow, load_result, nested)
+
+    assert isinstance(prepared["price_decimal_bytes"], (bytes, bytearray))
+    assert prepared["price_decimal_bytes"] == bytes(expected_bytes)
+
+    export_payload = _deep_copy(prefill["nested"])
+    export_result = workflow.export(
+        load_result.kind,
+        load_result.flattened_schema,
+        export_payload,
+    )
+
+    validated = export_result.validated_instance
+    assert isinstance(validated["price_decimal_bytes"], (bytes, bytearray))
+    assert validated["price_decimal_bytes"] == prepared["price_decimal_bytes"]
+    assert export_result.delivery.mimetype == "application/avro"
+
+
 AVRO_SCHEMA_VALIDATORS: Dict[str, SchemaValidator] = {
     "avro_mega_root.avsc": _validate_avro_mega_root,
     "com.example.MyTest.RecordZ.avsc": _validate_avro_record_z,
