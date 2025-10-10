@@ -17428,6 +17428,5 @@ if (
     },
   });
 }
-
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
