@@ -275,8 +275,8 @@ button:disabled {
 }
 
 .bulk-action-count {
-  width: 3ch;
-  min-width: 3ch;
+  width: 4ch;
+  min-width: 4ch;
   padding: 6px 4px;
   border: 1px solid var(--border);
   border-radius: 8px;
