@@ -17335,6 +17335,54 @@ async function sendKafkaPayload(previewPayload) {
 }
 
 // ---------- Send ----------
+function buildSendAckSuffix({ ackMessages, ackValue }) {
+  if (Array.isArray(ackMessages) && ackMessages.length > 0) {
+    return ackMessages.join(" ");
+  }
+
+  if (ackValue !== undefined && ackValue !== null) {
+    let fallback = "";
+    if (typeof ackValue === "string") {
+      fallback = ackValue;
+    } else {
+      try {
+        fallback = JSON.stringify(ackValue);
+      } catch {
+        fallback = String(ackValue);
+      }
+    }
+    if (fallback) {
+      return `Ack: ${fallback}.`;
+    }
+  }
+
+  return "";
+}
+
+function formatSendSuccessMessage(sentCount, suffix = "") {
+  const count = Number.isInteger(sentCount) && sentCount > 0 ? sentCount : 1;
+  const plural = count === 1 ? "" : "s";
+  const baseMessage = `Sent ${count} message${plural}.`;
+  return suffix ? `${baseMessage} ${suffix}`.trim() : baseMessage;
+}
+
+async function executeSequentialKafkaSends(payloads) {
+  const sequence = Array.isArray(payloads) ? payloads.filter(Boolean) : [];
+  let sentCount = 0;
+  let finalResult = null;
+
+  for (const previewPayload of sequence) {
+    const sendResult = await sendKafkaPayload(previewPayload);
+    if (!sendResult.ok) {
+      return { ok: false, sentCount, finalResult, errorResult: sendResult };
+    }
+    sentCount += 1;
+    finalResult = sendResult;
+  }
+
+  return { ok: true, sentCount, finalResult };
+}
+
 async function handleSendClick() {
   if (!API_ENDPOINTS.send) {
     setStatus("Send endpoint is unavailable.", "err");
@@ -17406,51 +17454,27 @@ async function handleSendClick() {
       }
     }
 
-    let lastResult = null;
-    for (const previewPayload of payloads) {
-      const sendResult = await sendKafkaPayload(previewPayload);
-      if (!sendResult.ok) {
-        const errorStatusKind = sendResult.statusKind || "err";
-        const errorMessage = sendResult.errorMessage || "Producer send failed.";
-        setStatus(errorMessage, errorStatusKind);
-        return;
-      }
-      lastResult = sendResult;
+    const sequenceResult = await executeSequentialKafkaSends(payloads);
+
+    if (!sequenceResult.ok) {
+      const failure = sequenceResult.errorResult || {};
+      const errorStatusKind = failure.statusKind || "err";
+      const errorMessage = failure.errorMessage || "Producer send failed.";
+      setStatus(errorMessage, errorStatusKind);
+      return;
     }
 
-    if (!lastResult) {
+    const { sentCount, finalResult } = sequenceResult;
+
+    if (!finalResult) {
       setStatus("Failed to send message payload.", "err");
       return;
     }
 
-    const { statusKind, statusLabel, ackMessages, ackValue } = lastResult;
+    const { statusKind, ackMessages, ackValue } = finalResult;
 
-    let suffix = "";
-    if (Array.isArray(ackMessages) && ackMessages.length > 0) {
-      suffix = ackMessages.join(" ");
-    } else if (ackValue !== undefined && ackValue !== null) {
-      let fallback = "";
-      if (typeof ackValue === "string") {
-        fallback = ackValue;
-      } else {
-        try {
-          fallback = JSON.stringify(ackValue);
-        } catch {
-          fallback = String(ackValue);
-        }
-      }
-      if (fallback) {
-        suffix = `Ack: ${fallback}.`;
-      }
-    }
-
-    const baseMessage =
-      statusKind === "err"
-        ? `Message ${statusLabel}, but delivery failed.`
-        : `Message ${statusLabel}.`;
-    const finalMessage = suffix
-      ? `${baseMessage} ${suffix}`.trim()
-      : baseMessage;
+    const suffix = buildSendAckSuffix({ ackMessages, ackValue });
+    const finalMessage = formatSendSuccessMessage(sentCount, suffix);
     setStatus(finalMessage, statusKind);
   } catch (err) {
     console.error("Failed to send message:", err);
@@ -17651,3 +17675,4 @@ if (
 
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
+
