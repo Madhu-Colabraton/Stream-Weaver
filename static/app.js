@@ -6440,6 +6440,190 @@ function buildPayloadForTransport(previewPayload) {
     const metadata =
       CURRENT && typeof CURRENT.metadata === "object" ? CURRENT.metadata : null;
 
+    const existingKafka =
+      previewIsObject &&
+      previewPayload &&
+      typeof previewPayload.kafka === "object" &&
+      previewPayload.kafka !== null
+        ? { ...previewPayload.kafka }
+        : {};
+    const kafkaOptions = { ...existingKafka };
+    const topicValue =
+      kafkaTopicInput && typeof kafkaTopicInput.value === "string"
+        ? kafkaTopicInput.value.trim()
+        : "";
+    if (topicValue) {
+      kafkaOptions.topic = topicValue;
+    }
+
+    const partitionValueRaw =
+      kafkaPartitionInput && typeof kafkaPartitionInput.value === "string"
+        ? kafkaPartitionInput.value.trim()
+        : "";
+    let partitionFromInput = null;
+    if (partitionValueRaw !== "") {
+      const parsedPartition = normalisePartitionCount(partitionValueRaw);
+      if (parsedPartition !== null) {
+        partitionFromInput = parsedPartition;
+      }
+    }
+
+    const keyValue =
+      kafkaKeyInput && typeof kafkaKeyInput.value === "string"
+        ? kafkaKeyInput.value.trim()
+        : "";
+    if (keyValue) {
+      kafkaOptions.key = keyValue;
+    }
+
+    const metadataTransport =
+      metadata && typeof metadata.transport === "object"
+        ? metadata.transport
+        : null;
+    const schemaMetadataTransport =
+      previewSchemaMetadata &&
+      typeof previewSchemaMetadata.transport === "object"
+        ? previewSchemaMetadata.transport
+        : null;
+    const previewTransport =
+      previewIsObject &&
+      previewPayload &&
+      typeof previewPayload.transport === "object"
+        ? previewPayload.transport
+        : null;
+
+    const coerceKafkaText = (value) => {
+      if (value === null || value === undefined) {
+        return null;
+      }
+      if (typeof value === "string") {
+        const trimmed = value.trim();
+        return trimmed ? trimmed : null;
+      }
+      if (
+        typeof value === "number" ||
+        typeof value === "boolean" ||
+        typeof value === "bigint"
+      ) {
+        return String(value);
+      }
+      try {
+        const text = String(value);
+        const trimmed = text.trim();
+        return trimmed ? trimmed : null;
+      } catch {
+        return null;
+      }
+    };
+
+    const coerceKafkaPartition = (value) => {
+      if (value === null || value === undefined) {
+        return null;
+      }
+      if (typeof value === "number" && Number.isFinite(value)) {
+        const integer = Math.trunc(value);
+        return integer >= 0 ? integer : null;
+      }
+      if (typeof value === "string") {
+        const trimmed = value.trim();
+        if (!trimmed) {
+          return null;
+        }
+        if (!/^\d+$/.test(trimmed)) {
+          return null;
+        }
+        const numeric = Number.parseInt(trimmed, 10);
+        return Number.isInteger(numeric) && numeric >= 0 ? numeric : null;
+      }
+      return null;
+    };
+
+    const resolveTopic = () => {
+      const candidates = [
+        topicValue,
+        kafkaOptions.topic,
+        previewTransport && previewTransport.topic,
+        previewSchemaMetadata && previewSchemaMetadata.topic,
+        schemaMetadataTransport && schemaMetadataTransport.topic,
+        metadata && metadata.topic,
+        metadataTransport && metadataTransport.topic,
+        consumerState && consumerState.selectedTopic,
+      ];
+      for (const candidate of candidates) {
+        const text = coerceKafkaText(candidate);
+        if (text) {
+          return text;
+        }
+      }
+      return null;
+    };
+
+    const resolvePartition = () => {
+      const candidates = [
+        partitionFromInput,
+        kafkaOptions.partition,
+        previewTransport && previewTransport.partition,
+        previewSchemaMetadata && previewSchemaMetadata.partition,
+        schemaMetadataTransport && schemaMetadataTransport.partition,
+        metadata && metadata.partition,
+        metadataTransport && metadataTransport.partition,
+        consumerState && consumerState.selectedPartition,
+      ];
+      for (const candidate of candidates) {
+        const resolved = coerceKafkaPartition(candidate);
+        if (resolved !== null) {
+          return resolved;
+        }
+      }
+      return null;
+    };
+
+    const resolveKey = () => {
+      const candidates = [
+        keyValue,
+        kafkaOptions.key,
+        previewTransport && previewTransport.key,
+        previewSchemaMetadata && previewSchemaMetadata.key,
+        schemaMetadataTransport && schemaMetadataTransport.key,
+        metadata && metadata.key,
+        metadataTransport && metadataTransport.key,
+      ];
+      for (const candidate of candidates) {
+        const text = coerceKafkaText(candidate);
+        if (text) {
+          return text;
+        }
+      }
+      return null;
+    };
+
+    const resolvedTopic = resolveTopic();
+    if (resolvedTopic) {
+      kafkaOptions.topic = resolvedTopic;
+    } else {
+      delete kafkaOptions.topic;
+    }
+
+    const resolvedPartition = resolvePartition();
+    if (resolvedPartition !== null) {
+      kafkaOptions.partition = resolvedPartition;
+    } else {
+      delete kafkaOptions.partition;
+    }
+
+    const resolvedKey = resolveKey();
+    if (resolvedKey !== null) {
+      kafkaOptions.key = resolvedKey;
+    } else {
+      delete kafkaOptions.key;
+    }
+
+    if (Object.keys(kafkaOptions).length > 0) {
+      payload.kafka = kafkaOptions;
+    } else {
+      delete payload.kafka;
+    }
+
     const resolveConsumerString = (...values) => {
       for (const value of values) {
         if (typeof value === "string") {
