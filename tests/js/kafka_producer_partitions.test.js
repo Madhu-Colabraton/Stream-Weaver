@@ -219,6 +219,52 @@ function loadAppSandbox() {
   return sandbox;
 }
 
+test('producer send blocks when bulk count exceeds supported range', async () => {
+  const sandbox = loadAppSandbox();
+
+  const { document } = sandbox;
+  const statusMsg = document.getElementById('statusMsg');
+  const bulkInput = document.getElementById('bulkActionCount');
+  const btnSend = document.getElementById('btnSend');
+
+  bulkInput.value = '123';
+  let focusCalls = 0;
+  let selectCalls = 0;
+  bulkInput.focus = () => {
+    focusCalls += 1;
+  };
+  bulkInput.select = () => {
+    selectCalls += 1;
+  };
+
+  vm.runInContext("CURRENT.kind = 'record';", sandbox);
+  sandbox.enforceFormValidity = () => ({ ok: true });
+
+  let previewCalled = false;
+  sandbox.refreshKafkaPreview = () => {
+    previewCalled = true;
+    throw new Error('refreshKafkaPreview should not be called');
+  };
+
+  let fetchCalled = false;
+  sandbox.fetch = async () => {
+    fetchCalled = true;
+    throw new Error('fetch should not be called');
+  };
+
+  btnSend.disabled = false;
+
+  await sandbox.handleSendClick();
+
+  assert.equal(previewCalled, false);
+  assert.equal(fetchCalled, false);
+  assert.equal(statusMsg.textContent, 'Enter a bulk send count from 1 to 98.');
+  assert.equal(statusMsg.classList.contains('err'), true);
+  assert.equal(focusCalls > 0, true);
+  assert.equal(selectCalls > 0, true);
+  assert.equal(btnSend.disabled, false);
+});
+
 test('producer leaves partition blank until manually selected for multi-partition topics', () => {
 test('producer auto-selects the first partition for multi-partition topics', () => {
   const sandbox = loadAppSandbox();
