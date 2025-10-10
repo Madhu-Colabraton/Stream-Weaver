@@ -7570,7 +7570,11 @@ function processConsumerSchemaOnlyAcknowledgement({ payload, eventDetail }) {
       payload && Object.prototype.hasOwnProperty.call(payload, "version")
         ? payload.version
         : undefined;
-    if (fromPayload !== undefined && fromPayload !== null && fromPayload !== "") {
+    if (
+      fromPayload !== undefined &&
+      fromPayload !== null &&
+      fromPayload !== ""
+    ) {
       return fromPayload;
     }
     const fromDetail =
@@ -7678,7 +7682,10 @@ function processConsumerSchemaOnlyAcknowledgement({ payload, eventDetail }) {
     ? schemaPayload.fields
     : [];
   const schemaAst = (() => {
-    if (schemaPayload && Object.prototype.hasOwnProperty.call(schemaPayload, "ast")) {
+    if (
+      schemaPayload &&
+      Object.prototype.hasOwnProperty.call(schemaPayload, "ast")
+    ) {
       return schemaPayload.ast;
     }
     if (Object.prototype.hasOwnProperty.call(detail, "ast")) {
@@ -17092,4 +17099,3 @@ if (
 
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
-
