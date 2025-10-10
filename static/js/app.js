@@ -102,6 +102,16 @@ const CURRENT = {
   collapsedPaths: new Set(),
 };
 
+const SCHEMA_ONLY_ACK_STATUS_SET = new Set([
+  "subscribed",
+  "schema-only",
+  "schema",
+  "schema_ack",
+  "schema-ack",
+  "schema-update",
+  "schema-updated",
+]);
+
 const prefillModule =
   typeof globalThis === "object" && globalThis !== null
     ? globalThis.StreamWeaverPrefill || null
@@ -1568,6 +1578,7 @@ async function handleConsumerMessageEvent(event) {
   const sequenceIsStale = isConsumerSequenceStale(responseSequence);
   const isEmptyStatus = statusRaw === "empty";
   const isUnsubscribedStatus = statusRaw === "unsubscribed";
+  const isSchemaOnlyAckStatus = SCHEMA_ONLY_ACK_STATUS_SET.has(statusRaw);
   if (sequenceIsStale) {
     if (isEmptyStatus || isUnsubscribedStatus) {
       markConsumerSequenceHandled(responseSequence);
@@ -1648,6 +1659,16 @@ async function handleConsumerMessageEvent(event) {
     return;
   }
 
+  if (isSchemaOnlyAckStatus) {
+    processConsumerSchemaOnlyAcknowledgement({
+      payload,
+      eventDetail: messageDetail,
+    });
+    markConsumerSequenceHandled(responseSequence);
+    syncConsumerControls();
+    return;
+  }
+
   consumerState.subscribed = true;
   consumerState.canRequestNext = true;
   consumerState.pendingRequest = false;
@@ -1687,6 +1708,402 @@ async function handleConsumerMessageEvent(event) {
       });
     }
   }
+}
+
+function processConsumerSchemaOnlyAcknowledgement({ payload, eventDetail }) {
+  if (!isKafkaConsumer) {
+    return;
+  }
+  const detail =
+    eventDetail && typeof eventDetail === "object" ? eventDetail : {};
+
+  const schemaPayload = (() => {
+    if (payload && typeof payload.schema === "object") {
+      return payload.schema;
+    }
+    if (detail && typeof detail.schema === "object") {
+      return detail.schema;
+    }
+    return null;
+  })();
+
+  const schemaMetadata =
+    schemaPayload && typeof schemaPayload.metadata === "object"
+      ? schemaPayload.metadata
+      : null;
+  const metadata = {};
+  if (schemaMetadata) {
+    Object.assign(metadata, schemaMetadata);
+  }
+  if (detail && typeof detail.metadata === "object") {
+    Object.assign(metadata, detail.metadata);
+  }
+  if (payload && typeof payload.metadata === "object") {
+    Object.assign(metadata, payload.metadata);
+  }
+
+  const topicCandidate = (() => {
+    if (typeof payload?.topic === "string") {
+      const trimmed = payload.topic.trim();
+      if (trimmed) {
+        return trimmed;
+      }
+    }
+    if (typeof detail.topic === "string") {
+      const trimmed = detail.topic.trim();
+      if (trimmed) {
+        return trimmed;
+      }
+    }
+    return "";
+  })();
+
+  const subjectCandidate = (() => {
+    if (typeof payload?.subject === "string") {
+      const trimmed = payload.subject.trim();
+      if (trimmed) {
+        return trimmed;
+      }
+    }
+    if (typeof detail.subject === "string") {
+      const trimmed = detail.subject.trim();
+      if (trimmed) {
+        return trimmed;
+      }
+    }
+    if (typeof metadata.subject === "string") {
+      const trimmed = metadata.subject.trim();
+      if (trimmed) {
+        return trimmed;
+      }
+    }
+    return "";
+  })();
+
+  const sessionCandidate = (() => {
+    if (typeof payload?.session === "string") {
+      const trimmed = payload.session.trim();
+      if (trimmed) {
+        return trimmed;
+      }
+    }
+    if (typeof detail.session === "string") {
+      const trimmed = detail.session.trim();
+      if (trimmed) {
+        return trimmed;
+      }
+    }
+    if (typeof metadata.session === "string") {
+      const trimmed = metadata.session.trim();
+      if (trimmed) {
+        return trimmed;
+      }
+    }
+    return "";
+  })();
+
+  const groupIdCandidate = (() => {
+    if (typeof payload?.group_id === "string") {
+      const trimmed = payload.group_id.trim();
+      if (trimmed) {
+        return trimmed;
+      }
+    }
+    if (typeof payload?.groupId === "string") {
+      const trimmed = payload.groupId.trim();
+      if (trimmed) {
+        return trimmed;
+      }
+    }
+    if (typeof metadata.group_id === "string") {
+      const trimmed = metadata.group_id.trim();
+      if (trimmed) {
+        return trimmed;
+      }
+    }
+    if (typeof metadata.groupId === "string") {
+      const trimmed = metadata.groupId.trim();
+      if (trimmed) {
+        return trimmed;
+      }
+    }
+    return "";
+  })();
+
+  const versionCandidate = (() => {
+    const fromPayload =
+      payload && Object.prototype.hasOwnProperty.call(payload, "version")
+        ? payload.version
+        : undefined;
+    if (
+      fromPayload !== undefined &&
+      fromPayload !== null &&
+      fromPayload !== ""
+    ) {
+      return fromPayload;
+    }
+    const fromDetail =
+      detail && Object.prototype.hasOwnProperty.call(detail, "version")
+        ? detail.version
+        : undefined;
+    if (fromDetail !== undefined && fromDetail !== null && fromDetail !== "") {
+      return fromDetail;
+    }
+    if (
+      metadata &&
+      Object.prototype.hasOwnProperty.call(metadata, "version") &&
+      metadata.version !== undefined &&
+      metadata.version !== null &&
+      metadata.version !== ""
+    ) {
+      return metadata.version;
+    }
+    if (
+      metadata &&
+      Object.prototype.hasOwnProperty.call(metadata, "schema_version") &&
+      metadata.schema_version !== undefined &&
+      metadata.schema_version !== null &&
+      metadata.schema_version !== ""
+    ) {
+      return metadata.schema_version;
+    }
+    if (
+      metadata &&
+      Object.prototype.hasOwnProperty.call(metadata, "schemaVersion") &&
+      metadata.schemaVersion !== undefined &&
+      metadata.schemaVersion !== null &&
+      metadata.schemaVersion !== ""
+    ) {
+      return metadata.schemaVersion;
+    }
+    return undefined;
+  })();
+
+  const offsetModeCandidate = (() => {
+    if (typeof payload?.offset_mode === "string") {
+      return payload.offset_mode;
+    }
+    if (typeof payload?.offsetMode === "string") {
+      return payload.offsetMode;
+    }
+    if (typeof detail.offset_mode === "string") {
+      return detail.offset_mode;
+    }
+    if (typeof detail.offsetMode === "string") {
+      return detail.offsetMode;
+    }
+    if (typeof metadata.offset_mode === "string") {
+      return metadata.offset_mode;
+    }
+    if (typeof metadata.offsetMode === "string") {
+      return metadata.offsetMode;
+    }
+    return "";
+  })();
+
+  const normalizedOffsetMode = normalizeKafkaOffsetMode(offsetModeCandidate);
+
+  const partitionCandidate = (() => {
+    const source =
+      payload?.partition ?? detail.partition ?? metadata.partition ?? null;
+    if (typeof source === "string") {
+      const trimmed = source.trim();
+      return trimmed;
+    }
+    if (Number.isFinite(source)) {
+      return String(Math.trunc(source));
+    }
+    if (source !== null && source !== undefined) {
+      try {
+        const coerced = String(source).trim();
+        return coerced;
+      } catch {
+        return "";
+      }
+    }
+    return "";
+  })();
+
+  const schemaKind = (() => {
+    if (typeof schemaPayload?.kind === "string") {
+      return schemaPayload.kind;
+    }
+    if (typeof payload?.kind === "string") {
+      return payload.kind;
+    }
+    if (typeof detail.kind === "string") {
+      return detail.kind;
+    }
+    return null;
+  })();
+
+  const flattenedSchema =
+    schemaPayload?.flattened_schema ?? schemaPayload?.flattenedSchema ?? null;
+  const originalSchema =
+    schemaPayload?.original_schema ?? schemaPayload?.originalSchema ?? null;
+  const dummyEnvelope =
+    schemaPayload?.dummy_envelope ?? schemaPayload?.dummyEnvelope ?? null;
+  const schemaFields = Array.isArray(schemaPayload?.fields)
+    ? schemaPayload.fields
+    : [];
+  const schemaAst = (() => {
+    if (
+      schemaPayload &&
+      Object.prototype.hasOwnProperty.call(schemaPayload, "ast")
+    ) {
+      return schemaPayload.ast;
+    }
+    if (Object.prototype.hasOwnProperty.call(detail, "ast")) {
+      return detail.ast;
+    }
+    return null;
+  })();
+
+  clearConsumerRenderedMessage({ preserveMetadata: false, clearBuffer: true });
+
+  CURRENT.kind = schemaKind || null;
+  CURRENT.ast = schemaAst;
+  if (flattenedSchema !== undefined) {
+    CURRENT.flattened_schema =
+      flattenedSchema && typeof flattenedSchema === "object"
+        ? cloneSchemaValue(flattenedSchema)
+        : flattenedSchema;
+  } else {
+    CURRENT.flattened_schema = null;
+  }
+  CURRENT.original_schema =
+    originalSchema && typeof originalSchema === "object"
+      ? cloneSchemaValue(originalSchema)
+      : originalSchema || null;
+  CURRENT.dummy_envelope =
+    dummyEnvelope && typeof dummyEnvelope === "object"
+      ? { ...dummyEnvelope }
+      : null;
+  CURRENT.effective_schema = buildEffectiveSchema(
+    CURRENT.kind,
+    CURRENT.flattened_schema,
+    CURRENT.dummy_envelope,
+  );
+  CURRENT.fields = Array.isArray(schemaFields) ? schemaFields : [];
+  CURRENT.regenerateHits = 0;
+
+  if (normalizedOffsetMode) {
+    metadata.offset_mode = normalizedOffsetMode;
+  }
+  const subject = subjectCandidate;
+  const sessionId = sessionCandidate;
+  const groupId = groupIdCandidate;
+  if (subject) {
+    metadata.subject = subject;
+  }
+  if (sessionId) {
+    metadata.session = sessionId;
+  }
+  if (groupId) {
+    metadata.group_id = groupId;
+  }
+  if (
+    versionCandidate !== undefined &&
+    versionCandidate !== null &&
+    versionCandidate !== ""
+  ) {
+    metadata.version = versionCandidate;
+  }
+
+  CURRENT.metadata = { ...metadata };
+
+  if (
+    CURRENT.flattened_schema &&
+    typeof CURRENT.flattened_schema === "object" &&
+    !Array.isArray(CURRENT.flattened_schema)
+  ) {
+    try {
+      const seedTarget = CURRENT.effective_schema || CURRENT.flattened_schema;
+      CURRENT.seedBase = prefillComputeDynamicSeedBase(seedTarget) >>> 0;
+    } catch {
+      CURRENT.seedBase = CURRENT.seedBase >>> 0;
+    }
+  } else {
+    CURRENT.seedBase = CURRENT.seedBase >>> 0;
+  }
+
+  if (sessionId) {
+    registryState.sessionId = sessionId;
+  }
+
+  if (subject) {
+    registryState.selectedSubject = subject;
+    registryState.subjectManuallySelected = false;
+    if (registrySubjectSelect) {
+      ensureSelectHasOption(registrySubjectSelect, subject);
+      registrySubjectSelect.value = subject;
+    }
+  }
+
+  if (
+    versionCandidate !== undefined &&
+    versionCandidate !== null &&
+    versionCandidate !== "" &&
+    registrySchemaSelect
+  ) {
+    ensureSelectHasOption(registrySchemaSelect, String(versionCandidate));
+    setRegistrySchemaSelectValue(versionCandidate);
+  }
+
+  if (normalizedOffsetMode && kafkaOffsetModeInput) {
+    const selectValue =
+      normalizedOffsetMode === "beginning" ? "earliest" : normalizedOffsetMode;
+    if (selectValue && kafkaOffsetModeInput.value !== selectValue) {
+      kafkaOffsetModeInput.value = selectValue;
+    }
+  }
+
+  if (topicCandidate) {
+    consumerState.subscribedTopic = topicCandidate;
+    consumerState.selectedTopic = topicCandidate;
+    if (kafkaTopicInput) {
+      if (kafkaTopicIsSelect) {
+        ensureSelectHasOption(kafkaTopicInput, topicCandidate);
+        kafkaTopicInput.value = topicCandidate;
+      } else {
+        kafkaTopicInput.value = topicCandidate;
+      }
+    }
+  } else {
+    consumerState.subscribedTopic = consumerState.subscribedTopic || "";
+    if (!consumerState.selectedTopic) {
+      consumerState.selectedTopic = "";
+    }
+  }
+
+  if (kafkaPartitionInput) {
+    if (partitionCandidate) {
+      populateKafkaPartitionOptionsForTopic(
+        topicCandidate || (kafkaTopicInput && kafkaTopicInput.value) || "",
+        {
+          subject,
+          autoSelect: false,
+        },
+      );
+      kafkaPartitionInput.value = partitionCandidate;
+    } else {
+      kafkaPartitionInput.value = "";
+    }
+  }
+  consumerState.selectedPartition = partitionCandidate || "";
+  consumerState.partitionManuallySelected = false;
+
+  consumerState.groupId = groupId || "";
+  consumerState.subscribed = true;
+  consumerState.canRequestNext = Boolean(API_ENDPOINTS?.next);
+  consumerState.pendingRequest = false;
+  consumerState.isAdvancing = false;
+  consumerState.awaitingNextRecord = false;
+  consumerState.awaitingNextPollMs = CONSUMER_NEXT_AUTO_POLL_DELAY_MS;
+
+  updateSchemaMetadataDisplay(CURRENT.metadata);
+  refreshAppPropertiesBindings({ silent: true });
+  refreshKafkaPreview();
 }
 
 function extractConsumerMessageValueFromSource(source) {
@@ -2424,7 +2841,10 @@ async function renderKafkaConsumerRecord(entry) {
     }
     renderMergedFormTree(renderOptions);
   } else {
-    renderMergedFormTree();
+    renderMergedFormTree({
+      skipPrefill: true,
+      prefillMode: "skip",
+    });
   }
 
   if (hasInstance) {
