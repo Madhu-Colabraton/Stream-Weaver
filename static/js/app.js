@@ -417,6 +417,7 @@ let consumerState;
 const BULK_ACTION_COUNT_MIN = 1;
 const BULK_ACTION_COUNT_MAX = 99;
 const BULK_ACTION_COUNT_DEFAULT = 1;
+const BULK_LEGACY_EXPORT_COUNT_MAX = 98;
 
 function clampBulkActionCount(value) {
   const numeric = Number.parseInt(value, 10);
@@ -11112,6 +11113,24 @@ if (primaryActionButton && usesLegacyExport) {
       }
       console.error("Failed to build instance:", err);
       setStatus("Failed to prepare payload.", "err");
+      return;
+    }
+
+    const bulkExportCount = syncBulkActionCountInputDisplay();
+    if (
+      !Number.isInteger(bulkExportCount) ||
+      bulkExportCount < BULK_ACTION_COUNT_MIN ||
+      bulkExportCount > BULK_LEGACY_EXPORT_COUNT_MAX
+    ) {
+      setStatus("Enter a bulk export count from 1 to 98.", "err");
+      if (bulkActionCountInput) {
+        if (typeof bulkActionCountInput.focus === "function") {
+          bulkActionCountInput.focus();
+        }
+        if (typeof bulkActionCountInput.select === "function") {
+          bulkActionCountInput.select();
+        }
+      }
       return;
     }
 

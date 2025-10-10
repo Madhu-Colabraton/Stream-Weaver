@@ -204,8 +204,14 @@ function createDocumentStub() {
   return { documentStub, cache };
 }
 
-function loadAppSandbox() {
+function loadAppSandbox({ appFlavor } = {}) {
   const { documentStub } = createDocumentStub();
+  if (!documentStub.body) {
+    documentStub.body = new StubElement("body");
+  }
+  if (appFlavor) {
+    documentStub.body.dataset.app = appFlavor;
+  }
   const sandbox = {
     console,
     setTimeout,
@@ -500,4 +506,46 @@ test("populateFieldsFromProvided normalizes base64-prefixed byte map entries to 
   assert.equal(result.applied, 1);
   assert.equal(Array.isArray(result.missing), true);
   assert.equal(result.missing.length, 0);
+});
+
+test("legacy export blocks when bulk count exceeds supported range", async () => {
+  const sandbox = loadAppSandbox({ appFlavor: "schema-studio" });
+  const { document } = sandbox;
+  const statusMsg = document.getElementById("statusMsg");
+  const bulkInput = document.getElementById("bulkActionCount");
+  const btnExport = document.getElementById("btnExport");
+
+  let focusCalls = 0;
+  bulkInput.value = "123";
+  bulkInput.focus = () => {
+    focusCalls += 1;
+  };
+  bulkInput.select = () => {};
+
+  vm.runInContext('CURRENT.kind = "json";', sandbox);
+  vm.runInContext("CURRENT.flattened_schema = {};", sandbox);
+  vm.runInContext("CURRENT.dummy_envelope = null;", sandbox);
+  vm.runInContext("CURRENT.fields = [];", sandbox);
+
+  sandbox.queryAllTreePane = () => [];
+  sandbox.buildInstanceFromForm = () => ({ message: "ok" });
+  sandbox.serializeExportPayload = () => {
+    throw new Error("serializeExportPayload should not be called");
+  };
+
+  let fetchCalls = 0;
+  sandbox.fetch = async () => {
+    fetchCalls += 1;
+    return { ok: true };
+  };
+
+  const clickHandlers = btnExport.eventListeners.click || [];
+  assert.notEqual(clickHandlers.length, 0);
+
+  await clickHandlers[0]();
+
+  assert.equal(statusMsg.textContent, "Enter a bulk export count from 1 to 98.");
+  assert.equal(statusMsg.classList.contains("err"), true);
+  assert.equal(focusCalls > 0, true);
+  assert.equal(fetchCalls, 0);
 });
