@@ -6140,6 +6140,7 @@ const btnRegenerate = document.getElementById("btnRegenerate");
 const btnExport = document.getElementById("btnExport");
 const btnSend = document.getElementById("btnSend");
 const statusMsg = document.getElementById("statusMsg");
+const bulkActionCountInput = document.getElementById("bulkActionCount");
 const treePane = document.getElementById("treePane");
 const kafkaMessagePreview = document.getElementById("kafkaMessagePreview");
 const kafkaPreviewTooltip = document.getElementById("kafkaPreviewTooltip");
@@ -6152,6 +6153,58 @@ const kafkaPreviewSection =
 const kafkaPreviewToggle = document.getElementById("kafkaPreviewToggle");
 const kafkaOffsetModeInput = document.getElementById("kafkaOffsetMode");
 let consumerState;
+
+const BULK_ACTION_COUNT_MIN = 1;
+const BULK_ACTION_COUNT_MAX = 99;
+const BULK_ACTION_COUNT_DEFAULT = 1;
+const BULK_LEGACY_EXPORT_COUNT_MAX = 98;
+
+function clampBulkActionCount(value) {
+  const numeric = Number.parseInt(value, 10);
+  if (!Number.isFinite(numeric)) {
+    return BULK_ACTION_COUNT_DEFAULT;
+  }
+  return Math.max(
+    BULK_ACTION_COUNT_MIN,
+    Math.min(numeric, BULK_ACTION_COUNT_MAX),
+  );
+}
+
+function sanitizeBulkActionCount(rawValue) {
+  if (typeof rawValue === "number") {
+    return clampBulkActionCount(rawValue);
+  }
+  const digits = String(rawValue ?? "").replace(/\D+/g, "");
+  if (!digits) {
+    return BULK_ACTION_COUNT_DEFAULT;
+  }
+  return clampBulkActionCount(digits);
+}
+
+function formatBulkActionCount(value) {
+  const clamped = clampBulkActionCount(value);
+  return clamped.toString().padStart(2, "0");
+}
+
+function syncBulkActionCountInputDisplay() {
+  if (!bulkActionCountInput) {
+    return BULK_ACTION_COUNT_DEFAULT;
+  }
+  const sanitized = sanitizeBulkActionCount(bulkActionCountInput.value);
+  bulkActionCountInput.value = formatBulkActionCount(sanitized);
+  return sanitized;
+}
+
+function getBulkActionCountValue() {
+  if (!bulkActionCountInput) {
+    return BULK_ACTION_COUNT_DEFAULT;
+  }
+  return sanitizeBulkActionCount(bulkActionCountInput.value);
+}
+
+if (typeof globalThis === "object" && globalThis !== null) {
+  globalThis.getBulkActionCountValue = getBulkActionCountValue;
+}
 
 function removeAttributeIfPossible(element, attribute) {
   if (!element || !attribute) {
@@ -8682,6 +8735,9 @@ async function renderKafkaConsumerRecord(entry) {
     }
     renderMergedFormTree(renderOptions);
   } else {
+    // Schema-only acknowledgements (for example "subscribed") should have been
+    // short-circuited by the caller. Keep this guard so future edits do not
+    // accidentally revive auto-prefill when no payload data is present.
     renderMergedFormTree({
       skipPrefill: true,
       prefillMode: "skip",
@@ -8696,77 +8752,48 @@ async function renderKafkaConsumerRecord(entry) {
   }
 
   const previewValue = deriveConsumerPreviewValue(payload, eventDetail);
-  const derivedPreviewAppearsEmpty = (() => {
-    if (previewValue === null || previewValue === undefined) {
+  const valueAppearsEmpty = (value) => {
+    if (value === null || value === undefined) {
       return true;
     }
-    if (typeof previewValue === "string") {
-      return previewValue.trim() === "";
+    if (typeof value === "string") {
+      return value.trim() === "";
     }
-    if (typeof previewValue === "number" || typeof previewValue === "boolean") {
+    if (typeof value === "number" || typeof value === "boolean") {
       return false;
     }
-    if (typeof previewValue === "bigint") {
+    if (typeof value === "bigint") {
       return false;
     }
-    if (typeof previewValue === "object") {
-      if (Array.isArray(previewValue)) {
-        return previewValue.length === 0;
+    if (typeof value === "object") {
+      if (Array.isArray(value)) {
+        return value.length === 0;
       }
-      if (previewValue instanceof Map || previewValue instanceof Set) {
-        return previewValue.size === 0;
+      if (value instanceof Map || value instanceof Set) {
+        return value.size === 0;
       }
       if (
-        typeof previewValue.byteLength === "number" &&
-        Number.isFinite(previewValue.byteLength)
+        typeof value.byteLength === "number" &&
+        Number.isFinite(value.byteLength)
       ) {
-        return previewValue.byteLength === 0;
+        return value.byteLength === 0;
       }
       try {
-        return Object.keys(previewValue).length === 0;
+        return Object.keys(value).length === 0;
       } catch {
         return false;
       }
     }
     return false;
-  })();
+  };
+
+  const derivedPreviewAppearsEmpty = valueAppearsEmpty(previewValue);
 
   const instanceAppearsEmpty = (() => {
-    if (instance === null || instance === undefined) {
-      return true;
-    }
-    if (typeof instance === "string") {
-      return instance.trim() === "";
-    }
-    if (typeof instance === "number" || typeof instance === "boolean") {
+    if (hasPopulatedInstance) {
       return false;
     }
-    if (typeof instance === "bigint") {
-      return false;
-    }
-    if (typeof instance === "object") {
-      if (hasPopulatedInstance) {
-        return false;
-      }
-      if (Array.isArray(instance)) {
-        return instance.length === 0;
-      }
-      if (instance instanceof Map || instance instanceof Set) {
-        return instance.size === 0;
-      }
-      if (
-        typeof instance.byteLength === "number" &&
-        Number.isFinite(instance.byteLength)
-      ) {
-        return instance.byteLength === 0;
-      }
-      try {
-        return Object.keys(instance).length === 0;
-      } catch {
-        return false;
-      }
-    }
-    return false;
+    return valueAppearsEmpty(instance);
   })();
 
   if (derivedPreviewAppearsEmpty && instanceAppearsEmpty) {
@@ -10318,6 +10345,16 @@ const usesRegistryIntegration =
   isRegistryViewer || isKafkaProducer || isKafkaConsumer;
 const usesLegacyExport = isRegistryViewer || isSchemaStudio;
 const usesKafkaWorkflow = isKafkaProducer || isKafkaConsumer;
+
+if (bulkActionCountInput && !isKafkaConsumer) {
+  const handleBulkActionCountInput = () => {
+    syncBulkActionCountInputDisplay();
+  };
+  bulkActionCountInput.addEventListener("input", handleBulkActionCountInput);
+  bulkActionCountInput.addEventListener("blur", handleBulkActionCountInput);
+  syncBulkActionCountInputDisplay();
+}
+
 if (isKafkaProducer && kafkaTopicInput) {
   kafkaTopicInput.disabled = false;
   removeAttributeIfPossible(kafkaTopicInput, "aria-disabled");
@@ -16816,6 +16853,24 @@ if (primaryActionButton && usesLegacyExport) {
       }
       console.error("Failed to build instance:", err);
       setStatus("Failed to prepare payload.", "err");
+      return;
+    }
+
+    const bulkExportCount = syncBulkActionCountInputDisplay();
+    if (
+      !Number.isInteger(bulkExportCount) ||
+      bulkExportCount < BULK_ACTION_COUNT_MIN ||
+      bulkExportCount > BULK_LEGACY_EXPORT_COUNT_MAX
+    ) {
+      setStatus("Enter a bulk export count from 1 to 98.", "err");
+      if (bulkActionCountInput) {
+        if (typeof bulkActionCountInput.focus === "function") {
+          bulkActionCountInput.focus();
+        }
+        if (typeof bulkActionCountInput.select === "function") {
+          bulkActionCountInput.select();
+        }
+      }
       return;
     }
 
