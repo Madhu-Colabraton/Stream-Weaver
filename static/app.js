@@ -6158,6 +6158,7 @@ const BULK_ACTION_COUNT_MIN = 1;
 const BULK_ACTION_COUNT_MAX = 100;
 const BULK_ACTION_COUNT_DEFAULT = 1;
 const BULK_LEGACY_EXPORT_COUNT_MAX = 99;
+const BULK_KAFKA_SEND_COUNT_MAX = 98;
 
 function clampBulkActionCount(value) {
   const numeric = Number.parseInt(value, 10);
@@ -17087,6 +17088,27 @@ async function handleSendClick() {
 
   if (!CURRENT.kind) {
     setStatus("Load a schema first.", "err");
+    return;
+  }
+
+  const bulkSendCount = syncBulkActionCountInputDisplay();
+  if (
+    !Number.isInteger(bulkSendCount) ||
+    bulkSendCount < BULK_ACTION_COUNT_MIN ||
+    bulkSendCount > BULK_KAFKA_SEND_COUNT_MAX
+  ) {
+    setStatus(
+      `Enter a bulk send count from ${BULK_ACTION_COUNT_MIN} to ${BULK_KAFKA_SEND_COUNT_MAX}.`,
+      "err",
+    );
+    if (bulkActionCountInput) {
+      if (typeof bulkActionCountInput.focus === "function") {
+        bulkActionCountInput.focus();
+      }
+      if (typeof bulkActionCountInput.select === "function") {
+        bulkActionCountInput.select();
+      }
+    }
     return;
   }
 
