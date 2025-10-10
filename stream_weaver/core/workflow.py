@@ -303,9 +303,7 @@ class SchemaWorkflow:
         validated_records: list[Dict[str, Any]] = []
         for record in instances:
             validated_records.append(
-                self._call_prepare_instance(
-                    kind, schema, record, dummy_envelope
-                )
+                self._call_prepare_instance(kind, schema, record, dummy_envelope)
             )
         return validated_records
 
@@ -362,9 +360,7 @@ class SchemaWorkflow:
         dummy_envelope: Dict[str, Any] | None = None,
     ) -> DeliveryResult:
         if not instances:
-            return self._call_deliver(
-                kind, schema, {}, dummy_envelope=dummy_envelope
-            )
+            return self._call_deliver(kind, schema, {}, dummy_envelope=dummy_envelope)
 
         if len(instances) == 1:
             return self._call_deliver(
@@ -375,9 +371,7 @@ class SchemaWorkflow:
             kind, schema, dummy_envelope
         )
         normalized_instances = [
-            SchemaWorkflow._strip_dummy_envelope_instance(
-                kind, record, dummy_envelope
-            )
+            SchemaWorkflow._strip_dummy_envelope_instance(kind, record, dummy_envelope)
             for record in instances
         ]
 
@@ -584,7 +578,9 @@ class SchemaWorkflow:
         first_validated = (
             validated_instances[0]
             if validated_instances
-            else candidate_instances[0] if candidate_instances else {}
+            else candidate_instances[0]
+            if candidate_instances
+            else {}
         )
         return WorkflowExportResult(
             validated_instance=first_validated,
