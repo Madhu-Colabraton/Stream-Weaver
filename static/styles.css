@@ -274,6 +274,16 @@ button:disabled {
   gap: 8px;
 }
 
+.bulk-action-count {
+  width: 3ch;
+  min-width: 3ch;
+  padding: 6px 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
 /* Responsive wrap for header bars */
 @media (max-width: 1080px) {
   .topbar {

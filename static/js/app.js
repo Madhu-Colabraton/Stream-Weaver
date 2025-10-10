@@ -400,6 +400,7 @@ const btnRegenerate = document.getElementById("btnRegenerate");
 const btnExport = document.getElementById("btnExport");
 const btnSend = document.getElementById("btnSend");
 const statusMsg = document.getElementById("statusMsg");
+const bulkActionCountInput = document.getElementById("bulkActionCount");
 const treePane = document.getElementById("treePane");
 const kafkaMessagePreview = document.getElementById("kafkaMessagePreview");
 const kafkaPreviewTooltip = document.getElementById("kafkaPreviewTooltip");
@@ -412,6 +413,57 @@ const kafkaPreviewSection =
 const kafkaPreviewToggle = document.getElementById("kafkaPreviewToggle");
 const kafkaOffsetModeInput = document.getElementById("kafkaOffsetMode");
 let consumerState;
+
+const BULK_ACTION_COUNT_MIN = 1;
+const BULK_ACTION_COUNT_MAX = 99;
+const BULK_ACTION_COUNT_DEFAULT = 1;
+
+function clampBulkActionCount(value) {
+  const numeric = Number.parseInt(value, 10);
+  if (!Number.isFinite(numeric)) {
+    return BULK_ACTION_COUNT_DEFAULT;
+  }
+  return Math.max(
+    BULK_ACTION_COUNT_MIN,
+    Math.min(numeric, BULK_ACTION_COUNT_MAX),
+  );
+}
+
+function sanitizeBulkActionCount(rawValue) {
+  if (typeof rawValue === "number") {
+    return clampBulkActionCount(rawValue);
+  }
+  const digits = String(rawValue ?? "").replace(/\D+/g, "");
+  if (!digits) {
+    return BULK_ACTION_COUNT_DEFAULT;
+  }
+  return clampBulkActionCount(digits);
+}
+
+function formatBulkActionCount(value) {
+  const clamped = clampBulkActionCount(value);
+  return clamped.toString().padStart(2, "0");
+}
+
+function syncBulkActionCountInputDisplay() {
+  if (!bulkActionCountInput) {
+    return BULK_ACTION_COUNT_DEFAULT;
+  }
+  const sanitized = sanitizeBulkActionCount(bulkActionCountInput.value);
+  bulkActionCountInput.value = formatBulkActionCount(sanitized);
+  return sanitized;
+}
+
+function getBulkActionCountValue() {
+  if (!bulkActionCountInput) {
+    return BULK_ACTION_COUNT_DEFAULT;
+  }
+  return sanitizeBulkActionCount(bulkActionCountInput.value);
+}
+
+if (typeof globalThis === "object" && globalThis !== null) {
+  globalThis.getBulkActionCountValue = getBulkActionCountValue;
+}
 
 function removeAttributeIfPossible(element, attribute) {
   if (!element || !attribute) {
@@ -4552,6 +4604,16 @@ const usesRegistryIntegration =
   isRegistryViewer || isKafkaProducer || isKafkaConsumer;
 const usesLegacyExport = isRegistryViewer || isSchemaStudio;
 const usesKafkaWorkflow = isKafkaProducer || isKafkaConsumer;
+
+if (bulkActionCountInput && !isKafkaConsumer) {
+  const handleBulkActionCountInput = () => {
+    syncBulkActionCountInputDisplay();
+  };
+  bulkActionCountInput.addEventListener("input", handleBulkActionCountInput);
+  bulkActionCountInput.addEventListener("blur", handleBulkActionCountInput);
+  syncBulkActionCountInputDisplay();
+}
+
 if (isKafkaProducer && kafkaTopicInput) {
   kafkaTopicInput.disabled = false;
   removeAttributeIfPossible(kafkaTopicInput, "aria-disabled");
