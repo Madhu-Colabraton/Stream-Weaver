@@ -17434,4 +17434,3 @@ if (
 
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
-
