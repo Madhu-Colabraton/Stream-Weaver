@@ -7407,6 +7407,11 @@ async function handleConsumerMessageEvent(event) {
   });
   if (!rendered) {
     clearConsumerRenderedMessage({ preserveMetadata: false });
+    clearKafkaPreview();
+    if (treePane) {
+      treePane.innerHTML = "";
+      treePane.setAttribute("hidden", "");
+    }
   }
   markConsumerSequenceHandled(responseSequence);
   syncConsumerControls();
@@ -8170,6 +8175,90 @@ async function renderKafkaConsumerRecord(entry) {
   }
 
   const previewValue = deriveConsumerPreviewValue(payload, eventDetail);
+  const derivedPreviewAppearsEmpty = (() => {
+    if (previewValue === null || previewValue === undefined) {
+      return true;
+    }
+    if (typeof previewValue === "string") {
+      return previewValue.trim() === "";
+    }
+    if (typeof previewValue === "number" || typeof previewValue === "boolean") {
+      return false;
+    }
+    if (typeof previewValue === "bigint") {
+      return false;
+    }
+    if (typeof previewValue === "object") {
+      if (Array.isArray(previewValue)) {
+        return previewValue.length === 0;
+      }
+      if (previewValue instanceof Map || previewValue instanceof Set) {
+        return previewValue.size === 0;
+      }
+      if (
+        typeof previewValue.byteLength === "number" &&
+        Number.isFinite(previewValue.byteLength)
+      ) {
+        return previewValue.byteLength === 0;
+      }
+      try {
+        return Object.keys(previewValue).length === 0;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  })();
+
+  const instanceAppearsEmpty = (() => {
+    if (instance === null || instance === undefined) {
+      return true;
+    }
+    if (typeof instance === "string") {
+      return instance.trim() === "";
+    }
+    if (typeof instance === "number" || typeof instance === "boolean") {
+      return false;
+    }
+    if (typeof instance === "bigint") {
+      return false;
+    }
+    if (typeof instance === "object") {
+      if (hasPopulatedInstance) {
+        return false;
+      }
+      if (Array.isArray(instance)) {
+        return instance.length === 0;
+      }
+      if (instance instanceof Map || instance instanceof Set) {
+        return instance.size === 0;
+      }
+      if (
+        typeof instance.byteLength === "number" &&
+        Number.isFinite(instance.byteLength)
+      ) {
+        return instance.byteLength === 0;
+      }
+      try {
+        return Object.keys(instance).length === 0;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  })();
+
+  if (derivedPreviewAppearsEmpty && instanceAppearsEmpty) {
+    if (consumerState) {
+      consumerState.renderedPreviewText = "";
+      consumerState.renderedPreviewTip = "";
+      consumerState.renderedMessageValue = null;
+      consumerState.renderedMessageId = null;
+      consumerState.renderedMessageActive = false;
+    }
+    return false;
+  }
+
   let formattedPreview = formatConsumerPreviewValue(previewValue);
   const instanceIsUsable = instance !== null && instance !== undefined;
   const previewLooksEmpty = (() => {
@@ -16679,3 +16768,4 @@ if (
 
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
+
