@@ -661,11 +661,112 @@ function refreshKafkaPreview() {
 }
 
 function buildPayloadForTransport(previewPayload) {
-  if (!previewPayload || typeof previewPayload !== "object") {
+  const previewIsObject =
+    previewPayload !== null && typeof previewPayload === "object";
+
+  if (!isKafkaConsumer && !previewIsObject) {
     return {};
   }
 
-  const payload = { ...previewPayload };
+  let payload = previewIsObject ? { ...previewPayload } : {};
+
+  const previewSchemaMetadata =
+    previewIsObject &&
+    previewPayload &&
+    typeof previewPayload.schema_metadata === "object" &&
+    previewPayload.schema_metadata !== null &&
+    !Array.isArray(previewPayload.schema_metadata)
+      ? previewPayload.schema_metadata
+      : null;
+
+  if (isKafkaConsumer) {
+    const previewHasEnvelope =
+      previewIsObject &&
+      (Object.prototype.hasOwnProperty.call(previewPayload, "subject") ||
+        Object.prototype.hasOwnProperty.call(previewPayload, "instance"));
+
+    if (!previewHasEnvelope) {
+      payload = {};
+    }
+
+    if (!Object.prototype.hasOwnProperty.call(payload, "instance")) {
+      const instanceSource =
+        previewIsObject &&
+        Object.prototype.hasOwnProperty.call(previewPayload, "instance")
+          ? previewPayload.instance
+          : previewPayload;
+      payload.instance = cloneConsumerPreviewValue(instanceSource);
+    }
+
+    const metadata =
+      CURRENT && typeof CURRENT.metadata === "object" ? CURRENT.metadata : null;
+
+    const resolveConsumerString = (...values) => {
+      for (const value of values) {
+        if (typeof value === "string") {
+          const trimmed = value.trim();
+          if (trimmed) {
+            return trimmed;
+          }
+        }
+      }
+      return "";
+    };
+
+    const resolveConsumerVersion = (...values) => {
+      for (const value of values) {
+        if (value === undefined || value === null) {
+          continue;
+        }
+        if (typeof value === "string") {
+          const trimmed = value.trim();
+          if (!trimmed) {
+            continue;
+          }
+          return trimmed;
+        }
+        return value;
+      }
+      return undefined;
+    };
+
+    const subjectCandidate = resolveConsumerString(
+      payload.subject,
+      previewSchemaMetadata?.subject,
+      metadata?.subject,
+      registryState?.selectedSubject,
+    );
+    if (subjectCandidate) {
+      payload.subject = subjectCandidate;
+    } else {
+      delete payload.subject;
+    }
+
+    const sessionCandidate = resolveConsumerString(
+      payload.session,
+      previewSchemaMetadata?.session,
+      metadata?.session,
+      registryState?.sessionId,
+    );
+    if (sessionCandidate) {
+      payload.session = sessionCandidate;
+    } else {
+      delete payload.session;
+    }
+
+    const versionCandidate = resolveConsumerVersion(
+      payload.version,
+      previewSchemaMetadata?.version,
+      metadata?.version,
+      registryState?.selectedVersion,
+    );
+    if (versionCandidate !== undefined) {
+      payload.version = versionCandidate;
+    } else {
+      delete payload.version;
+    }
+  }
+
   if (CURRENT && typeof CURRENT.kind === "string" && CURRENT.kind) {
     payload.kind = CURRENT.kind;
   }
