@@ -16869,6 +16869,40 @@ if (btnRegenerate) {
 }
 
 // ---------- Primary action ----------
+function formatLegacyExportSuccessStatus(bulkCount) {
+  if (!isSchemaStudio && !isRegistryViewer) {
+    return null;
+  }
+
+  const metadataCandidate =
+    CURRENT && typeof CURRENT.metadata === "object" && CURRENT.metadata !== null
+      ? CURRENT.metadata
+      : null;
+
+  const schemaName =
+    metadataCandidate && typeof metadataCandidate.name === "string"
+      ? metadataCandidate.name.trim()
+      : "";
+  const schemaSubject =
+    metadataCandidate && typeof metadataCandidate.subject === "string"
+      ? metadataCandidate.subject.trim()
+      : "";
+  const schemaLabel = schemaName || schemaSubject || "Schema";
+
+  const kindLabel =
+    typeof CURRENT?.kind === "string" ? CURRENT.kind.trim().toUpperCase() : "";
+
+  const parsedCount = Number.parseInt(bulkCount, 10);
+  const normalizedCount =
+    Number.isFinite(parsedCount) && parsedCount > 0 ? parsedCount : 1;
+
+  const schemaWithFormat = kindLabel
+    ? `${schemaLabel} ${kindLabel}`
+    : schemaLabel;
+
+  return `${schemaWithFormat} exported with ${normalizedCount} generated record(s)`;
+}
+
 if (primaryActionButton && usesLegacyExport) {
   primaryActionButton.addEventListener("click", async () => {
     if (!CURRENT.kind) {
@@ -17009,10 +17043,16 @@ if (primaryActionButton && usesLegacyExport) {
         );
       } else if (ctype.includes("application/avro")) {
         filename = "export.avro";
-        setStatus("Avro export complete.", "ok");
+        const statusMessage =
+          formatLegacyExportSuccessStatus(bulkExportCount) ||
+          "Avro export complete.";
+        setStatus(statusMessage, "ok");
       } else {
         filename = "export.json";
-        setStatus("JSON export complete.", "ok");
+        const statusMessage =
+          formatLegacyExportSuccessStatus(bulkExportCount) ||
+          "JSON export complete.";
+        setStatus(statusMessage, "ok");
       }
 
       const url = URL.createObjectURL(blob);
@@ -17021,6 +17061,8 @@ if (primaryActionButton && usesLegacyExport) {
       a.download = filename;
       a.click();
       URL.revokeObjectURL(url);
+
+      primaryActionButton.disabled = false;
     } catch (err) {
       const exportUrl = API_ENDPOINTS.export;
       setStatus(`Network error calling ${exportUrl}`, "err");
@@ -17428,5 +17470,7 @@ if (
     },
   });
 }
+
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
+
