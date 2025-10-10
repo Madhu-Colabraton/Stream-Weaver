@@ -17256,10 +17256,7 @@ function applyKafkaMetadataToPayload(previewPayload, kafkaMetadata) {
 async function sendKafkaPayload(previewPayload) {
   const payloadForSend = buildPayloadForTransport(previewPayload);
   const serializedPayload = stringifyJsonValue(payloadForSend);
-  if (
-    typeof serializedPayload !== "string" ||
-    serializedPayload.length === 0
-  ) {
+  if (typeof serializedPayload !== "string" || serializedPayload.length === 0) {
     return {
       ok: false,
       statusKind: "err",
@@ -17375,9 +17372,7 @@ async function handleSendClick() {
     return;
   }
 
-  const previewResolution = ensureSendPayloadFromPreview(
-    refreshKafkaPreview(),
-  );
+  const previewResolution = ensureSendPayloadFromPreview(refreshKafkaPreview());
   if (!previewResolution.ok) {
     return;
   }
@@ -17401,9 +17396,7 @@ async function handleSendClick() {
           setStatus("Unable to regenerate values for bulk send.", "err");
           return;
         }
-        const nextPreview = ensureSendPayloadFromPreview(
-          refreshKafkaPreview(),
-        );
+        const nextPreview = ensureSendPayloadFromPreview(refreshKafkaPreview());
         if (!nextPreview.ok) {
           return;
         }
@@ -17418,8 +17411,7 @@ async function handleSendClick() {
       const sendResult = await sendKafkaPayload(previewPayload);
       if (!sendResult.ok) {
         const errorStatusKind = sendResult.statusKind || "err";
-        const errorMessage =
-          sendResult.errorMessage || "Producer send failed.";
+        const errorMessage = sendResult.errorMessage || "Producer send failed.";
         setStatus(errorMessage, errorStatusKind);
         return;
       }
@@ -17659,4 +17651,3 @@ if (
 
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
-
