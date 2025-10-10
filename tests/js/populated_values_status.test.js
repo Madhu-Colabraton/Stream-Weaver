@@ -544,7 +544,7 @@ test("legacy export blocks when bulk count exceeds supported range", async () =>
 
   await clickHandlers[0]();
 
-  assert.equal(statusMsg.textContent, "Enter a bulk export count from 1 to 98.");
+  assert.equal(statusMsg.textContent, "Enter a bulk export count from 1 to 99.");
   assert.equal(statusMsg.classList.contains("err"), true);
   assert.equal(focusCalls > 0, true);
   assert.equal(fetchCalls, 0);
