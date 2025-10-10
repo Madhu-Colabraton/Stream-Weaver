@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 import requests
-from fastavro import parse_schema, schemaless_reader
+from fastavro import parse_schema, reader as avro_reader, schemaless_reader
 from fastavro import writer as avro_writer
 
 from stream_weaver.apps.workflows import ProducerWorkflow
@@ -49,6 +49,41 @@ def test_workflow_load_and_export_json():
 
     assert export_result.validated_instance["amount"] == 42.5
     assert export_result.delivery.mimetype == "application/json"
+
+
+def test_workflow_export_json_multiple_instances():
+    schema = {
+        "type": "object",
+        "properties": {
+            "order_id": {"type": "string"},
+            "amount": {"type": "number", "minimum": 0},
+        },
+        "required": ["order_id", "amount"],
+    }
+
+    workflow = SchemaWorkflow()
+    load_result = workflow.load(SchemaSource(inline=json.dumps(schema)))
+
+    records = [
+        {"order_id": "abc-123", "amount": "42.5"},
+        {"order_id": "def-456", "amount": "99"},
+        {"order_id": "ghi-789", "amount": "7.5"},
+    ]
+
+    export_result = workflow.export(
+        load_result.kind,
+        load_result.flattened_schema,
+        records[0],
+        instances=records,
+    )
+
+    assert export_result.delivery.mimetype == "application/json"
+    assert len(export_result.validated_instances) == 3
+    assert export_result.validated_instance == export_result.validated_instances[0]
+
+    payload = json.loads(export_result.delivery.payload.decode("utf-8"))
+    assert payload["schema"] == load_result.flattened_schema
+    assert payload["records"] == export_result.validated_instances
 
 
 def test_workflow_load_field_only_json_schema():
@@ -250,6 +285,40 @@ def test_workflow_load_avro_with_comments():
     fields = result.flattened_schema["fields"]
     assert any(field["name"] == "order_id" for field in fields)
     assert any(field["name"] == "amount" for field in fields)
+
+
+def test_workflow_export_avro_multiple_instances():
+    schema = {
+        "type": "record",
+        "name": "OrderEvent",
+        "fields": [
+            {"name": "order_id", "type": "string"},
+            {"name": "amount", "type": "double"},
+        ],
+    }
+
+    workflow = SchemaWorkflow()
+    load_result = workflow.load(SchemaSource(inline=json.dumps(schema)))
+
+    records = [
+        {"order_id": "abc-123", "amount": "42.5"},
+        {"order_id": "def-456", "amount": "7.75"},
+    ]
+
+    export_result = workflow.export(
+        load_result.kind,
+        load_result.flattened_schema,
+        records[0],
+        instances=records,
+    )
+
+    assert export_result.delivery.mimetype == "application/avro"
+    assert len(export_result.validated_instances) == 2
+
+    buffer = io.BytesIO(export_result.delivery.payload)
+    written_records = list(avro_reader(buffer))
+
+    assert written_records == export_result.validated_instances
 
 
 def test_workflow_load_field_only_avro_schema():

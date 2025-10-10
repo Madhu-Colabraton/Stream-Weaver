@@ -103,3 +103,4 @@ class WorkflowExportResult:
 
     validated_instance: Dict[str, Any]
     delivery: DeliveryResult
+    validated_instances: list[Dict[str, Any]] = field(default_factory=list)

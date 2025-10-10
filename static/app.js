@@ -6155,9 +6155,9 @@ const kafkaOffsetModeInput = document.getElementById("kafkaOffsetMode");
 let consumerState;
 
 const BULK_ACTION_COUNT_MIN = 1;
-const BULK_ACTION_COUNT_MAX = 99;
+const BULK_ACTION_COUNT_MAX = 100;
 const BULK_ACTION_COUNT_DEFAULT = 1;
-const BULK_LEGACY_EXPORT_COUNT_MAX = 98;
+const BULK_LEGACY_EXPORT_COUNT_MAX = 99;
 
 function clampBulkActionCount(value) {
   const numeric = Number.parseInt(value, 10);
@@ -16767,38 +16767,104 @@ function expandFlat(map) {
   return root;
 }
 
+async function regenerateFormValues(options = {}) {
+  const { silentOnSuccess = false } = options || {};
+  const seedSchema = CURRENT.effective_schema || CURRENT.flattened_schema;
+  if (!seedSchema) {
+    setStatus("Load a schema first.", "err");
+    return { ok: false, reason: "missing-schema" };
+  }
+
+  const validation = enforceFormValidity();
+  if (!validation?.ok) {
+    return { ok: false, reason: "invalid-form" };
+  }
+
+  CURRENT.regenerateHits = (CURRENT.regenerateHits + 1) >>> 0;
+  try {
+    CURRENT.seedBase = prefillComputeDynamicSeedBase({
+      schema: seedSchema,
+      hits: CURRENT.regenerateHits,
+      timestamp: Date.now(),
+    });
+    CURRENT.seedBase = CURRENT.seedBase >>> 0;
+  } catch {
+    CURRENT.seedBase = (CURRENT.seedBase + 1) >>> 0;
+  }
+  renderMergedFormTree({ reason: "regenerate" });
+
+  if (usesKafkaWorkflow) {
+    try {
+      const maybePromise = refreshKafkaPreview();
+      if (maybePromise && typeof maybePromise.then === "function") {
+        await maybePromise;
+      }
+    } catch (err) {
+      console.error("Failed to refresh Kafka preview:", err);
+    }
+  }
+
+  if (!silentOnSuccess) {
+    setStatus("Values regenerated.", "ok");
+  }
+
+  return { ok: true };
+}
+
+function tryBuildInstanceFromForm() {
+  try {
+    return { ok: true, instance: buildInstanceFromForm() };
+  } catch (err) {
+    if (err?.coercionErrors?.length) {
+      const first = err.coercionErrors[0];
+      setStatus(first.message, "err");
+      const target = queryAllTreePane("[data-path]").find(
+        (el) => el.dataset.path === first.path,
+      );
+      if (target) {
+        target.classList.add("invalid");
+        setTimeout(() => {
+          target.focus();
+          target.select && target.select();
+        }, 0);
+      }
+      return { ok: false, reason: "coercion-error" };
+    }
+    console.error("Failed to build instance:", err);
+    setStatus("Failed to prepare payload.", "err");
+    return { ok: false, reason: "build-error" };
+  }
+}
+
+function cloneExportInstance(value) {
+  if (typeof structuredClone === "function") {
+    try {
+      return structuredClone(value);
+    } catch {
+      // Fallback to JSON copy below.
+    }
+  }
+  try {
+    return JSON.parse(JSON.stringify(value));
+  } catch {
+    if (!value || typeof value !== "object") {
+      return value;
+    }
+    if (Array.isArray(value)) {
+      return value.map((item) => cloneExportInstance(item));
+    }
+    const out = {};
+    for (const [key, entry] of Object.entries(value)) {
+      out[key] = cloneExportInstance(entry);
+    }
+    return out;
+  }
+}
+
 // ---------- Regenerate ----------
 if (btnRegenerate) {
-  btnRegenerate.addEventListener("click", () => {
-    const seedSchema = CURRENT.effective_schema || CURRENT.flattened_schema;
-    if (!seedSchema) {
-      setStatus("Load a schema first.", "err");
-      return;
-    }
-
-    const validation = enforceFormValidity();
-    if (!validation?.ok) {
-      return;
-    }
-
-    CURRENT.regenerateHits = (CURRENT.regenerateHits + 1) >>> 0;
-    try {
-      CURRENT.seedBase = prefillComputeDynamicSeedBase({
-        schema: seedSchema,
-        hits: CURRENT.regenerateHits,
-        timestamp: Date.now(),
-      });
-      CURRENT.seedBase = CURRENT.seedBase >>> 0;
-    } catch {
-      CURRENT.seedBase = (CURRENT.seedBase + 1) >>> 0;
-    }
-    renderMergedFormTree({ reason: "regenerate" });
-
-    if (usesKafkaWorkflow) {
-      refreshKafkaPreview();
-    }
-
-    setStatus("Values regenerated.", "ok");
+  btnRegenerate.addEventListener("click", async () => {
+    await regenerateFormValues();
   });
 }
 
@@ -16832,29 +16898,11 @@ if (primaryActionButton && usesLegacyExport) {
       }
     }
 
-    let instance;
-    try {
-      instance = buildInstanceFromForm();
-    } catch (err) {
-      if (err?.coercionErrors?.length) {
-        const first = err.coercionErrors[0];
-        setStatus(first.message, "err");
-        const target = queryAllTreePane("[data-path]").find(
-          (el) => el.dataset.path === first.path,
-        );
-        if (target) {
-          target.classList.add("invalid");
-          setTimeout(() => {
-            target.focus();
-            target.select && target.select();
-          }, 0);
-        }
-        return;
-      }
-      console.error("Failed to build instance:", err);
-      setStatus("Failed to prepare payload.", "err");
+    const buildResult = tryBuildInstanceFromForm();
+    if (!buildResult.ok) {
       return;
     }
+    const instance = buildResult.instance;
 
     const bulkExportCount = syncBulkActionCountInputDisplay();
     if (
@@ -16874,11 +16922,37 @@ if (primaryActionButton && usesLegacyExport) {
       return;
     }
 
+    const isBulkExport = bulkExportCount > 1;
+    const collectedInstances = isBulkExport
+      ? [cloneExportInstance(instance)]
+      : null;
+
+    if (isBulkExport) {
+      primaryActionButton.disabled = true;
+      for (let i = 1; i < bulkExportCount; i += 1) {
+        const regenResult = await regenerateFormValues({
+          silentOnSuccess: true,
+        });
+        if (!regenResult?.ok) {
+          primaryActionButton.disabled = false;
+          return;
+        }
+        const nextBuild = tryBuildInstanceFromForm();
+        if (!nextBuild.ok) {
+          primaryActionButton.disabled = false;
+          return;
+        }
+        collectedInstances.push(cloneExportInstance(nextBuild.instance));
+      }
+    }
+
     console.log("Export payload ->", {
       kind: CURRENT.kind,
       schema: CURRENT.flattened_schema,
       dummy_envelope: CURRENT.dummy_envelope,
       instance,
+      bulk_count: bulkExportCount,
+      instances: collectedInstances || undefined,
     });
 
     try {
@@ -16891,9 +16965,18 @@ if (primaryActionButton && usesLegacyExport) {
             ? { ...CURRENT.dummy_envelope }
             : null,
         instance,
+        bulk_count: bulkExportCount,
       };
+      if (isBulkExport && collectedInstances) {
+        payload.instances = collectedInstances.map((record) =>
+          cloneExportInstance(record),
+        );
+      }
       const serializedBody = serializeExportPayload(payload);
       if (typeof serializedBody !== "string" || serializedBody.length === 0) {
+        if (isBulkExport) {
+          primaryActionButton.disabled = false;
+        }
         setStatus("Failed to prepare export payload.", "err");
         console.error("Failed to serialise export payload", payload);
         return;
@@ -16942,6 +17025,10 @@ if (primaryActionButton && usesLegacyExport) {
       const exportUrl = API_ENDPOINTS.export;
       setStatus(`Network error calling ${exportUrl}`, "err");
       console.error(`Network error calling ${exportUrl}:`, err);
+    } finally {
+      if (isBulkExport) {
+        primaryActionButton.disabled = false;
+      }
     }
   });
 }
@@ -17341,6 +17428,5 @@ if (
     },
   });
 }
-
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
