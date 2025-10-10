@@ -219,6 +219,49 @@ function loadAppSandbox() {
   return sandbox;
 }
 
+test('producer send reports sanitized count and ack suffix', async () => {
+  const sandbox = loadAppSandbox();
+
+  const { document } = sandbox;
+  const statusMsg = document.getElementById('statusMsg');
+  const btnSend = document.getElementById('btnSend');
+
+  vm.runInContext("CURRENT.kind = 'record';", sandbox);
+  sandbox.enforceFormValidity = () => ({ ok: true });
+  sandbox.syncBulkActionCountInputDisplay = () => 1;
+
+  sandbox.refreshKafkaPreview = () => ({
+    ok: true,
+    payload: { kafka: { topic: 'orders' }, payloadIndex: 0 },
+  });
+
+  let lastAckText = '';
+  sandbox.fetch = async (url, options) => {
+    const parsed = JSON.parse(options.body);
+    assert.equal(url, '/kafka-producer/api/send');
+    assert.equal(parsed.kafka.topic, 'orders');
+    assert.equal(parsed.payloadIndex, 0);
+    lastAckText = 'single-ack';
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ status: 'sent', ack: lastAckText }),
+    };
+  };
+
+  btnSend.disabled = false;
+
+  await sandbox.handleSendClick();
+
+  const ackSuffix = sandbox.buildSendAckSuffix({
+    ackMessages: [],
+    ackValue: lastAckText,
+  });
+  const expectedMessage = sandbox.formatSendSuccessMessage(1, ackSuffix);
+  assert.equal(statusMsg.textContent, expectedMessage);
+  assert.equal(statusMsg.classList.contains('ok'), true);
+});
+
 test('producer bulk send regenerates sequentially and preserves metadata', async () => {
   const sandbox = loadAppSandbox();
 
@@ -252,16 +295,18 @@ test('producer bulk send regenerates sequentially and preserves metadata', async
   };
 
   const fetchPayloads = [];
+  let lastAckText = '';
   sandbox.fetch = async (url, options) => {
     const parsed = JSON.parse(options.body);
     fetchPayloads.push({ url, body: parsed });
     assert.equal(btnSend.disabled, true);
+    lastAckText = `ack-run-${fetchPayloads.length}`;
     return {
       ok: true,
       status: 200,
       json: async () => ({
         status: `sent-${fetchPayloads.length}`,
-        ack: { kafka: { partition: 0 } },
+        ack: lastAckText,
       }),
     };
   };
@@ -285,5 +330,13 @@ test('producer bulk send regenerates sequentially and preserves metadata', async
   });
   assert.equal(btnSend.disabled, false);
   assert.equal(statusMsg.classList.contains('ok'), true);
-  assert.equal(statusMsg.textContent.startsWith('Message sent-3'), true);
+  const ackSuffix = sandbox.buildSendAckSuffix({
+    ackMessages: [],
+    ackValue: lastAckText,
+  });
+  const expectedMessage = sandbox.formatSendSuccessMessage(
+    fetchPayloads.length,
+    ackSuffix,
+  );
+  assert.equal(statusMsg.textContent, expectedMessage);
 });
