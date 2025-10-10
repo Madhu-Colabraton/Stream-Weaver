@@ -131,6 +131,74 @@ test("consumer send restores registry context for replayed message", async () =>
   );
 });
 
+test("consumer send populates kafka transport from metadata when inputs empty", async () => {
+  const sandbox = loadConsumerSandbox();
+  const consumerState = sandbox.consumerState;
+
+  sandbox.releaseAppPropsMessageHeaderLocks = () => {};
+  sandbox.renderMergedFormTree = () => {};
+  sandbox.refreshRecordSummarySnapshots = () => {};
+  sandbox.refreshAppPropertiesBindings = () => {};
+  sandbox.updateSchemaMetadataDisplay = () => {};
+  sandbox.setStatus = () => {};
+  sandbox.buildAckMessages = () => [];
+  sandbox.assessKafkaAckStatus = () => "info";
+
+  consumerState.renderedMessageActive = true;
+  consumerState.renderedMessageValue = {
+    Address: "Address_100001",
+    Name: "Name_200002",
+    Pincode: 1234,
+  };
+  const previewText = JSON.stringify(consumerState.renderedMessageValue);
+  consumerState.renderedPreviewText = previewText;
+  consumerState.renderedPreviewTip = previewText;
+
+  const flattenedSchema = { name: "myVersionSample" };
+  const metadata = {
+    subject: "myVersionSample-value",
+    session: "KSvZPHbm3ySnd5fHfTILZQ",
+    version: 3,
+    schema_id: 100004,
+    topic: "myVersionSample",
+    partition: "0",
+    key: "TestKey",
+    transport: { topic: "myVersionSample", partition: "0", key: "TestKey" },
+  };
+
+  vm.runInContext("CURRENT.kind = 'record';", sandbox);
+  vm.runInContext(
+    `CURRENT.flattened_schema = ${JSON.stringify(flattenedSchema)};`,
+    sandbox,
+  );
+  vm.runInContext(`CURRENT.metadata = ${JSON.stringify(metadata)};`, sandbox);
+
+  sandbox.document.getElementById("kafkaTopic").value = "";
+  sandbox.document.getElementById("kafkaPartition").value = "";
+  sandbox.document.getElementById("kafkaKey").value = "";
+
+  const requests = [];
+  sandbox.fetch = async (url, options) => {
+    requests.push({ url, options });
+    return {
+      ok: true,
+      json: async () => ({ status: "queued" }),
+    };
+  };
+
+  await sandbox.handleSendClick();
+
+  assert.equal(requests.length, 1);
+  const [{ options }] = requests;
+  const payload = JSON.parse(options.body);
+
+  assert.deepEqual(payload.kafka, {
+    topic: "myVersionSample",
+    partition: 0,
+    key: "TestKey",
+  });
+});
+
 test("consumer transport keeps existing envelope intact", () => {
   const sandbox = loadConsumerSandbox();
 
