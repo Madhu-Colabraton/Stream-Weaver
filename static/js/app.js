@@ -615,6 +615,15 @@ function buildPayloadForTransport(previewPayload) {
 
   let payload = previewIsObject ? { ...previewPayload } : {};
 
+  const previewSchemaMetadata =
+    previewIsObject &&
+    previewPayload &&
+    typeof previewPayload.schema_metadata === "object" &&
+    previewPayload.schema_metadata !== null &&
+    !Array.isArray(previewPayload.schema_metadata)
+      ? previewPayload.schema_metadata
+      : null;
+
   if (isKafkaConsumer) {
     const previewHasEnvelope =
       previewIsObject &&
@@ -626,62 +635,80 @@ function buildPayloadForTransport(previewPayload) {
     }
 
     if (!Object.prototype.hasOwnProperty.call(payload, "instance")) {
-      payload.instance = cloneConsumerPreviewValue(previewPayload);
+      const instanceSource =
+        previewIsObject &&
+        Object.prototype.hasOwnProperty.call(previewPayload, "instance")
+          ? previewPayload.instance
+          : previewPayload;
+      payload.instance = cloneConsumerPreviewValue(instanceSource);
     }
 
     const metadata =
       CURRENT && typeof CURRENT.metadata === "object" ? CURRENT.metadata : null;
-    const resolveTrimmed = (value) =>
-      typeof value === "string" ? value.trim() : "";
 
-    const subjectCandidate = (() => {
-      const existing = resolveTrimmed(payload.subject);
-      if (existing) {
-        return existing;
+    const resolveConsumerString = (...values) => {
+      for (const value of values) {
+        if (typeof value === "string") {
+          const trimmed = value.trim();
+          if (trimmed) {
+            return trimmed;
+          }
+        }
       }
-      const metaSubject = metadata ? resolveTrimmed(metadata.subject) : "";
-      if (metaSubject) {
-        return metaSubject;
+      return "";
+    };
+
+    const resolveConsumerVersion = (...values) => {
+      for (const value of values) {
+        if (value === undefined || value === null) {
+          continue;
+        }
+        if (typeof value === "string") {
+          const trimmed = value.trim();
+          if (!trimmed) {
+            continue;
+          }
+          return trimmed;
+        }
+        return value;
       }
-      const registrySubject = resolveTrimmed(registryState?.selectedSubject);
-      return registrySubject;
-    })();
+      return undefined;
+    };
+
+    const subjectCandidate = resolveConsumerString(
+      payload.subject,
+      previewSchemaMetadata?.subject,
+      metadata?.subject,
+      registryState?.selectedSubject,
+    );
     if (subjectCandidate) {
       payload.subject = subjectCandidate;
+    } else {
+      delete payload.subject;
     }
 
-    const sessionCandidate = (() => {
-      const existing = resolveTrimmed(payload.session);
-      if (existing) {
-        return existing;
-      }
-      const metaSession = metadata ? resolveTrimmed(metadata.session) : "";
-      if (metaSession) {
-        return metaSession;
-      }
-      const registrySession = resolveTrimmed(registryState?.sessionId);
-      return registrySession;
-    })();
+    const sessionCandidate = resolveConsumerString(
+      payload.session,
+      previewSchemaMetadata?.session,
+      metadata?.session,
+      registryState?.sessionId,
+    );
     if (sessionCandidate) {
       payload.session = sessionCandidate;
+    } else {
+      delete payload.session;
     }
 
-    if (
-      payload.version === undefined ||
-      payload.version === null ||
-      payload.version === ""
-    ) {
-      const versionCandidate =
-        metadata && Object.prototype.hasOwnProperty.call(metadata, "version")
-          ? metadata.version
-          : registryState?.selectedVersion;
-      if (
-        versionCandidate !== undefined &&
-        versionCandidate !== null &&
-        versionCandidate !== ""
-      ) {
-        payload.version = versionCandidate;
-      }
+    const versionCandidate = resolveConsumerVersion(
+      payload.version,
+      previewSchemaMetadata?.version,
+      metadata?.version,
+      registryState?.selectedVersion,
+    );
+    if (versionCandidate !== undefined) {
+      payload.version = versionCandidate;
+    } else {
+      delete payload.version;
     }
   }
 

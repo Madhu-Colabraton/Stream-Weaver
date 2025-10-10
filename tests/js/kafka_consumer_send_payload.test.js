@@ -117,4 +117,65 @@ test("consumer send restores registry context for replayed message", async () =>
     JSON.stringify(currentMetadata),
     JSON.stringify(metadata),
   );
+
+  assert.deepEqual(consumerState.renderedMessageValue, {
+    Address: "Address_884592",
+    Name: "Name_508902",
+    Pincode: -1933539660,
+  });
+  assert.ok(
+    !Object.prototype.hasOwnProperty.call(
+      consumerState.renderedMessageValue,
+      "subject",
+    ),
+  );
+});
+
+test("consumer transport keeps existing envelope intact", () => {
+  const sandbox = loadConsumerSandbox();
+
+  const flattenedSchema = { name: "myVersionSample" };
+  const metadata = {
+    subject: "meta-subject",
+    session: "meta-session",
+    version: 11,
+  };
+
+  vm.runInContext("CURRENT.kind = 'record';", sandbox);
+  vm.runInContext(
+    `CURRENT.flattened_schema = ${JSON.stringify(flattenedSchema)};`,
+    sandbox,
+  );
+  vm.runInContext(`CURRENT.metadata = ${JSON.stringify(metadata)};`, sandbox);
+
+  const previewPayload = {
+    subject: "preview-subject",
+    session: "preview-session",
+    version: 5,
+    instance: { foo: "bar" },
+    schema_metadata: {
+      subject: "preview-subject",
+      session: "preview-session",
+      version: 5,
+    },
+  };
+
+  const originalPreview = JSON.parse(JSON.stringify(previewPayload));
+
+  const result = sandbox.buildPayloadForTransport(previewPayload);
+
+  assert.equal(result.subject, "preview-subject");
+  assert.equal(result.session, "preview-session");
+  assert.equal(result.version, 5);
+  assert.equal(result.kind, "record");
+  assert.equal(
+    JSON.stringify(result.flattened_schema),
+    JSON.stringify(flattenedSchema),
+  );
+  assert.equal(
+    JSON.stringify(result.schema_metadata),
+    JSON.stringify(metadata),
+  );
+  assert.strictEqual(result.instance, previewPayload.instance);
+  assert.deepEqual(previewPayload, originalPreview);
 });
