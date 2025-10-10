@@ -423,13 +423,13 @@ function clampBulkActionCount(value) {
   if (!Number.isFinite(numeric)) {
     return BULK_ACTION_COUNT_DEFAULT;
   }
-  if (numeric < BULK_ACTION_COUNT_MIN) {
-    return BULK_ACTION_COUNT_MIN;
-  }
-  if (numeric > BULK_ACTION_COUNT_MAX) {
-    return BULK_ACTION_COUNT_MAX;
-  }
-  return numeric;
+  return Math.max(
+    BULK_ACTION_COUNT_MIN,
+    Math.min(
+      numeric,
+      BULK_ACTION_COUNT_MAX
+    )
+  );
 }
 
 function sanitizeBulkActionCount(rawValue) {
