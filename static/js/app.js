@@ -2841,6 +2841,9 @@ async function renderKafkaConsumerRecord(entry) {
     }
     renderMergedFormTree(renderOptions);
   } else {
+    // Schema-only acknowledgements (for example "subscribed") should have been
+    // short-circuited by the caller. Keep this guard so future edits do not
+    // accidentally revive auto-prefill when no payload data is present.
     renderMergedFormTree({
       skipPrefill: true,
       prefillMode: "skip",

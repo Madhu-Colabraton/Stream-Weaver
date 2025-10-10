@@ -109,6 +109,8 @@ implicit globals, and then deliberately re-exposed as
 tools and the Node-based front-end tests while ensuring that build tooling can
 detect accidental reassignments of the binding itself.
 
+Subscribe acknowledgements such as `"subscribed"` are treated as schema updates rather than renderable messages. The handler clears both the preview and tree panes until a payload `instance` or derived preview value is available, so contributors should avoid reintroducing synthetic prefill when the backend delivers metadata-only events.
+
 ## Kafka topic resolution
 
 The Kafka producer transport resolves a target topic using the following precedence:
