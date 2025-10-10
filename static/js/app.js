@@ -11339,6 +11339,261 @@ if (primaryActionButton && usesLegacyExport) {
   });
 }
 
+function ensureSendPayloadFromPreview(previewResult) {
+  if (!previewResult || typeof previewResult !== "object") {
+    setStatus("Failed to prepare message payload.", "err");
+    return { ok: false };
+  }
+
+  if (!previewResult.ok) {
+    switch (previewResult.reason) {
+      case "missing-subject":
+        setStatus("Select a subject before sending a message.", "err");
+        return { ok: false };
+      case "missing-session":
+        setStatus("Connect to the Schema Registry before sending.", "err");
+        return { ok: false };
+      case "invalid-partition":
+        setStatus(
+          previewResult.message ||
+            "Kafka partition must be a non-negative integer.",
+          "err",
+        );
+        return { ok: false };
+      case "coercion-error": {
+        const firstError =
+          Array.isArray(previewResult.coercionErrors) &&
+          previewResult.coercionErrors.length > 0
+            ? previewResult.coercionErrors[0]
+            : null;
+        const message =
+          firstError?.message ||
+          previewResult.message ||
+          "Failed to prepare message payload.";
+        setStatus(message, "err");
+        if (firstError?.path) {
+          const target = queryAllTreePane("[data-path]").find(
+            (el) => el.dataset.path === firstError.path,
+          );
+          if (target) {
+            target.classList.add("invalid");
+            setTimeout(() => {
+              target.focus();
+              if (typeof target.select === "function") {
+                target.select();
+              }
+            }, 0);
+          }
+        }
+        return { ok: false };
+      }
+      case "build-error":
+      case "serialization-error":
+        setStatus(
+          previewResult.message || "Failed to prepare message payload.",
+          "err",
+        );
+        return { ok: false };
+      case "missing-schema":
+        setStatus("Load a schema first.", "err");
+        return { ok: false };
+      default:
+        if (previewResult.message) {
+          setStatus(previewResult.message, "err");
+        }
+        return { ok: false };
+    }
+  }
+
+  const payload = previewResult.payload;
+  if (!payload || typeof payload !== "object") {
+    setStatus("Failed to prepare message payload.", "err");
+    return { ok: false };
+  }
+
+  if (isKafkaProducer) {
+    const topicValue =
+      payload.kafka && typeof payload.kafka.topic === "string"
+        ? payload.kafka.topic.trim()
+        : "";
+    if (!topicValue) {
+      setStatus("Select or enter a Kafka topic before sending.", "err");
+      if (kafkaTopicInput) {
+        kafkaTopicInput.focus();
+      }
+      return { ok: false };
+    }
+  }
+
+  return { ok: true, payload };
+}
+
+function extractKafkaMetadataFromPayload(previewPayload) {
+  if (!previewPayload || typeof previewPayload !== "object") {
+    return null;
+  }
+
+  const kafkaSection =
+    previewPayload.kafka && typeof previewPayload.kafka === "object"
+      ? previewPayload.kafka
+      : null;
+
+  if (!kafkaSection) {
+    return null;
+  }
+
+  const metadata = {
+    hasTopic: false,
+    hasKey: false,
+    hasPartition: false,
+  };
+
+  if (Object.prototype.hasOwnProperty.call(kafkaSection, "topic")) {
+    metadata.hasTopic = true;
+    metadata.topic = kafkaSection.topic;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(kafkaSection, "key")) {
+    metadata.hasKey = true;
+    metadata.key = kafkaSection.key;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(kafkaSection, "partition")) {
+    metadata.hasPartition = true;
+    metadata.partition = kafkaSection.partition;
+  }
+
+  if (!metadata.hasTopic && !metadata.hasKey && !metadata.hasPartition) {
+    return null;
+  }
+
+  return metadata;
+}
+
+function applyKafkaMetadataToPayload(previewPayload, kafkaMetadata) {
+  if (!previewPayload || typeof previewPayload !== "object") {
+    return previewPayload;
+  }
+
+  const payloadCopy = { ...previewPayload };
+
+  if (!kafkaMetadata) {
+    return payloadCopy;
+  }
+
+  const existingKafka =
+    payloadCopy.kafka && typeof payloadCopy.kafka === "object"
+      ? { ...payloadCopy.kafka }
+      : {};
+
+  if (kafkaMetadata.hasTopic) {
+    existingKafka.topic = kafkaMetadata.topic;
+  } else {
+    delete existingKafka.topic;
+  }
+
+  if (kafkaMetadata.hasKey) {
+    existingKafka.key = kafkaMetadata.key;
+  } else {
+    delete existingKafka.key;
+  }
+
+  if (kafkaMetadata.hasPartition) {
+    existingKafka.partition = kafkaMetadata.partition;
+  } else {
+    delete existingKafka.partition;
+  }
+
+  if (Object.keys(existingKafka).length > 0) {
+    payloadCopy.kafka = existingKafka;
+  } else {
+    delete payloadCopy.kafka;
+  }
+
+  return payloadCopy;
+}
+
+async function sendKafkaPayload(previewPayload) {
+  const payloadForSend = buildPayloadForTransport(previewPayload);
+  const serializedPayload = stringifyJsonValue(payloadForSend);
+  if (typeof serializedPayload !== "string" || serializedPayload.length === 0) {
+    return {
+      ok: false,
+      statusKind: "err",
+      statusLabel: "failed",
+      ackMessages: [],
+      ackValue: null,
+      errorMessage: "Failed to prepare message payload.",
+    };
+  }
+
+  const res = await fetch(API_ENDPOINTS.send, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: serializedPayload,
+  });
+
+  let data = null;
+  try {
+    data = await res.json();
+  } catch (err) {
+    console.error("Failed to parse send response JSON:", err);
+  }
+
+  if (!res.ok) {
+    const message =
+      data && typeof data === "object" && data.error
+        ? data.error
+        : `Producer send failed (${res.status}).`;
+    return {
+      ok: false,
+      statusKind: "err",
+      statusLabel: "failed",
+      ackMessages: [],
+      ackValue: null,
+      errorMessage: message,
+    };
+  }
+
+  const statusLabel =
+    data && typeof data === "object" && data.status ? data.status : "queued";
+  const ackValue = data && typeof data === "object" ? data.ack : null;
+  const transportDetails =
+    data && typeof data === "object" ? data.transport : null;
+  const ackMessages = buildAckMessages(ackValue);
+
+  if (
+    Array.isArray(ackMessages) &&
+    ackMessages.length === 0 &&
+    transportDetails &&
+    typeof transportDetails === "object"
+  ) {
+    const extraMessages = [];
+    const transportTopic =
+      typeof transportDetails.topic === "string"
+        ? transportDetails.topic.trim()
+        : "";
+    if (transportTopic) {
+      extraMessages.push(`Kafka target topic “${transportTopic}”.`);
+    }
+    const transportPartition = Number.isInteger(transportDetails.partition)
+      ? Math.trunc(transportDetails.partition)
+      : null;
+    if (transportPartition !== null) {
+      extraMessages.push(`Kafka target partition ${transportPartition}.`);
+    }
+    if (extraMessages.length > 0) {
+      ackMessages.push(...extraMessages);
+    }
+  }
+
+  const kafkaAck =
+    ackValue && typeof ackValue === "object" ? ackValue.kafka : null;
+  const statusKind = assessKafkaAckStatus(kafkaAck);
+
+  return { ok: true, statusKind, statusLabel, ackMessages, ackValue };
+}
+
 // ---------- Send ----------
 async function handleSendClick() {
   if (!API_ENDPOINTS.send) {
@@ -11377,86 +11632,14 @@ async function handleSendClick() {
     return;
   }
 
-  const previewResult = refreshKafkaPreview();
-  if (!previewResult.ok) {
-    switch (previewResult.reason) {
-      case "missing-subject":
-        setStatus("Select a subject before sending a message.", "err");
-        return;
-      case "missing-session":
-        setStatus("Connect to the Schema Registry before sending.", "err");
-        return;
-      case "invalid-partition":
-        setStatus(
-          previewResult.message ||
-            "Kafka partition must be a non-negative integer.",
-          "err",
-        );
-        return;
-      case "coercion-error": {
-        const firstError =
-          Array.isArray(previewResult.coercionErrors) &&
-          previewResult.coercionErrors.length > 0
-            ? previewResult.coercionErrors[0]
-            : null;
-        const message =
-          firstError?.message ||
-          previewResult.message ||
-          "Failed to prepare message payload.";
-        setStatus(message, "err");
-        if (firstError?.path) {
-          const target = queryAllTreePane("[data-path]").find(
-            (el) => el.dataset.path === firstError.path,
-          );
-          if (target) {
-            target.classList.add("invalid");
-            setTimeout(() => {
-              target.focus();
-              if (typeof target.select === "function") {
-                target.select();
-              }
-            }, 0);
-          }
-        }
-        return;
-      }
-      case "build-error":
-      case "serialization-error":
-        setStatus(
-          previewResult.message || "Failed to prepare message payload.",
-          "err",
-        );
-        return;
-      case "missing-schema":
-        setStatus("Load a schema first.", "err");
-        return;
-      default:
-        if (previewResult.message) {
-          setStatus(previewResult.message, "err");
-        }
-        return;
-    }
-  }
-
-  const payload = previewResult.payload;
-  if (!payload || typeof payload !== "object") {
-    setStatus("Failed to prepare message payload.", "err");
+  const previewResolution = ensureSendPayloadFromPreview(refreshKafkaPreview());
+  if (!previewResolution.ok) {
     return;
   }
 
-  if (isKafkaProducer) {
-    const topicValue =
-      payload.kafka && typeof payload.kafka.topic === "string"
-        ? payload.kafka.topic.trim()
-        : "";
-    if (!topicValue) {
-      setStatus("Select or enter a Kafka topic before sending.", "err");
-      if (kafkaTopicInput) {
-        kafkaTopicInput.focus();
-      }
-      return;
-    }
-  }
+  const payload = previewResolution.payload;
+  const kafkaMetadata = extractKafkaMetadataFromPayload(payload);
+  const payloads = [applyKafkaMetadataToPayload(payload, kafkaMetadata)];
 
   try {
     if (btnSend) {
@@ -11464,73 +11647,43 @@ async function handleSendClick() {
     }
     setStatus("Sending message…", "info");
 
-    const payloadForSend = buildPayloadForTransport(payload);
-    const serializedPayload = stringifyJsonValue(payloadForSend);
-    if (
-      typeof serializedPayload !== "string" ||
-      serializedPayload.length === 0
-    ) {
-      setStatus("Failed to prepare message payload.", "err");
+    if (bulkSendCount > 1) {
+      for (let i = 1; i < bulkSendCount; i += 1) {
+        const regenerateResult = await regenerateFormValues({
+          silentOnSuccess: true,
+        });
+        if (!regenerateResult?.ok) {
+          setStatus("Unable to regenerate values for bulk send.", "err");
+          return;
+        }
+        const nextPreview = ensureSendPayloadFromPreview(refreshKafkaPreview());
+        if (!nextPreview.ok) {
+          return;
+        }
+        payloads.push(
+          applyKafkaMetadataToPayload(nextPreview.payload, kafkaMetadata),
+        );
+      }
+    }
+
+    let lastResult = null;
+    for (const previewPayload of payloads) {
+      const sendResult = await sendKafkaPayload(previewPayload);
+      if (!sendResult.ok) {
+        const errorStatusKind = sendResult.statusKind || "err";
+        const errorMessage = sendResult.errorMessage || "Producer send failed.";
+        setStatus(errorMessage, errorStatusKind);
+        return;
+      }
+      lastResult = sendResult;
+    }
+
+    if (!lastResult) {
+      setStatus("Failed to send message payload.", "err");
       return;
     }
 
-    const res = await fetch(API_ENDPOINTS.send, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: serializedPayload,
-    });
-
-    let data = null;
-    try {
-      data = await res.json();
-    } catch (err) {
-      console.error("Failed to parse send response JSON:", err);
-    }
-
-    if (!res.ok) {
-      const message =
-        data && typeof data === "object" && data.error
-          ? data.error
-          : `Producer send failed (${res.status}).`;
-      setStatus(message, "err");
-      return;
-    }
-
-    const statusLabel =
-      data && typeof data === "object" && data.status ? data.status : "queued";
-    const ackValue = data && typeof data === "object" ? data.ack : null;
-    const transportDetails =
-      data && typeof data === "object" ? data.transport : null;
-    const ackMessages = buildAckMessages(ackValue);
-
-    if (
-      Array.isArray(ackMessages) &&
-      ackMessages.length === 0 &&
-      transportDetails &&
-      typeof transportDetails === "object"
-    ) {
-      const extraMessages = [];
-      const transportTopic =
-        typeof transportDetails.topic === "string"
-          ? transportDetails.topic.trim()
-          : "";
-      if (transportTopic) {
-        extraMessages.push(`Kafka target topic “${transportTopic}”.`);
-      }
-      const transportPartition = Number.isInteger(transportDetails.partition)
-        ? Math.trunc(transportDetails.partition)
-        : null;
-      if (transportPartition !== null) {
-        extraMessages.push(`Kafka target partition ${transportPartition}.`);
-      }
-      if (extraMessages.length > 0) {
-        ackMessages.push(...extraMessages);
-      }
-    }
-
-    const kafkaAck =
-      ackValue && typeof ackValue === "object" ? ackValue.kafka : null;
-    const statusKind = assessKafkaAckStatus(kafkaAck);
+    const { statusKind, statusLabel, ackMessages, ackValue } = lastResult;
 
     let suffix = "";
     if (Array.isArray(ackMessages) && ackMessages.length > 0) {

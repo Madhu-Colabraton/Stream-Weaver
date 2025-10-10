@@ -1,0 +1,289 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+
+const PROJECT_ROOT = resolve(__dirname, '..', '..');
+const APP_SOURCE = readFileSync(join(PROJECT_ROOT, 'static', 'app.js'), 'utf8');
+
+const BlobCtor = typeof Blob === 'undefined'
+  ? class MockBlob {
+    constructor(parts, options) {
+      this.parts = parts;
+      this.type = options?.type || '';
+    }
+  }
+  : Blob;
+
+function createClassList(initial = []) {
+  const values = new Set(initial);
+  return {
+    add: (...names) => { names.filter(Boolean).forEach((name) => values.add(name)); },
+    remove: (...names) => { names.filter(Boolean).forEach((name) => values.delete(name)); },
+    toggle: (name, force) => {
+      if (force === undefined) {
+        if (values.has(name)) {
+          values.delete(name);
+          return false;
+        }
+        values.add(name);
+        return true;
+      }
+      if (force) {
+        values.add(name);
+        return true;
+      }
+      values.delete(name);
+      return false;
+    },
+    contains: (name) => values.has(name),
+    has: (name) => values.has(name),
+    toArray: () => Array.from(values),
+  };
+}
+
+function createStubElement(initial = {}) {
+  const listeners = {};
+  const attributes = {};
+  const el = {
+    value: initial.value ?? '',
+    textContent: initial.textContent ?? '',
+    innerHTML: initial.innerHTML ?? '',
+    disabled: initial.disabled ?? false,
+    dataset: { ...(initial.dataset || {}) },
+    style: { ...(initial.style || {}) },
+    classList: initial.classList || createClassList(),
+    children: [],
+    scrollTop: 0,
+    scrollLeft: 0,
+    addEventListener(type, handler) {
+      if (!listeners[type]) listeners[type] = [];
+      listeners[type].push(handler);
+    },
+    removeEventListener(type, handler) {
+      if (!listeners[type]) return;
+      listeners[type] = listeners[type].filter((fn) => fn !== handler);
+    },
+    dispatchEvent(eventOrType, maybeEvent) {
+      const type = typeof eventOrType === 'string' ? eventOrType : eventOrType?.type;
+      if (!type) return;
+      const event = typeof eventOrType === 'string' ? { ...(maybeEvent || {}), type } : (eventOrType || {});
+      const handlers = listeners[type] || [];
+      handlers.forEach((fn) => fn.call(el, event));
+    },
+    appendChild(child) {
+      this.children.push(child);
+      return child;
+    },
+    prepend(child) {
+      this.children.unshift(child);
+      return child;
+    },
+    querySelectorAll: initial.querySelectorAll || (() => []),
+    querySelector: initial.querySelector || (() => null),
+    focus: initial.focus || (() => {}),
+    select: initial.select || (() => {}),
+    click: initial.click || (() => {}),
+    setAttribute(name, value) {
+      attributes[name] = value;
+    },
+    removeAttribute(name) {
+      delete attributes[name];
+    },
+    getAttribute(name) {
+      return attributes[name];
+    },
+  };
+
+  if (initial.tagName) {
+    el.tagName = initial.tagName;
+  }
+
+  return el;
+}
+
+function loadAppSandbox() {
+  const elementCache = {};
+  const documentListeners = new Map();
+  const previewSection = createStubElement();
+
+  const documentStub = {
+    getElementById(id) {
+      if (!elementCache[id]) {
+        const init = {};
+        if (id === 'kafkaTopic') {
+          init.tagName = 'INPUT';
+          init.dataset = { autoTopic: '' };
+        }
+        if (id === 'kafkaPartition') {
+          init.tagName = 'SELECT';
+        }
+        if (id === 'kafkaKey') {
+          init.value = '';
+        }
+        if (id === 'registrySubject') {
+          init.tagName = 'SELECT';
+        }
+        if (id === 'kafkaMessagePreview') {
+          init.textContent = '';
+        }
+        if (id === 'statusMsg') {
+          init.textContent = 'Ready.';
+          init.classList = createClassList(['status', 'msg']);
+        }
+        elementCache[id] = createStubElement(init);
+      }
+      return elementCache[id];
+    },
+    createElement(tag) {
+      return createStubElement({ tagName: tag.toUpperCase() });
+    },
+    querySelector(selector) {
+      if (selector === '.preview-section') {
+        return previewSection;
+      }
+      return null;
+    },
+    querySelectorAll() {
+      return [];
+    },
+    addEventListener(type, handler) {
+      if (!documentListeners.has(type)) {
+        documentListeners.set(type, new Set());
+      }
+      documentListeners.get(type).add(handler);
+    },
+    removeEventListener(type, handler) {
+      const handlers = documentListeners.get(type);
+      if (!handlers) {
+        return;
+      }
+      handlers.delete(handler);
+      if (handlers.size === 0) {
+        documentListeners.delete(type);
+      }
+    },
+  };
+
+  documentStub.body = createStubElement({
+    dataset: { app: 'kafka-producer' },
+  });
+  documentStub.documentElement = documentStub.body;
+
+  const sandbox = {
+    console,
+    setTimeout,
+    clearTimeout,
+    document: documentStub,
+    window: {},
+    URL,
+    Blob: BlobCtor,
+  };
+  sandbox.window = sandbox;
+
+  const windowListeners = new Map();
+  const addWindowListener = (type, handler) => {
+    if (!windowListeners.has(type)) {
+      windowListeners.set(type, new Set());
+    }
+    windowListeners.get(type).add(handler);
+  };
+  const removeWindowListener = (type, handler) => {
+    const handlers = windowListeners.get(type);
+    if (!handlers) {
+      return;
+    }
+    handlers.delete(handler);
+    if (handlers.size === 0) {
+      windowListeners.delete(type);
+    }
+  };
+  sandbox.addEventListener = addWindowListener;
+  sandbox.removeEventListener = removeWindowListener;
+  sandbox.window.addEventListener = addWindowListener;
+  sandbox.window.removeEventListener = removeWindowListener;
+
+  if (typeof sandbox.URL.createObjectURL !== 'function') {
+    sandbox.URL.createObjectURL = () => 'blob:mock';
+    sandbox.URL.revokeObjectURL = () => {};
+  }
+
+  vm.createContext(sandbox);
+  vm.runInContext(APP_SOURCE, sandbox, { filename: 'static/app.js' });
+
+  return sandbox;
+}
+
+test('producer bulk send regenerates sequentially and preserves metadata', async () => {
+  const sandbox = loadAppSandbox();
+
+  const { document } = sandbox;
+  const statusMsg = document.getElementById('statusMsg');
+  const btnSend = document.getElementById('btnSend');
+  const kafkaTopicInput = document.getElementById('kafkaTopic');
+
+  kafkaTopicInput.value = 'orders';
+
+  vm.runInContext("CURRENT.kind = 'record';", sandbox);
+  sandbox.enforceFormValidity = () => ({ ok: true });
+  sandbox.syncBulkActionCountInputDisplay = () => 3;
+
+  const previewResults = [
+    { ok: true, payload: { kafka: { topic: 'orders', key: 'alpha', partition: 0 }, payloadIndex: 0 } },
+    { ok: true, payload: { kafka: { topic: 'orders', partition: 5 }, payloadIndex: 1 } },
+    { ok: true, payload: { kafka: { topic: 'orders', key: 'beta' }, payloadIndex: 2 } },
+  ];
+  let previewCallIndex = 0;
+  sandbox.refreshKafkaPreview = () => {
+    const result = previewResults[previewCallIndex];
+    previewCallIndex += 1;
+    return result;
+  };
+
+  const regenerateCalls = [];
+  sandbox.regenerateFormValues = async (options) => {
+    regenerateCalls.push(options);
+    return { ok: true };
+  };
+
+  const fetchPayloads = [];
+  sandbox.fetch = async (url, options) => {
+    const parsed = JSON.parse(options.body);
+    fetchPayloads.push({ url, body: parsed });
+    assert.equal(btnSend.disabled, true);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        status: `sent-${fetchPayloads.length}`,
+        ack: { kafka: { partition: 0 } },
+      }),
+    };
+  };
+
+  btnSend.disabled = false;
+
+  await sandbox.handleSendClick();
+
+  assert.equal(previewCallIndex, 3);
+  assert.equal(regenerateCalls.length, 2);
+  regenerateCalls.forEach((options) => {
+    assert.equal(options?.silentOnSuccess, true);
+  });
+  assert.equal(fetchPayloads.length, 3);
+  fetchPayloads.forEach(({ url, body }, index) => {
+    assert.equal(url, '/kafka-producer/api/send');
+    assert.equal(body.kafka.topic, 'orders');
+    assert.equal(body.kafka.key, 'alpha');
+    assert.equal(body.kafka.partition, 0);
+    assert.equal(body.payloadIndex, index);
+  });
+  assert.equal(btnSend.disabled, false);
+  assert.equal(statusMsg.classList.contains('ok'), true);
+  assert.equal(statusMsg.textContent.startsWith('Message sent-3'), true);
+});
