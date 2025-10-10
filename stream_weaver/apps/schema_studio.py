@@ -367,13 +367,34 @@ def api_export():
     schema = payload.get("flattened_schema") or {}
     dummy_envelope = payload.get("dummy_envelope")
     instance = payload.get("instance") or {}
+    raw_instances = payload.get("instances")
+    instances = None
+    if isinstance(raw_instances, Sequence):
+        instances = []
+        for index, item in enumerate(raw_instances):
+            if isinstance(item, Mapping):
+                instances.append(dict(item))
+            else:
+                return (
+                    jsonify(error=f"Invalid instance payload at index {index}."),
+                    400,
+                )
+        if not instances:
+            instances = None
+    elif raw_instances is not None:
+        return jsonify(error="'instances' must be an array of objects."), 400
 
     if kind not in {"json", "avro"}:
         return jsonify(error="Invalid 'kind'. Must be 'json' or 'avro'."), 400
 
     try:
         export_result = workflow.export(
-            kind, schema, instance, dummy_envelope=dummy_envelope
+            kind,
+            schema,
+            instance,
+            dummy_envelope=dummy_envelope,
+            instances=instances,
+            bulk_count=payload.get("bulk_count"),
         )
     except FieldValidationError as exc:
         return jsonify(error=str(exc)), 400

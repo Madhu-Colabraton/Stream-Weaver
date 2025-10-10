@@ -292,6 +292,23 @@ class SchemaWorkflow:
             kind, validated, dummy_envelope
         )
 
+    def prepare_instances(
+        self,
+        kind: str,
+        schema: Dict[str, Any],
+        instances: list[Dict[str, Any]],
+        *,
+        dummy_envelope: Dict[str, Any] | None = None,
+    ) -> list[Dict[str, Any]]:
+        validated_records: list[Dict[str, Any]] = []
+        for record in instances:
+            validated_records.append(
+                self._call_prepare_instance(
+                    kind, schema, record, dummy_envelope
+                )
+            )
+        return validated_records
+
     # --------- A6 ---------
     @staticmethod
     def deliver(
@@ -329,6 +346,67 @@ class SchemaWorkflow:
                 kind,
                 effective_schema,
                 instance,
+                f"Writer error: {type(exc).__name__}: {exc}",
+            )
+            headers = {"X-Validation-Error": header}
+            raise DeliveryError(
+                "Failed to deliver Avro payload", headers=headers
+            ) from exc
+
+    def deliver_many(
+        self,
+        kind: str,
+        schema: Dict[str, Any],
+        instances: list[Dict[str, Any]],
+        *,
+        dummy_envelope: Dict[str, Any] | None = None,
+    ) -> DeliveryResult:
+        if not instances:
+            return self._call_deliver(
+                kind, schema, {}, dummy_envelope=dummy_envelope
+            )
+
+        if len(instances) == 1:
+            return self._call_deliver(
+                kind, schema, instances[0], dummy_envelope=dummy_envelope
+            )
+
+        effective_schema, _ = SchemaWorkflow._resolve_effective_schema(
+            kind, schema, dummy_envelope
+        )
+        normalized_instances = [
+            SchemaWorkflow._strip_dummy_envelope_instance(
+                kind, record, dummy_envelope
+            )
+            for record in instances
+        ]
+
+        if kind == "json":
+            payload_bytes = json.dumps(
+                {"schema": effective_schema, "records": normalized_instances},
+                indent=2,
+                ensure_ascii=False,
+            ).encode("utf-8")
+            return DeliveryResult(
+                payload=payload_bytes,
+                mimetype="application/json",
+                filename="export.json",
+            )
+
+        try:
+            prepared = prepare_named_types_for_parsing(effective_schema)
+            parsed = parse_schema(prepared)
+            buffer = BytesIO()
+            avro_writer(buffer, parsed, normalized_instances)
+            payload = buffer.getvalue()
+            return DeliveryResult(
+                payload=payload, mimetype="application/avro", filename="export.avro"
+            )
+        except Exception as exc:
+            payload, header = build_debug_zip_bytes(
+                kind,
+                effective_schema,
+                {"instances": normalized_instances},
                 f"Writer error: {type(exc).__name__}: {exc}",
             )
             headers = {"X-Validation-Error": header}
@@ -449,23 +527,42 @@ class SchemaWorkflow:
         instance: Dict[str, Any],
         *,
         dummy_envelope: Dict[str, Any] | None = None,
+        instances: list[Dict[str, Any]] | None = None,
+        bulk_count: int | None = None,
     ) -> WorkflowExportResult:
-        validated: Dict[str, Any] = instance
+        del bulk_count  # Bulk count is currently informational only.
+        candidate_instances: list[Dict[str, Any]] = []
+        if isinstance(instances, list) and instances:
+            candidate_instances.extend(instances)
+        else:
+            candidate_instances.append(instance)
+
+        validated_instances: list[Dict[str, Any]] = []
         try:
-            validated = self._call_prepare_instance(
-                kind, schema, instance, dummy_envelope
+            validated_instances = self.prepare_instances(
+                kind, schema, candidate_instances, dummy_envelope=dummy_envelope
             )
-            delivery = self._call_deliver(kind, schema, validated, dummy_envelope)
+            delivery = self.deliver_many(
+                kind,
+                schema,
+                validated_instances,
+                dummy_envelope=dummy_envelope,
+            )
         except FieldValidationError:
             raise
         except DeliveryError as exc:
             effective_schema = self._resolve_effective_schema(
                 kind, schema, dummy_envelope
             )[0]
+            debug_payload = (
+                validated_instances[0]
+                if len(validated_instances) == 1
+                else {"instances": validated_instances or candidate_instances}
+            )
             delivery = self._build_debug_delivery(
                 kind,
                 effective_schema,
-                validated,
+                debug_payload,
                 self._format_delivery_error(exc),
                 exc.headers,
             )
@@ -473,13 +570,27 @@ class SchemaWorkflow:
             effective_schema = self._resolve_effective_schema(
                 kind, schema, dummy_envelope
             )[0]
+            debug_payload = (
+                validated_instances[0]
+                if len(validated_instances) == 1
+                else {"instances": validated_instances or candidate_instances}
+            )
             delivery = self._build_debug_delivery(
                 kind,
                 effective_schema,
-                validated,
+                debug_payload,
                 self._format_unexpected_error(exc),
             )
-        return WorkflowExportResult(validated_instance=validated, delivery=delivery)
+        first_validated = (
+            validated_instances[0]
+            if validated_instances
+            else candidate_instances[0] if candidate_instances else {}
+        )
+        return WorkflowExportResult(
+            validated_instance=first_validated,
+            delivery=delivery,
+            validated_instances=validated_instances,
+        )
 
     @staticmethod
     def _resolve_effective_schema(
