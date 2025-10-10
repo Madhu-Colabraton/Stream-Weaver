@@ -630,9 +630,7 @@ function buildPayloadForTransport(previewPayload) {
     }
 
     const metadata =
-      CURRENT && typeof CURRENT.metadata === "object"
-        ? CURRENT.metadata
-        : null;
+      CURRENT && typeof CURRENT.metadata === "object" ? CURRENT.metadata : null;
     const resolveTrimmed = (value) =>
       typeof value === "string" ? value.trim() : "";
 
@@ -673,10 +671,10 @@ function buildPayloadForTransport(previewPayload) {
       payload.version === null ||
       payload.version === ""
     ) {
-      const versionCandidate = metadata &&
-        Object.prototype.hasOwnProperty.call(metadata, "version")
-        ? metadata.version
-        : registryState?.selectedVersion;
+      const versionCandidate =
+        metadata && Object.prototype.hasOwnProperty.call(metadata, "version")
+          ? metadata.version
+          : registryState?.selectedVersion;
       if (
         versionCandidate !== undefined &&
         versionCandidate !== null &&
