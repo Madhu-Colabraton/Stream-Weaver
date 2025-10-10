@@ -13,9 +13,10 @@ the replayed message is compatible with the Schema Registry entry that was origi
 read.
 
 The final hop is handled by `KafkaTransport`, which hands the encoded payload to the
-configured Kafka backend. If the broker rejects the write it surfaces the error string
-returned by the client library in the acknowledgement payload. A
-`KafkaError{code=INVALID_RECORD,...}` response therefore indicates that the broker’s
+configured Kafka backend. If the broker rejects the write, it surfaces the error string
+returned by the client library in the acknowledgement payload.
+
+A `KafkaError{code=INVALID_RECORD,...}` response therefore indicates that the broker’s
 own validation (for example, Confluent Schema Validation) refused the record. The
 in-memory store still records the message, but the Kafka acknowledgement carries the
 failure reason.
