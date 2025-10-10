@@ -606,11 +606,87 @@ function refreshKafkaPreview() {
 }
 
 function buildPayloadForTransport(previewPayload) {
-  if (!previewPayload || typeof previewPayload !== "object") {
+  const previewIsObject =
+    previewPayload !== null && typeof previewPayload === "object";
+
+  if (!isKafkaConsumer && !previewIsObject) {
     return {};
   }
 
-  const payload = { ...previewPayload };
+  let payload = previewIsObject ? { ...previewPayload } : {};
+
+  if (isKafkaConsumer) {
+    const previewHasEnvelope =
+      previewIsObject &&
+      (Object.prototype.hasOwnProperty.call(previewPayload, "subject") ||
+        Object.prototype.hasOwnProperty.call(previewPayload, "instance"));
+
+    if (!previewHasEnvelope) {
+      payload = {};
+    }
+
+    if (!Object.prototype.hasOwnProperty.call(payload, "instance")) {
+      payload.instance = cloneConsumerPreviewValue(previewPayload);
+    }
+
+    const metadata =
+      CURRENT && typeof CURRENT.metadata === "object"
+        ? CURRENT.metadata
+        : null;
+    const resolveTrimmed = (value) =>
+      typeof value === "string" ? value.trim() : "";
+
+    const subjectCandidate = (() => {
+      const existing = resolveTrimmed(payload.subject);
+      if (existing) {
+        return existing;
+      }
+      const metaSubject = metadata ? resolveTrimmed(metadata.subject) : "";
+      if (metaSubject) {
+        return metaSubject;
+      }
+      const registrySubject = resolveTrimmed(registryState?.selectedSubject);
+      return registrySubject;
+    })();
+    if (subjectCandidate) {
+      payload.subject = subjectCandidate;
+    }
+
+    const sessionCandidate = (() => {
+      const existing = resolveTrimmed(payload.session);
+      if (existing) {
+        return existing;
+      }
+      const metaSession = metadata ? resolveTrimmed(metadata.session) : "";
+      if (metaSession) {
+        return metaSession;
+      }
+      const registrySession = resolveTrimmed(registryState?.sessionId);
+      return registrySession;
+    })();
+    if (sessionCandidate) {
+      payload.session = sessionCandidate;
+    }
+
+    if (
+      payload.version === undefined ||
+      payload.version === null ||
+      payload.version === ""
+    ) {
+      const versionCandidate = metadata &&
+        Object.prototype.hasOwnProperty.call(metadata, "version")
+        ? metadata.version
+        : registryState?.selectedVersion;
+      if (
+        versionCandidate !== undefined &&
+        versionCandidate !== null &&
+        versionCandidate !== ""
+      ) {
+        payload.version = versionCandidate;
+      }
+    }
+  }
+
   if (CURRENT && typeof CURRENT.kind === "string" && CURRENT.kind) {
     payload.kind = CURRENT.kind;
   }
