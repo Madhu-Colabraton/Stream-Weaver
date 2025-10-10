@@ -644,9 +644,7 @@ function buildPayloadForTransport(previewPayload) {
     }
 
     const metadata =
-      CURRENT && typeof CURRENT.metadata === "object"
-        ? CURRENT.metadata
-        : null;
+      CURRENT && typeof CURRENT.metadata === "object" ? CURRENT.metadata : null;
 
     const resolveConsumerString = (...values) => {
       for (const value of values) {
