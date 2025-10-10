@@ -1,7 +1,7 @@
 # Diagnosing `INVALID_RECORD` send failures in the Kafka consumer
 
 When the Kafka consumer forwards a record back to the producer transport it reuses the
-same pipeline as the producer UI. The consumer normalises the message payload, decodes
+same pipeline as the producer UI. The consumer normalizes the message payload, decodes
 Confluent Avro values, and captures the Schema Registry identifier associated with the
 record before exposing it to the front-end.
 
