@@ -110,8 +110,8 @@
     </section>
 
     <section class="main single">
-      {{ status_bar('btnSend', 'Send') }} {{ kafka_preview() }} {{
-      tree_pane(hidden=True) }}
+      {{ status_bar('btnSend', 'Send', include_bulk_action_input=False) }}
+      {{ kafka_preview() }} {{ tree_pane(hidden=True) }}
     </section>
 
     {% include "partials/http_debug.html" %}

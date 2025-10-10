@@ -60,7 +60,8 @@
     </section>
 
     <section class="main single">
-      {{ status_bar('btnExport', 'Export') }} {{ tree_pane(hidden=True) }}
+      {{ status_bar('btnExport', 'Export', include_bulk_action_input=True) }}
+      {{ tree_pane(hidden=True) }}
     </section>
 
     {% include "partials/http_debug.html" %}

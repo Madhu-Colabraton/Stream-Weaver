@@ -1,7 +1,8 @@
 {% macro status_bar(primary_id, primary_label, primary_class='primary',
 primary_disabled=True, include_regenerate=True, regenerate_id='btnRegenerate',
 regenerate_label='Regenerate', regenerate_disabled=True,
-regenerate_title='Generate a fresh deterministic set of values') -%}
+regenerate_title='Generate a fresh deterministic set of values',
+include_bulk_action_input=True) -%}
 <section class="statusbar">
   <div id="statusMsg" class="status msg">Ready.</div>
   <div class="status-actions">
@@ -19,6 +20,19 @@ regenerate_title='Generate a fresh deterministic set of values') -%}
     >
       {{ regenerate_label }}
     </button>
+    {% endif %}
+    {% if include_bulk_action_input %}
+    <input
+      id="bulkActionCount"
+      class="bulk-action-count"
+      type="text"
+      size="3"
+      maxlength="2"
+      value="01"
+      inputmode="numeric"
+      pattern="^(0[1-9]|[1-9][0-9])$"
+      aria-label="Bulk action count"
+    />
     {% endif %}
     <button
       id="{{ primary_id }}"

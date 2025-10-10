@@ -154,6 +154,7 @@ function createDocumentStub() {
     ["btnRegenerate", "button"],
     ["btnSend", "button"],
     ["btnExport", "button"],
+    ["bulkActionCount", "input"],
     ["statusMsg", "div"],
     ["treePane", "div"],
   ]);
