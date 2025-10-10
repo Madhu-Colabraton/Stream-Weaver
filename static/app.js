@@ -6183,7 +6183,7 @@ function sanitizeBulkActionCount(rawValue) {
 
 function formatBulkActionCount(value) {
   const clamped = clampBulkActionCount(value);
-  return clamped.toString().padStart(2, "0");
+  return clamped.toString();
 }
 
 function syncBulkActionCountInputDisplay() {
@@ -16910,7 +16910,10 @@ if (primaryActionButton && usesLegacyExport) {
       bulkExportCount < BULK_ACTION_COUNT_MIN ||
       bulkExportCount > BULK_LEGACY_EXPORT_COUNT_MAX
     ) {
-      setStatus("Enter a bulk export count from 1 to 98.", "err");
+      setStatus(
+        `Enter a bulk export count from ${BULK_ACTION_COUNT_MIN} to ${BULK_LEGACY_EXPORT_COUNT_MAX}.`,
+        "err",
+      );
       if (bulkActionCountInput) {
         if (typeof bulkActionCountInput.focus === "function") {
           bulkActionCountInput.focus();
@@ -17428,5 +17431,7 @@ if (
     },
   });
 }
+
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
+
