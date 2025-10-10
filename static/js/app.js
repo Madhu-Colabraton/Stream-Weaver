@@ -1688,6 +1688,11 @@ async function handleConsumerMessageEvent(event) {
   });
   if (!rendered) {
     clearConsumerRenderedMessage({ preserveMetadata: false });
+    clearKafkaPreview();
+    if (treePane) {
+      treePane.innerHTML = "";
+      treePane.setAttribute("hidden", "");
+    }
   }
   markConsumerSequenceHandled(responseSequence);
   syncConsumerControls();
@@ -2850,6 +2855,61 @@ async function renderKafkaConsumerRecord(entry) {
   }
 
   const previewValue = deriveConsumerPreviewValue(payload, eventDetail);
+  const valueAppearsEmpty = (value) => {
+    if (value === null || value === undefined) {
+      return true;
+    }
+    if (typeof value === "string") {
+      return value.trim() === "";
+    }
+    if (typeof value === "number" || typeof value === "boolean") {
+      return false;
+    }
+    if (typeof value === "bigint") {
+      return false;
+    }
+    if (typeof value === "object") {
+      if (Array.isArray(value)) {
+        return value.length === 0;
+      }
+      if (value instanceof Map || value instanceof Set) {
+        return value.size === 0;
+      }
+      if (
+        typeof value.byteLength === "number" &&
+        Number.isFinite(value.byteLength)
+      ) {
+        return value.byteLength === 0;
+      }
+      try {
+        return Object.keys(value).length === 0;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  };
+
+  const derivedPreviewAppearsEmpty = valueAppearsEmpty(previewValue);
+
+  const instanceAppearsEmpty = (() => {
+    if (hasPopulatedInstance) {
+      return false;
+    }
+    return valueAppearsEmpty(instance);
+  })();
+
+  if (derivedPreviewAppearsEmpty && instanceAppearsEmpty) {
+    if (consumerState) {
+      consumerState.renderedPreviewText = "";
+      consumerState.renderedPreviewTip = "";
+      consumerState.renderedMessageValue = null;
+      consumerState.renderedMessageId = null;
+      consumerState.renderedMessageActive = false;
+    }
+    return false;
+  }
+
   let formattedPreview = formatConsumerPreviewValue(previewValue);
   const instanceIsUsable = instance !== null && instance !== undefined;
   const previewLooksEmpty = (() => {
