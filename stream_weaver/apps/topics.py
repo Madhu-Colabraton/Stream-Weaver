@@ -67,6 +67,7 @@ def _extract_contract_topic(payload: Mapping[str, Any]) -> Optional[str]:
 
     return None
 
+
 from .registry import SchemaRegistrySessionProtocol
 from .transports import KAFKA_TRANSPORT, KafkaTransport
 
