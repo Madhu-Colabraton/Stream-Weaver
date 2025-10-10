@@ -415,9 +415,9 @@ const kafkaOffsetModeInput = document.getElementById("kafkaOffsetMode");
 let consumerState;
 
 const BULK_ACTION_COUNT_MIN = 1;
-const BULK_ACTION_COUNT_MAX = 99;
+const BULK_ACTION_COUNT_MAX = 100;
 const BULK_ACTION_COUNT_DEFAULT = 1;
-const BULK_LEGACY_EXPORT_COUNT_MAX = 98;
+const BULK_LEGACY_EXPORT_COUNT_MAX = 99;
 
 function clampBulkActionCount(value) {
   const numeric = Number.parseInt(value, 10);
