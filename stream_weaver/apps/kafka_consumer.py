@@ -1254,7 +1254,7 @@ def _decode_avro_consumer_value(
     buffer = BytesIO(payload_bytes)
     try:
         datum = schemaless_reader(buffer, parsed_schema)
-    except (SchemaResolutionError, ValueError, TypeError, StopIteration):
+    except (SchemaResolutionError, ValueError, TypeError, StopIteration, EOFError):
         return {"schema_id": schema_id, "bytes": bytes(raw_value)}
 
     schema_for_preview = preview_schema or schema_candidate
