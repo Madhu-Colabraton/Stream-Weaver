@@ -741,7 +741,8 @@ function buildPayloadForTransport(previewPayload) {
         ? metadata.transport
         : null;
     const schemaMetadataTransport =
-      previewSchemaMetadata && typeof previewSchemaMetadata.transport === "object"
+      previewSchemaMetadata &&
+      typeof previewSchemaMetadata.transport === "object"
         ? previewSchemaMetadata.transport
         : null;
     const previewTransport =
