@@ -425,10 +425,7 @@ function clampBulkActionCount(value) {
   }
   return Math.max(
     BULK_ACTION_COUNT_MIN,
-    Math.min(
-      numeric,
-      BULK_ACTION_COUNT_MAX
-    )
+    Math.min(numeric, BULK_ACTION_COUNT_MAX),
   );
 }
 
