@@ -1699,44 +1699,87 @@ async function ensureConsumerSchemaForMessage(options = {}) {
     registryState.sessionId = options.sessionId;
   }
 
-  const subjectCandidate = (() => {
-    if (typeof options.subject === "string" && options.subject.trim()) {
-      return options.subject.trim();
+  const subjectHint =
+    typeof options.subject === "string" && options.subject.trim()
+      ? options.subject.trim()
+      : "";
+  const activeSubject =
+    typeof registryState.selectedSubject === "string" &&
+    registryState.selectedSubject.trim()
+      ? registryState.selectedSubject.trim()
+      : "";
+
+  let subjectCandidate = subjectHint || activeSubject;
+  let resolutionDetail = null;
+  let lastResolution = null;
+
+  const applyResolution = (resolution) => {
+    if (resolution) {
+      lastResolution = resolution;
     }
-    if (
-      typeof registryState.selectedSubject === "string" &&
-      registryState.selectedSubject.trim()
-    ) {
-      return registryState.selectedSubject.trim();
+    if (resolution && resolution.ok && resolution.subject) {
+      subjectCandidate = resolution.subject;
+      if (resolution.detail) {
+        resolutionDetail = resolution.detail;
+      }
+      return true;
     }
-    return "";
-  })();
+    return false;
+  };
+
+  if (subjectCandidate) {
+    await applyResolution(
+      await resolveSubjectVersionForSchemaId(schemaIdText, {
+        subjectHint: subjectCandidate,
+      }),
+    );
+  }
 
   if (!subjectCandidate) {
-    return { ok: false, reason: "missing-subject" };
+    if (
+      !applyResolution(await resolveSubjectVersionForSchemaId(schemaIdText, {}))
+    ) {
+      return (
+        lastResolution || {
+          ok: false,
+          reason: "schema-subject-unresolved",
+        }
+      );
+    }
+  } else if (!resolutionDetail) {
+    applyResolution(await resolveSubjectVersionForSchemaId(schemaIdText, {}));
+  }
+
+  if (!subjectCandidate) {
+    return (
+      lastResolution || { ok: false, reason: "schema-subject-unresolved" }
+    );
+  }
+
+  const metadataResult = await ensureSubjectSchemaMetadata(subjectCandidate);
+  if (!metadataResult || !metadataResult.ok) {
+    return (
+      metadataResult || {
+        ok: false,
+        reason: "schema-metadata-unavailable",
+      }
+    );
   }
 
   let versionDetail = findVersionForSchemaId(schemaIdText, {
     subject: subjectCandidate,
   });
-
-  if (!versionDetail) {
-    const metadataResult = await ensureSubjectSchemaMetadata(subjectCandidate);
-    if (!metadataResult || !metadataResult.ok) {
-      return (
-        metadataResult || {
-          ok: false,
-          reason: "schema-metadata-unavailable",
-        }
-      );
-    }
-    versionDetail = findVersionForSchemaId(schemaIdText, {
-      subject: subjectCandidate,
-    });
+  if (!versionDetail && resolutionDetail) {
+    versionDetail = resolutionDetail;
   }
 
   let versionToLoad = null;
-  if (versionDetail && versionDetail.version !== undefined) {
+  if (
+    versionDetail &&
+    versionDetail.version !== undefined &&
+    versionDetail.version !== null &&
+    versionDetail.version !== ""
+  ) {
     versionToLoad = versionDetail.version;
   }
 
@@ -7120,6 +7163,7 @@ const {
   fetchRegistrySubjectVersions,
   ensureSubjectSchemaMetadata,
   findVersionForSchemaId,
+  resolveSubjectVersionForSchemaId,
 } = createRegistryIntegration({
   apiEndpoints: API_ENDPOINTS,
   registryState,
