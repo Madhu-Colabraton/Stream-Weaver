@@ -322,6 +322,125 @@
       return null;
     }
 
+    function findVersionDetailBySchemaId(details, schemaId) {
+      const targetId = normalizeSchemaIdValue(schemaId);
+      if (!targetId || !Array.isArray(details)) {
+        return null;
+      }
+      for (const detail of details) {
+        if (!detail || typeof detail !== "object") {
+          continue;
+        }
+        const detailId = normalizeSchemaIdValue(
+          detail.schemaId ?? detail.schema_id ?? detail.id,
+        );
+        if (detailId && detailId === targetId) {
+          return detail;
+        }
+      }
+      return null;
+    }
+
+    async function resolveSubjectVersionForSchemaId(schemaId, options = {}) {
+      const normalizedId = normalizeSchemaIdValue(schemaId);
+      if (!normalizedId) {
+        return { ok: false, reason: "missing-schema-id" };
+      }
+
+      const subjectsToCheck = [];
+      const seen = new Set();
+
+      const enqueueSubject = (subject) => {
+        if (typeof subject !== "string") return;
+        const trimmed = subject.trim();
+        if (!trimmed || seen.has(trimmed)) return;
+        seen.add(trimmed);
+        subjectsToCheck.push(trimmed);
+      };
+
+      const hint =
+        typeof options.subjectHint === "string" && options.subjectHint.trim()
+          ? options.subjectHint.trim()
+          : "";
+      if (hint) {
+        enqueueSubject(hint);
+      }
+
+      const selectedSubject =
+        typeof safeRegistryState.selectedSubject === "string" &&
+        safeRegistryState.selectedSubject.trim()
+          ? safeRegistryState.selectedSubject.trim()
+          : "";
+      if (selectedSubject) {
+        enqueueSubject(selectedSubject);
+      }
+
+      if (registrySubjectSelect) {
+        Array.from(registrySubjectSelect.options || []).forEach((opt) => {
+          if (!opt || typeof opt.value !== "string") return;
+          const value = opt.value.trim();
+          if (!value) return;
+          if (opt.disabled && value !== hint && value !== selectedSubject) {
+            return;
+          }
+          enqueueSubject(value);
+        });
+      }
+
+      if (
+        safeRegistryState.topicBySubject instanceof Map &&
+        safeRegistryState.topicBySubject.size > 0
+      ) {
+        safeRegistryState.topicBySubject.forEach((_, subject) => {
+          enqueueSubject(subject);
+        });
+      }
+
+      if (subjectsToCheck.length === 0) {
+        return { ok: false, reason: "no-subjects-available" };
+      }
+
+      for (const subject of subjectsToCheck) {
+        let details = null;
+        let versions = [];
+
+        if (subject === selectedSubject) {
+          const cachedDetails = safeRegistryState.versionDetails;
+          if (Array.isArray(cachedDetails) && cachedDetails.length > 0) {
+            details = cachedDetails.slice();
+            versions = Array.isArray(safeRegistryState.availableVersions)
+              ? safeRegistryState.availableVersions.slice()
+              : [];
+          }
+        }
+
+        if (!details) {
+          const metadata = await fetchRegistrySubjectVersions(subject);
+          if (!metadata || !metadata.ok) {
+            continue;
+          }
+          details = Array.isArray(metadata.details)
+            ? metadata.details.slice()
+            : [];
+          versions = Array.isArray(metadata.versions)
+            ? metadata.versions.slice()
+            : [];
+        }
+
+        const match = findVersionDetailBySchemaId(details, normalizedId);
+        if (match) {
+          return {
+            ok: true,
+            subject,
+            detail: { ...match },
+            versions,
+          };
+        }
+      }
+
+      return { ok: false, reason: "schema-id-not-found" };
+    }
+
     function ensureSelectHasOption(selectEl, value) {
       if (!selectEl || !value) {
         return;
@@ -1606,6 +1725,7 @@
       fetchRegistrySubjectVersions,
       ensureSubjectSchemaMetadata,
       findVersionForSchemaId,
+      resolveSubjectVersionForSchemaId,
     };
   }
 
