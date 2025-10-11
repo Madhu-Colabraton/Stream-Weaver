@@ -1676,6 +1676,16 @@ async function ensureConsumerSchemaForMessage(options = {}) {
     return { ok: false, reason: "missing-schema-id" };
   }
 
+  if (options.sessionId) {
+    const normalizedSessionId =
+      typeof options.sessionId === "string"
+        ? options.sessionId.trim()
+        : options.sessionId;
+    if (normalizedSessionId && !registryState.sessionId) {
+      registryState.sessionId = normalizedSessionId;
+    }
+  }
+
   const currentSchemaId = normalizeSchemaIdValue(
     CURRENT?.metadata?.schema_id ??
       CURRENT?.metadata?.schemaId ??
@@ -1693,10 +1703,6 @@ async function ensureConsumerSchemaForMessage(options = {}) {
 
   if (!hasRegistrySession()) {
     return { ok: false, reason: "missing-session" };
-  }
-
-  if (options.sessionId && !registryState.sessionId) {
-    registryState.sessionId = options.sessionId;
   }
 
   const subjectCandidate = (() => {
