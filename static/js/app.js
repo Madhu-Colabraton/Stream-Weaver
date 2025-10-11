@@ -467,9 +467,7 @@ function resetBulkActionCountInput() {
   if (!bulkActionCountInput) {
     return;
   }
-  bulkActionCountInput.value = formatBulkActionCount(
-    BULK_ACTION_COUNT_DEFAULT,
-  );
+  bulkActionCountInput.value = formatBulkActionCount(BULK_ACTION_COUNT_DEFAULT);
 }
 
 if (typeof globalThis === "object" && globalThis !== null) {
