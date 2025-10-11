@@ -268,7 +268,7 @@ class KafkaTransport:
     _SUBJECT_STRATEGIES: Tuple[SubjectStrategy, ...] = DEFAULT_SUBJECT_STRATEGIES
 
     def _derive_topic_from_subject(
-        self, subject: Optional[str]
+        self, subject: Optional[str], *, strategy: Optional[str] = None
     ) -> Tuple[Optional[str], Optional[str]]:
         """Infer a Kafka topic name from a Schema Registry subject.
 
@@ -311,32 +311,43 @@ class KafkaTransport:
             )
             return None, role
 
+        strategy_key = self._normalise_subject_strategy(strategy)
+        allow_topic_name = strategy_key in (None, "topic-name")
+        allow_topic_record = strategy_key in (None, "topic-record-name")
+
         suffix_candidate: Optional[str] = None
         suffix_topic: Optional[str] = None
-        lowered = working.lower()
-        for suffix, suffix_role in self._ROLE_SUFFIXES:
-            suffix_lower = suffix.lower()
-            if lowered.endswith(suffix_lower):
+        if allow_topic_name:
+            lowered = working.lower()
+            for suffix, suffix_role in self._ROLE_SUFFIXES:
+                suffix_lower = suffix.lower()
+                if not lowered.endswith(suffix_lower):
+                    continue
                 candidate = working[: -len(suffix)]
                 candidate = candidate.strip()
-                if candidate:
-                    if role is None:
-                        role = suffix_role
-                    working = candidate
-                    suffix_candidate = candidate
+                if not candidate:
+                    break
+                if role is None:
+                    role = suffix_role
+                working = candidate
+                suffix_candidate = candidate
                 break
 
-        if suffix_candidate:
-            final_topic, role = self._finalise_topic_candidate(suffix_candidate, role)
-            if final_topic:
-                suffix_topic = final_topic
+            if suffix_candidate:
+                final_topic, role = self._finalise_topic_candidate(
+                    suffix_candidate, role
+                )
+                if final_topic:
+                    suffix_topic = final_topic
 
-        for strategy in self._SUBJECT_STRATEGIES:
-            try:
-                candidate = strategy(working)
-            except Exception:  # pragma: no cover - defensive against custom hooks
-                continue
-            if candidate:
+        if allow_topic_record:
+            for strategy_fn in self._SUBJECT_STRATEGIES:
+                try:
+                    candidate = strategy_fn(working)
+                except Exception:  # pragma: no cover - defensive against custom hooks
+                    continue
+                if not candidate:
+                    continue
                 final_topic, role = self._finalise_topic_candidate(candidate, role)
                 if final_topic:
                     return final_topic, role
@@ -349,7 +360,7 @@ class KafkaTransport:
                 if final_topic:
                     return final_topic, role
 
-        if suffix_topic:
+        if allow_topic_name and suffix_topic:
             return suffix_topic, role
 
         LOGGER.debug(
@@ -359,7 +370,9 @@ class KafkaTransport:
         )
         return None, role
 
-    def infer_topic_candidates(self, subject: Optional[str]) -> List[Tuple[str, str]]:
+    def infer_topic_candidates(
+        self, subject: Optional[str], *, strategy: Optional[str] = None
+    ) -> List[Tuple[str, str]]:
         """Return candidate topics inferred from a Schema Registry subject."""
 
         if not isinstance(subject, str):
@@ -376,44 +389,55 @@ class KafkaTransport:
         if not working:
             return []
 
+        strategy_key = self._normalise_subject_strategy(strategy)
+        allow_topic_name = strategy_key in (None, "topic-name")
+        allow_topic_record = strategy_key in (None, "topic-record-name")
+        allow_record_name = strategy_key in (None, "topic-record-name", "record-name")
+
         lowered = working.lower()
         suffix_candidate: Optional[str] = None
         suffix_topic: Optional[str] = None
 
-        for suffix, suffix_role in self._ROLE_SUFFIXES:
-            suffix_lower = suffix.lower()
-            if lowered.endswith(suffix_lower):
+        if allow_topic_name:
+            for suffix, suffix_role in self._ROLE_SUFFIXES:
+                suffix_lower = suffix.lower()
+                if not lowered.endswith(suffix_lower):
+                    continue
                 candidate = working[: -len(suffix)].strip()
-                if candidate:
-                    if role is None:
-                        role = suffix_role
-                    suffix_candidate = candidate
-                    final_topic, resolved_role = self._finalise_topic_candidate(
-                        candidate, role
-                    )
-                    if final_topic:
-                        suffix_topic = final_topic
-                        role = resolved_role
-                        working = candidate
-                        lowered = working.lower()
+                if not candidate:
+                    break
+                if role is None:
+                    role = suffix_role
+                suffix_candidate = candidate
+                final_topic, resolved_role = self._finalise_topic_candidate(
+                    candidate, role
+                )
+                if final_topic:
+                    suffix_topic = final_topic
+                    role = resolved_role
+                    working = candidate
+                    lowered = working.lower()
                 break
 
         topic_record_candidate: Optional[str] = None
-        for strategy in self._SUBJECT_STRATEGIES:
-            try:
-                candidate = strategy(working)
-            except Exception:  # pragma: no cover - defensive against custom hooks
-                continue
-            if not candidate:
-                continue
-            final_topic, resolved_role = self._finalise_topic_candidate(candidate, role)
-            if final_topic:
-                topic_record_candidate = final_topic
-                role = resolved_role
-                break
+        if allow_topic_record:
+            for strategy_fn in self._SUBJECT_STRATEGIES:
+                try:
+                    candidate = strategy_fn(working)
+                except Exception:  # pragma: no cover - defensive against custom hooks
+                    continue
+                if not candidate:
+                    continue
+                final_topic, resolved_role = self._finalise_topic_candidate(
+                    candidate, role
+                )
+                if final_topic:
+                    topic_record_candidate = final_topic
+                    role = resolved_role
+                    break
 
         record_name_candidate: Optional[str] = None
-        if "-" in working:
+        if allow_record_name and "-" in working:
             base, tail = working.rsplit("-", 1)
             tail_clean = tail.strip()
             if tail_clean.lower() in {"json", "avro", "proto", "protobuf", "binary"}:
@@ -422,7 +446,7 @@ class KafkaTransport:
                     record_name_candidate = base_topic
                     role = resolved_role
 
-        if record_name_candidate is None and "." in working:
+        if allow_record_name and record_name_candidate is None and "." in working:
             record_tail = working.rsplit(".", 1)[-1].strip()
             if record_tail and record_tail.lower() not in {"key", "value"}:
                 base_topic, resolved_role = self._finalise_topic_candidate(
@@ -433,14 +457,25 @@ class KafkaTransport:
                     role = resolved_role
 
         topic_name_candidate: Optional[str] = None
-        if suffix_topic:
+        if allow_topic_name and suffix_topic:
             topic_name_candidate = suffix_topic
-        elif suffix_candidate:
+        elif allow_topic_name and suffix_candidate:
             base_topic, _resolved_role = self._finalise_topic_candidate(
                 suffix_candidate, role
             )
             if base_topic:
                 topic_name_candidate = base_topic
+
+        if strategy_key == "topic-name":
+            allowed_labels: Tuple[str, ...] = ("topic-name",)
+        elif strategy_key == "topic-record-name":
+            allowed_labels = ("topic-record-name", "record-name")
+        elif strategy_key == "record-name":
+            allowed_labels = ("record-name",)
+        else:
+            allowed_labels = ("topic-record-name", "topic-name", "record-name")
+
+        allowed_set = set(allowed_labels)
 
         ordered: List[Tuple[str, str]] = []
         seen: set[str] = set()
@@ -449,6 +484,8 @@ class KafkaTransport:
             (topic_name_candidate, "topic-name"),
             (record_name_candidate, "record-name"),
         ):
+            if label not in allowed_set:
+                continue
             if not topic or topic in seen:
                 continue
             seen.add(topic)
@@ -497,6 +534,56 @@ class KafkaTransport:
         return False
 
     @staticmethod
+    def _normalise_subject_strategy(strategy: Optional[str]) -> Optional[str]:
+        if not isinstance(strategy, str):
+            return None
+
+        cleaned = strategy.strip()
+        if not cleaned:
+            return None
+
+        lowered = cleaned.lower()
+        alias_map = {
+            "topic-name": (
+                "topic-name",
+                "topic_name",
+                "topic.name",
+                "topicname",
+                "topicnamestrategy",
+            ),
+            "topic-record-name": (
+                "topic-record-name",
+                "topic_record_name",
+                "topic.record.name",
+                "topicrecordname",
+                "topicrecordnamestrategy",
+            ),
+            "record-name": (
+                "record-name",
+                "record_name",
+                "record.name",
+                "recordname",
+                "recordnamestrategy",
+            ),
+        }
+
+        for normalized, aliases in alias_map.items():
+            for alias in aliases:
+                if lowered == alias or lowered.endswith(alias):
+                    return normalized
+
+        simplified = lowered.split(".")[-1]
+        simplified = simplified.replace("-", "").replace("_", "")
+
+        for normalized, aliases in alias_map.items():
+            for alias in aliases:
+                alias_key = alias.replace("-", "").replace("_", "").replace(".", "")
+                if simplified == alias_key or simplified.endswith(alias_key):
+                    return normalized
+
+        return None
+
+    @staticmethod
     def _strip_role_prefix(text: str, role: Optional[str]) -> Tuple[str, Optional[str]]:
         lowered = text.lower()
         for prefix_role in ("key", "value"):
@@ -522,6 +609,7 @@ class KafkaTransport:
         explicit_topic: Optional[str],
         subject: Optional[str],
         client_properties: Mapping[str, str] | None,
+        subject_strategy: Optional[str] = None,
     ) -> Optional[str]:
         """Determine the topic a record should be produced to.
 
@@ -548,7 +636,9 @@ class KafkaTransport:
         if isinstance(subject, str) and subject.strip():
             subject_key = subject.strip()
 
-        candidates = self.infer_topic_candidates(subject)
+        candidates = self.infer_topic_candidates(
+            subject, strategy=subject_strategy
+        )
         if candidates:
             return candidates[0][0]
 
@@ -582,10 +672,13 @@ class KafkaTransport:
         explicit_topic: Optional[str] = None,
         subject: Optional[str] = None,
         client_properties: Mapping[str, str] | None = None,
+        subject_strategy: Optional[str] = None,
     ) -> Optional[str]:
         """Public wrapper around :meth:`_resolve_topic` for reuse in helpers."""
 
-        return self._resolve_topic(explicit_topic, subject, client_properties)
+        return self._resolve_topic(
+            explicit_topic, subject, client_properties, subject_strategy
+        )
 
     def _extract_configured_topic(
         self, subject: Optional[str], client_properties: Mapping[str, str] | None
