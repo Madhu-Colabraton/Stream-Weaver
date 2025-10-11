@@ -6203,6 +6203,13 @@ function getBulkActionCountValue() {
   return sanitizeBulkActionCount(bulkActionCountInput.value);
 }
 
+function resetBulkActionCountInput() {
+  if (!bulkActionCountInput) {
+    return;
+  }
+  bulkActionCountInput.value = formatBulkActionCount(BULK_ACTION_COUNT_DEFAULT);
+}
+
 if (typeof globalThis === "object" && globalThis !== null) {
   globalThis.getBulkActionCountValue = getBulkActionCountValue;
 }
@@ -17144,6 +17151,8 @@ if (primaryActionButton && usesLegacyExport) {
       return;
     }
 
+    resetBulkActionCountInput();
+
     const isBulkExport = bulkExportCount > 1;
     const collectedInstances = isBulkExport
       ? [cloneExportInstance(instance)]
@@ -17598,6 +17607,8 @@ async function handleSendClick() {
     }
     return;
   }
+
+  resetBulkActionCountInput();
 
   const validity = enforceFormValidity();
   if (!validity.ok) {

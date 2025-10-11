@@ -225,6 +225,7 @@ test('producer send reports sanitized count and ack suffix', async () => {
   const { document } = sandbox;
   const statusMsg = document.getElementById('statusMsg');
   const btnSend = document.getElementById('btnSend');
+  const bulkInput = document.getElementById('bulkActionCount');
 
   vm.runInContext("CURRENT.kind = 'record';", sandbox);
   sandbox.enforceFormValidity = () => ({ ok: true });
@@ -253,6 +254,7 @@ test('producer send reports sanitized count and ack suffix', async () => {
 
   await sandbox.handleSendClick();
 
+  assert.equal(bulkInput.value, '1');
   const ackSuffix = sandbox.buildSendAckSuffix({
     ackMessages: [],
     ackValue: lastAckText,
@@ -269,8 +271,10 @@ test('producer bulk send regenerates sequentially and preserves metadata', async
   const statusMsg = document.getElementById('statusMsg');
   const btnSend = document.getElementById('btnSend');
   const kafkaTopicInput = document.getElementById('kafkaTopic');
+  const bulkInput = document.getElementById('bulkActionCount');
 
   kafkaTopicInput.value = 'orders';
+  bulkInput.value = '3';
 
   vm.runInContext("CURRENT.kind = 'record';", sandbox);
   sandbox.enforceFormValidity = () => ({ ok: true });
@@ -315,6 +319,7 @@ test('producer bulk send regenerates sequentially and preserves metadata', async
 
   await sandbox.handleSendClick();
 
+  assert.equal(bulkInput.value, '1');
   assert.equal(previewCallIndex, 3);
   assert.equal(regenerateCalls.length, 2);
   regenerateCalls.forEach((options) => {

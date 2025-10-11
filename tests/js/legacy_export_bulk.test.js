@@ -68,6 +68,7 @@ test("legacy export regenerates additional instances for bulk downloads", async 
   const [clickHandler] = btnExport.getListeners("click");
   await clickHandler();
 
+  assert.equal(bulkInput.value, "1");
   assert.deepEqual(disabledDuringFetch, [true]);
   assert.equal(btnExport.disabled, false);
   assert.equal(requests.length, 1);
@@ -135,5 +136,6 @@ test("legacy export success message uses metadata for single record downloads", 
   await clickHandler();
 
   assert.equal(btnExport.disabled, false);
+  assert.equal(bulkInput.value, "1");
   assert.equal(statusUpdates.at(-1), "customers-value AVRO exported with 1 generated record(s)");
 });
