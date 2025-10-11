@@ -2,7 +2,71 @@
 
 from __future__ import annotations
 
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple
+
+
+def _extract_contract_topic(payload: Mapping[str, Any]) -> Optional[str]:
+    """Extract the Kafka topic declared in a data contract metadata payload."""
+
+    def _normalise_value(value: Any) -> Optional[str]:
+        if isinstance(value, str):
+            candidate = value.strip()
+            return candidate or None
+        if isinstance(value, Mapping):
+            for key in ("value", "default", "topic", "name"):
+                nested = value.get(key)
+                if isinstance(nested, str):
+                    candidate = nested.strip()
+                    if candidate:
+                        return candidate
+        if isinstance(value, (list, tuple, set)):
+            for item in value:
+                candidate = _normalise_value(item)
+                if candidate:
+                    return candidate
+        return None
+
+    def _search(container: Any, seen: Set[int]) -> Optional[str]:
+        if isinstance(container, Mapping):
+            container_id = id(container)
+            if container_id in seen:
+                return None
+            seen.add(container_id)
+            for key, value in container.items():
+                if isinstance(key, str) and key.lower() == "topic":
+                    candidate = _normalise_value(value)
+                    if candidate:
+                        return candidate
+                candidate = _search(value, seen)
+                if candidate:
+                    return candidate
+        elif isinstance(container, (list, tuple, set)):
+            container_id = id(container)
+            if container_id in seen:
+                return None
+            seen.add(container_id)
+            for item in container:
+                candidate = _search(item, seen)
+                if candidate:
+                    return candidate
+        return None
+
+    if not isinstance(payload, Mapping):
+        return None
+
+    sections: List[Mapping[str, Any]] = []
+    for key in ("metadata", "schemaMetadata"):
+        section = payload.get(key)
+        if isinstance(section, Mapping):
+            sections.append(section)
+
+    for section in sections:
+        candidate = _search(section, set())
+        if candidate:
+            return candidate
+
+    return None
+
 
 from .registry import SchemaRegistrySessionProtocol
 from .transports import KAFKA_TRANSPORT, KafkaTransport
@@ -52,11 +116,25 @@ def collect_subject_topics(
     subject_topics: Dict[str, str] = {}
     subject_candidates: Dict[str, List[Tuple[str, str]]] = {}
     candidate_topics: Set[str] = set()
+    schema_payload_cache: Dict[str, Optional[Mapping[str, Any]]] = {}
 
     for subject in resolved_subjects:
         resolved_topic = transport_instance.resolve_topic(
             subject=subject, client_properties=client_properties
         )
+        contract_topic_key: Optional[str] = None
+        if subject not in schema_payload_cache:
+            schema_payload: Optional[Mapping[str, Any]] = None
+            try:
+                schema_payload = session.get_schema(subject, version="latest")
+            except Exception:  # pragma: no cover - defensive against custom sessions
+                schema_payload = None
+            schema_payload_cache[subject] = schema_payload
+        schema_payload = schema_payload_cache.get(subject)
+        if isinstance(schema_payload, Mapping):
+            contract_topic = _extract_contract_topic(schema_payload)
+            if isinstance(contract_topic, str):
+                contract_topic_key = contract_topic.strip() or None
         configured_topic = None
         if hasattr(transport_instance, "_extract_configured_topic"):
             try:
@@ -80,20 +158,24 @@ def collect_subject_topics(
 
         chosen_topic: Optional[str] = None
         chosen_strategy: Optional[str] = None
+        if contract_topic_key:
+            chosen_topic = contract_topic_key
+            chosen_strategy = "data-contract"
         strategy_priority: Tuple[str, ...] = (
             "topic-record-name",
             "topic-name",
             "record-name",
         )
 
-        for preferred in strategy_priority:
-            for topic_key, strategy in inferred_candidates:
-                if strategy == preferred:
-                    chosen_topic = topic_key
-                    chosen_strategy = strategy
+        if not chosen_topic:
+            for preferred in strategy_priority:
+                for topic_key, strategy in inferred_candidates:
+                    if strategy == preferred:
+                        chosen_topic = topic_key
+                        chosen_strategy = strategy
+                        break
+                if chosen_topic:
                     break
-            if chosen_topic:
-                break
 
         if not chosen_topic and configured_topic_key:
             chosen_topic = configured_topic_key
@@ -111,11 +193,22 @@ def collect_subject_topics(
         seen_candidate_topics: Set[str] = set()
 
         if chosen_topic:
-            primary_strategy = (
-                "configured" if configured_topic_key else chosen_strategy or ""
-            )
+            if contract_topic_key and chosen_topic == contract_topic_key:
+                primary_strategy = "data-contract"
+            elif configured_topic_key and chosen_topic == configured_topic_key:
+                primary_strategy = "configured"
+            else:
+                primary_strategy = chosen_strategy or ""
             formatted_candidates.append((chosen_topic, primary_strategy))
             seen_candidate_topics.add(chosen_topic)
+
+        if (
+            contract_topic_key
+            and contract_topic_key not in seen_candidate_topics
+            and contract_topic_key
+        ):
+            formatted_candidates.insert(0, (contract_topic_key, "data-contract"))
+            seen_candidate_topics.add(contract_topic_key)
 
         if configured_topic_key and configured_topic_key not in seen_candidate_topics:
             formatted_candidates.append((configured_topic_key, "configured"))
