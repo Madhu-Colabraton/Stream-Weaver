@@ -1751,9 +1751,7 @@ async function ensureConsumerSchemaForMessage(options = {}) {
   }
 
   if (!subjectCandidate) {
-    return (
-      lastResolution || { ok: false, reason: "schema-subject-unresolved" }
-    );
+    return lastResolution || { ok: false, reason: "schema-subject-unresolved" };
   }
 
   const metadataResult = await ensureSubjectSchemaMetadata(subjectCandidate);
