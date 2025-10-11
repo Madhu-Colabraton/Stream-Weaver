@@ -620,13 +620,13 @@ def test_kafka_producer_topics_endpoint_returns_subject_topics(client, monkeypat
         candidates["stream-weaver.customer-value"][0]["topic"]
         == "stream-weaver.customer"
     )
-    assert candidates["stream-weaver.customer-value"][0]["strategy"] == "configured"
+    assert candidates["stream-weaver.customer-value"][0]["strategy"] == "topic-name"
     candidates = payload["subject_topic_candidates"]
     assert (
         candidates["stream-weaver.customer-value"][0]["topic"]
         == "stream-weaver.customer"
     )
-    assert candidates["stream-weaver.customer-value"][0]["strategy"] == "configured"
+    assert candidates["stream-weaver.customer-value"][0]["strategy"] == "topic-name"
 
 
 def test_kafka_producer_topics_excludes_missing_partition_topics(client, monkeypatch):

@@ -68,6 +68,52 @@ def _extract_contract_topic(payload: Mapping[str, Any]) -> Optional[str]:
     return None
 
 
+def _extract_subject_strategy(payload: Mapping[str, Any]) -> Optional[str]:
+    """Extract the declared Schema Registry subject naming strategy."""
+
+    if not isinstance(payload, Mapping):
+        return None
+
+    def _search(container: Any, seen: Set[int]) -> Optional[str]:
+        if isinstance(container, Mapping):
+            container_id = id(container)
+            if container_id in seen:
+                return None
+            seen.add(container_id)
+
+            for key in ("subjectNameStrategy", "strategy"):
+                value = container.get(key)
+                if isinstance(value, str):
+                    candidate = value.strip()
+                    if candidate:
+                        return candidate
+
+            for value in container.values():
+                candidate = _search(value, seen)
+                if candidate:
+                    return candidate
+        elif isinstance(container, (list, tuple, set)):
+            container_id = id(container)
+            if container_id in seen:
+                return None
+            seen.add(container_id)
+            for item in container:
+                candidate = _search(item, seen)
+                if candidate:
+                    return candidate
+        return None
+
+    for key in ("metadata", "schemaMetadata"):
+        section = payload.get(key)
+        if section is None:
+            continue
+        candidate = _search(section, set())
+        if candidate:
+            return candidate
+
+    return None
+
+
 from .registry import SchemaRegistrySessionProtocol
 from .transports import KAFKA_TRANSPORT, KafkaTransport
 
@@ -117,12 +163,12 @@ def collect_subject_topics(
     subject_candidates: Dict[str, List[Tuple[str, str]]] = {}
     candidate_topics: Set[str] = set()
     schema_payload_cache: Dict[str, Optional[Mapping[str, Any]]] = {}
+    subject_strategy_cache: Dict[str, Optional[str]] = {}
 
     for subject in resolved_subjects:
-        resolved_topic = transport_instance.resolve_topic(
-            subject=subject, client_properties=client_properties
-        )
         contract_topic_key: Optional[str] = None
+        subject_strategy: Optional[str] = subject_strategy_cache.get(subject)
+
         if subject not in schema_payload_cache:
             schema_payload: Optional[Mapping[str, Any]] = None
             try:
@@ -135,6 +181,20 @@ def collect_subject_topics(
             contract_topic = _extract_contract_topic(schema_payload)
             if isinstance(contract_topic, str):
                 contract_topic_key = contract_topic.strip() or None
+            if subject not in subject_strategy_cache:
+                subject_strategy_cache[subject] = _extract_subject_strategy(
+                    schema_payload
+                )
+        elif subject not in subject_strategy_cache:
+            subject_strategy_cache[subject] = None
+
+        subject_strategy = subject_strategy_cache.get(subject)
+
+        resolved_topic = transport_instance.resolve_topic(
+            subject=subject,
+            client_properties=client_properties,
+            subject_strategy=subject_strategy,
+        )
         configured_topic = None
         if hasattr(transport_instance, "_extract_configured_topic"):
             try:
@@ -143,7 +203,9 @@ def collect_subject_topics(
                 )
             except Exception:  # pragma: no cover - defensive against custom transports
                 configured_topic = None
-        inferred = transport_instance.infer_topic_candidates(subject)
+        inferred = transport_instance.infer_topic_candidates(
+            subject, strategy=subject_strategy
+        )
 
         configured_topic_key: Optional[str] = None
         if isinstance(configured_topic, str):

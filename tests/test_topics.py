@@ -1,6 +1,7 @@
 from typing import Any, Iterable, List, Mapping, Optional
 
 from stream_weaver.apps.topics import collect_subject_topics
+from stream_weaver.apps.transports import KafkaTransport
 
 
 class FakeSession:
@@ -20,7 +21,13 @@ class FakeSession:
 
 
 class DummyTransport:
-    def resolve_topic(self, *, subject: str, client_properties: Any) -> Optional[str]:
+    def resolve_topic(
+        self,
+        *,
+        subject: str,
+        client_properties: Any,
+        subject_strategy: Optional[str] = None,
+    ) -> Optional[str]:
         return None
 
     def _extract_configured_topic(
@@ -28,7 +35,9 @@ class DummyTransport:
     ) -> Optional[str]:
         return None
 
-    def infer_topic_candidates(self, subject: str):
+    def infer_topic_candidates(
+        self, subject: str, *, strategy: Optional[str] = None
+    ):
         return [("heuristic-topic", "topic-name")]
 
     def fetch_topic_partitions(self, topics: List[str], client_properties: Any):
@@ -52,3 +61,44 @@ def test_collect_subject_topics_prefers_contract_topic():
     assert partitions["contract-topic"] == 1
     assert subject_candidates["example-value"][0] == ("contract-topic", "data-contract")
     assert any(strategy == "topic-name" for _, strategy in subject_candidates["example-value"])
+
+
+class StrategyAwareTransport(KafkaTransport):
+    def __init__(self) -> None:
+        super().__init__(env={}, producer_factory=lambda _config: object())
+
+    def perform_startup_check(self) -> None:  # pragma: no cover - overridden for tests
+        return None
+
+    def fetch_topic_partitions(
+        self, topics: List[str], client_properties: Any
+    ) -> Mapping[str, int]:
+        return {topic: 1 for topic in topics}
+
+
+def test_collect_subject_topics_respects_record_name_strategy() -> None:
+    payload = {
+        "metadata": {
+            "subject": {
+                "subjectNameStrategy": "io.confluent.kafka.serializers.subject.RecordNameStrategy"
+            }
+        }
+    }
+    session = FakeSession(["com.example.Customer"], payload)
+    transport = StrategyAwareTransport()
+
+    topics, subject_topics, partitions, subject_candidates = collect_subject_topics(
+        session,
+        subjects=["com.example.Customer"],
+        transport=transport,
+    )
+
+    assert topics == ["Customer"]
+    assert subject_topics == {"com.example.Customer": "Customer"}
+    assert partitions == {"Customer": 1}
+    assert subject_candidates["com.example.Customer"]
+    assert all(
+        strategy != "topic-name"
+        for _topic, strategy in subject_candidates["com.example.Customer"]
+    )
+    assert subject_candidates["com.example.Customer"][0][1] == "record-name"
