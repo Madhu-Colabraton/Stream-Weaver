@@ -636,9 +636,7 @@ class KafkaTransport:
         if isinstance(subject, str) and subject.strip():
             subject_key = subject.strip()
 
-        candidates = self.infer_topic_candidates(
-            subject, strategy=subject_strategy
-        )
+        candidates = self.infer_topic_candidates(subject, strategy=subject_strategy)
         if candidates:
             return candidates[0][0]
 
