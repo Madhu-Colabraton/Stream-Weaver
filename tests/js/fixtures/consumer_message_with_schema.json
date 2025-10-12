@@ -1,0 +1,36 @@
+{
+  "detail": {
+    "status": "ok",
+    "topic": "demo-topic",
+    "partition": 0,
+    "subject": "demo-topic-value",
+    "session": "fixture-session-1",
+    "schemaId": 101,
+    "payload": {
+      "status": "ok",
+      "topic": "demo-topic",
+      "partition": 0,
+      "subject": "demo-topic-value",
+      "session": "fixture-session-1",
+      "schema": {
+        "kind": "record",
+        "metadata": {
+          "subject": "demo-topic-value",
+          "id": 101,
+          "version": 1
+        }
+      },
+      "metadata": {
+        "subject": "demo-topic-value",
+        "session": "fixture-session-1",
+        "schema_id": 101,
+        "version": 1
+      },
+      "instance": {
+        "greeting": "hello",
+        "id": 7
+      },
+      "message_id": 5
+    }
+  }
+}
