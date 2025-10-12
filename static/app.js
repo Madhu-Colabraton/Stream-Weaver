@@ -11406,6 +11406,7 @@ function refreshRecordSnapshotsForPath(path, options = {}) {
 }
 
 const STATUS_READY_TEXT = "Ready.";
+const CONSUMER_LOCAL_EDIT_STATUS_TEXT = "Message content altered locally";
 
 if (kafkaTopicInput && typeof kafkaTopicInput.addEventListener === "function") {
   if (isKafkaProducer && kafkaTopicInput.dataset) {
@@ -13434,12 +13435,53 @@ function applyRecordNullState(path, mode, options = {}) {
   refreshKafkaPreview();
 }
 
+function refreshConsumerPreviewFromTreeEdit() {
+  if (!isKafkaConsumer || !consumerState?.renderedMessageActive) {
+    return { ok: false, reason: "unavailable" };
+  }
+
+  let instance;
+  try {
+    instance = buildInstanceFromForm();
+  } catch (err) {
+    const coercionErrors = Array.isArray(err?.coercionErrors)
+      ? err.coercionErrors
+      : [];
+    const primaryError = coercionErrors.length > 0 ? coercionErrors[0] : null;
+    const message =
+      primaryError?.message || "Failed to prepare message payload.";
+    consumerState.renderedPreviewText = KAFKA_PREVIEW_ERROR_TEXT;
+    consumerState.renderedPreviewTip = message || "";
+    consumerState.renderedMessageValue = null;
+    return { ok: false, reason: "coercion-error", message, error: err };
+  }
+
+  const formatted = formatConsumerPreviewValue(instance);
+  consumerState.renderedPreviewText = formatted.text;
+  consumerState.renderedPreviewTip = formatted.tip;
+  consumerState.renderedMessageValue = formatted.value;
+  return { ok: true };
+}
+
 function registerControlEvents(control, path) {
   if (!control || typeof control.addEventListener !== "function" || !path) {
     return;
   }
   const handler = () => {
     refreshRecordSnapshotsForPath(path);
+    if (isKafkaConsumer && consumerState?.renderedMessageActive) {
+      const previewResult = refreshConsumerPreviewFromTreeEdit();
+      refreshKafkaPreview();
+      if (previewResult.ok) {
+        setStatus(CONSUMER_LOCAL_EDIT_STATUS_TEXT, "info");
+      } else if (previewResult.reason === "coercion-error") {
+        setStatus(
+          previewResult.message || "Failed to prepare message payload.",
+          "err",
+        );
+      }
+      return;
+    }
     refreshKafkaPreview();
   };
   control.addEventListener("change", handler);
