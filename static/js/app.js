@@ -7591,7 +7591,7 @@ function refreshConsumerPreviewFromTreeEdit() {
     const message =
       primaryError?.message || "Failed to prepare message payload.";
     consumerState.renderedPreviewText = KAFKA_PREVIEW_ERROR_TEXT;
-    consumerState.renderedPreviewTip = message || "";
+    consumerState.renderedPreviewTip = message;
     consumerState.renderedMessageValue = null;
     return { ok: false, reason: "coercion-error", message, error: err };
   }
