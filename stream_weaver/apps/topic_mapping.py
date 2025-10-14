@@ -86,6 +86,58 @@ def _classify_subject(subject: str) -> str:
     return "generic"
 
 
+def _schema_declares_key(payload: Mapping[str, Any]) -> bool:
+    if not isinstance(payload, Mapping):
+        return False
+
+    schema_type_candidate = payload.get("schemaType") or payload.get("schema_type")
+    if isinstance(schema_type_candidate, str):
+        if schema_type_candidate.strip().lower() in {"key", "keys"}:
+            return True
+
+    def _search(container: Any, seen: set[int]) -> bool:
+        if isinstance(container, Mapping):
+            container_id = id(container)
+            if container_id in seen:
+                return False
+            seen.add(container_id)
+            for key, value in container.items():
+                if isinstance(key, str):
+                    normalised_key = key.strip().lower()
+                    if normalised_key in {
+                        "role",
+                        "schema_role",
+                        "schemarole",
+                        "subject_role",
+                        "subjectrole",
+                        "usage",
+                        "type",
+                    }:
+                        if isinstance(value, str) and value.strip().lower() in {
+                            "key",
+                            "keys",
+                        }:
+                            return True
+                if _search(value, seen):
+                    return True
+        elif isinstance(container, (list, tuple, set)):
+            container_id = id(container)
+            if container_id in seen:
+                return False
+            seen.add(container_id)
+            for item in container:
+                if _search(item, seen):
+                    return True
+        return False
+
+    for section_key in ("metadata", "schemaMetadata"):
+        section = payload.get(section_key)
+        if _search(section, set()):
+            return True
+
+    return False
+
+
 def _version_key(version: Optional[str | int]) -> str:
     if version in (None, "latest"):
         return "latest"
@@ -147,6 +199,7 @@ class _RegistryState:
     worker_trigger: threading.Event = field(default_factory=threading.Event)
     worker_stop: threading.Event = field(default_factory=threading.Event)
     pending_topics: List[str] = field(default_factory=list)
+    pending_generic_subjects: List[str] = field(default_factory=list)
     session_ref: weakref.ReferenceType[SchemaRegistrySessionProtocol] | None = None
 
 
@@ -199,7 +252,7 @@ def _store_schema_payload(
             versions.setdefault(version_number, {"id": payload.get("id")})
         scaffold["latest"] = version_number
 
-    if _classify_subject(subject) == "key":
+    if _classify_subject(subject) == "key" or _schema_declares_key(payload):
         state.key_subjects.add(subject)
         state.value_subjects.discard(subject)
         state.generic_subjects.discard(subject)
@@ -276,52 +329,115 @@ def _start_worker(
 
     def _worker_loop() -> None:
         while not state.worker_stop.is_set():
-            triggered = state.worker_trigger.wait()
-            if not triggered and state.worker_stop.is_set():
-                break
+            state.worker_trigger.wait(timeout=TWO_MINUTES)
             state.worker_trigger.clear()
             if state.worker_stop.is_set():
                 break
 
-            while not state.worker_stop.is_set():
-                session = state.session_ref() if state.session_ref else None
-                if session is None:
-                    break
+            session = state.session_ref() if state.session_ref else None
+            if session is None:
+                continue
 
+            with state.lock:
+                if (
+                    not state.pending_topics
+                    and state.generic_subjects
+                    and not state.pending_generic_subjects
+                ):
+                    state.pending_generic_subjects = sorted(state.generic_subjects)
+
+            while not state.worker_stop.is_set():
                 with state.lock:
                     topics_snapshot = list(state.pending_topics)
+                    generic_snapshot = (
+                        [] if topics_snapshot else list(state.pending_generic_subjects)
+                    )
 
-                if not topics_snapshot:
+                if not topics_snapshot and not generic_snapshot:
                     break
 
+                if topics_snapshot:
+                    _debug_dump(
+                        "13-worker-pass",
+                        {
+                            "registry": identifier,
+                            "topics": topics_snapshot,
+                        },
+                    )
+
+                    processed_topics: List[str] = []
+                    for topic in topics_snapshot:
+                        if state.worker_stop.is_set():
+                            break
+                        entries = state.topic_subjects.get(topic, [])
+                        for record in entries:
+                            subject = record.get("subject")
+                            if not isinstance(subject, str):
+                                continue
+                            _fetch_schema(state, session, subject, version="latest")
+                        processed_topics.append(topic)
+
+                    with state.lock:
+                        if processed_topics:
+                            state.pending_topics = [
+                                topic
+                                for topic in state.pending_topics
+                                if topic not in processed_topics
+                            ]
+                            if (
+                                not state.pending_topics
+                                and state.generic_subjects
+                                and not state.pending_generic_subjects
+                            ):
+                                state.pending_generic_subjects = sorted(
+                                    state.generic_subjects
+                                )
+
+                    if state.worker_stop.is_set():
+                        break
+
+                    continue
+
+                processed_subjects: List[str] = []
+                promoted_keys: List[str] = []
+
+                for subject in generic_snapshot:
+                    if state.worker_stop.is_set():
+                        break
+                    if not isinstance(subject, str):
+                        continue
+                    with state.lock:
+                        was_key = subject in state.key_subjects
+                    _fetch_schema(state, session, subject, version="latest")
+                    processed_subjects.append(subject)
+                    with state.lock:
+                        is_key = subject in state.key_subjects
+                        if is_key:
+                            state.value_subjects.discard(subject)
+                            state.generic_subjects.discard(subject)
+                    if not was_key and is_key:
+                        promoted_keys.append(subject)
+
+                with state.lock:
+                    if processed_subjects:
+                        remaining = [
+                            subject
+                            for subject in state.pending_generic_subjects
+                            if subject not in processed_subjects
+                        ]
+                        state.pending_generic_subjects = remaining
+
                 _debug_dump(
-                    "13-worker-pass",
+                    "14-worker-generic",
                     {
                         "registry": identifier,
-                        "topics": topics_snapshot,
+                        "subjects": processed_subjects,
+                        "promoted_keys": promoted_keys,
                     },
                 )
 
-                for topic in topics_snapshot:
-                    if state.worker_stop.is_set():
-                        break
-                    entries = state.topic_subjects.get(topic, [])
-                    for record in entries:
-                        subject = record.get("subject")
-                        if not isinstance(subject, str):
-                            continue
-                        _fetch_schema(state, session, subject, version="latest")
-
                 if state.worker_stop.is_set():
                     break
-
-                awakened = state.worker_trigger.wait(timeout=TWO_MINUTES)
-                if awakened:
-                    state.worker_trigger.clear()
-                    continue
-
-            if not state.worker_stop.is_set():
-                state.worker_trigger.wait(timeout=TWO_MINUTES)
 
     worker = threading.Thread(
         target=_worker_loop,
@@ -574,6 +690,7 @@ def build_topic_subject_mapping(
     remaining_topics = sorted_topics[5:]
     with state.lock:
         state.pending_topics = list(remaining_topics)
+        state.pending_generic_subjects = []
     if remaining_topics:
         _debug_dump(
             "10-worker-plan",
