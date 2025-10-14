@@ -2,12 +2,26 @@
 
 from __future__ import annotations
 
+import atexit
+import importlib
+import importlib.util
 import json
 import secrets
 import threading
 from collections import OrderedDict
-from dataclasses import dataclass
-from typing import Any, Dict, Iterable, Mapping, Optional, Sequence, Tuple
+from contextlib import suppress
+from dataclasses import dataclass, field
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+)
 from urllib.parse import quote
 
 import requests
@@ -23,15 +37,64 @@ __all__ = [
     "SchemaRegistryConnectionError",
     "SchemaRegistryConfigError",
     "RegistrySettings",
+    "RegistryIdentifier",
     "parse_properties",
     "build_registry_settings",
     "SchemaRegistrySession",
     "SchemaRegistrySessionProtocol",
+    "SchemaRegistryClientSession",
     "InMemorySchemaRegistrySession",
     "SchemaRegistrySessionStore",
     "SESSION_STORE",
+    "create_schema_registry_session",
     "extract_schema_display_name",
 ]
+
+
+if TYPE_CHECKING:  # pragma: no cover - import for typing only
+    from confluent_kafka.schema_registry import (
+        SchemaRegistryClient as _SchemaRegistryClient,
+    )
+else:  # pragma: no cover - runtime fallback when dependency is missing
+    _SchemaRegistryClient = Any
+
+
+def _load_schema_registry_client_class() -> type[_SchemaRegistryClient] | None:
+    """Return the SchemaRegistryClient class if the dependency is installed."""
+
+    spec = importlib.util.find_spec("confluent_kafka.schema_registry")
+    if spec is None:
+        return None
+
+    with suppress(ImportError, AttributeError):
+        module = importlib.import_module("confluent_kafka.schema_registry")
+        client_cls = getattr(module, "SchemaRegistryClient")
+        if isinstance(client_cls, type):
+            return client_cls
+
+    return None
+
+
+_SCHEMA_REGISTRY_CLIENT_CLS = _load_schema_registry_client_class()
+
+
+def _load_confluent_error_class() -> type[Exception] | None:
+    """Return Confluent's SchemaRegistryError class when available."""
+
+    spec = importlib.util.find_spec("confluent_kafka.schema_registry.error")
+    if spec is None:
+        return None
+
+    with suppress(ImportError, AttributeError):
+        module = importlib.import_module("confluent_kafka.schema_registry.error")
+        error_cls = getattr(module, "SchemaRegistryError")
+        if isinstance(error_cls, type):
+            return error_cls
+
+    return None
+
+
+_CONFLUENT_SCHEMA_REGISTRY_ERROR_CLS = _load_confluent_error_class()
 
 
 class SchemaRegistryError(RuntimeError):
@@ -73,6 +136,27 @@ class RegistrySettings:
         }
         description["client_id"] = self.client_id
         return description
+
+
+@dataclass(frozen=True)
+class RegistryIdentifier:
+    """Canonical identifier for a Schema Registry configuration."""
+
+    url: str
+    username: Optional[str] = None
+
+    @classmethod
+    def from_settings(cls, settings: RegistrySettings) -> "RegistryIdentifier":
+        username = settings.auth[0] if settings.auth else None
+        return cls(url=settings.url.rstrip("/"), username=username)
+
+    @property
+    def canonical(self) -> str:
+        username = self.username or ""
+        return f"{self.url}|{username}"
+
+    def __str__(self) -> str:
+        return self.canonical
 
 
 def parse_properties(raw_text: str) -> Dict[str, str]:
@@ -254,6 +338,8 @@ class SchemaRegistrySessionProtocol:
     base_url: str
     client_id: Optional[str]
     client_properties: Optional[Mapping[str, str]]
+    registry_identifier: Optional[RegistryIdentifier]
+    registry_client: Any
 
     def close(self) -> None:  # pragma: no cover - structural typing
         raise NotImplementedError
@@ -296,6 +382,8 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
         self.base_url = settings.url.rstrip("/")
         self.client_id = settings.client_id
         self.client_properties = dict(client_properties or {})
+        self.registry_identifier: Optional[RegistryIdentifier] = None
+        self.registry_client: Any = None
         self._timeout = self._resolve_timeout(timeout)
         self._max_retries = self._resolve_max_retries()
         self._retry_backoff = self._resolve_retry_backoff()
@@ -475,7 +563,7 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
         return f"{self.base_url}{path}"
 
     # ----------------- Registry operations -----------------
-    def list_subjects(self) -> Sequence[str]:
+    def list_subjects(self) -> Sequence[str]:  # TSM_OLD
         response = self._request("GET", "/subjects")
         try:
             payload = response.json()
@@ -491,7 +579,7 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
 
         return [str(item) for item in payload]
 
-    def list_versions(self, subject: str) -> Sequence[int]:
+    def list_versions(self, subject: str) -> Sequence[int]:  # TSM_OLD
         encoded_subject = quote(subject, safe="")
         response = self._request("GET", f"/subjects/{encoded_subject}/versions")
         try:
@@ -519,7 +607,7 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
 
     def get_schema(
         self, subject: str, version: Optional[str | int] = None
-    ) -> Mapping[str, Any]:
+    ) -> Mapping[str, Any]:  # TSM_OLD
         version_segment = "latest" if version in (None, "latest") else str(version)
         encoded_subject = quote(subject, safe="")
         cache_key = f"schema:{encoded_subject}:{version_segment}"
@@ -547,7 +635,7 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
 
     def get_schema_text(
         self, subject: str, version: Optional[str | int] = None
-    ) -> Tuple[str, Mapping[str, Any]]:
+    ) -> Tuple[str, Mapping[str, Any]]:  # TSM_OLD
         payload = self.get_schema(subject, version=version)
         schema = payload.get("schema")
         if not isinstance(schema, str):
@@ -556,7 +644,7 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
             )
         return schema, payload
 
-    def get_schema_by_id(self, schema_id: int) -> Mapping[str, Any]:
+    def get_schema_by_id(self, schema_id: int) -> Mapping[str, Any]:  # TSM_OLD
         try:
             schema_key = int(schema_id)
         except (TypeError, ValueError) as exc:
@@ -588,6 +676,176 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
         return payload_dict
 
 
+class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
+    """Adapter around ``confluent_kafka.SchemaRegistryClient``."""
+
+    def __init__(
+        self,
+        settings: RegistrySettings,
+        *,
+        client_properties: Optional[Mapping[str, str]] = None,
+        session_store: "SchemaRegistrySessionStore",
+    ) -> None:
+        if _SCHEMA_REGISTRY_CLIENT_CLS is None:
+            raise SchemaRegistryError(
+                "confluent-kafka is not installed. Install 'confluent-kafka>=2.3.0' "
+                "to enable the Schema Registry client backend."
+            )
+
+        self._settings = settings
+        self.registry_identifier = RegistryIdentifier.from_settings(settings)
+        self.base_url = self.registry_identifier.url
+        self.client_id = settings.client_id
+        self.client_properties = dict(client_properties or {})
+        self.kafka_resume_offsets: Dict[str, Dict[int, int]] = {}
+        self._store = session_store
+        self._closed = False
+        self._client_config = self._build_client_config(
+            settings, self.client_properties
+        )
+        self.registry_client = self._store.acquire_registry_client(
+            self.registry_identifier, self._build_client
+        )
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self._store.release_registry_client(
+            self.registry_identifier, self.registry_client
+        )
+
+    # ----------------- Registry operations -----------------
+    def list_subjects(self) -> Sequence[str]:
+        try:
+            subjects = self.registry_client.get_subjects()
+        except Exception as exc:  # pragma: no cover - dependency surface area
+            raise self._translate_error(exc) from exc
+        return [str(subject) for subject in subjects]
+
+    def list_versions(self, subject: str) -> Sequence[int]:
+        try:
+            return list(self.registry_client.get_versions(subject))
+        except Exception as exc:  # pragma: no cover - dependency surface area
+            raise self._translate_error(exc) from exc
+
+    def get_schema(
+        self, subject: str, version: Optional[str | int] = None
+    ) -> Mapping[str, Any]:
+        if version in (None, "latest"):
+            try:
+                registered = self.registry_client.get_latest_version(subject)
+            except Exception as exc:  # pragma: no cover - dependency surface area
+                raise self._translate_error(exc) from exc
+        else:
+            try:
+                resolved_version = int(version)
+            except (TypeError, ValueError) as exc:
+                raise SchemaRegistryError(
+                    f"Invalid schema version '{version}' for subject '{subject}'."
+                ) from exc
+            try:
+                registered = self.registry_client.get_version(subject, resolved_version)
+            except Exception as exc:  # pragma: no cover - dependency surface area
+                raise self._translate_error(exc) from exc
+
+        return self._registered_schema_to_payload(registered)
+
+    def get_schema_text(
+        self, subject: str, version: Optional[str | int] = None
+    ) -> Tuple[str, Mapping[str, Any]]:
+        payload = self.get_schema(subject, version=version)
+        return payload["schema"], payload
+
+    def get_schema_by_id(self, schema_id: int) -> Mapping[str, Any]:
+        try:
+            resolved_id = int(schema_id)
+        except (TypeError, ValueError) as exc:
+            raise SchemaRegistryError(f"Invalid schema id '{schema_id}'.") from exc
+
+        try:
+            schema = self.registry_client.get_schema(resolved_id)
+        except Exception as exc:  # pragma: no cover - dependency surface area
+            raise self._translate_error(exc) from exc
+
+        return self._schema_to_payload(resolved_id, schema)
+
+    # ----------------- Internal helpers -----------------
+    def _build_client(self) -> _SchemaRegistryClient:
+        client_cls = _SCHEMA_REGISTRY_CLIENT_CLS
+        if client_cls is None:  # pragma: no cover - defensive guard
+            raise SchemaRegistryError(
+                "confluent-kafka SchemaRegistryClient is unavailable."
+            )
+        return client_cls(self._client_config)
+
+    def _build_client_config(
+        self,
+        settings: RegistrySettings,
+        client_properties: Mapping[str, str],
+    ) -> Dict[str, str]:
+        config = dict(client_properties)
+        config["url"] = settings.url.rstrip("/")
+        if settings.auth:
+            username, password = settings.auth
+            config.setdefault("basic.auth.user.info", f"{username}:{password}")
+            config.setdefault(
+                "basic.auth.credentials.source", settings.credentials_source
+            )
+        if settings.client_id:
+            config.setdefault("client.id", settings.client_id)
+        return config
+
+    def _registered_schema_to_payload(self, registered: Any) -> Mapping[str, Any]:
+        schema = registered.schema
+        payload: Dict[str, Any] = {
+            "subject": registered.subject,
+            "version": registered.version,
+            "id": registered.schema_id,
+            "schema": schema.schema_str,
+        }
+        schema_type = getattr(schema, "schema_type", None)
+        if schema_type:
+            payload["schemaType"] = schema_type
+        references = getattr(schema, "references", None) or []
+        if references:
+            payload["references"] = [
+                {"name": ref.name, "subject": ref.subject, "version": ref.version}
+                for ref in references
+            ]
+        return payload
+
+    def _schema_to_payload(self, schema_id: int, schema: Any) -> Mapping[str, Any]:
+        payload: Dict[str, Any] = {
+            "id": schema_id,
+            "schema": schema.schema_str,
+        }
+        schema_type = getattr(schema, "schema_type", None)
+        if schema_type:
+            payload["schemaType"] = schema_type
+        references = getattr(schema, "references", None) or []
+        if references:
+            payload["references"] = [
+                {"name": ref.name, "subject": ref.subject, "version": ref.version}
+                for ref in references
+            ]
+        return payload
+
+    def _translate_error(self, exc: Exception) -> SchemaRegistryError:
+        error_cls = _CONFLUENT_SCHEMA_REGISTRY_ERROR_CLS
+        if error_cls is not None and isinstance(exc, error_cls):
+            message = getattr(exc, "error_message", str(exc))
+            status_code = getattr(exc, "http_status_code", None)
+            if status_code in {401, 403}:
+                return SchemaRegistryAuthError(message)
+            if status_code == 404:
+                return SchemaRegistryNotFound(message)
+            return SchemaRegistryError(message)
+        if isinstance(exc, SchemaRegistryError):
+            return exc
+        return SchemaRegistryError(str(exc))
+
+
 class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
     """Test helper that mimics a Schema Registry in memory."""
 
@@ -600,6 +858,8 @@ class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
         self.base_url = "inmemory://schema-registry"
         self.client_id: Optional[str] = None
         self.client_properties = dict(client_properties or {})
+        self.registry_identifier: Optional[RegistryIdentifier] = None
+        self.registry_client: Any = None
         self._subjects: Dict[str, list[str]] = {
             subject: list(versions) for subject, versions in subjects.items()
         }
@@ -717,11 +977,25 @@ class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
         return dict(payload)
 
 
+@dataclass
+class _StoredSession:
+    session: SchemaRegistrySessionProtocol
+    registry_identifier: Optional[RegistryIdentifier]
+
+
+@dataclass
+class _RegistryClientHandle:
+    client: Any
+    refcount: int = 0
+
+
 class SchemaRegistrySessionStore:
     """Thread-safe store for active Schema Registry sessions."""
 
     def __init__(self) -> None:
-        self._sessions: Dict[str, SchemaRegistrySessionProtocol] = {}
+        self._sessions: Dict[str, _StoredSession] = {}
+        self._registry_clients: Dict[RegistryIdentifier, _RegistryClientHandle] = {}
+        self._registry_locks: Dict[RegistryIdentifier, threading.RLock] = {}
         self._lock = threading.RLock()
 
     def create(
@@ -731,12 +1005,16 @@ class SchemaRegistrySessionStore:
         session_id: Optional[str] = None,
     ) -> str:
         key = session_id or secrets.token_urlsafe(16)
+        record = _StoredSession(
+            session=session,
+            registry_identifier=getattr(session, "registry_identifier", None),
+        )
         with self._lock:
             previous = self._sessions.get(key)
-            self._sessions[key] = session
+            self._sessions[key] = record
         if previous is not None:
             try:
-                previous.close()
+                previous.session.close()
             except Exception:  # pragma: no cover - defensive cleanup
                 pass
         return key
@@ -744,18 +1022,19 @@ class SchemaRegistrySessionStore:
     def get(self, session_id: str) -> SchemaRegistrySessionProtocol:
         with self._lock:
             try:
-                return self._sessions[session_id]
+                record = self._sessions[session_id]
             except KeyError as exc:
                 raise KeyError(
                     f"Unknown Schema Registry session '{session_id}'."
                 ) from exc
+        return record.session
 
     def remove(self, session_id: str) -> None:
         with self._lock:
-            session = self._sessions.pop(session_id, None)
-        if session is not None:
+            record = self._sessions.pop(session_id, None)
+        if record is not None:
             try:
-                session.close()
+                record.session.close()
             except Exception:  # pragma: no cover - defensive cleanup
                 pass
 
@@ -763,11 +1042,15 @@ class SchemaRegistrySessionStore:
         with self._lock:
             sessions = list(self._sessions.values())
             self._sessions.clear()
-        for session in sessions:
+        for record in sessions:
             try:
-                session.close()
+                record.session.close()
             except Exception:  # pragma: no cover - defensive cleanup
                 pass
+
+    def items(self) -> Iterable[Tuple[str, SchemaRegistrySessionProtocol]]:
+        with self._lock:
+            return [(key, record.session) for key, record in self._sessions.items()]
 
     def __contains__(self, session_id: object) -> bool:
         if not isinstance(session_id, str):
@@ -775,10 +1058,141 @@ class SchemaRegistrySessionStore:
         with self._lock:
             return session_id in self._sessions
 
-    def items(self) -> Iterable[Tuple[str, SchemaRegistrySessionProtocol]]:
+    # -------- Registry client management --------
+    def acquire_registry_client(
+        self,
+        identifier: RegistryIdentifier,
+        factory: Callable[[], Any],
+    ) -> Any:
         with self._lock:
-            return list(self._sessions.items())
+            handle = self._registry_clients.get(identifier)
+            if handle is not None:
+                handle.refcount += 1
+                self._registry_locks.setdefault(identifier, threading.RLock())
+                return handle.client
+
+        client = factory()
+
+        with self._lock:
+            handle = self._registry_clients.get(identifier)
+            if handle is None:
+                self._registry_clients[identifier] = _RegistryClientHandle(
+                    client=client, refcount=1
+                )
+                self._registry_locks.setdefault(identifier, threading.RLock())
+                return client
+            handle.refcount += 1
+            existing = handle.client
+
+        self._close_registry_client(client)
+        return existing
+
+    def release_registry_client(
+        self, identifier: RegistryIdentifier, client: Any
+    ) -> None:
+        handle: Optional[_RegistryClientHandle]
+        with self._lock:
+            handle = self._registry_clients.get(identifier)
+            if handle is None:
+                return
+            handle.refcount -= 1
+            if handle.refcount > 0:
+                return
+            self._registry_clients.pop(identifier, None)
+            self._registry_locks.pop(identifier, None)
+        self._close_registry_client(handle.client)
+
+    def acquire_registry_lock(
+        self,
+        identifier: RegistryIdentifier,
+        *,
+        blocking: bool = True,
+        timeout: float = -1,
+    ) -> bool:
+        lock = self._get_or_create_registry_lock(identifier)
+        return lock.acquire(blocking, timeout)
+
+    def release_registry_lock(self, identifier: RegistryIdentifier) -> None:
+        with self._lock:
+            lock = self._registry_locks.get(identifier)
+        if lock is None:
+            raise KeyError(f"No registry lock registered for '{identifier}'.")
+        lock.release()
+
+    def active_registry_clients(self) -> Iterable[Tuple[RegistryIdentifier, Any]]:
+        with self._lock:
+            return [
+                (identifier, handle.client)
+                for identifier, handle in self._registry_clients.items()
+            ]
+
+    def shutdown(self) -> None:
+        with self._lock:
+            sessions = list(self._sessions.values())
+            clients = list(self._registry_clients.values())
+            self._sessions.clear()
+            self._registry_clients.clear()
+            self._registry_locks.clear()
+        for record in sessions:
+            try:
+                record.session.close()
+            except Exception:  # pragma: no cover - defensive cleanup
+                pass
+        for handle in clients:
+            self._close_registry_client(handle.client)
+
+    def _get_or_create_registry_lock(
+        self, identifier: RegistryIdentifier
+    ) -> threading.RLock:
+        with self._lock:
+            lock = self._registry_locks.get(identifier)
+            if lock is None:
+                lock = threading.RLock()
+                self._registry_locks[identifier] = lock
+        return lock
+
+    @staticmethod
+    def _close_registry_client(client: Any) -> None:
+        close = getattr(client, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:  # pragma: no cover - defensive cleanup
+                pass
+        rest_client = getattr(client, "_rest_client", None)
+        session = getattr(rest_client, "session", None)
+        if callable(getattr(session, "close", None)):
+            try:
+                session.close()
+            except Exception:  # pragma: no cover - defensive cleanup
+                pass
+
+
+def create_schema_registry_session(
+    settings: RegistrySettings,
+    *,
+    client_properties: Optional[Mapping[str, str]] = None,
+    session_store: Optional[SchemaRegistrySessionStore] = None,
+    legacy_factory: Optional[Callable[..., SchemaRegistrySessionProtocol]] = None,
+) -> SchemaRegistrySessionProtocol:
+    """Create a registry session using the preferred backend."""
+
+    store = session_store or SESSION_STORE
+    if _SCHEMA_REGISTRY_CLIENT_CLS is not None:
+        try:
+            return SchemaRegistryClientSession(
+                settings,
+                client_properties=client_properties,
+                session_store=store,
+            )
+        except Exception:
+            # Fall back to the legacy HTTP session when the native client cannot
+            # be initialised (e.g. dependency mismatch or invalid configuration).
+            pass
+    fallback_factory = legacy_factory or SchemaRegistrySession
+    return fallback_factory(settings, client_properties=client_properties)
 
 
 # Global session store shared across blueprints.
 SESSION_STORE = SchemaRegistrySessionStore()
+atexit.register(SESSION_STORE.shutdown)
