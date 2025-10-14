@@ -7,9 +7,8 @@ from typing import Iterable, Optional
 
 from flask import Flask, current_app
 
-from .apps.registry import SESSION_STORE
-
 from .apps import BLUEPRINT_NAMES, load_blueprint
+from .apps.registry import SESSION_STORE
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 

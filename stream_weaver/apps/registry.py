@@ -52,7 +52,9 @@ __all__ = [
 
 
 if TYPE_CHECKING:  # pragma: no cover - import for typing only
-    from confluent_kafka.schema_registry import SchemaRegistryClient as _SchemaRegistryClient
+    from confluent_kafka.schema_registry import (
+        SchemaRegistryClient as _SchemaRegistryClient,
+    )
 else:  # pragma: no cover - runtime fallback when dependency is missing
     _SchemaRegistryClient = Any
 
@@ -698,7 +700,9 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
         self.kafka_resume_offsets: Dict[str, Dict[int, int]] = {}
         self._store = session_store
         self._closed = False
-        self._client_config = self._build_client_config(settings, self.client_properties)
+        self._client_config = self._build_client_config(
+            settings, self.client_properties
+        )
         self.registry_client = self._store.acquire_registry_client(
             self.registry_identifier, self._build_client
         )
@@ -707,7 +711,9 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
         if self._closed:
             return
         self._closed = True
-        self._store.release_registry_client(self.registry_identifier, self.registry_client)
+        self._store.release_registry_client(
+            self.registry_identifier, self.registry_client
+        )
 
     # ----------------- Registry operations -----------------
     def list_subjects(self) -> Sequence[str]:
@@ -838,6 +844,7 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
         if isinstance(exc, SchemaRegistryError):
             return exc
         return SchemaRegistryError(str(exc))
+
 
 class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
     """Test helper that mimics a Schema Registry in memory."""

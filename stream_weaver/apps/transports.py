@@ -915,7 +915,10 @@ class KafkaTransport:
 
             self._admin_client_factory = admin_factory
             return factory
-        except (ImportError, SyntaxError) as exc:  # pragma: no cover - optional dependency
+        except (
+            ImportError,
+            SyntaxError,
+        ) as exc:  # pragma: no cover - optional dependency
             failure = exc if kafka_error is None else kafka_error
             self._load_error = _KAFKA_PYTHON_UNAVAILABLE_MESSAGE
             LOGGER.info(
