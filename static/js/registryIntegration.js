@@ -106,7 +106,8 @@
 
     function applySubjectFilter(text) {
       if (!registrySubjectSelect) return;
-      const normalizedText = typeof text === "string" ? text.trim().toLowerCase() : "";
+      const normalizedText =
+        typeof text === "string" ? text.trim().toLowerCase() : "";
       safeRegistryState.subjectFilterText = normalizedText;
       const options = Array.from(registrySubjectSelect.options || []);
       options.forEach((option, index) => {
@@ -1918,7 +1919,9 @@
       }
 
       try {
-        const res = await fetch(url, { headers: { Accept: "application/json" } });
+        const res = await fetch(url, {
+          headers: { Accept: "application/json" },
+        });
         let payload = null;
         try {
           payload = await res.json();
@@ -1941,7 +1944,9 @@
               .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
               .filter((entry) => entry.length > 0)
           : [];
-        const keySubjects = Array.isArray(payload.key_subjects || payload.keySubjects)
+        const keySubjects = Array.isArray(
+          payload.key_subjects || payload.keySubjects,
+        )
           ? (payload.key_subjects || payload.keySubjects)
               .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
               .filter((entry) => entry.length > 0)
@@ -1955,7 +1960,8 @@
             payload && typeof payload.strategies === "object"
               ? { ...payload.strategies }
               : {},
-          partitionCount: payload.partition_count || payload.partitionCount || null,
+          partitionCount:
+            payload.partition_count || payload.partitionCount || null,
           isGeneric,
           hydrated: true,
         };
@@ -1976,7 +1982,10 @@
           if (!(safeRegistryState.topicPartitions instanceof Map)) {
             safeRegistryState.topicPartitions = new Map();
           }
-          safeRegistryState.topicPartitions.set(topicKey, detail.partitionCount);
+          safeRegistryState.topicPartitions.set(
+            topicKey,
+            detail.partitionCount,
+          );
         }
 
         return { ok: true, data: detail };
@@ -2002,7 +2011,9 @@
           if (registrySubjectFilterInput) {
             registrySubjectFilterInput.value = "";
           }
-          populateRegistrySubjects(fallbackSubjects, { allowWhenInactive: true });
+          populateRegistrySubjects(fallbackSubjects, {
+            allowWhenInactive: true,
+          });
         }
         return null;
       }
@@ -2055,7 +2066,9 @@
         safeRegistryState.genericTopics instanceof Set
           ? safeRegistryState.genericTopics
           : new Set();
-      const isGenericTopic = Boolean(detail?.isGeneric || genericTopicSet.has(topicKey));
+      const isGenericTopic = Boolean(
+        detail?.isGeneric || genericTopicSet.has(topicKey),
+      );
 
       if (
         (isGenericTopic || subjectList.length === 0) &&
@@ -2149,7 +2162,9 @@
         const details = Array.isArray(safeRegistryState.versionDetails)
           ? safeRegistryState.versionDetails
           : [];
-        return details.find((entry) => entry?.version === numericVersion) || null;
+        return (
+          details.find((entry) => entry?.version === numericVersion) || null
+        );
       })();
 
       if (
@@ -2175,7 +2190,9 @@
       }
 
       try {
-        const res = await fetch(endpoint, { headers: { Accept: "application/json" } });
+        const res = await fetch(endpoint, {
+          headers: { Accept: "application/json" },
+        });
         let payload = null;
         try {
           payload = await res.json();
@@ -2383,7 +2400,9 @@
         }
 
         if (usesKafkaWorkflow) {
-          const bundleResult = await fetchKafkaTopicBundle({ resetTopics: true });
+          const bundleResult = await fetchKafkaTopicBundle({
+            resetTopics: true,
+          });
           if (isKafkaProducer && kafkaTopicInput) {
             const currentTopic =
               typeof kafkaTopicInput.value === "string"
