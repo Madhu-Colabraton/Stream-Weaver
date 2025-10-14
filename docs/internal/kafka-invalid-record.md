@@ -31,3 +31,4 @@ failure reason.
   cluster configuration will surface as `INVALID_RECORD` during the dispatch stage.
 * Inspect the consumer payload headers for additional requirements (such as
   application-specific validation) that may need to be preserved when resending.
+* Consult the Topic Subject Mapping APIs when confirming the producer topic. `GET /kafka-producer/api/topics` returns the latest snapshot, while `GET /kafka-producer/api/topics/<topic>` and `/kafka-consumer/api/topic-subjects` surface the hydrated subject metadata. Because only the first five topics are fetched eagerly, expect "generic" or "dropped" badges until the background worker finishes resolving the remaining subjects.【F:stream_weaver/apps/topic_mapping.py†L588-L709】【F:stream_weaver/apps/kafka_consumer.py†L2093-L2178】
