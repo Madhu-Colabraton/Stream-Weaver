@@ -19397,4 +19397,3 @@ if (
 
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
-
