@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from copy import deepcopy
 from typing import Any, Dict, List, Optional, Set
 
@@ -12,14 +13,15 @@ from server.validate_export import _normalize_avro_preview_types
 from stream_weaver.core import FieldValidationError, SchemaProcessingError
 
 from .json_utils import json_safe_data
-from .registry import SESSION_STORE, SchemaRegistryError
+from .registry import SESSION_STORE, SchemaRegistryError, SchemaRegistryNotFound
 from .session_helpers import extract_session_id, resolve_session_from_query
-from .topics import collect_subject_topics
+from .topic_schema_mapping import TOPIC_SCHEMA_MAPPING_SERVICE
 from .utils import convert_app_properties_payload
 from .workflows import ProducerWorkflow
 
 kafka_producer = Blueprint("kafka_producer", __name__, url_prefix="/kafka-producer")
 workflow = ProducerWorkflow(session_store=SESSION_STORE)
+logger = logging.getLogger(__name__)
 
 
 def _normalise_json_field(value: Any) -> Any:
@@ -168,6 +170,15 @@ def index():
         "session": url_for("kafka_registry_schema_viewer.create_session"),
         "subjects": url_for("kafka_registry_schema_viewer.list_subjects"),
         "topics": url_for("kafka_producer.list_topics"),
+        "topic_details": url_for("kafka_producer.topic_details", topic="__TOPIC__"),
+        "subject_schemas": url_for(
+            "kafka_producer.subject_schema_metadata", subject="__SUBJECT__"
+        ),
+        "subject_schema_version": url_for(
+            "kafka_producer.subject_schema_version",
+            subject="__SUBJECT__",
+            version="__VERSION__",
+        ),
         "versions": url_for(
             "kafka_registry_schema_viewer.list_subject_versions",
             subject="__SUBJECT__",
@@ -197,27 +208,126 @@ def list_topics():
         if candidate:
             requested_subjects.append(candidate)
 
+    mapping_service = TOPIC_SCHEMA_MAPPING_SERVICE
     try:
-        topics, subject_topics, topic_partitions, topic_candidates = (
-            collect_subject_topics(
-                session, subjects=requested_subjects if requested_subjects else None
-            )
+        snapshot = mapping_service.generate_snapshot(
+            session_id,
+            session,
+            requested_subjects if requested_subjects else None,
         )
     except SchemaRegistryError as exc:
         return jsonify(error=str(exc)), 502
+    except Exception:
+        logger.exception("Failed to build topic mapping snapshot")
+        return jsonify(error="Failed to resolve Kafka topics."), 502
 
-    candidate_payload = {
-        subject: [{"topic": topic, "strategy": strategy} for topic, strategy in entries]
-        for subject, entries in (topic_candidates or {}).items()
+    payload = snapshot.to_payload()
+    payload["session"] = session_id
+
+    mapping_service.schedule_refresh(
+        session_id, requested_subjects if requested_subjects else None
+    )
+
+    return jsonify(payload)
+
+
+@kafka_producer.get("/api/topics/<path:topic>")
+def topic_details(topic: str):
+    try:
+        session_id, session = resolve_session_from_query(SESSION_STORE)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+    mapping_service = TOPIC_SCHEMA_MAPPING_SERVICE
+    mapping_service.ensure_session(session_id, session)
+
+    details = mapping_service.get_topic_details(session_id, topic)
+    if details is None:
+        try:
+            mapping_service.generate_snapshot(session_id, session)
+        except SchemaRegistryError as exc:
+            return jsonify(error=str(exc)), 502
+        except Exception:
+            logger.exception("Failed to refresh topic mapping snapshot")
+            return jsonify(error="Failed to resolve Kafka topics."), 502
+        details = mapping_service.get_topic_details(session_id, topic)
+
+    if details is None:
+        return jsonify(error="Topic not found."), 404
+
+    snapshot = mapping_service.get_snapshot(session_id)
+    registry_identifier = snapshot.registry_identifier if snapshot else None
+
+    response_body = {"session": session_id, **details}
+    if registry_identifier:
+        response_body["registry_identifier"] = registry_identifier
+
+    return jsonify(response_body)
+
+
+@kafka_producer.get("/api/subjects/<path:subject>/schemas")
+def subject_schema_metadata(subject: str):
+    try:
+        session_id, session = resolve_session_from_query(SESSION_STORE)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+    mapping_service = TOPIC_SCHEMA_MAPPING_SERVICE
+    try:
+        payload = mapping_service.get_subject_schemas(session_id, session, subject)
+    except SchemaRegistryNotFound as exc:
+        return jsonify(error=str(exc)), 404
+    except SchemaRegistryError as exc:
+        return jsonify(error=str(exc)), 502
+    except Exception:
+        logger.exception("Failed to load schema metadata for subject %s", subject)
+        return jsonify(error="Failed to load schema metadata."), 502
+
+    response_body = {"session": session_id, "subject": subject, **payload}
+
+    snapshot = mapping_service.get_snapshot(session_id)
+    if snapshot and snapshot.registry_identifier:
+        response_body["registry_identifier"] = snapshot.registry_identifier
+
+    return jsonify(response_body)
+
+
+@kafka_producer.get("/api/subjects/<path:subject>/schemas/<version>")
+def subject_schema_version(subject: str, version: str):
+    try:
+        session_id, session = resolve_session_from_query(SESSION_STORE)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+    mapping_service = TOPIC_SCHEMA_MAPPING_SERVICE
+    try:
+        payload = mapping_service.get_subject_version(
+            session_id, session, subject, version
+        )
+    except SchemaRegistryNotFound as exc:
+        return jsonify(error=str(exc)), 404
+    except SchemaRegistryError as exc:
+        return jsonify(error=str(exc)), 502
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    except Exception:
+        logger.exception(
+            "Failed to load schema version %s for subject %s", version, subject
+        )
+        return jsonify(error="Failed to load schema version."), 502
+
+    response_body = {
+        "session": session_id,
+        "subject": subject,
+        "version": version,
+        **payload,
     }
 
-    return jsonify(
-        session=session_id,
-        topics=topics,
-        subject_topics=subject_topics,
-        topic_partitions=topic_partitions,
-        subject_topic_candidates=candidate_payload,
-    )
+    snapshot = mapping_service.get_snapshot(session_id)
+    if snapshot and snapshot.registry_identifier:
+        response_body["registry_identifier"] = snapshot.registry_identifier
+
+    return jsonify(response_body)
 
 
 @kafka_producer.post("/api/app-properties")
@@ -299,6 +409,7 @@ def api_app_properties():
     return jsonify(response_body)
 
 
+# TSM_OLD
 @kafka_producer.post("/api/send")
 def api_send():
     payload = request.get_json(force=True, silent=False)
