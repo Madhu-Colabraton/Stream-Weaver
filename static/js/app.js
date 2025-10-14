@@ -4996,6 +4996,10 @@ const registryState = {
   genericTopics: new Set(),
   registryIdentifier: "",
   droppedSubjects: new Map(),
+  valueSubjects: [],
+  topicDetailsByTopic: new Map(),
+  subjectFilterText: "",
+  topicBundleLoadedAt: 0,
   clientProperties: {},
   subjectManuallySelected: false,
 };
@@ -5211,6 +5215,15 @@ function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
     } else {
       registryState.partitionBySubject = new Map();
     }
+    if (Array.isArray(registryState.valueSubjects)) {
+      registryState.valueSubjects = [];
+    }
+    if (registryState.topicDetailsByTopic instanceof Map) {
+      registryState.topicDetailsByTopic.clear();
+    } else {
+      registryState.topicDetailsByTopic = new Map();
+    }
+    registryState.topicBundleLoadedAt = 0;
   }
 
   if (kafkaTopicIsSelect) {
@@ -5404,6 +5417,11 @@ function applyKafkaTopicSuggestionForSubject(subject) {
       subject: subjectKey,
       autoSelect: false,
     });
+    if (isKafkaProducer) {
+      updateSubjectsForTopic(suggestion, { autoSelect: true }).catch((err) => {
+        console.error("Failed to prepare subjects for topic:", err);
+      });
+    }
     return;
   }
 
@@ -5434,8 +5452,18 @@ function applyKafkaTopicSuggestionForSubject(subject) {
   ) {
     kafkaTopicInput.value = suggestion;
     refreshKafkaPartitionForTopicInput({ subject: subjectKey });
+    if (isKafkaProducer) {
+      updateSubjectsForTopic(suggestion, { autoSelect: true }).catch((err) => {
+        console.error("Failed to prepare subjects for topic:", err);
+      });
+    }
   } else {
     refreshKafkaPartitionForTopicInput({ subject: subjectKey });
+    if (isKafkaProducer) {
+      updateSubjectsForTopic(suggestion, { autoSelect: true }).catch((err) => {
+        console.error("Failed to prepare subjects for topic:", err);
+      });
+    }
   }
 
   if (kafkaTopicList) {
@@ -5576,6 +5604,14 @@ if (kafkaTopicInput && typeof kafkaTopicInput.addEventListener === "function") {
   }
   kafkaTopicInput.addEventListener("change", () => {
     refreshKafkaPartitionForTopicInput();
+    if (isKafkaProducer) {
+      const nextTopic = getSelectedKafkaTopic();
+      updateSubjectsForTopic(nextTopic || "", { autoSelect: true }).catch(
+        (err) => {
+          console.error("Failed to prepare subjects for topic:", err);
+        },
+      );
+    }
     if (isKafkaConsumer) {
       consumerState.awaitingNextRecord = false;
       const nextTopic = getSelectedKafkaTopic();
@@ -7063,11 +7099,12 @@ async function handleLoadResponse(res) {
     );
 
     if (shouldRefreshTopics) {
-      refreshKafkaTopics(metadataSubject ? [metadataSubject] : undefined).catch(
-        (err) => {
-          console.error("Failed to refresh Kafka topics:", err);
-        },
-      );
+      fetchKafkaTopicBundle({
+        subjects: metadataSubject ? [metadataSubject] : undefined,
+        resetTopics: false,
+      }).catch((err) => {
+        console.error("Failed to refresh Kafka topics:", err);
+      });
     } else if (metadataSubject) {
       applyKafkaTopicSuggestionForSubject(metadataSubject);
     }
@@ -7173,6 +7210,9 @@ const {
   updateSchemaMetadataDisplay,
   resetRegistryWorkflow,
   refreshKafkaTopics,
+  fetchKafkaTopicBundle,
+  fetchTopicDetails,
+  updateSubjectsForTopic,
   updateClientLoadButtonState,
   storeRegistryTopicsFromResponse,
   setRegistrySchemaSelectValue,
@@ -7219,6 +7259,7 @@ const {
     resetKafkaPartitionSelect,
     handleLoadResponse,
     escapeHtml,
+    recordHttpDebugEntry,
   },
   constants: {
     CONSUMER_NEXT_AUTO_POLL_DELAY_MS,
