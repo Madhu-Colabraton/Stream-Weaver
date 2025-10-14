@@ -113,7 +113,10 @@ def _schema_declares_key(payload: Mapping[str, Any]) -> bool:
                         "usage",
                         "type",
                     }:
-                        if isinstance(value, str) and value.strip().lower() in {"key", "keys"}:
+                        if isinstance(value, str) and value.strip().lower() in {
+                            "key",
+                            "keys",
+                        }:
                             return True
                 if _search(value, seen):
                     return True
@@ -347,9 +350,7 @@ def _start_worker(
                 with state.lock:
                     topics_snapshot = list(state.pending_topics)
                     generic_snapshot = (
-                        []
-                        if topics_snapshot
-                        else list(state.pending_generic_subjects)
+                        [] if topics_snapshot else list(state.pending_generic_subjects)
                     )
 
                 if not topics_snapshot and not generic_snapshot:
