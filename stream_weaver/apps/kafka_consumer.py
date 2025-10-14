@@ -1901,6 +1901,15 @@ def index():
         "session": safe_url("kafka_registry_schema_viewer.create_session"),
         "subjects": safe_url("kafka_registry_schema_viewer.list_subjects"),
         "topics": safe_url("kafka_consumer.list_topics"),
+        "topic_details": safe_url("kafka_producer.topic_details", topic="__TOPIC__"),
+        "subject_schemas": safe_url(
+            "kafka_producer.subject_schema_metadata", subject="__SUBJECT__"
+        ),
+        "subject_schema_version": safe_url(
+            "kafka_producer.subject_schema_version",
+            subject="__SUBJECT__",
+            version="__VERSION__",
+        ),
         "versions": safe_url(
             "kafka_registry_schema_viewer.list_subject_versions",
             subject="__SUBJECT__",
