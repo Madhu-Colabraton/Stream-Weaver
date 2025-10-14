@@ -170,9 +170,7 @@ def index():
         "session": url_for("kafka_registry_schema_viewer.create_session"),
         "subjects": url_for("kafka_registry_schema_viewer.list_subjects"),
         "topics": url_for("kafka_producer.list_topics"),
-        "topic_details": url_for(
-            "kafka_producer.topic_details", topic="__TOPIC__"
-        ),
+        "topic_details": url_for("kafka_producer.topic_details", topic="__TOPIC__"),
         "subject_schemas": url_for(
             "kafka_producer.subject_schema_metadata", subject="__SUBJECT__"
         ),

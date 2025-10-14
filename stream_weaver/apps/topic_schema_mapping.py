@@ -63,7 +63,9 @@ class SubjectSchemaSnapshot:
         if self.latest:
             latest_payload = self.latest.to_payload()
         version_numbers = sorted(self.versions)
-        version_details = [self.versions[number].to_payload() for number in version_numbers]
+        version_details = [
+            self.versions[number].to_payload() for number in version_numbers
+        ]
         return {
             "subject": self.subject,
             "versions": version_numbers,
@@ -98,9 +100,12 @@ class TopicSchemaMappingSnapshot:
             "subject_topics": dict(self.subject_topics),
             "topic_partitions": dict(self.topic_partitions),
             "subject_topic_candidates": dict(self.subject_candidates),
-            "topic_subjects": {topic: list(subjects) for topic, subjects in self.topic_subjects.items()},
+            "topic_subjects": {
+                topic: list(subjects) for topic, subjects in self.topic_subjects.items()
+            },
             "topic_strategies": {
-                topic: dict(strategies) for topic, strategies in self.topic_strategies.items()
+                topic: dict(strategies)
+                for topic, strategies in self.topic_strategies.items()
             },
             "subject_strategies": dict(self.subject_strategies),
             "key_subjects": list(self.key_subjects),
@@ -138,7 +143,9 @@ class TopicSchemaMappingService:
         self._shutdown = False
 
     # -------- Worker lifecycle --------
-    def ensure_session(self, session_id: str, session: SchemaRegistrySessionProtocol) -> None:
+    def ensure_session(
+        self, session_id: str, session: SchemaRegistrySessionProtocol
+    ) -> None:
         """Ensure state exists for ``session_id`` and worker thread is running."""
 
         with self._lock:
@@ -179,7 +186,9 @@ class TopicSchemaMappingService:
             )
             if not normalized_subjects:
                 normalized_subjects = None
-        self._tasks.put(_MappingTask(session_id=session_id, subjects=normalized_subjects))
+        self._tasks.put(
+            _MappingTask(session_id=session_id, subjects=normalized_subjects)
+        )
 
     def drop_session(self, session_id: str) -> None:
         """Remove a session from the mapping cache."""
@@ -222,7 +231,9 @@ class TopicSchemaMappingService:
             or None
         )
 
-        snapshot, schema_updates = self._build_snapshot(session, session_id, normalized_subjects)
+        snapshot, schema_updates = self._build_snapshot(
+            session, session_id, normalized_subjects
+        )
 
         context = self._contexts.get(session_id)
         if context is not None:
@@ -241,9 +252,7 @@ class TopicSchemaMappingService:
         with context.lock:
             return context.snapshot
 
-    def get_topic_details(
-        self, session_id: str, topic: str
-    ) -> Dict[str, Any] | None:
+    def get_topic_details(self, session_id: str, topic: str) -> Dict[str, Any] | None:
         """Return cached metadata for ``topic``."""
 
         snapshot = self.get_snapshot(session_id)
@@ -256,7 +265,9 @@ class TopicSchemaMappingService:
         strategies = snapshot.topic_strategies.get(topic_key, {})
         partition_count = snapshot.topic_partitions.get(topic_key)
         is_generic = topic_key in snapshot.generic_topics
-        key_subjects = [subject for subject in subjects if subject in snapshot.key_subjects]
+        key_subjects = [
+            subject for subject in subjects if subject in snapshot.key_subjects
+        ]
         return {
             "topic": topic_key,
             "subjects": subjects,
@@ -616,7 +627,9 @@ class TopicSchemaMappingService:
         topic_strategies: Dict[str, Dict[str, str]] = {}
         for subject, topic in chosen_topics.items():
             topic_subjects.setdefault(topic, []).append(subject)
-            topic_strategies.setdefault(topic, {})[subject] = subject_strategies.get(subject, "")
+            topic_strategies.setdefault(topic, {})[subject] = subject_strategies.get(
+                subject, ""
+            )
 
         for subject_list in topic_subjects.values():
             subject_list.sort()
@@ -662,10 +675,14 @@ class TopicSchemaMappingService:
         if not isinstance(client_properties, Mapping):
             return []
         topics: set[str] = set()
-        default_topic = client_properties.get("streamweaver.producer.topic") or client_properties.get("topic")
+        default_topic = client_properties.get(
+            "streamweaver.producer.topic"
+        ) or client_properties.get("topic")
         if isinstance(default_topic, str) and default_topic.strip():
             topics.add(default_topic.strip())
-        env_default = getattr(self._transport, "_env", {}).get("STREAM_WEAVER_KAFKA_TOPIC")
+        env_default = getattr(self._transport, "_env", {}).get(
+            "STREAM_WEAVER_KAFKA_TOPIC"
+        )
         if isinstance(env_default, str) and env_default.strip():
             topics.add(env_default.strip())
         return sorted(topics)
