@@ -61,28 +61,6 @@
 
     <section class="topbar">
       <div class="leftcluster">
-        <span class="bar-label">Schema Registry ⇒ Subjects:</span>
-        <label for="registrySubject" class="visually-hidden">Subject</label>
-        <select id="registrySubject" disabled aria-disabled="true">
-          <option value="" selected disabled>Connect to list subjects…</option>
-          {% for subject in subjects %}
-          <option value="{{ subject }}">{{ subject }}</option>
-          {% endfor %}
-        </select>
-        <span class="bar-label">Schemas:</span>
-        <label for="registrySchema" class="visually-hidden">Schema</label>
-        <select id="registrySchema" disabled aria-disabled="true">
-          <option value="" selected disabled>Select schema…</option>
-        </select>
-        <span id="registrySchemaMeta" class="schema-meta" aria-disabled="true">
-          <span class="schema-meta-id">ID: Not available</span>
-          <span class="schema-meta-version">Version: Not available</span>
-        </span>
-      </div>
-    </section>
-
-    <section class="topbar">
-      <div class="leftcluster">
         <span class="bar-label">Kafka Topic</span>
         <label for="kafkaTopic" class="visually-hidden">Kafka topic</label>
         <select id="kafkaTopic" disabled>
@@ -109,6 +87,28 @@
         </select>
         <button id="btnSubscribe" class="primary" disabled>Subscribe</button>
         <button id="btnNext" class="secondary" disabled>Next</button>
+      </div>
+    </section>
+
+    <section class="topbar">
+      <div class="leftcluster">
+        <span class="bar-label">Schema Registry ⇒ Subjects:</span>
+        <label for="registrySubject" class="visually-hidden">Subject</label>
+        <select id="registrySubject" disabled aria-disabled="true">
+          <option value="" selected disabled>Connect to list subjects…</option>
+          {% for subject in subjects %}
+          <option value="{{ subject }}">{{ subject }}</option>
+          {% endfor %}
+        </select>
+        <span class="bar-label">Schemas:</span>
+        <label for="registrySchema" class="visually-hidden">Schema</label>
+        <select id="registrySchema" disabled aria-disabled="true">
+          <option value="" selected disabled>Select schema…</option>
+        </select>
+        <span id="registrySchemaMeta" class="schema-meta" aria-disabled="true">
+          <span class="schema-meta-id">ID: Not available</span>
+          <span class="schema-meta-version">Version: Not available</span>
+        </span>
       </div>
     </section>
 

@@ -61,6 +61,7 @@
       resetKafkaPartitionSelect = noop,
       handleLoadResponse = asyncNoop,
       escapeHtml = (value) => String(value ?? ""),
+      recordHttpDebugEntry = null,
     } = helpers;
 
     const { CONSUMER_NEXT_AUTO_POLL_DELAY_MS = 60000 } = constants;
@@ -100,6 +101,113 @@
         .filter((value) => value.length > 0);
       return Array.from(new Set(values));
     })();
+
+    let registrySubjectFilterInput = null;
+
+    function applySubjectFilter(text) {
+      if (!registrySubjectSelect) return;
+      const normalizedText = typeof text === "string" ? text.trim().toLowerCase() : "";
+      safeRegistryState.subjectFilterText = normalizedText;
+      const options = Array.from(registrySubjectSelect.options || []);
+      options.forEach((option, index) => {
+        if (!option) return;
+        if (index === 0) {
+          option.hidden = false;
+          return;
+        }
+        const label = option.textContent || option.value || "";
+        const matches =
+          !normalizedText || label.toLowerCase().includes(normalizedText);
+        if (!matches && option.selected) {
+          option.hidden = false;
+        } else {
+          option.hidden = !matches;
+        }
+      });
+    }
+
+    function ensureRegistrySubjectFilter() {
+      if (!registrySubjectSelect) return null;
+      if (
+        registrySubjectFilterInput &&
+        typeof registrySubjectFilterInput === "object" &&
+        registrySubjectFilterInput !== null &&
+        (typeof registrySubjectFilterInput.isConnected === "boolean"
+          ? registrySubjectFilterInput.isConnected
+          : !!registrySubjectFilterInput.parentNode)
+      ) {
+        return registrySubjectFilterInput;
+      }
+
+      if (
+        typeof document !== "object" ||
+        document === null ||
+        typeof document.createElement !== "function"
+      ) {
+        return null;
+      }
+
+      const input = document.createElement("input");
+      input.type = "search";
+      input.id =
+        registrySubjectSelect.id && registrySubjectSelect.id !== ""
+          ? `${registrySubjectSelect.id}Filter`
+          : "registrySubjectFilter";
+      input.className = "subject-filter-input";
+      input.placeholder = "Filter subjects…";
+      input.setAttribute("aria-label", "Filter subjects");
+      input.setAttribute("autocomplete", "off");
+      input.setAttribute("role", "combobox");
+      input.setAttribute("aria-autocomplete", "list");
+      input.setAttribute("aria-controls", registrySubjectSelect.id || "");
+
+      input.addEventListener("input", (event) => {
+        applySubjectFilter(event.target?.value || "");
+      });
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          event.preventDefault();
+          input.value = "";
+          applySubjectFilter("");
+          return;
+        }
+        if (event.key === "Enter") {
+          const options = Array.from(registrySubjectSelect.options || []);
+          const firstMatch = options.find((option, index) => {
+            if (!option || index === 0 || option.hidden || option.disabled) {
+              return false;
+            }
+            const label = option.textContent || option.value || "";
+            return label
+              .toLowerCase()
+              .includes((input.value || "").trim().toLowerCase());
+          });
+          if (firstMatch) {
+            registrySubjectSelect.value = firstMatch.value;
+            const changeEvent = new Event("change", { bubbles: true });
+            registrySubjectSelect.dispatchEvent(changeEvent);
+          }
+        }
+      });
+
+      const parent = registrySubjectSelect.parentElement;
+      if (parent) {
+        parent.insertBefore(input, registrySubjectSelect);
+      } else if (registrySubjectSelect.previousSibling) {
+        registrySubjectSelect.parentNode?.insertBefore(
+          input,
+          registrySubjectSelect,
+        );
+      }
+
+      registrySubjectFilterInput = input;
+      if (safeRegistryState.subjectFilterText) {
+        input.value = safeRegistryState.subjectFilterText;
+        applySubjectFilter(safeRegistryState.subjectFilterText);
+      }
+      return input;
+    }
 
     function updateSchemaMetadataDisplay(metadata) {
       if (!registrySchemaMeta) return;
@@ -166,6 +274,53 @@
       }
       const trimmed = template.endsWith("/") ? template.slice(0, -1) : template;
       return `${trimmed}/${encoded}/versions`;
+    }
+
+    function buildSubjectSchemasEndpoint(subject) {
+      if (!subject || !apiEndpoints.subjectSchemas) return "";
+      const template = apiEndpoints.subjectSchemas;
+      const encoded = encodeURIComponent(subject);
+      if (template.includes("__SUBJECT__")) {
+        return template.replace("__SUBJECT__", encoded);
+      }
+      if (template.includes("{subject}")) {
+        return template.replace("{subject}", encoded);
+      }
+      const trimmed = template.endsWith("/") ? template.slice(0, -1) : template;
+      return `${trimmed}/${encoded}/schemas`;
+    }
+
+    function buildSubjectSchemaVersionEndpoint(subject, version) {
+      if (!subject || !version || !apiEndpoints.subjectSchemaVersion) return "";
+      const template = apiEndpoints.subjectSchemaVersion;
+      const encodedSubject = encodeURIComponent(subject);
+      const encodedVersion = encodeURIComponent(String(version));
+      let result = template;
+      if (result.includes("__SUBJECT__")) {
+        result = result.replace("__SUBJECT__", encodedSubject);
+      } else if (result.includes("{subject}")) {
+        result = result.replace("{subject}", encodedSubject);
+      }
+      if (result.includes("__VERSION__")) {
+        result = result.replace("__VERSION__", encodedVersion);
+      } else if (result.includes("{version}")) {
+        result = result.replace("{version}", encodedVersion);
+      }
+      return result;
+    }
+
+    function buildTopicDetailsEndpoint(topic) {
+      if (!topic || !apiEndpoints.topicDetails) return "";
+      const template = apiEndpoints.topicDetails;
+      const encoded = encodeURIComponent(topic);
+      if (template.includes("__TOPIC__")) {
+        return template.replace("__TOPIC__", encoded);
+      }
+      if (template.includes("{topic}")) {
+        return template.replace("{topic}", encoded);
+      }
+      const trimmed = template.endsWith("/") ? template.slice(0, -1) : template;
+      return `${trimmed}/${encoded}`;
     }
 
     function normalizeRegistryVersions(raw) {
@@ -632,7 +787,13 @@
           error: "Connect to the Schema Registry before listing versions.",
         };
       }
-      const endpointBase = buildSubjectVersionsEndpoint(subject);
+      let endpointBase = "";
+      if (isKafkaProducer && apiEndpoints.subjectSchemas) {
+        endpointBase = buildSubjectSchemasEndpoint(subject);
+      }
+      if (!endpointBase) {
+        endpointBase = buildSubjectVersionsEndpoint(subject);
+      }
       if (!endpointBase) {
         return {
           ok: false,
@@ -888,8 +1049,15 @@
       safeRegistryState.partitionBySubject = new Map();
       safeRegistryState.keySubjects = new Set();
       safeRegistryState.genericTopics = new Set();
+      safeRegistryState.valueSubjects = [];
+      safeRegistryState.topicDetailsByTopic = new Map();
+      safeRegistryState.subjectFilterText = "";
+      safeRegistryState.topicBundleLoadedAt = 0;
       safeRegistryState.registryIdentifier = "";
       safeRegistryState.droppedSubjects = new Map();
+      if (registrySubjectFilterInput) {
+        registrySubjectFilterInput.value = "";
+      }
       populateRegistrySubjects([]);
       resetRegistrySchemaSelect();
       clearUI();
@@ -1234,6 +1402,10 @@
           : null;
       const topicMap = new Map();
       const topicSubjectsMap = new Map();
+      const previousDetails =
+        safeRegistryState.topicDetailsByTopic instanceof Map
+          ? safeRegistryState.topicDetailsByTopic
+          : null;
       const topicCandidateMap = new Map();
 
       const ensureTopicSubjectSet = (topicKey) => {
@@ -1433,6 +1605,18 @@
       }
       safeRegistryState.keySubjects = keySubjectSet;
 
+      const valueSubjectsSource =
+        payload && typeof payload === "object"
+          ? payload.value_subjects || payload.valueSubjects
+          : null;
+      if (Array.isArray(valueSubjectsSource)) {
+        safeRegistryState.valueSubjects = valueSubjectsSource
+          .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
+          .filter((entry) => entry.length > 0);
+      } else {
+        safeRegistryState.valueSubjects = [];
+      }
+
       const genericTopicsSource =
         payload && typeof payload === "object"
           ? payload.generic_topics || payload.genericTopics
@@ -1446,6 +1630,30 @@
         });
       }
       safeRegistryState.genericTopics = genericTopicSet;
+
+      const topicDetailsMap = new Map();
+      topicSubjectsMap.forEach((subjectSet, topic) => {
+        const entries = subjectSet instanceof Set ? Array.from(subjectSet) : [];
+        const normalized = entries
+          .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
+          .filter((entry) => entry.length > 0)
+          .sort((a, b) => a.localeCompare(b));
+        if (normalized.length === 0) {
+          return;
+        }
+        const previousDetail = previousDetails?.get(topic);
+        const topicKeySubjects = normalized.filter((subject) =>
+          keySubjectSet.has(subject),
+        );
+        const detail = {
+          subjects: normalized,
+          keySubjects: topicKeySubjects,
+          isGeneric: genericTopicSet.has(topic),
+          hydrated: Boolean(previousDetail && previousDetail.hydrated),
+        };
+        topicDetailsMap.set(topic, detail);
+      });
+      safeRegistryState.topicDetailsByTopic = topicDetailsMap;
 
       const registryIdentifier =
         payload && typeof payload === "object"
@@ -1596,21 +1804,26 @@
           });
         }
       }
+
+      safeRegistryState.topicBundleLoadedAt = Date.now();
     }
 
-    async function refreshKafkaTopics(subjects) {
-      if (!usesKafkaWorkflow || !apiEndpoints.topics) return;
+    async function fetchKafkaTopicBundle(options = {}) {
+      if (!usesKafkaWorkflow || !apiEndpoints.topics) return { ok: false };
       if (!hasRegistrySession()) {
         resetKafkaTopicSuggestions({ clearInput: true });
-        return;
+        return { ok: false, reason: "no-session" };
       }
 
-      const subjectList = Array.isArray(subjects) ? subjects : [];
-      const normalizedSubjects = subjectList
-        .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
-        .filter((entry) => entry.length > 0);
+      const normalizedSubjects = Array.isArray(options.subjects)
+        ? options.subjects
+            .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
+            .filter((entry) => entry.length > 0)
+        : [];
 
-      resetKafkaTopicSuggestions({ clearInput: false });
+      if (options.resetTopics !== false) {
+        resetKafkaTopicSuggestions({ clearInput: false });
+      }
 
       if (isKafkaConsumer && consumerState) {
         consumerState.fetchingTopics = true;
@@ -1624,7 +1837,11 @@
 
       const endpoint = buildUrlWithParams(apiEndpoints.topics, params);
       if (!endpoint) {
-        return;
+        if (isKafkaConsumer && consumerState) {
+          consumerState.fetchingTopics = false;
+          syncConsumerControls();
+        }
+        return { ok: false, reason: "missing-endpoint" };
       }
 
       try {
@@ -1636,7 +1853,7 @@
           data = await res.json();
         } catch (err) {
           console.error("Failed to parse Kafka topics response JSON:", err);
-          return;
+          return { ok: false, error: err };
         }
 
         if (!res.ok) {
@@ -1645,17 +1862,357 @@
               ? data.error
               : "Failed to list Kafka topics.";
           console.error(message);
-          return;
+          return { ok: false, error: message };
         }
 
         storeRegistryTopicsFromResponse(data);
+        return { ok: true, data };
       } catch (err) {
         console.error("Failed to fetch Kafka topics:", err);
+        return { ok: false, error: err };
       } finally {
         if (isKafkaConsumer && consumerState) {
           consumerState.fetchingTopics = false;
           syncConsumerControls();
         }
+      }
+    }
+
+    async function refreshKafkaTopics(subjects) {
+      return fetchKafkaTopicBundle({ subjects });
+    }
+
+    async function fetchTopicDetails(topic, { force = false } = {}) {
+      if (!usesKafkaWorkflow || !apiEndpoints.topicDetails) {
+        return { ok: false, reason: "unsupported" };
+      }
+
+      const topicKey = typeof topic === "string" ? topic.trim() : "";
+      if (!topicKey) {
+        return { ok: false, reason: "missing-topic" };
+      }
+
+      const detailMap =
+        safeRegistryState.topicDetailsByTopic instanceof Map
+          ? safeRegistryState.topicDetailsByTopic
+          : new Map();
+      const existing = detailMap.get(topicKey);
+      if (existing && existing.hydrated && !force) {
+        return { ok: true, data: existing };
+      }
+
+      if (!hasRegistrySession()) {
+        return { ok: false, reason: "no-session" };
+      }
+
+      const endpoint = buildTopicDetailsEndpoint(topicKey);
+      if (!endpoint) {
+        return { ok: false, reason: "missing-endpoint" };
+      }
+
+      const url = buildUrlWithParams(endpoint, {
+        session: safeRegistryState.sessionId,
+      });
+      if (!url) {
+        return { ok: false, reason: "missing-session" };
+      }
+
+      try {
+        const res = await fetch(url, { headers: { Accept: "application/json" } });
+        let payload = null;
+        try {
+          payload = await res.json();
+        } catch (err) {
+          console.error("Failed to parse topic details response JSON:", err);
+          return { ok: false, error: err };
+        }
+
+        if (!res.ok) {
+          const message =
+            payload && typeof payload === "object" && payload.error
+              ? payload.error
+              : "Failed to load topic details.";
+          console.error(message);
+          return { ok: false, error: message };
+        }
+
+        const subjects = Array.isArray(payload.subjects)
+          ? payload.subjects
+              .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
+              .filter((entry) => entry.length > 0)
+          : [];
+        const keySubjects = Array.isArray(payload.key_subjects || payload.keySubjects)
+          ? (payload.key_subjects || payload.keySubjects)
+              .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
+              .filter((entry) => entry.length > 0)
+          : [];
+        const isGeneric = Boolean(payload.is_generic || payload.isGeneric);
+        const detail = {
+          topic: topicKey,
+          subjects,
+          keySubjects,
+          strategies:
+            payload && typeof payload.strategies === "object"
+              ? { ...payload.strategies }
+              : {},
+          partitionCount: payload.partition_count || payload.partitionCount || null,
+          isGeneric,
+          hydrated: true,
+        };
+
+        detailMap.set(topicKey, detail);
+        safeRegistryState.topicDetailsByTopic = detailMap;
+
+        if (!(safeRegistryState.keySubjects instanceof Set)) {
+          safeRegistryState.keySubjects = new Set();
+        }
+        keySubjects.forEach((subjectKey) => {
+          if (typeof subjectKey === "string" && subjectKey.trim()) {
+            safeRegistryState.keySubjects.add(subjectKey.trim());
+          }
+        });
+
+        if (Number.isFinite(detail.partitionCount)) {
+          if (!(safeRegistryState.topicPartitions instanceof Map)) {
+            safeRegistryState.topicPartitions = new Map();
+          }
+          safeRegistryState.topicPartitions.set(topicKey, detail.partitionCount);
+        }
+
+        return { ok: true, data: detail };
+      } catch (err) {
+        console.error("Failed to fetch topic details:", err);
+        return { ok: false, error: err };
+      }
+    }
+
+    async function updateSubjectsForTopic(topic, options = {}) {
+      if (!usesKafkaWorkflow || !registrySubjectSelect) {
+        return null;
+      }
+
+      const topicKey = typeof topic === "string" ? topic.trim() : "";
+
+      if (!topicKey) {
+        if (!options.preserveList) {
+          const fallbackSubjects = initialRegistrySubjects.length
+            ? initialRegistrySubjects.slice()
+            : [];
+          safeRegistryState.subjectFilterText = "";
+          if (registrySubjectFilterInput) {
+            registrySubjectFilterInput.value = "";
+          }
+          populateRegistrySubjects(fallbackSubjects, { allowWhenInactive: true });
+        }
+        return null;
+      }
+
+      ensureRegistrySubjectFilter();
+
+      const detailMap =
+        safeRegistryState.topicDetailsByTopic instanceof Map
+          ? safeRegistryState.topicDetailsByTopic
+          : new Map();
+      let detail = detailMap.get(topicKey) || null;
+
+      if (!detail || options.forceFetch) {
+        const outcome = await fetchTopicDetails(topicKey, {
+          force: Boolean(options.forceFetch),
+        });
+        if (outcome && outcome.ok && outcome.data) {
+          detail = outcome.data;
+        } else if (!detail) {
+          detail = outcome && outcome.data ? outcome.data : null;
+        }
+      }
+
+      let subjectList = Array.isArray(detail?.subjects)
+        ? detail.subjects.slice()
+        : [];
+
+      if (subjectList.length === 0) {
+        const inverse =
+          safeRegistryState.subjectByTopic instanceof Map
+            ? safeRegistryState.subjectByTopic
+            : null;
+        if (inverse && inverse.has(topicKey)) {
+          const entry = inverse.get(topicKey);
+          if (entry instanceof Set) {
+            subjectList = Array.from(entry);
+          } else if (Array.isArray(entry)) {
+            subjectList = entry.slice();
+          } else if (typeof entry === "string") {
+            subjectList = [entry];
+          }
+        }
+      }
+
+      subjectList = subjectList
+        .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
+        .filter((entry) => entry.length > 0);
+
+      const genericTopicSet =
+        safeRegistryState.genericTopics instanceof Set
+          ? safeRegistryState.genericTopics
+          : new Set();
+      const isGenericTopic = Boolean(detail?.isGeneric || genericTopicSet.has(topicKey));
+
+      if (
+        (isGenericTopic || subjectList.length === 0) &&
+        Array.isArray(safeRegistryState.valueSubjects) &&
+        safeRegistryState.valueSubjects.length > 0
+      ) {
+        subjectList = safeRegistryState.valueSubjects.slice();
+      }
+
+      if (subjectList.length === 0 && initialRegistrySubjects.length > 0) {
+        subjectList = initialRegistrySubjects.slice();
+      }
+
+      subjectList.sort((a, b) => a.localeCompare(b));
+
+      if (!options.keepFilter) {
+        safeRegistryState.subjectFilterText = "";
+        if (registrySubjectFilterInput) {
+          registrySubjectFilterInput.value = "";
+        }
+      }
+
+      const previousSubject =
+        typeof safeRegistryState.selectedSubject === "string"
+          ? safeRegistryState.selectedSubject.trim()
+          : "";
+
+      populateRegistrySubjects(subjectList, {
+        allowWhenInactive: true,
+      });
+
+      let targetSubject = "";
+      if (options.autoSelect !== false && subjectList.length === 1) {
+        [targetSubject] = subjectList;
+      } else if (previousSubject && subjectList.includes(previousSubject)) {
+        targetSubject = previousSubject;
+      }
+
+      if (registrySubjectSelect) {
+        if (targetSubject) {
+          const alreadySelected =
+            registrySubjectSelect.value === targetSubject &&
+            previousSubject === targetSubject;
+          registrySubjectSelect.value = targetSubject;
+          safeRegistryState.selectedSubject = targetSubject;
+          safeRegistryState.subjectManuallySelected = false;
+          if (!alreadySelected) {
+            const changeEvent = new Event("change", { bubbles: true });
+            registrySubjectSelect.dispatchEvent(changeEvent);
+          }
+        } else {
+          registrySubjectSelect.value = "";
+        }
+      }
+
+      return detail;
+    }
+
+    async function hydrateSchemaVersionMetadata(subject, version) {
+      const normalizedSubject =
+        typeof subject === "string" && subject.trim() ? subject.trim() : "";
+      if (!normalizedSubject || !hasRegistrySession()) {
+        return { ok: false, reason: "missing-context" };
+      }
+
+      let targetVersion =
+        version !== undefined && version !== null ? String(version) : "";
+      if (!targetVersion) {
+        targetVersion = safeRegistryState.selectedVersion || "";
+      }
+      if (!targetVersion) {
+        return { ok: false, reason: "missing-version" };
+      }
+
+      const available = Array.isArray(safeRegistryState.availableVersions)
+        ? safeRegistryState.availableVersions.slice()
+        : [];
+      if (targetVersion === "latest") {
+        const latest = available[available.length - 1];
+        if (latest !== undefined) {
+          targetVersion = String(latest);
+        }
+      }
+
+      const numericVersion = Number.parseInt(String(targetVersion), 10);
+      if (!Number.isFinite(numericVersion)) {
+        return { ok: false, reason: "invalid-version" };
+      }
+
+      const existingDetail = (() => {
+        const details = Array.isArray(safeRegistryState.versionDetails)
+          ? safeRegistryState.versionDetails
+          : [];
+        return details.find((entry) => entry?.version === numericVersion) || null;
+      })();
+
+      if (
+        existingDetail &&
+        normalizeSchemaIdValue(existingDetail.schemaId ?? existingDetail.id)
+      ) {
+        return { ok: true, detail: existingDetail };
+      }
+
+      const endpointBase = buildSubjectSchemaVersionEndpoint(
+        normalizedSubject,
+        numericVersion,
+      );
+      if (!endpointBase) {
+        return { ok: false, reason: "missing-endpoint" };
+      }
+
+      const endpoint = buildUrlWithParams(endpointBase, {
+        session: safeRegistryState.sessionId,
+      });
+      if (!endpoint) {
+        return { ok: false, reason: "missing-session" };
+      }
+
+      try {
+        const res = await fetch(endpoint, { headers: { Accept: "application/json" } });
+        let payload = null;
+        try {
+          payload = await res.json();
+        } catch (err) {
+          console.error("Failed to parse subject version response JSON:", err);
+          return { ok: false, error: err };
+        }
+
+        if (!res.ok) {
+          const message =
+            payload && typeof payload === "object" && payload.error
+              ? payload.error
+              : "Failed to load schema metadata.";
+          console.error(message);
+          return { ok: false, error: message };
+        }
+
+        const detail = buildVersionDetailFromMetadata(payload) || {
+          version: numericVersion,
+          schemaId: payload?.id ?? payload?.schema_id ?? null,
+          schemaType: payload?.schema_type ?? null,
+          name: payload?.metadata?.name ?? null,
+        };
+
+        const versions = available.includes(numericVersion)
+          ? available
+          : [...available, numericVersion].sort((a, b) => a - b);
+        safeRegistryState.availableVersions = versions;
+        safeRegistryState.versionDetails = mergeRegistryVersionDetails(
+          safeRegistryState.versionDetails,
+          [detail],
+        );
+
+        return { ok: true, detail, payload };
+      } catch (err) {
+        console.error("Failed to fetch schema version metadata:", err);
+        return { ok: false, error: err };
       }
     }
 
@@ -1824,6 +2381,30 @@
             "ok",
           );
         }
+
+        if (usesKafkaWorkflow) {
+          const bundleResult = await fetchKafkaTopicBundle({ resetTopics: true });
+          if (isKafkaProducer && kafkaTopicInput) {
+            const currentTopic =
+              typeof kafkaTopicInput.value === "string"
+                ? kafkaTopicInput.value.trim()
+                : "";
+            if (currentTopic) {
+              updateSubjectsForTopic(currentTopic, {
+                autoSelect: true,
+                keepFilter: false,
+              }).catch((err) => {
+                console.error("Failed to prepare subjects for topic:", err);
+              });
+            } else if (bundleResult && bundleResult.ok) {
+              updateSubjectsForTopic("", { preserveList: false }).catch(
+                (err) => {
+                  console.error("Failed to reset subject list:", err);
+                },
+              );
+            }
+          }
+        }
       } catch (err) {
         console.error("Failed to create Schema Registry session:", err);
         setStatus(
@@ -1839,6 +2420,7 @@
 
     function populateRegistrySubjects(subjects, options = {}) {
       if (!registrySubjectSelect) return;
+      ensureRegistrySubjectFilter();
       const previous = registrySubjectSelect.value;
       const candidates = Array.isArray(subjects) ? subjects : [];
       const unique = Array.from(
@@ -1915,6 +2497,8 @@
         safeRegistryState.selectedSubject = "";
       }
 
+      applySubjectFilter(safeRegistryState.subjectFilterText || "");
+
       if (usesKafkaWorkflow) {
         if (!sessionActive || unique.length === 0) {
           resetKafkaTopicSuggestions({ clearInput: true });
@@ -1928,10 +2512,16 @@
             applyKafkaTopicSuggestionForSubject(
               safeRegistryState.selectedSubject,
             );
+            if (!safeRegistryState.topicBundleLoadedAt) {
+              fetchKafkaTopicBundle({ subjects: unique }).catch((err) => {
+                console.error("Failed to refresh Kafka topics:", err);
+              });
+            }
+          } else {
+            fetchKafkaTopicBundle({ subjects: unique }).catch((err) => {
+              console.error("Failed to refresh Kafka topics:", err);
+            });
           }
-          refreshKafkaTopics(unique).catch((err) => {
-            console.error("Failed to refresh Kafka topics:", err);
-          });
         }
       }
     }
@@ -2127,6 +2717,10 @@
         safeRegistryState.selectedVersion = requestedVersion;
       }
 
+      if (isKafkaProducer && apiEndpoints.subjectSchemaVersion) {
+        await hydrateSchemaVersionMetadata(subject, requestedVersion);
+      }
+
       clearUI();
       if (registrySchemaSelect) {
         registrySchemaSelect.disabled = true;
@@ -2187,6 +2781,7 @@
           allowWhenInactive: true,
         });
       }
+      ensureRegistrySubjectFilter();
       updateClientLoadButtonState();
 
       if (clientPropsInput) {
@@ -2316,6 +2911,9 @@
       updateSchemaMetadataDisplay,
       resetRegistryWorkflow,
       refreshKafkaTopics,
+      fetchKafkaTopicBundle,
+      fetchTopicDetails,
+      updateSubjectsForTopic,
       updateClientLoadButtonState,
       storeRegistryTopicsFromResponse,
       setRegistrySchemaSelectValue,
