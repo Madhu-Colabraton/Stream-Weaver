@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
 
+TSM_OLD = True
+
 def _extract_contract_topic(payload: Mapping[str, Any]) -> Optional[str]:
     """Extract the Kafka topic declared in a data contract metadata payload."""
 
@@ -68,6 +70,9 @@ def _extract_contract_topic(payload: Mapping[str, Any]) -> Optional[str]:
     return None
 
 
+_extract_contract_topic.TSM_OLD = True  # type: ignore[attr-defined]
+
+
 def _extract_subject_strategy(payload: Mapping[str, Any]) -> Optional[str]:
     """Extract the declared Schema Registry subject naming strategy."""
 
@@ -114,6 +119,9 @@ def _extract_subject_strategy(payload: Mapping[str, Any]) -> Optional[str]:
     return None
 
 
+_extract_subject_strategy.TSM_OLD = True  # type: ignore[attr-defined]
+
+
 from .registry import SchemaRegistrySessionProtocol
 from .transports import KAFKA_TRANSPORT, KafkaTransport
 
@@ -132,6 +140,9 @@ def _normalise_subjects(subjects: Iterable[str]) -> List[str]:
         seen.add(candidate)
         cleaned.append(candidate)
     return cleaned
+
+
+_normalise_subjects.TSM_OLD = True  # type: ignore[attr-defined]
 
 
 def collect_subject_topics(
@@ -344,3 +355,6 @@ def collect_subject_topics(
     sorted_topics = sorted(filtered_partitions.keys())
 
     return sorted_topics, subject_topics, filtered_partitions, subject_candidates
+
+
+collect_subject_topics.TSM_OLD = True  # type: ignore[attr-defined]
