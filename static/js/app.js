@@ -80,6 +80,16 @@ const registryIntegrationFallback = {
       details: [],
     }),
     findVersionForSchemaId: () => null,
+    resolveSubjectVersionForSchemaId: () => null,
+    normalizeCandidateList: () => [],
+    normalizeTopicSubjectRecords: () => [],
+    selectPrimarySubjectFromRecords: () => "",
+    applyConsumerTopicMetadata: () => ({
+      topic: "",
+      primarySubject: "",
+      records: [],
+    }),
+    fetchConsumerTopicMetadata: async () => ({ ok: false }),
   }),
 };
 
@@ -1305,6 +1315,7 @@ function syncConsumerControls() {
   const hasTopics =
     Array.isArray(registryState.availableTopics) &&
     registryState.availableTopics.length > 0;
+  const metadataPending = Boolean(consumerState.topicMetadataPending);
 
   if (kafkaTopicInput) {
     const disableTopic =
@@ -1312,7 +1323,8 @@ function syncConsumerControls() {
       consumerState.fetchingTopics ||
       consumerState.subscribed ||
       consumerState.pendingRequest ||
-      !hasTopics;
+      !hasTopics ||
+      metadataPending;
     kafkaTopicInput.disabled = disableTopic;
     if (disableTopic) {
       kafkaTopicInput.setAttribute("aria-disabled", "true");
@@ -1327,7 +1339,8 @@ function syncConsumerControls() {
       consumerState.fetchingTopics ||
       !topicValue ||
       consumerState.subscribed ||
-      consumerState.pendingRequest;
+      consumerState.pendingRequest ||
+      metadataPending;
     kafkaPartitionInput.disabled = disablePartition;
     if (disablePartition) {
       kafkaPartitionInput.setAttribute("aria-disabled", "true");
@@ -4606,6 +4619,7 @@ async function handleConsumerUnsubscribeEvent(event) {
     consumerState.canRequestNext = false;
     consumerState.awaitingNextRecord = false;
     consumerState.msgNotifiedToJS = false;
+    consumerState.topicMetadataPending = false;
     clearConsumerMessageBuffer();
 
     if (kafkaPartitionInput && typeof kafkaPartitionInput.value === "string") {
@@ -4641,6 +4655,7 @@ async function handleConsumerUnsubscribeEvent(event) {
     if (!consumerState.subscribed) {
       consumerState.canRequestNext = false;
       consumerState.awaitingNextRecord = false;
+      consumerState.topicMetadataPending = false;
     }
     syncConsumerControls();
   }
@@ -4878,6 +4893,7 @@ consumerState = {
   fetchingTopics: false,
   isAdvancing: false,
   pendingRequest: false,
+  topicMetadataPending: false,
   subscribedTopic: "",
   selectedTopic: "",
   selectedPartition: "",
@@ -4988,6 +5004,8 @@ const registryState = {
   topicBySubject: new Map(),
   subjectByTopic: new Map(),
   topicCandidatesBySubject: new Map(),
+  topicSubjectsByTopic: new Map(),
+  topicMetadataByTopic: new Map(),
   topicStrategies: new Map(),
   availableTopics: [],
   topicPartitions: new Map(),
@@ -5002,6 +5020,10 @@ const registryState = {
   topicBundleLoadedAt: 0,
   clientProperties: {},
   subjectManuallySelected: false,
+  valueSubjects: [],
+  keySubjects: [],
+  genericSubjects: [],
+  droppedSubjects: [],
 };
 
 // ---------- Kafka topic & partition helpers ----------
@@ -5602,7 +5624,7 @@ if (kafkaTopicInput && typeof kafkaTopicInput.addEventListener === "function") {
       refreshKafkaPartitionForTopicInput();
     });
   }
-  kafkaTopicInput.addEventListener("change", () => {
+  kafkaTopicInput.addEventListener("change", async () => {
     refreshKafkaPartitionForTopicInput();
     if (isKafkaProducer) {
       const nextTopic = getSelectedKafkaTopic();
@@ -5618,34 +5640,35 @@ if (kafkaTopicInput && typeof kafkaTopicInput.addEventListener === "function") {
       if (!consumerState.subscribed) {
         consumerState.selectedTopic = nextTopic;
       }
-      if (nextTopic) {
+
+      if (!resolvedSubject) {
         const inferredSubject = inferRegistrySubjectForTopic(nextTopic);
-        if (inferredSubject) {
-          registryState.selectedSubject = inferredSubject;
-          registryState.subjectManuallySelected = false;
-          if (registrySubjectSelect) {
-            ensureSelectHasOption(registrySubjectSelect, inferredSubject);
-            registrySubjectSelect.value = inferredSubject;
-          }
-        } else if (registryState.subjectManuallySelected) {
-          if (
-            !registrySubjectMatchesTopic(
-              registryState.selectedSubject,
-              nextTopic,
-            )
-          ) {
-            registryState.selectedSubject = "";
-            if (registrySubjectSelect) {
-              registrySubjectSelect.value = "";
-            }
-          }
-          registryState.subjectManuallySelected = false;
+        resolvedSubject = inferredSubject || "";
+      }
+
+      if (resolvedSubject) {
+        registryState.selectedSubject = resolvedSubject;
+        registryState.subjectManuallySelected = false;
+        if (registrySubjectSelect) {
+          ensureSelectHasOption(registrySubjectSelect, resolvedSubject);
+          registrySubjectSelect.value = resolvedSubject;
         }
       } else if (registryState.subjectManuallySelected) {
+        if (
+          !registrySubjectMatchesTopic(registryState.selectedSubject, nextTopic)
+        ) {
+          registryState.selectedSubject = "";
+          if (registrySubjectSelect) {
+            registrySubjectSelect.value = "";
+          }
+        }
         registryState.subjectManuallySelected = false;
       }
-      syncConsumerControls();
+    } else if (registryState.subjectManuallySelected) {
+      registryState.subjectManuallySelected = false;
     }
+
+    syncConsumerControls();
   });
 }
 
@@ -7221,6 +7244,11 @@ const {
   ensureSubjectSchemaMetadata,
   findVersionForSchemaId,
   resolveSubjectVersionForSchemaId,
+  normalizeCandidateList,
+  normalizeTopicSubjectRecords,
+  selectPrimarySubjectFromRecords,
+  applyConsumerTopicMetadata,
+  fetchConsumerTopicMetadata,
 } = createRegistryIntegration({
   apiEndpoints: API_ENDPOINTS,
   registryState,
@@ -7273,6 +7301,11 @@ if (typeof globalThis === "object" && globalThis !== null) {
   globalThis.updateClientLoadButtonState = updateClientLoadButtonState;
   globalThis.storeRegistryTopicsFromResponse = storeRegistryTopicsFromResponse;
   globalThis.setRegistrySchemaSelectValue = setRegistrySchemaSelectValue;
+  globalThis.normalizeCandidateList = normalizeCandidateList;
+  globalThis.normalizeTopicSubjectRecords = normalizeTopicSubjectRecords;
+  globalThis.selectPrimarySubjectFromRecords = selectPrimarySubjectFromRecords;
+  globalThis.applyConsumerTopicMetadata = applyConsumerTopicMetadata;
+  globalThis.fetchConsumerTopicMetadata = fetchConsumerTopicMetadata;
 }
 
 initializeRegistryIntegration();
@@ -7289,6 +7322,7 @@ function clearUI() {
     consumerState.partitionManuallySelected = false;
     consumerState.canRequestNext = false;
     consumerState.awaitingNextRecord = false;
+    consumerState.topicMetadataPending = false;
   }
   updateSchemaMetadataDisplay(null);
   if (typeof renderMergedFormTree === "function") {

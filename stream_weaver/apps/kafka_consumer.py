@@ -38,6 +38,7 @@ from stream_weaver.core import (
     FieldValidationError,
     SchemaProcessingError,
     SchemaSource,
+    SchemaWorkflow,
 )
 
 from .json_utils import json_safe_data
@@ -45,9 +46,10 @@ from .registry import (
     SESSION_STORE,
     SchemaRegistryConnectionError,
     SchemaRegistryError,
+    extract_schema_display_name,
 )
 from .session_helpers import extract_session_id, resolve_session_from_query
-from .topics import collect_subject_topics
+from .topic_mapping import build_topic_subject_mapping, request_subject_schema
 from .transports import KAFKA_TRANSPORT, TRANSPORT
 from .workflows import ConsumerWorkflow
 
@@ -109,6 +111,163 @@ def _log_consumer_warning(message: str) -> None:
         logger = getattr(current_app, "logger", None)
         if logger is not None:
             logger.warning(message)
+
+
+def _format_candidate_entries(
+    entries: Iterable[Any],
+) -> List[Dict[str, str]]:
+    formatted: List[Dict[str, str]] = []
+    for raw_entry in entries:
+        if isinstance(raw_entry, Mapping):
+            topic_value = raw_entry.get("topic")
+            strategy_value = raw_entry.get("strategy")
+        else:
+            try:
+                topic_value, strategy_value = raw_entry  # type: ignore[misc]
+            except Exception:  # pragma: no cover - defensive
+                continue
+        topic_text = str(topic_value or "").strip()
+        if not topic_text:
+            continue
+        strategy_text = str(strategy_value or "").strip()
+        formatted.append({"topic": topic_text, "strategy": strategy_text})
+    return formatted
+
+
+def _normalise_topic_subject_records(
+    entries: Sequence[Mapping[str, Any]] | None,
+) -> List[Dict[str, Any]]:
+    normalised: List[Dict[str, Any]] = []
+    if not entries:
+        return normalised
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            continue
+        subject = entry.get("subject")
+        if not isinstance(subject, str):
+            continue
+        subject_value = subject.strip()
+        if not subject_value:
+            continue
+        subject_type = str(entry.get("type") or "").strip()
+        qualifier = str(entry.get("qualifier") or "").strip()
+        strategy = str(entry.get("strategy") or "").strip()
+        candidates = _format_candidate_entries(entry.get("candidates") or [])
+        normalised.append(
+            {
+                "subject": subject_value,
+                "type": subject_type,
+                "qualifier": qualifier,
+                "strategy": strategy,
+                "candidates": candidates,
+            }
+        )
+    return normalised
+
+
+def _normalise_subject_candidates(
+    candidate_map: Mapping[str, Sequence[Tuple[str, str]]] | None,
+) -> Dict[str, List[Dict[str, str]]]:
+    if not candidate_map:
+        return {}
+    formatted: Dict[str, List[Dict[str, str]]] = {}
+    for subject, entries in candidate_map.items():
+        if not isinstance(subject, str):
+            continue
+        subject_key = subject.strip()
+        if not subject_key:
+            continue
+        formatted_entries = _format_candidate_entries(entries or [])
+        if formatted_entries:
+            formatted[subject_key] = formatted_entries
+    return formatted
+
+
+def _select_topic_primary_subject(
+    records: Sequence[Mapping[str, Any]] | None,
+) -> Optional[str]:
+    if not records:
+        return None
+    best_subject: Optional[str] = None
+    best_rank: Optional[Tuple[int, int, str]] = None
+
+    for entry in records:
+        subject = entry.get("subject")
+        if not isinstance(subject, str):
+            continue
+        candidate = subject.strip()
+        if not candidate:
+            continue
+        qualifier = str(entry.get("qualifier") or "").strip().lower()
+        qualifier_rank = (
+            0 if qualifier == "topic-found" else 1 if qualifier == "candidate" else 2
+        )
+        subject_type = str(entry.get("type") or "").strip().lower()
+        type_rank_map = {"value": 0, "key": 1, "generic": 2}
+        type_rank = type_rank_map.get(subject_type, 3)
+        rank_key = (qualifier_rank, type_rank, candidate)
+        if best_rank is None or rank_key < best_rank:
+            best_subject = candidate
+            best_rank = rank_key
+
+    return best_subject
+
+
+def _build_schema_metadata(
+    session_id: str,
+    subject: str,
+    schema_payload: Mapping[str, Any] | None,
+    *,
+    requested_version: Optional[str | int] = None,
+    scaffold: Mapping[str, Any] | None = None,
+    error: Optional[str] = None,
+) -> Dict[str, Any]:
+    metadata: Dict[str, Any] = {"subject": subject, "session": session_id}
+    if requested_version not in (None, "", "latest"):
+        metadata["requested_version"] = requested_version
+    if scaffold and isinstance(scaffold, Mapping):
+        metadata["scaffold"] = json_safe_data(scaffold)
+
+    available = isinstance(schema_payload, Mapping)
+    metadata["available"] = available
+
+    if available:
+        payload_subject = schema_payload.get("subject")
+        if isinstance(payload_subject, str) and payload_subject.strip():
+            metadata["subject"] = payload_subject.strip()
+
+        version_value = schema_payload.get("version")
+        if version_value is not None:
+            metadata["version"] = version_value
+
+        schema_id = schema_payload.get("id")
+        if schema_id is not None:
+            metadata["schema_id"] = schema_id
+
+        schema_type = schema_payload.get("schemaType")
+        if isinstance(schema_type, str) and schema_type.strip():
+            metadata["schema_type"] = schema_type.strip()
+
+        references = schema_payload.get("references")
+        if isinstance(references, list) and references:
+            metadata["references"] = json_safe_data(references)
+
+        schema_text = schema_payload.get("schema")
+        schema_name = extract_schema_display_name(
+            schema_text, metadata.get("schema_type")
+        )
+        if schema_name:
+            metadata["name"] = schema_name
+
+    if "version" not in metadata and isinstance(scaffold, Mapping):
+        latest = scaffold.get("latest")
+        if latest is not None:
+            metadata["version"] = latest
+
+    if error:
+        metadata["error"] = error
+
+    return metadata
 
 
 class _InMemoryKafkaMessage:
@@ -1069,6 +1228,9 @@ def _select_subject_for_topic(mapping: Dict[str, str], topic: str) -> Optional[s
     return sorted(candidates, key=_subject_priority)[0]
 
 
+_select_subject_for_topic.TSM_OLD = True  # type: ignore[attr-defined]
+
+
 def _build_schema_payload(subscription: SubscriptionState) -> Dict[str, Any]:
     return {
         "kind": subscription.kind,
@@ -1943,27 +2105,124 @@ def list_topics():
             requested_subjects.append(candidate)
 
     try:
-        topics, subject_topics, topic_partitions, topic_candidates = (
-            collect_subject_topics(
-                session, subjects=requested_subjects if requested_subjects else None
-            )
+        bundle = build_topic_subject_mapping(
+            session, subjects=requested_subjects if requested_subjects else None
         )
     except SchemaRegistryConnectionError:
         return jsonify(error=_SCHEMA_REGISTRY_CONNECTION_ERROR), 502
     except SchemaRegistryError as exc:
         return jsonify(error=str(exc)), 502
 
-    candidate_payload = {
-        subject: [{"topic": topic, "strategy": strategy} for topic, strategy in entries]
-        for subject, entries in (topic_candidates or {}).items()
+    subject_topics = dict(bundle.subject_topics)
+    candidate_payload = _normalise_subject_candidates(bundle.subject_candidates)
+    topic_subject_payload = {
+        topic: _normalise_topic_subject_records(entries)
+        for topic, entries in (bundle.topic_subjects or {}).items()
     }
 
     return jsonify(
         session=session_id,
-        topics=topics,
+        topics=bundle.topics,
         subject_topics=subject_topics,
-        topic_partitions=topic_partitions,
+        topic_partitions=bundle.topic_partitions,
         subject_topic_candidates=candidate_payload,
+        topic_subjects=topic_subject_payload,
+        value_subjects=bundle.value_subjects,
+        key_subjects=bundle.key_subjects,
+        generic_subjects=bundle.generic_subjects,
+        dropped_subjects=bundle.dropped_subjects,
+    )
+
+
+@kafka_consumer.get("/api/topic-subjects")
+def list_topic_subjects():
+    try:
+        session_id, session = resolve_session_from_query(SESSION_STORE)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+    topic = (request.args.get("topic") or "").strip()
+    if not topic:
+        return jsonify(error="Provide a Kafka topic to inspect."), 400
+
+    requested_version = request.args.get("version")
+    version_hint: Optional[str | int]
+    if requested_version in (None, "", "latest"):
+        version_hint = "latest"
+    else:
+        version_hint = requested_version
+
+    try:
+        bundle = build_topic_subject_mapping(session)
+    except SchemaRegistryConnectionError:
+        return jsonify(error=_SCHEMA_REGISTRY_CONNECTION_ERROR), 502
+    except SchemaRegistryError as exc:
+        return jsonify(error=str(exc)), 502
+
+    raw_records = bundle.topic_subjects.get(topic, [])
+    subject_records = _normalise_topic_subject_records(raw_records)
+
+    subjects_payload: List[Dict[str, Any]] = []
+    for record in subject_records:
+        subject = record.get("subject")
+        if not isinstance(subject, str) or not subject:
+            continue
+
+        schema_payload: Mapping[str, Any] | None = None
+        metadata_error: Optional[str] = None
+        try:
+            schema_payload = request_subject_schema(
+                session, subject, version=version_hint
+            )
+        except SchemaRegistryConnectionError:
+            metadata_error = _SCHEMA_REGISTRY_CONNECTION_ERROR
+        except SchemaRegistryError as exc:
+            metadata_error = str(exc)
+
+        scaffold = (
+            bundle.schema_scaffold.get(subject)
+            if isinstance(bundle.schema_scaffold, Mapping)
+            else None
+        )
+
+        schema_metadata = _build_schema_metadata(
+            session_id,
+            subject,
+            schema_payload if metadata_error is None else None,
+            requested_version=version_hint,
+            scaffold=scaffold if isinstance(scaffold, Mapping) else None,
+            error=metadata_error,
+        )
+
+        subject_entry = dict(record)
+        subject_entry["schema_metadata"] = schema_metadata
+        subjects_payload.append(subject_entry)
+
+    primary_subject = _select_topic_primary_subject(subject_records)
+
+    if not subjects_payload:
+        return (
+            jsonify(
+                error="No Schema Registry subjects are mapped to the requested topic.",
+                session=session_id,
+                topic=topic,
+                value_subjects=bundle.value_subjects,
+                key_subjects=bundle.key_subjects,
+                generic_subjects=bundle.generic_subjects,
+                dropped_subjects=bundle.dropped_subjects,
+            ),
+            404,
+        )
+
+    return jsonify(
+        session=session_id,
+        topic=topic,
+        primary_subject=primary_subject or "",
+        subjects=subjects_payload,
+        value_subjects=bundle.value_subjects,
+        key_subjects=bundle.key_subjects,
+        generic_subjects=bundle.generic_subjects,
+        dropped_subjects=bundle.dropped_subjects,
     )
 
 
@@ -2013,20 +2272,22 @@ def api_subscribe():
     version = payload.get("version")
 
     try:
-        topics, subject_topics, topic_partitions, _topic_candidates = (
-            collect_subject_topics(
-                session, subjects=[requested_subject] if requested_subject else None
-            )
+        bundle = build_topic_subject_mapping(
+            session, subjects=[requested_subject] if requested_subject else None
         )
     except SchemaRegistryConnectionError:
         return jsonify(error=_SCHEMA_REGISTRY_CONNECTION_ERROR), 502
     except SchemaRegistryError as exc:
         return jsonify(error=str(exc)), 502
 
-    inferred_subject = _select_subject_for_topic(subject_topics, topic)
+    topic_partitions = dict(bundle.topic_partitions)
+    topic_records = _normalise_topic_subject_records(
+        bundle.topic_subjects.get(topic, [])
+    )
+    inferred_subject = _select_topic_primary_subject(topic_records)
 
     if requested_subject:
-        mapped_topic = subject_topics.get(requested_subject)
+        mapped_topic = bundle.subject_topics.get(requested_subject)
         if not mapped_topic:
             return (
                 jsonify(error="Requested subject is not available for this session."),
@@ -2051,28 +2312,65 @@ def api_subscribe():
             404,
         )
 
+    partition_count = topic_partitions.get(topic)
     if (
         partition_value is not None
-        and isinstance(topic_partitions.get(topic), int)
-        and topic_partitions[topic] >= 0
-        and partition_value >= topic_partitions[topic]
+        and isinstance(partition_count, int)
+        and partition_count >= 0
+        and partition_value >= partition_count
     ):
         return (
             jsonify(error="Requested partition is not available for this topic."),
             400,
         )
 
-    metadata: Dict[str, Any] = {"subject": resolved_subject, "session": session_id}
-    if version not in (None, ""):
-        metadata["version"] = version
+    version_hint: Optional[str | int]
+    if version in (None, "", "latest"):
+        version_hint = "latest"
+    else:
+        version_hint = version
+
+    scaffold = (
+        bundle.schema_scaffold.get(resolved_subject)
+        if isinstance(bundle.schema_scaffold, Mapping)
+        else None
+    )
 
     try:
-        load_result = workflow.load(SchemaSource(metadata=metadata))
-    except (FetchError, SchemaProcessingError) as exc:
-        if isinstance(
-            getattr(exc, "__cause__", None), SchemaRegistryConnectionError
-        ) or ("failed to reach schema registry" in str(exc).lower()):
-            return jsonify(error=_SCHEMA_REGISTRY_CONNECTION_ERROR), 502
+        schema_payload = request_subject_schema(
+            session, resolved_subject, version=version_hint
+        )
+    except SchemaRegistryConnectionError:
+        return jsonify(error=_SCHEMA_REGISTRY_CONNECTION_ERROR), 502
+    except SchemaRegistryError as exc:
+        return jsonify(error=str(exc)), 502
+
+    if not isinstance(schema_payload, Mapping):
+        return (
+            jsonify(error="Schema metadata for the resolved subject is unavailable."),
+            502,
+        )
+
+    schema_text = schema_payload.get("schema")
+    if not isinstance(schema_text, str) or not schema_text:
+        return (
+            jsonify(error="Schema Registry response did not include schema content."),
+            502,
+        )
+
+    schema_metadata = _build_schema_metadata(
+        session_id,
+        resolved_subject,
+        schema_payload,
+        requested_version=version_hint,
+        scaffold=scaffold if isinstance(scaffold, Mapping) else None,
+    )
+
+    schema_source = SchemaSource(inline=schema_text, metadata=schema_metadata)
+
+    try:
+        load_result = SchemaWorkflow.load(workflow, schema_source)
+    except SchemaProcessingError as exc:
         return jsonify(error=str(exc)), 400
 
     enriched_metadata = dict(load_result.metadata or {})
