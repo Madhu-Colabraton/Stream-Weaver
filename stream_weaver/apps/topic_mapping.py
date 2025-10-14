@@ -729,9 +729,7 @@ def request_subject_schema(
     registry_id = _resolve_registry_identifier(session)
     state = _get_registry_state(registry_id)
     _register_session(state, session)
-    payload = _fetch_schema(
-        state, session, subject, version=version, strict=True
-    )
+    payload = _fetch_schema(state, session, subject, version=version, strict=True)
     _debug_dump(
         "12-request",
         {

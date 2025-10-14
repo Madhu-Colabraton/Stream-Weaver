@@ -199,7 +199,9 @@ def _select_topic_primary_subject(
         if not candidate:
             continue
         qualifier = str(entry.get("qualifier") or "").strip().lower()
-        qualifier_rank = 0 if qualifier == "topic-found" else 1 if qualifier == "candidate" else 2
+        qualifier_rank = (
+            0 if qualifier == "topic-found" else 1 if qualifier == "candidate" else 2
+        )
         subject_type = str(entry.get("type") or "").strip().lower()
         type_rank_map = {"value": 0, "key": 1, "generic": 2}
         type_rank = type_rank_map.get(subject_type, 3)
