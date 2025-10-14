@@ -113,21 +113,35 @@ Subscribe acknowledgements such as `"subscribed"` are treated as schema updates 
 
 ## Kafka topic resolution
 
-The Kafka producer transport resolves a target topic using the following precedence:
+The Kafka producer and consumer now delegate topic lookups to the **Topic Subject
+Mapping (TSM) routine**. TSM inspects the connected Schema Registry session,
+classifies the discovered subjects, and walks through every topic candidate that
+the transport can infer or that data contracts/configuration specify.
 
-1. **Explicit override** – A topic supplied by the caller always wins so that
-   manual inputs in the UI or API can bypass inference when necessary.
-2. **Schema Registry subject heuristics** – Subject names are inspected for
-   `-key`/`-value` suffixes, and
-   record-name fragments (`orders-com.example.Order` → `orders`).
-3. **Subject-specific configuration** – Environment variables shaped as
-   `STREAM_WEAVER_KAFKA_TOPIC_<SUBJECT>` (where `<SUBJECT>` is upper-cased and
-   converted to underscores) or client properties named
-   `streamweaver.producer.topic.<subject>`.
-4. **Producer defaults** – Client properties (`streamweaver.producer.topic` or
-   `topic`) followed by `STREAM_WEAVER_KAFKA_TOPIC`.
-5. **Topic prefixes** – Property `streamweaver.producer.topic_prefix` first,
-   falling back to `STREAM_WEAVER_KAFKA_TOPIC_PREFIX` and concatenating the
-   normalised subject (letters/numbers, dots, underscores, and hyphens).
+* **Key subjects** end in the configured key suffixes and are tracked separately
+  so that key/value pairs remain visible to the UI.
+* **Generic subjects** have no recognised suffix; they are still hydrated, but
+  the UI presents them as unqualified candidates until a topic is confirmed.
+* **Dropped subjects** are recorded when TSM cannot find a usable topic (for
+  example, because no partitions are reported or every candidate was filtered
+  out). Dropped entries remain in the payload so that operators can spot the
+  gaps and fill them in with manual overrides.
 
-Leave the topic input empty to rely entirely on automatic resolution.
+TSM returns a snapshot containing the chosen topic per subject, the list of
+candidates with their strategies (data-contract, configured, inferred), partition
+counts, and schema scaffolds. The snapshot is hydrated in two phases: the first
+five topics are resolved immediately and the remaining subjects are streamed to
+an asynchronous worker that fetches the latest schemas in the background.【F:stream_weaver/apps/topic_mapping.py†L249-L335】【F:stream_weaver/apps/topic_mapping.py†L588-L709】
+
+Both Kafka-facing UIs call `GET /kafka-producer/api/topics` (and the consumer
+variant at `/kafka-consumer/api/topics`) once a registry session is available.
+The response seeds the topic dropdown, caches the subject/topic map, and updates
+the status badges that label key, value, generic, or dropped subjects. When an
+operator focuses a specific topic, the UI follows up with
+`GET /kafka-producer/api/topics/<topic>` or `/kafka-consumer/api/topic-subjects`
+to retrieve the fully hydrated subject metadata, falling back to background
+worker results if the schema fetch is still in flight.【F:stream_weaver/apps/kafka_producer.py†L197-L318】【F:stream_weaver/apps/kafka_consumer.py†L2093-L2178】
+
+Legacy heuristics that pre-date TSM remain available behind `TSM_OLD` markers so
+we can validate the new pipeline in production and retire the flagged code paths
+once the rollout is complete.【F:stream_weaver/apps/topics.py†L7-L360】【F:stream_weaver/apps/kafka_consumer.py†L1231-L1233】
