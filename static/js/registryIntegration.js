@@ -1449,15 +1449,19 @@
           const topicKey = topic.trim();
           if (!topicKey) return;
 
-          const subjectList = Array.isArray(entries) ? entries : [entries];
-          subjectList.forEach((entry) => {
-            if (typeof entry !== "string") return;
-            const subjectKey = entry.trim();
+          const addSubjectMapping = (subjectKey) => {
             if (!subjectKey) return;
             addSubjectToTopic(topicKey, subjectKey);
             if (!topicMap.has(subjectKey)) {
               topicMap.set(subjectKey, topicKey);
             }
+          };
+
+          const subjectList = Array.isArray(entries) ? entries : [entries];
+          subjectList.forEach((entry) => {
+            if (typeof entry !== "string") return;
+            const subjectKey = entry.trim();
+            addSubjectMapping(subjectKey);
           });
 
           const normalisedEntries = normalizeTopicSubjectRecords(entries);
@@ -1467,11 +1471,7 @@
                 record && typeof record.subject === "string"
                   ? record.subject.trim()
                   : "";
-              if (!subjectKey) return;
-              addSubjectToTopic(topicKey, subjectKey);
-              if (!topicMap.has(subjectKey)) {
-                topicMap.set(subjectKey, topicKey);
-              }
+              addSubjectMapping(subjectKey);
             });
           }
 
