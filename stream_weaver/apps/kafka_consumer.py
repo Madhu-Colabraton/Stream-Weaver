@@ -38,7 +38,6 @@ from stream_weaver.core import (
     FieldValidationError,
     SchemaProcessingError,
     SchemaSource,
-    SchemaWorkflow,
 )
 
 from .json_utils import json_safe_data
@@ -50,6 +49,9 @@ from .registry import (
 )
 from .session_helpers import extract_session_id, resolve_session_from_query
 from .topic_mapping import build_topic_subject_mapping, request_subject_schema
+
+
+collect_subject_topics = build_topic_subject_mapping
 from .transports import KAFKA_TRANSPORT, TRANSPORT
 from .workflows import ConsumerWorkflow
 
@@ -2105,7 +2107,7 @@ def list_topics():
             requested_subjects.append(candidate)
 
     try:
-        bundle = build_topic_subject_mapping(
+        bundle = collect_subject_topics(
             session, subjects=requested_subjects if requested_subjects else None
         )
     except SchemaRegistryConnectionError:
@@ -2369,7 +2371,11 @@ def api_subscribe():
     schema_source = SchemaSource(inline=schema_text, metadata=schema_metadata)
 
     try:
-        load_result = SchemaWorkflow.load(workflow, schema_source)
+        load_result = workflow.load(schema_source)
+    except FetchError as exc:
+        if isinstance(exc.__cause__, SchemaRegistryConnectionError):
+            return jsonify(error=_SCHEMA_REGISTRY_CONNECTION_ERROR), 502
+        return jsonify(error=str(exc)), 502
     except SchemaProcessingError as exc:
         return jsonify(error=str(exc)), 400
 
