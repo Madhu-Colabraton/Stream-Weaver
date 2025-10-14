@@ -124,6 +124,7 @@ class TopicMappingBundle:
     generic_topics: List[str]
     subject_topics: Dict[str, str]
     topic_subjects: Dict[str, List[Dict[str, Any]]]
+    topic_partitions: Dict[str, int]
     value_subjects: List[str]
     key_subjects: List[str]
     generic_subjects: List[str]
@@ -209,6 +210,21 @@ def _fetch_schema(
     session: SchemaRegistrySessionProtocol,
     subject: str,
     version: Optional[str | int] = "latest",
+    *,
+    strict: bool = False,
+) -> Mapping[str, Any] | None:
+    return _fetch_schema_internal(
+        state, session, subject, version=version, strict=strict
+    )
+
+
+def _fetch_schema_internal(
+    state: _RegistryState,
+    session: SchemaRegistrySessionProtocol,
+    subject: str,
+    version: Optional[str | int] = "latest",
+    *,
+    strict: bool,
 ) -> Mapping[str, Any] | None:
     cache_key = (subject, _version_key(version))
     cached = state.schema_cache.get(cache_key)
@@ -217,9 +233,13 @@ def _fetch_schema(
 
     try:
         payload = session.get_schema(subject, version=version)
-    except SchemaRegistryError:
+    except SchemaRegistryError as exc:
+        if strict:
+            raise
         return None
-    except Exception:  # pragma: no cover - defensive guard
+    except Exception as exc:  # pragma: no cover - defensive guard
+        if strict:
+            raise
         return None
 
     _store_schema_payload(state, subject, version, payload)
@@ -375,7 +395,9 @@ def build_topic_subject_mapping(
         if subject in schema_payload_cache:
             schema_payload = schema_payload_cache[subject]
         else:
-            schema_payload = _fetch_schema(state, session, subject, version="latest")
+            schema_payload = _fetch_schema(
+                state, session, subject, version="latest", strict=False
+            )
             schema_payload_cache[subject] = schema_payload
 
         if isinstance(schema_payload, Mapping):
@@ -671,6 +693,7 @@ def build_topic_subject_mapping(
             topic: [dict(entry) for entry in entries]
             for topic, entries in state.topic_subjects.items()
         },
+        topic_partitions=dict(filtered_partitions),
         value_subjects=sorted(state.value_subjects),
         key_subjects=sorted(state.key_subjects),
         generic_subjects=sorted(state.generic_subjects),
@@ -706,7 +729,7 @@ def request_subject_schema(
     registry_id = _resolve_registry_identifier(session)
     state = _get_registry_state(registry_id)
     _register_session(state, session)
-    payload = _fetch_schema(state, session, subject, version=version)
+    payload = _fetch_schema(state, session, subject, version=version, strict=True)
     _debug_dump(
         "12-request",
         {
