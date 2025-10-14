@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from .registry import SchemaRegistryError, SchemaRegistrySessionProtocol
-from .topics import _extract_contract_topic, _extract_subject_strategy
+from .topics import _derive_subject_candidates, _extract_contract_topic
 from .transports import KAFKA_TRANSPORT, KafkaTransport
 
 __all__ = [
@@ -437,7 +437,6 @@ class TopicSchemaMappingService:
 
         for subject in subject_list:
             contract_topic_key: Optional[str] = None
-            subject_strategy: Optional[str] = None
             schema_snapshot = SubjectSchemaSnapshot(subject=subject)
 
             try:
@@ -449,7 +448,6 @@ class TopicSchemaMappingService:
                 contract_topic = _extract_contract_topic(schema_payload)
                 if isinstance(contract_topic, str) and contract_topic.strip():
                     contract_topic_key = contract_topic.strip()
-                subject_strategy = _extract_subject_strategy(schema_payload)
                 entry = self._build_schema_version_snapshot(schema_payload)
                 schema_snapshot.latest = entry
                 version_number = entry.version
@@ -477,54 +475,13 @@ class TopicSchemaMappingService:
                 seen_versions.add(number)
             schema_cache_updates[subject] = schema_snapshot
 
-            resolved_topic = transport.resolve_topic(
-                subject=subject,
-                client_properties=client_properties,
-                subject_strategy=subject_strategy,
+            inferred_candidates = _derive_subject_candidates(
+                subject, contract_topic=contract_topic_key
             )
-            configured_topic = None
-            if hasattr(transport, "_extract_configured_topic"):
-                try:
-                    configured_topic = transport._extract_configured_topic(  # type: ignore[attr-defined]
-                        subject, client_properties
-                    )
-                except Exception:
-                    configured_topic = None
-
-            inferred_candidates = transport.infer_topic_candidates(
-                subject, strategy=subject_strategy
-            )
-            formatted_candidates: CandidateList = []
-            seen_topics: set[str] = set()
-
-            if contract_topic_key:
-                formatted_candidates.append(
-                    {"topic": contract_topic_key, "strategy": "data-contract"}
-                )
-                seen_topics.add(contract_topic_key)
-
-            for topic_candidate, strategy in inferred_candidates:
-                topic_key = topic_candidate.strip()
-                if not topic_key or topic_key in seen_topics:
-                    continue
-                formatted_candidates.append({"topic": topic_key, "strategy": strategy})
-                seen_topics.add(topic_key)
-
-            if configured_topic and isinstance(configured_topic, str):
-                configured_key = configured_topic.strip()
-                if configured_key and configured_key not in seen_topics:
-                    formatted_candidates.append(
-                        {"topic": configured_key, "strategy": "configured"}
-                    )
-                    seen_topics.add(configured_key)
-
-            if resolved_topic and isinstance(resolved_topic, str):
-                resolved_key = resolved_topic.strip()
-                if resolved_key and resolved_key not in seen_topics:
-                    formatted_candidates.append(
-                        {"topic": resolved_key, "strategy": "resolved"}
-                    )
-                    seen_topics.add(resolved_key)
+            formatted_candidates: CandidateList = [
+                {"topic": topic, "strategy": strategy}
+                for topic, strategy in inferred_candidates
+            ]
 
             if not formatted_candidates:
                 dropped_subjects[subject] = "no-candidates"

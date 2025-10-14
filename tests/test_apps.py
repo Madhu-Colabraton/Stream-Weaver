@@ -643,14 +643,14 @@ def test_kafka_producer_topics_endpoint_returns_subject_topics(client, monkeypat
     candidates = payload["subject_topic_candidates"]
     first_candidate = candidates["stream-weaver.customer-value"][0]
     assert first_candidate["topic"] == "stream-weaver.customer"
-    assert first_candidate["strategy"] == "topic-name"
-    assert payload["subject_strategies"]["stream-weaver.customer-value"] == "topic-name"
+    assert first_candidate["strategy"] == "TNS"
+    assert payload["subject_strategies"]["stream-weaver.customer-value"] == "TNS"
     topic_subjects = payload["topic_subjects"]
     assert topic_subjects["stream-weaver.customer"] == [
         "stream-weaver.customer-value"
     ]
     topic_strategies = payload["topic_strategies"]
-    assert topic_strategies["stream-weaver.customer"]["stream-weaver.customer-value"] == "topic-name"
+    assert topic_strategies["stream-weaver.customer"]["stream-weaver.customer-value"] == "TNS"
     assert payload.get("key_subjects") == []
     assert payload.get("generic_topics") == ["default-topic"]
     assert payload.get("dropped_subjects") == {}
@@ -685,7 +685,7 @@ def test_kafka_producer_topics_excludes_missing_partition_topics(client, monkeyp
     }
     assert payload["subject_topic_candidates"] == {
         "stream-weaver.customer-value": [
-            {"topic": "stream-weaver.customer", "strategy": "topic-name"}
+            {"topic": "stream-weaver.customer", "strategy": "TNS"}
         ]
     }
     assert payload["dropped_subjects"] == {

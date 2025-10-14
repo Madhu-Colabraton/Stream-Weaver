@@ -38,7 +38,7 @@ class DummyTransport:
     def infer_topic_candidates(
         self, subject: str, *, strategy: Optional[str] = None
     ):
-        return [("heuristic-topic", "topic-name")]
+        return [("heuristic-topic", "TNS")]
 
     def fetch_topic_partitions(self, topics: List[str], client_properties: Any):
         return {topic: 1 for topic in topics}
@@ -60,7 +60,7 @@ def test_collect_subject_topics_prefers_contract_topic():
     assert subject_topics == {"example-value": "contract-topic"}
     assert partitions["contract-topic"] == 1
     assert subject_candidates["example-value"][0] == ("contract-topic", "data-contract")
-    assert any(strategy == "topic-name" for _, strategy in subject_candidates["example-value"])
+    assert any(strategy == "TNS" for _, strategy in subject_candidates["example-value"])
 
 
 class StrategyAwareTransport(KafkaTransport):
@@ -98,7 +98,7 @@ def test_collect_subject_topics_respects_record_name_strategy() -> None:
     assert partitions == {"Customer": 1}
     assert subject_candidates["com.example.Customer"]
     assert all(
-        strategy != "topic-name"
+        strategy != "TNS"
         for _topic, strategy in subject_candidates["com.example.Customer"]
     )
-    assert subject_candidates["com.example.Customer"][0][1] == "record-name"
+    assert subject_candidates["com.example.Customer"][0][1] == "RNS"
