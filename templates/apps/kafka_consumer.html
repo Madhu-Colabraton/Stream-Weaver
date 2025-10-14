@@ -19,6 +19,7 @@
     data-endpoint-session="{{ endpoints.session }}"
     data-endpoint-subjects="{{ endpoints.subjects }}"
     data-endpoint-topics="{{ endpoints.topics }}"
+    data-endpoint-topic-subjects="{{ url_for('kafka_consumer.list_topic_subjects') }}"
     data-endpoint-versions="{{ endpoints.versions }}"
     data-endpoint-send="{{ endpoints.send }}"
     data-endpoint-consume="{{ url_for('kafka_consumer.api_consume') }}"
