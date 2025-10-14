@@ -2,9 +2,22 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
 TSM_OLD = True
+
+_SERIALIZATION_SUFFIXES: Tuple[str, ...] = (
+    "json",
+    "avro",
+    "proto",
+    "protobuf",
+    "binary",
+)
+
+_RECORD_NAME_PATTERN = re.compile(
+    r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$"
+)
 
 
 def _extract_contract_topic(payload: Mapping[str, Any]) -> Optional[str]:
@@ -123,7 +136,7 @@ _extract_subject_strategy.TSM_OLD = True  # type: ignore[attr-defined]
 
 
 from .registry import SchemaRegistrySessionProtocol
-from .transports import KAFKA_TRANSPORT, KafkaTransport
+from .transports import DEFAULT_ROLE_SUFFIXES, KAFKA_TRANSPORT, KafkaTransport
 
 
 def _normalise_subjects(subjects: Iterable[str]) -> List[str]:
@@ -143,6 +156,142 @@ def _normalise_subjects(subjects: Iterable[str]) -> List[str]:
 
 
 _normalise_subjects.TSM_OLD = True  # type: ignore[attr-defined]
+
+
+def _strip_role_prefix(text: str) -> str:
+    lowered = text.lower()
+    for prefix in ("key.", "value."):
+        if lowered.startswith(prefix):
+            remainder = text[len(prefix) :].strip()
+            if remainder:
+                return remainder
+    return text
+
+
+def _strip_role_suffix(text: str) -> Tuple[str, bool]:
+    lowered = text.lower()
+    for suffix, _label in DEFAULT_ROLE_SUFFIXES:
+        suffix_lower = suffix.lower()
+        if lowered.endswith(suffix_lower):
+            base = text[: -len(suffix)].strip()
+            if base:
+                return base, True
+            break
+    return text.strip(), False
+
+
+def _strip_serialization_suffix(text: str) -> Tuple[str, Optional[str]]:
+    if "-" not in text:
+        return text.strip(), None
+
+    base, suffix = text.rsplit("-", 1)
+    suffix_key = suffix.strip().lower()
+    if suffix_key in _SERIALIZATION_SUFFIXES:
+        return base.strip(), suffix_key
+    return text.strip(), None
+
+
+def _looks_like_topic_record_suffix(candidate: str) -> bool:
+    pivot = candidate.rfind("-")
+    while pivot > 0:
+        record_name = candidate[pivot + 1 :]
+        if not record_name:
+            break
+        if _RECORD_NAME_PATTERN.match(record_name):
+            return any(ch.isalpha() and ch.isupper() for ch in record_name)
+        pivot = candidate.rfind("-", 0, pivot)
+    return False
+
+
+def _infer_trns_candidate(text: str) -> Tuple[Optional[str], Optional[str]]:
+    pivot = text.rfind("-")
+    while pivot > 0:
+        record = text[pivot + 1 :].strip()
+        base = text[:pivot].strip()
+        if not base or not record:
+            pivot = text.rfind("-", 0, pivot)
+            continue
+        record_lower = record.lower()
+        if record_lower in {"key", "value"}:
+            pivot = text.rfind("-", 0, pivot)
+            continue
+        if _RECORD_NAME_PATTERN.match(record):
+            tail = record.rsplit(".", 1)[-1]
+            if any(ch.isalpha() and ch.isupper() for ch in tail):
+                return base, record
+        pivot = text.rfind("-", 0, pivot)
+    return None, None
+
+
+def _extract_rns_topic(record: str) -> Optional[str]:
+    if not record:
+        return None
+    candidate = record.rsplit(".", 1)[-1].strip()
+    if not candidate:
+        return None
+    lowered = candidate.lower()
+    if lowered in {"key", "value"}:
+        return None
+    if not any(ch.isalpha() and ch.isupper() for ch in candidate):
+        return None
+    return candidate
+
+
+def _derive_subject_candidates(
+    subject: str, *, contract_topic: Optional[str] = None
+) -> List[Tuple[str, str]]:
+    if not isinstance(subject, str):
+        return []
+
+    subject_key = subject.strip()
+    if not subject_key:
+        return []
+
+    candidates: List[Tuple[str, str]] = []
+    seen: Set[str] = set()
+
+    def _add(topic: Optional[str], strategy: str) -> None:
+        if not isinstance(topic, str):
+            return
+        topic_key = topic.strip()
+        if not topic_key or topic_key in seen:
+            return
+        seen.add(topic_key)
+        candidates.append((topic_key, strategy))
+
+    if contract_topic:
+        _add(contract_topic, "data-contract")
+
+    working = _strip_role_prefix(subject_key)
+    trimmed, removed_role = _strip_role_suffix(working)
+    if not trimmed:
+        trimmed = working
+    trimmed, serial_suffix = _strip_serialization_suffix(trimmed)
+    hyphen_source = trimmed or working
+
+    trns_topic, record_fragment = _infer_trns_candidate(hyphen_source)
+    if trns_topic:
+        _add(trns_topic, "TRNS")
+
+    tns_candidate = trimmed or hyphen_source
+    removed_any = (
+        removed_role or serial_suffix is not None or tns_candidate != subject_key
+    )
+    if tns_candidate and not _looks_like_topic_record_suffix(tns_candidate):
+        if removed_any or "-" in tns_candidate:
+            _add(tns_candidate, "TNS")
+
+    rns_candidate = None
+    if record_fragment:
+        rns_candidate = _extract_rns_topic(record_fragment)
+    if not rns_candidate:
+        rns_candidate = _extract_rns_topic(hyphen_source)
+    if not rns_candidate:
+        rns_candidate = _extract_rns_topic(subject_key)
+    if rns_candidate:
+        _add(rns_candidate, "RNS")
+
+    return candidates
 
 
 def collect_subject_topics(
@@ -174,12 +323,9 @@ def collect_subject_topics(
     subject_candidates: Dict[str, List[Tuple[str, str]]] = {}
     candidate_topics: Set[str] = set()
     schema_payload_cache: Dict[str, Optional[Mapping[str, Any]]] = {}
-    subject_strategy_cache: Dict[str, Optional[str]] = {}
 
     for subject in resolved_subjects:
         contract_topic_key: Optional[str] = None
-        subject_strategy: Optional[str] = subject_strategy_cache.get(subject)
-
         if subject not in schema_payload_cache:
             schema_payload: Optional[Mapping[str, Any]] = None
             try:
@@ -192,117 +338,17 @@ def collect_subject_topics(
             contract_topic = _extract_contract_topic(schema_payload)
             if isinstance(contract_topic, str):
                 contract_topic_key = contract_topic.strip() or None
-            if subject not in subject_strategy_cache:
-                subject_strategy_cache[subject] = _extract_subject_strategy(
-                    schema_payload
-                )
-        elif subject not in subject_strategy_cache:
-            subject_strategy_cache[subject] = None
-
-        subject_strategy = subject_strategy_cache.get(subject)
-
-        resolved_topic = transport_instance.resolve_topic(
-            subject=subject,
-            client_properties=client_properties,
-            subject_strategy=subject_strategy,
-        )
-        configured_topic = None
-        if hasattr(transport_instance, "_extract_configured_topic"):
-            try:
-                configured_topic = transport_instance._extract_configured_topic(  # type: ignore[attr-defined]
-                    subject, client_properties
-                )
-            except Exception:  # pragma: no cover - defensive against custom transports
-                configured_topic = None
-        inferred = transport_instance.infer_topic_candidates(
-            subject, strategy=subject_strategy
+        formatted_candidates = _derive_subject_candidates(
+            subject, contract_topic=contract_topic_key
         )
 
-        configured_topic_key: Optional[str] = None
-        if isinstance(configured_topic, str):
-            configured_topic_key = configured_topic.strip() or None
-
-        inferred_candidates: List[Tuple[str, str]] = []
-        for topic_candidate, strategy in inferred:
-            topic_key = topic_candidate.strip()
-            if not topic_key:
-                continue
-            inferred_candidates.append((topic_key, strategy))
-
-        chosen_topic: Optional[str] = None
-        chosen_strategy: Optional[str] = None
-        if contract_topic_key:
-            chosen_topic = contract_topic_key
-            chosen_strategy = "data-contract"
-        strategy_priority: Tuple[str, ...] = (
-            "topic-record-name",
-            "topic-name",
-            "record-name",
-        )
-
-        if not chosen_topic:
-            for preferred in strategy_priority:
-                for topic_key, strategy in inferred_candidates:
-                    if strategy == preferred:
-                        chosen_topic = topic_key
-                        chosen_strategy = strategy
-                        break
-                if chosen_topic:
-                    break
-
-        if not chosen_topic and configured_topic_key:
-            chosen_topic = configured_topic_key
-            chosen_strategy = "configured"
-
-        if (
-            not chosen_topic
-            and isinstance(resolved_topic, str)
-            and resolved_topic.strip()
-        ):
-            chosen_topic = resolved_topic.strip()
-            chosen_strategy = chosen_strategy or "resolved"
-
-        formatted_candidates: List[Tuple[str, str]] = []
-        seen_candidate_topics: Set[str] = set()
-
-        if chosen_topic:
-            if contract_topic_key and chosen_topic == contract_topic_key:
-                primary_strategy = "data-contract"
-            elif configured_topic_key and chosen_topic == configured_topic_key:
-                primary_strategy = "configured"
-            else:
-                primary_strategy = chosen_strategy or ""
-            formatted_candidates.append((chosen_topic, primary_strategy))
-            seen_candidate_topics.add(chosen_topic)
-
-        if (
-            contract_topic_key
-            and contract_topic_key not in seen_candidate_topics
-            and contract_topic_key
-        ):
-            formatted_candidates.insert(0, (contract_topic_key, "data-contract"))
-            seen_candidate_topics.add(contract_topic_key)
-
-        if configured_topic_key and configured_topic_key not in seen_candidate_topics:
-            formatted_candidates.append((configured_topic_key, "configured"))
-            seen_candidate_topics.add(configured_topic_key)
-
-        for topic_key, strategy in inferred_candidates:
-            if topic_key in seen_candidate_topics:
-                continue
-            formatted_candidates.append((topic_key, strategy))
-            seen_candidate_topics.add(topic_key)
-
-        if formatted_candidates:
-            subject_candidates[subject] = formatted_candidates
-            for topic, _strategy in formatted_candidates:
-                candidate_topics.add(topic)
-
-        if not chosen_topic:
+        if not formatted_candidates:
             continue
 
-        subject_topics[subject] = chosen_topic
-        candidate_topics.add(chosen_topic)
+        subject_candidates[subject] = formatted_candidates
+        subject_topics[subject] = formatted_candidates[0][0]
+        for topic, _strategy in formatted_candidates:
+            candidate_topics.add(topic)
 
     topic_partitions = transport_instance.fetch_topic_partitions(
         list(candidate_topics), client_properties=client_properties

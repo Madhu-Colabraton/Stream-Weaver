@@ -24,7 +24,7 @@ from typing import (
 from flask import current_app
 
 from .registry import SchemaRegistryError, SchemaRegistrySessionProtocol
-from .topics import _extract_contract_topic, _extract_subject_strategy
+from .topics import _derive_subject_candidates, _extract_contract_topic
 from .transports import DEFAULT_ROLE_SUFFIXES, KAFKA_TRANSPORT, KafkaTransport
 
 __all__ = [
@@ -502,8 +502,6 @@ def build_topic_subject_mapping(
     client_properties = getattr(session, "client_properties", None)
 
     schema_payload_cache: Dict[str, Optional[Mapping[str, Any]]] = {}
-    strategy_cache: Dict[str, Optional[str]] = {}
-
     for subject in resolved_subjects:
         contract_topic_key: Optional[str] = None
 
@@ -520,112 +518,17 @@ def build_topic_subject_mapping(
             contract_topic = _extract_contract_topic(schema_payload)
             if isinstance(contract_topic, str) and contract_topic.strip():
                 contract_topic_key = contract_topic.strip()
-            if subject not in strategy_cache:
-                strategy_cache[subject] = _extract_subject_strategy(schema_payload)
-        elif subject not in strategy_cache:
-            strategy_cache[subject] = None
-
-        subject_strategy = strategy_cache.get(subject)
-
-        resolved_topic = transport_instance.resolve_topic(
-            subject=subject,
-            client_properties=client_properties,
-            subject_strategy=subject_strategy,
+        formatted_candidates = _derive_subject_candidates(
+            subject, contract_topic=contract_topic_key
         )
 
-        configured_topic_key: Optional[str] = None
-        configured_topic = None
-        if hasattr(transport_instance, "_extract_configured_topic"):
-            try:
-                configured_topic = transport_instance._extract_configured_topic(  # type: ignore[attr-defined]
-                    subject,
-                    client_properties,
-                )
-            except Exception:  # pragma: no cover - defensive
-                configured_topic = None
-        if isinstance(configured_topic, str) and configured_topic.strip():
-            configured_topic_key = configured_topic.strip()
+        if not formatted_candidates:
+            continue
 
-        inferred_candidates: List[Tuple[str, str]] = []
-        for topic_candidate, strategy in transport_instance.infer_topic_candidates(
-            subject,
-            strategy=subject_strategy,
-        ):
-            topic_key = topic_candidate.strip()
-            if not topic_key:
-                continue
-            inferred_candidates.append((topic_key, strategy))
-
-        chosen_topic: Optional[str] = None
-        chosen_strategy: Optional[str] = None
-
-        if contract_topic_key:
-            chosen_topic = contract_topic_key
-            chosen_strategy = "data-contract"
-
-        strategy_priority = (
-            "topic-record-name",
-            "topic-name",
-            "record-name",
-        )
-
-        if not chosen_topic:
-            for preferred in strategy_priority:
-                for topic_key, strategy in inferred_candidates:
-                    if strategy == preferred:
-                        chosen_topic = topic_key
-                        chosen_strategy = strategy
-                        break
-                if chosen_topic:
-                    break
-
-        if not chosen_topic and configured_topic_key:
-            chosen_topic = configured_topic_key
-            chosen_strategy = "configured"
-
-        if (
-            not chosen_topic
-            and isinstance(resolved_topic, str)
-            and resolved_topic.strip()
-        ):
-            chosen_topic = resolved_topic.strip()
-            chosen_strategy = chosen_strategy or "resolved"
-
-        formatted_candidates: List[Tuple[str, str]] = []
-        seen_candidate_topics: set[str] = set()
-
-        if chosen_topic:
-            if contract_topic_key and chosen_topic == contract_topic_key:
-                primary_strategy = "data-contract"
-            elif configured_topic_key and chosen_topic == configured_topic_key:
-                primary_strategy = "configured"
-            else:
-                primary_strategy = chosen_strategy or ""
-            formatted_candidates.append((chosen_topic, primary_strategy))
-            seen_candidate_topics.add(chosen_topic)
-
-        if contract_topic_key and contract_topic_key not in seen_candidate_topics:
-            formatted_candidates.insert(0, (contract_topic_key, "data-contract"))
-            seen_candidate_topics.add(contract_topic_key)
-
-        if configured_topic_key and configured_topic_key not in seen_candidate_topics:
-            formatted_candidates.append((configured_topic_key, "configured"))
-            seen_candidate_topics.add(configured_topic_key)
-
-        for topic_key, strategy in inferred_candidates:
-            if topic_key in seen_candidate_topics:
-                continue
-            formatted_candidates.append((topic_key, strategy))
-            seen_candidate_topics.add(topic_key)
-
-        if formatted_candidates:
-            subject_candidates[subject] = formatted_candidates
-            for topic, _ in formatted_candidates:
-                candidate_topics.add(topic)
-
-        if chosen_topic:
-            subject_topics[subject] = chosen_topic
-            candidate_topics.add(chosen_topic)
+        subject_candidates[subject] = formatted_candidates
+        subject_topics[subject] = formatted_candidates[0][0]
+        for topic, _ in formatted_candidates:
+            candidate_topics.add(topic)
 
     _debug_dump(
         "03-candidates",
