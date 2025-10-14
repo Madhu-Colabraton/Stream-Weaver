@@ -274,7 +274,9 @@ def _derive_subject_candidates(
         _add(trns_topic, "TRNS")
 
     tns_candidate = trimmed or hyphen_source
-    removed_any = removed_role or serial_suffix is not None or tns_candidate != subject_key
+    removed_any = (
+        removed_role or serial_suffix is not None or tns_candidate != subject_key
+    )
     if tns_candidate and not _looks_like_topic_record_suffix(tns_candidate):
         if removed_any or "-" in tns_candidate:
             _add(tns_candidate, "TNS")

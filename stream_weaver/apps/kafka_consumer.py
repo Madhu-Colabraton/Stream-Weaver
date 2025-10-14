@@ -50,7 +50,6 @@ from .registry import (
 from .session_helpers import extract_session_id, resolve_session_from_query
 from .topic_mapping import build_topic_subject_mapping, request_subject_schema
 
-
 collect_subject_topics = build_topic_subject_mapping
 from .transports import KAFKA_TRANSPORT, TRANSPORT
 from .workflows import ConsumerWorkflow
