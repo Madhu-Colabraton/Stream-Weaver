@@ -1090,9 +1090,7 @@
           ? payload.registry_identifier || payload.registryIdentifier || ""
           : "";
       safeRegistryState.registryIdentifier =
-        typeof registryIdentifier === "string"
-          ? registryIdentifier.trim()
-          : "";
+        typeof registryIdentifier === "string" ? registryIdentifier.trim() : "";
 
       const droppedSource =
         payload && typeof payload === "object"

@@ -4069,9 +4069,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
           ? payload.registry_identifier || payload.registryIdentifier || ""
           : "";
       safeRegistryState.registryIdentifier =
-        typeof registryIdentifier === "string"
-          ? registryIdentifier.trim()
-          : "";
+        typeof registryIdentifier === "string" ? registryIdentifier.trim() : "";
 
       const droppedSource =
         payload && typeof payload === "object"
@@ -18296,4 +18294,3 @@ if (
 
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
-
