@@ -91,6 +91,14 @@
       safeRegistryState.partitionBySubject = new Map();
     }
 
+    if (!Array.isArray(safeRegistryState.keySubjectList)) {
+      safeRegistryState.keySubjectList = [];
+    }
+
+    if (!Array.isArray(safeRegistryState.droppedSubjectList)) {
+      safeRegistryState.droppedSubjectList = [];
+    }
+
     const initialRegistrySubjects = (() => {
       if (!registrySubjectSelect) return [];
       const options = Array.from(registrySubjectSelect.options || []);
@@ -1051,6 +1059,8 @@
       safeRegistryState.keySubjects = new Set();
       safeRegistryState.genericTopics = new Set();
       safeRegistryState.valueSubjects = [];
+      safeRegistryState.keySubjectList = [];
+      safeRegistryState.droppedSubjectList = [];
       safeRegistryState.topicDetailsByTopic = new Map();
       safeRegistryState.subjectFilterText = "";
       safeRegistryState.topicBundleLoadedAt = 0;
@@ -1732,7 +1742,7 @@
           ? payload.value_subjects || payload.valueSubjects
           : [],
       );
-      safeRegistryState.keySubjects = normaliseStringArray(
+      safeRegistryState.keySubjectList = normaliseStringArray(
         payload && typeof payload === "object"
           ? payload.key_subjects || payload.keySubjects
           : [],
@@ -1742,7 +1752,7 @@
           ? payload.generic_subjects || payload.genericSubjects
           : [],
       );
-      safeRegistryState.droppedSubjects = normaliseStringArray(
+      safeRegistryState.droppedSubjectList = normaliseStringArray(
         payload && typeof payload === "object"
           ? payload.dropped_subjects || payload.droppedSubjects
           : [],

@@ -5021,9 +5021,9 @@ const registryState = {
   clientProperties: {},
   subjectManuallySelected: false,
   valueSubjects: [],
-  keySubjects: [],
+  keySubjectList: [],
   genericSubjects: [],
-  droppedSubjects: [],
+  droppedSubjectList: [],
 };
 
 // ---------- Kafka topic & partition helpers ----------
