@@ -3836,6 +3836,17 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       safeRegistryState.selectedVersion = "";
       safeRegistryState.availableVersions = [];
       safeRegistryState.versionDetails = [];
+      safeRegistryState.topicBySubject = new Map();
+      safeRegistryState.subjectByTopic = new Map();
+      safeRegistryState.topicCandidatesBySubject = new Map();
+      safeRegistryState.topicStrategies = new Map();
+      safeRegistryState.availableTopics = [];
+      safeRegistryState.topicPartitions = new Map();
+      safeRegistryState.partitionBySubject = new Map();
+      safeRegistryState.keySubjects = new Set();
+      safeRegistryState.genericTopics = new Set();
+      safeRegistryState.registryIdentifier = "";
+      safeRegistryState.droppedSubjects = new Map();
       populateRegistrySubjects([]);
       resetRegistrySchemaSelect();
       clearUI();
@@ -3859,6 +3870,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
     function storeRegistryTopicsFromResponse(payload) {
       if (!usesKafkaWorkflow) return;
+
       const mappingSource =
         payload && typeof payload === "object"
           ? payload.subject_topics || payload.subjectTopics
@@ -3866,6 +3878,21 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       const topicMap = new Map();
       const topicSubjectsMap = new Map();
       const topicCandidateMap = new Map();
+
+      const ensureTopicSubjectSet = (topicKey) => {
+        let subjectSet = topicSubjectsMap.get(topicKey);
+        if (!(subjectSet instanceof Set)) {
+          subjectSet = new Set();
+          topicSubjectsMap.set(topicKey, subjectSet);
+        }
+        return subjectSet;
+      };
+
+      const addSubjectToTopic = (topicKey, subjectKey) => {
+        if (!topicKey || !subjectKey) return;
+        ensureTopicSubjectSet(topicKey).add(subjectKey);
+      };
+
       if (mappingSource && typeof mappingSource === "object") {
         Object.entries(mappingSource).forEach(([subject, topic]) => {
           if (typeof subject !== "string") return;
@@ -3877,15 +3904,70 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
               : String(topic || "").trim();
           if (!topicValue) return;
           topicMap.set(subjectKey, topicValue);
-          if (!topicSubjectsMap.has(topicValue)) {
-            topicSubjectsMap.set(topicValue, new Set());
-          }
-          topicSubjectsMap.get(topicValue).add(subjectKey);
+          addSubjectToTopic(topicValue, subjectKey);
+        });
+      }
+
+      const topicSubjectsSource =
+        payload && typeof payload === "object"
+          ? payload.topic_subjects || payload.topicSubjects
+          : null;
+      if (topicSubjectsSource && typeof topicSubjectsSource === "object") {
+        Object.entries(topicSubjectsSource).forEach(([topic, subjects]) => {
+          if (typeof topic !== "string") return;
+          const topicKey = topic.trim();
+          if (!topicKey) return;
+          const subjectList = Array.isArray(subjects) ? subjects : [subjects];
+          subjectList.forEach((entry) => {
+            if (typeof entry !== "string") return;
+            const subjectKey = entry.trim();
+            if (!subjectKey) return;
+            addSubjectToTopic(topicKey, subjectKey);
+            if (!topicMap.has(subjectKey)) {
+              topicMap.set(subjectKey, topicKey);
+            }
+          });
         });
       }
 
       safeRegistryState.topicBySubject = topicMap;
       safeRegistryState.subjectByTopic = topicSubjectsMap;
+
+      const topicStrategiesSource =
+        payload && typeof payload === "object"
+          ? payload.topic_strategies || payload.topicStrategies
+          : null;
+      const topicStrategyMap = new Map();
+      if (topicStrategiesSource && typeof topicStrategiesSource === "object") {
+        Object.entries(topicStrategiesSource).forEach(([topic, strategies]) => {
+          if (typeof topic !== "string") return;
+          const topicKey = topic.trim();
+          if (!topicKey) return;
+          const subjectStrategyMap = new Map();
+          if (strategies && typeof strategies === "object") {
+            Object.entries(strategies).forEach(([subject, strategy]) => {
+              if (typeof subject !== "string") return;
+              const subjectKey = subject.trim();
+              if (!subjectKey) return;
+              const strategyValue =
+                typeof strategy === "string"
+                  ? strategy.trim()
+                  : strategy != null
+                    ? String(strategy).trim()
+                    : "";
+              subjectStrategyMap.set(subjectKey, strategyValue);
+              if (!topicMap.has(subjectKey)) {
+                topicMap.set(subjectKey, topicKey);
+              }
+              addSubjectToTopic(topicKey, subjectKey);
+            });
+          }
+          if (subjectStrategyMap.size > 0) {
+            topicStrategyMap.set(topicKey, subjectStrategyMap);
+          }
+        });
+      }
+      safeRegistryState.topicStrategies = topicStrategyMap;
 
       const candidateSource =
         payload && typeof payload === "object"
@@ -3915,6 +3997,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
                     typeof entry.strategy === "string"
                       ? entry.strategy.trim()
                       : "";
+                  addSubjectToTopic(topicValue, subjectKey);
                   return { topic: topicValue, strategy: strategyValue };
                 })
                 .filter((entry) => entry?.topic)
@@ -3945,6 +4028,72 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
 
       safeRegistryState.topicPartitions = partitionsMap;
 
+      const partitionBySubject = new Map();
+      topicMap.forEach((topic, subject) => {
+        if (partitionsMap.has(topic)) {
+          partitionBySubject.set(subject, partitionsMap.get(topic));
+        }
+      });
+      safeRegistryState.partitionBySubject = partitionBySubject;
+
+      const keySubjectsSource =
+        payload && typeof payload === "object"
+          ? payload.key_subjects || payload.keySubjects
+          : null;
+      const keySubjectSet = new Set();
+      if (Array.isArray(keySubjectsSource)) {
+        keySubjectsSource.forEach((entry) => {
+          if (typeof entry !== "string") return;
+          const subjectKey = entry.trim();
+          if (subjectKey) keySubjectSet.add(subjectKey);
+        });
+      }
+      safeRegistryState.keySubjects = keySubjectSet;
+
+      const genericTopicsSource =
+        payload && typeof payload === "object"
+          ? payload.generic_topics || payload.genericTopics
+          : null;
+      const genericTopicSet = new Set();
+      if (Array.isArray(genericTopicsSource)) {
+        genericTopicsSource.forEach((entry) => {
+          if (typeof entry !== "string") return;
+          const topicKey = entry.trim();
+          if (topicKey) genericTopicSet.add(topicKey);
+        });
+      }
+      safeRegistryState.genericTopics = genericTopicSet;
+
+      const registryIdentifier =
+        payload && typeof payload === "object"
+          ? payload.registry_identifier || payload.registryIdentifier || ""
+          : "";
+      safeRegistryState.registryIdentifier =
+        typeof registryIdentifier === "string"
+          ? registryIdentifier.trim()
+          : "";
+
+      const droppedSource =
+        payload && typeof payload === "object"
+          ? payload.dropped_subjects || payload.droppedSubjects
+          : null;
+      const droppedEntries = [];
+      if (droppedSource && typeof droppedSource === "object") {
+        Object.entries(droppedSource).forEach(([subject, reason]) => {
+          if (typeof subject !== "string") return;
+          const subjectKey = subject.trim();
+          if (!subjectKey) return;
+          const reasonText =
+            typeof reason === "string"
+              ? reason.trim()
+              : reason != null
+                ? String(reason).trim()
+                : "";
+          droppedEntries.push([subjectKey, reasonText]);
+        });
+      }
+      safeRegistryState.droppedSubjects = new Map(droppedEntries);
+
       const uniqueTopics = [];
       const seenTopics = new Set();
       const addTopicCandidate = (candidate) => {
@@ -3968,6 +4117,8 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       topicCandidateMap.forEach((entries) => {
         entries.forEach((entry) => addTopicCandidate(entry.topic));
       });
+      partitionsMap.forEach((_count, topic) => addTopicCandidate(topic));
+      genericTopicSet.forEach((topic) => addTopicCandidate(topic));
 
       uniqueTopics.sort((a, b) => a.localeCompare(b));
       safeRegistryState.availableTopics = uniqueTopics;
@@ -3976,6 +4127,59 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         applyKafkaTopicSuggestionForSubject(safeRegistryState.selectedSubject);
       } else if (isKafkaConsumer) {
         syncConsumerControls();
+      }
+
+      if (droppedEntries.length > 0) {
+        const reasonLabels = {
+          "no-candidates": "no topic candidates",
+          "no-partitions": "topic has no partitions",
+          "unavailable-topic": "topic unavailable",
+        };
+        const describeReason = (code) => {
+          if (!code) return "reason unknown";
+          const normalized = String(code).toLowerCase();
+          if (reasonLabels[normalized]) {
+            return reasonLabels[normalized];
+          }
+          return code;
+        };
+
+        const previewEntries = droppedEntries
+          .slice(0, 3)
+          .map(([subjectKey, reason]) => {
+            const reasonLabel = describeReason(reason);
+            return reasonLabel
+              ? `“${subjectKey}” (${reasonLabel})`
+              : `“${subjectKey}”`;
+          });
+        const previewSuffix = droppedEntries.length > 3 ? ", …" : "";
+        const summaryMessage =
+          droppedEntries.length === 1
+            ? `Topic mapping skipped ${previewEntries[0]}.`
+            : `Topic mapping skipped ${droppedEntries.length} subjects (${previewEntries.join(", ")}${previewSuffix}).`;
+
+        if (typeof setStatus === "function") {
+          setStatus(summaryMessage, "info");
+        }
+
+        if (typeof recordHttpDebugEntry === "function") {
+          const debugLines = droppedEntries.map(([subjectKey, reason]) => {
+            const reasonLabel = describeReason(reason);
+            return `${subjectKey}: ${reasonLabel || reason || "unspecified"}`;
+          });
+          recordHttpDebugEntry({
+            method: "NOTE",
+            url: apiEndpoints.topics || "/kafka-producer/api/topics",
+            requestBody: null,
+            requestContentType: "",
+            responseBody: `TBDMK dropped subjects -> ${debugLines.join("; ")}`,
+            responseContentType: "text/plain",
+            ok: true,
+            status: null,
+            statusText: "",
+            timestamp: new Date(),
+          });
+        }
       }
     }
 
@@ -10693,6 +10897,9 @@ const API_ENDPOINTS = {
   subjects: dataset.endpointSubjects || "",
   session: dataset.endpointSession || "",
   topics: dataset.endpointTopics || "",
+  topicDetails: dataset.endpointTopicDetails || "",
+  subjectSchemas: dataset.endpointSubjectSchemas || "",
+  subjectSchemaVersion: dataset.endpointSubjectSchemaVersion || "",
   subjectVersions: dataset.endpointVersions || "",
   consume: dataset.endpointConsume || "",
   subscribe: dataset.endpointSubscribe || "",
@@ -10845,9 +11052,14 @@ const registryState = {
   topicBySubject: new Map(),
   subjectByTopic: new Map(),
   topicCandidatesBySubject: new Map(),
+  topicStrategies: new Map(),
   availableTopics: [],
   topicPartitions: new Map(),
   partitionBySubject: new Map(),
+  keySubjects: new Set(),
+  genericTopics: new Set(),
+  registryIdentifier: "",
+  droppedSubjects: new Map(),
   clientProperties: {},
   subjectManuallySelected: false,
 };
@@ -13451,7 +13663,7 @@ function refreshConsumerPreviewFromTreeEdit() {
     const message =
       primaryError?.message || "Failed to prepare message payload.";
     consumerState.renderedPreviewText = KAFKA_PREVIEW_ERROR_TEXT;
-    consumerState.renderedPreviewTip = message || "";
+    consumerState.renderedPreviewTip = message;
     consumerState.renderedMessageValue = null;
     return { ok: false, reason: "coercion-error", message, error: err };
   }
@@ -18084,3 +18296,4 @@ if (
 
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
+
