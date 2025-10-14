@@ -120,6 +120,7 @@ the transport can infer or that data contracts/configuration specify.
 
 * **Key subjects** end in the configured key suffixes and are tracked separately
   so that key/value pairs remain visible to the UI.
+* **Value subjects** end in the configured value suffixes and represent the primary schema for a message.
 * **Generic subjects** have no recognised suffix; they are still hydrated, but
   the UI presents them as unqualified candidates until a topic is confirmed.
 * **Dropped subjects** are recorded when TSM cannot find a usable topic (for
