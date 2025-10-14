@@ -871,6 +871,27 @@ class KafkaTransport:
         if self._producer_factory is not None:
             return self._producer_factory
 
+        kafka_error: BaseException | None = None
+        try:  # pragma: no cover - optional dependency
+            from kafka import KafkaProducer as KafkaPythonProducer  # type: ignore
+
+            def factory(config: Mapping[str, Any]) -> Any:
+                self._backend_name = "kafka-python"
+                kwargs = self._translate_for_kafka_python(config)
+                return KafkaPythonProducer(**kwargs)
+
+            self._producer_factory = factory
+            return factory
+        except SyntaxError as exc:  # pragma: no cover - optional dependency
+            self._load_error = _KAFKA_PYTHON_UNAVAILABLE_MESSAGE
+            LOGGER.info(
+                "Kafka transport disabled: no producer backend available (%s)",
+                exc.__class__.__name__,
+            )
+            return None
+        except ImportError as exc:  # pragma: no cover - optional dependency
+            kafka_error = exc
+
         try:  # pragma: no cover - import guarded for optional dependency
             from confluent_kafka import Producer as ConfluentProducer  # type: ignore
 
@@ -894,28 +915,12 @@ class KafkaTransport:
 
             self._admin_client_factory = admin_factory
             return factory
-        except (ImportError, SyntaxError):  # pragma: no cover - optional dependency
-            ConfluentProducer = None  # noqa: F841
-            ConfluentAdminClient = None  # noqa: F841
-
-        try:  # pragma: no cover - import guarded for optional dependency
-            from kafka import KafkaProducer as KafkaPythonProducer  # type: ignore
-
-            def factory(config: Mapping[str, Any]) -> Any:
-                self._backend_name = "kafka-python"
-                kwargs = self._translate_for_kafka_python(config)
-                return KafkaPythonProducer(**kwargs)
-
-            self._producer_factory = factory
-            return factory
-        except (
-            ImportError,
-            SyntaxError,
-        ) as exc:  # pragma: no cover - optional dependency
+        except (ImportError, SyntaxError) as exc:  # pragma: no cover - optional dependency
+            failure = exc if kafka_error is None else kafka_error
             self._load_error = _KAFKA_PYTHON_UNAVAILABLE_MESSAGE
             LOGGER.info(
                 "Kafka transport disabled: no producer backend available (%s)",
-                exc.__class__.__name__,
+                failure.__class__.__name__,
             )
             return None
 

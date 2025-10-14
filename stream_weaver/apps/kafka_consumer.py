@@ -602,10 +602,10 @@ def _build_consumer_config(
             base_config = builder(client_properties, include_consumer_tuning=True)
         except TypeError:
             base_config = builder(client_properties)
-    if not base_config and ConfluentConsumer is not None:
-        raise ValueError("Kafka client configuration for this session is incomplete.")
-
-    config: Dict[str, Any] = dict(base_config or {})
+    if not base_config:
+        config: Dict[str, Any] = {}
+    else:
+        config = dict(base_config)
 
     passthrough_keys = (
         "session.timeout.ms",
@@ -673,7 +673,7 @@ def _create_consumer_instance(config: Dict[str, Any]) -> Any:
 
     bootstrap = str(config.get("bootstrap.servers", "")).strip()
     if not bootstrap:
-        raise RuntimeError("Kafka consumer configuration requires 'bootstrap.servers'.")
+        return _InMemoryKafkaConsumer(config)
 
     try:
         return ConfluentConsumer(dict(config))

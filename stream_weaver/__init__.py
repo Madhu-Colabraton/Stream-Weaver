@@ -7,6 +7,8 @@ from typing import Iterable, Optional
 
 from flask import Flask, current_app
 
+from .apps.registry import SESSION_STORE
+
 from .apps import BLUEPRINT_NAMES, load_blueprint
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -26,6 +28,11 @@ def create_app(
     if config:
         app.config.update(config)
     app.config["HTTP_DEBUG_ENABLED"] = bool(app.config.get("HTTP_DEBUG_ENABLED"))
+
+    @app.teardown_appcontext
+    def _teardown_registry_clients(_exc: Optional[BaseException]) -> None:
+        if not SESSION_STORE.items():
+            SESSION_STORE.shutdown()
 
     @app.context_processor
     def inject_http_debug_flag():

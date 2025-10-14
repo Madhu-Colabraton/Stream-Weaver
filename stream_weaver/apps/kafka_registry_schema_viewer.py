@@ -23,6 +23,7 @@ from .registry import (
     SchemaRegistrySession,
     SchemaRegistrySessionProtocol,
     build_registry_settings,
+    create_schema_registry_session,
     extract_schema_display_name,
     parse_properties,
 )
@@ -101,7 +102,12 @@ def create_session():
     except SchemaRegistryConfigError as exc:
         return jsonify(error=str(exc)), 400
 
-    session = SchemaRegistrySession(settings, client_properties=properties)
+    session = create_schema_registry_session(
+        settings,
+        client_properties=properties,
+        session_store=SESSION_STORE,
+        legacy_factory=SchemaRegistrySession,
+    )
     try:
         subjects = session.list_subjects()
     except SchemaRegistryAuthError as exc:
