@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
-
 TSM_OLD = True
+
 
 def _extract_contract_topic(payload: Mapping[str, Any]) -> Optional[str]:
     """Extract the Kafka topic declared in a data contract metadata payload."""

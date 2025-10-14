@@ -9,7 +9,17 @@ import threading
 import time
 import weakref
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Mapping, MutableMapping, Optional, Sequence, Tuple
+from typing import (
+    Any,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    MutableMapping,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
 from flask import current_app
 
@@ -152,7 +162,9 @@ def _get_registry_state(identifier: str) -> _RegistryState:
         return state
 
 
-def _register_session(state: _RegistryState, session: SchemaRegistrySessionProtocol) -> None:
+def _register_session(
+    state: _RegistryState, session: SchemaRegistrySessionProtocol
+) -> None:
     state.session_ref = weakref.ref(session)
 
 
@@ -313,7 +325,9 @@ def build_topic_subject_mapping(
 
     transport_instance = transport or KAFKA_TRANSPORT
 
-    resolved_subjects = _normalise_subjects(subjects or []) if subjects is not None else []
+    resolved_subjects = (
+        _normalise_subjects(subjects or []) if subjects is not None else []
+    )
     if not resolved_subjects:
         resolved_subjects = _normalise_subjects(session.list_subjects() or [])
 
@@ -431,7 +445,11 @@ def build_topic_subject_mapping(
             chosen_topic = configured_topic_key
             chosen_strategy = "configured"
 
-        if not chosen_topic and isinstance(resolved_topic, str) and resolved_topic.strip():
+        if (
+            not chosen_topic
+            and isinstance(resolved_topic, str)
+            and resolved_topic.strip()
+        ):
             chosen_topic = resolved_topic.strip()
             chosen_strategy = chosen_strategy or "resolved"
 
@@ -572,9 +590,7 @@ def build_topic_subject_mapping(
             topic_subjects.setdefault(topic, []).append(record.as_dict())
 
     generic_only_subjects = [
-        subject
-        for subject in resolved_subjects
-        if subject not in subject_candidates
+        subject for subject in resolved_subjects if subject not in subject_candidates
     ]
     dropped_subjects.update(generic_only_subjects)
 
@@ -660,7 +676,8 @@ def build_topic_subject_mapping(
         generic_subjects=sorted(state.generic_subjects),
         dropped_subjects=sorted(state.dropped_subjects),
         subject_candidates={
-            subject: list(candidates) for subject, candidates in subject_candidates.items()
+            subject: list(candidates)
+            for subject, candidates in subject_candidates.items()
         },
         schema_scaffold=copy.deepcopy(state.schema_scaffold),
     )
