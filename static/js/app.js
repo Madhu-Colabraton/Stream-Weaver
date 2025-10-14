@@ -5014,6 +5014,10 @@ const registryState = {
   genericTopics: new Set(),
   registryIdentifier: "",
   droppedSubjects: new Map(),
+  valueSubjects: [],
+  topicDetailsByTopic: new Map(),
+  subjectFilterText: "",
+  topicBundleLoadedAt: 0,
   clientProperties: {},
   subjectManuallySelected: false,
   valueSubjects: [],
@@ -5233,6 +5237,15 @@ function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
     } else {
       registryState.partitionBySubject = new Map();
     }
+    if (Array.isArray(registryState.valueSubjects)) {
+      registryState.valueSubjects = [];
+    }
+    if (registryState.topicDetailsByTopic instanceof Map) {
+      registryState.topicDetailsByTopic.clear();
+    } else {
+      registryState.topicDetailsByTopic = new Map();
+    }
+    registryState.topicBundleLoadedAt = 0;
   }
 
   if (kafkaTopicIsSelect) {
@@ -5426,6 +5439,11 @@ function applyKafkaTopicSuggestionForSubject(subject) {
       subject: subjectKey,
       autoSelect: false,
     });
+    if (isKafkaProducer) {
+      updateSubjectsForTopic(suggestion, { autoSelect: true }).catch((err) => {
+        console.error("Failed to prepare subjects for topic:", err);
+      });
+    }
     return;
   }
 
@@ -5456,8 +5474,18 @@ function applyKafkaTopicSuggestionForSubject(subject) {
   ) {
     kafkaTopicInput.value = suggestion;
     refreshKafkaPartitionForTopicInput({ subject: subjectKey });
+    if (isKafkaProducer) {
+      updateSubjectsForTopic(suggestion, { autoSelect: true }).catch((err) => {
+        console.error("Failed to prepare subjects for topic:", err);
+      });
+    }
   } else {
     refreshKafkaPartitionForTopicInput({ subject: subjectKey });
+    if (isKafkaProducer) {
+      updateSubjectsForTopic(suggestion, { autoSelect: true }).catch((err) => {
+        console.error("Failed to prepare subjects for topic:", err);
+      });
+    }
   }
 
   if (kafkaTopicList) {
@@ -5598,30 +5626,19 @@ if (kafkaTopicInput && typeof kafkaTopicInput.addEventListener === "function") {
   }
   kafkaTopicInput.addEventListener("change", async () => {
     refreshKafkaPartitionForTopicInput();
-    if (!isKafkaConsumer) {
-      return;
+    if (isKafkaProducer) {
+      const nextTopic = getSelectedKafkaTopic();
+      updateSubjectsForTopic(nextTopic || "", { autoSelect: true }).catch(
+        (err) => {
+          console.error("Failed to prepare subjects for topic:", err);
+        },
+      );
     }
-
-    consumerState.awaitingNextRecord = false;
-    const nextTopic = getSelectedKafkaTopic();
-    if (!consumerState.subscribed) {
-      consumerState.selectedTopic = nextTopic;
-    }
-
-    let resolvedSubject = "";
-    if (nextTopic && typeof fetchConsumerTopicMetadata === "function") {
-      let fetchResult = null;
-      try {
-        consumerState.topicMetadataPending = true;
-        syncConsumerControls();
-        fetchResult = await fetchConsumerTopicMetadata(nextTopic);
-      } finally {
-        consumerState.topicMetadataPending = false;
-        syncConsumerControls();
-      }
-
-      if (fetchResult && fetchResult.ok && fetchResult.subject) {
-        resolvedSubject = fetchResult.subject.trim();
+    if (isKafkaConsumer) {
+      consumerState.awaitingNextRecord = false;
+      const nextTopic = getSelectedKafkaTopic();
+      if (!consumerState.subscribed) {
+        consumerState.selectedTopic = nextTopic;
       }
 
       if (!resolvedSubject) {
@@ -7105,11 +7122,12 @@ async function handleLoadResponse(res) {
     );
 
     if (shouldRefreshTopics) {
-      refreshKafkaTopics(metadataSubject ? [metadataSubject] : undefined).catch(
-        (err) => {
-          console.error("Failed to refresh Kafka topics:", err);
-        },
-      );
+      fetchKafkaTopicBundle({
+        subjects: metadataSubject ? [metadataSubject] : undefined,
+        resetTopics: false,
+      }).catch((err) => {
+        console.error("Failed to refresh Kafka topics:", err);
+      });
     } else if (metadataSubject) {
       applyKafkaTopicSuggestionForSubject(metadataSubject);
     }
@@ -7215,6 +7233,9 @@ const {
   updateSchemaMetadataDisplay,
   resetRegistryWorkflow,
   refreshKafkaTopics,
+  fetchKafkaTopicBundle,
+  fetchTopicDetails,
+  updateSubjectsForTopic,
   updateClientLoadButtonState,
   storeRegistryTopicsFromResponse,
   setRegistrySchemaSelectValue,
@@ -7266,6 +7287,7 @@ const {
     resetKafkaPartitionSelect,
     handleLoadResponse,
     escapeHtml,
+    recordHttpDebugEntry,
   },
   constants: {
     CONSUMER_NEXT_AUTO_POLL_DELAY_MS,
