@@ -1065,13 +1065,9 @@
             subject,
             type: typeof entry.type === "string" ? entry.type.trim() : "",
             qualifier:
-              typeof entry.qualifier === "string"
-                ? entry.qualifier.trim()
-                : "",
+              typeof entry.qualifier === "string" ? entry.qualifier.trim() : "",
             strategy:
-              typeof entry.strategy === "string"
-                ? entry.strategy.trim()
-                : "",
+              typeof entry.strategy === "string" ? entry.strategy.trim() : "",
             candidates: normalizeCandidateList(entry.candidates),
             schema_metadata: normalizeSchemaMetadata(entry.schema_metadata),
           };
@@ -1158,7 +1154,9 @@
             ? cached.subjects
             : [];
           const cachedPayloadBase =
-            cached && typeof cached.payload === "object" && cached.payload !== null
+            cached &&
+            typeof cached.payload === "object" &&
+            cached.payload !== null
               ? cached.payload
               : {};
           const cachedPayload = {
@@ -1351,7 +1349,9 @@
         Array.isArray(candidate)
           ? candidate
               .map((entry) =>
-                typeof entry === "string" ? entry.trim() : String(entry || "").trim(),
+                typeof entry === "string"
+                  ? entry.trim()
+                  : String(entry || "").trim(),
               )
               .filter((entry) => entry.length > 0)
           : [];

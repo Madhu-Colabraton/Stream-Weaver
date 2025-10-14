@@ -4044,13 +4044,9 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
             subject,
             type: typeof entry.type === "string" ? entry.type.trim() : "",
             qualifier:
-              typeof entry.qualifier === "string"
-                ? entry.qualifier.trim()
-                : "",
+              typeof entry.qualifier === "string" ? entry.qualifier.trim() : "",
             strategy:
-              typeof entry.strategy === "string"
-                ? entry.strategy.trim()
-                : "",
+              typeof entry.strategy === "string" ? entry.strategy.trim() : "",
             candidates: normalizeCandidateList(entry.candidates),
             schema_metadata: normalizeSchemaMetadata(entry.schema_metadata),
           };
@@ -4137,7 +4133,9 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
             ? cached.subjects
             : [];
           const cachedPayloadBase =
-            cached && typeof cached.payload === "object" && cached.payload !== null
+            cached &&
+            typeof cached.payload === "object" &&
+            cached.payload !== null
               ? cached.payload
               : {};
           const cachedPayload = {
@@ -4330,7 +4328,9 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         Array.isArray(candidate)
           ? candidate
               .map((entry) =>
-                typeof entry === "string" ? entry.trim() : String(entry || "").trim(),
+                typeof entry === "string"
+                  ? entry.trim()
+                  : String(entry || "").trim(),
               )
               .filter((entry) => entry.length > 0)
           : [];
@@ -11881,10 +11881,7 @@ if (kafkaTopicInput && typeof kafkaTopicInput.addEventListener === "function") {
         }
       } else if (registryState.subjectManuallySelected) {
         if (
-          !registrySubjectMatchesTopic(
-            registryState.selectedSubject,
-            nextTopic,
-          )
+          !registrySubjectMatchesTopic(registryState.selectedSubject, nextTopic)
         ) {
           registryState.selectedSubject = "";
           if (registrySubjectSelect) {
@@ -18531,4 +18528,3 @@ if (
 
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
-

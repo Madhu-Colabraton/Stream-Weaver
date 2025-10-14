@@ -5630,10 +5630,7 @@ if (kafkaTopicInput && typeof kafkaTopicInput.addEventListener === "function") {
         }
       } else if (registryState.subjectManuallySelected) {
         if (
-          !registrySubjectMatchesTopic(
-            registryState.selectedSubject,
-            nextTopic,
-          )
+          !registrySubjectMatchesTopic(registryState.selectedSubject, nextTopic)
         ) {
           registryState.selectedSubject = "";
           if (registrySubjectSelect) {
