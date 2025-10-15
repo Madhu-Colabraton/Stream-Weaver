@@ -2121,9 +2121,7 @@ def api_subscribe():
     except SchemaRegistryError as exc:
         return jsonify(error=str(exc)), 502
     except Exception as exc:  # pragma: no cover - defensive guard
-        _log_consumer_warning(
-            f"Failed to load schema for subject {subject!r}: {exc}"
-        )
+        _log_consumer_warning(f"Failed to load schema for subject {subject!r}: {exc}")
         return jsonify(error="Failed to load schema metadata."), 502
 
     if not isinstance(schema_payload, Mapping):
@@ -2484,6 +2482,8 @@ def api_consume():
         return jsonify(error=str(exc)), 400
 
     return jsonify(json_safe_data(result))
+
+
 _TOPIC_MAPPING_UNAVAILABLE_ERROR = (
     "Topic-to-subject mapping heuristics have been removed. This endpoint is no "
     "longer available."

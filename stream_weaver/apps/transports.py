@@ -1573,4 +1573,3 @@ class KafkaTransport:
 
 TRANSPORT = InMemoryTransport()
 KAFKA_TRANSPORT = KafkaTransport()
-

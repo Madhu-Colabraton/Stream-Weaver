@@ -12,6 +12,7 @@ from typing import Any
 
 __all__: list[str] = []
 
+
 def __getattr__(attr: str) -> Any:  # pragma: no cover - defensive guard
     raise RuntimeError(
         "stream_weaver.apps.topics has been removed; use "
