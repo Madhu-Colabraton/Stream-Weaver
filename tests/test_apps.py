@@ -136,6 +136,57 @@ def test_topic_mapping_resolves_registry_identifier_canonically():
     assert resolved == "https://schemas.example.com|user"
 
 
+def test_topic_mapping_uses_structured_identifier_for_cache_keys(monkeypatch):
+    session = InMemorySchemaRegistrySession(SAMPLE_REGISTRY_SCHEMAS)
+    session.base_url = "https://schemas.example.com"
+    session.registry_identifier = RegistryIdentifier(
+        url="https://schemas.example.com", username="alice"
+    )
+
+    class StubTransport:
+        def __init__(self) -> None:
+            self._env = {}
+
+        def fetch_topic_partitions(
+            self, topics, *, client_properties=None
+        ) -> dict[str, int]:
+            return {topic: 1 for topic in topics}
+
+    captured_names: list[str | None] = []
+
+    class DummyThread:
+        def __init__(self, *args, **kwargs):
+            self._target = kwargs.get("target")
+            self.name = kwargs.get("name")
+            if self.name is None and len(args) > 1:
+                self.name = args[1]
+            captured_names.append(self.name)
+            self.daemon = kwargs.get("daemon", False)
+
+        def start(self) -> None:
+            return None
+
+        def is_alive(self) -> bool:
+            return False
+
+    monkeypatch.setattr(topic_mapping_module.threading, "Thread", DummyThread)
+
+    transport = StubTransport()
+    bundle = topic_mapping_module.build_topic_subject_mapping(
+        session,
+        transport=transport,
+    )
+
+    expected_identifier = "https://schemas.example.com|alice"
+    assert bundle.registry_id == expected_identifier
+    assert list(topic_mapping_module._REGISTRY_STATE) == [expected_identifier]
+
+    state = topic_mapping_module._REGISTRY_STATE[expected_identifier]
+    topic_mapping_module._start_worker(expected_identifier, state)
+
+    expected_worker_name = f"topic-mapping:{expected_identifier}"
+    assert any(name == expected_worker_name for name in captured_names)
+
 def test_homepage_lists_all_apps(client):
     response = client.get("/")
     assert response.status_code == 200
