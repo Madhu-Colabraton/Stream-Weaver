@@ -1249,6 +1249,7 @@ def _initialise_consumer_assignment(
 
     return initial_offsets
 
+
 def _build_schema_payload(subscription: SubscriptionState) -> Dict[str, Any]:
     return {
         "kind": subscription.kind,
