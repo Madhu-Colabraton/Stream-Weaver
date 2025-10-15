@@ -1381,7 +1381,11 @@ def build_topic_subject_mapping(
         final_subject_topics[subject] = chosen_topic
         preliminary_subject_topics[subject] = chosen_topic
         chosen_label = next(
-            (label for topic, label in final_candidates[subject] if topic == chosen_topic),
+            (
+                label
+                for topic, label in final_candidates[subject]
+                if topic == chosen_topic
+            ),
             None,
         )
         if chosen_label:
