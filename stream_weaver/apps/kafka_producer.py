@@ -247,7 +247,9 @@ def _bundle_to_payload(bundle) -> Dict[str, Any]:
             topic_key = str(topic or "").strip()
             if not topic_key:
                 continue
-            formatted.append({"topic": topic_key, "strategy": str(strategy or "").strip()})
+            formatted.append(
+                {"topic": topic_key, "strategy": str(strategy or "").strip()}
+            )
         if formatted:
             subject_candidates[subject] = formatted
 
@@ -281,11 +283,13 @@ def _build_topic_details(bundle, topic: str) -> Optional[Dict[str, Any]]:
     if not topic_key:
         return None
 
-    records = _normalise_topic_subject_records(
-        bundle.topic_subjects.get(topic_key, [])
+    records = _normalise_topic_subject_records(bundle.topic_subjects.get(topic_key, []))
+    subjects = sorted(
+        {record["subject"] for record in records if record.get("subject")}
     )
-    subjects = sorted({record["subject"] for record in records if record.get("subject")})
-    key_subjects = [subject for subject in subjects if subject in set(bundle.key_subjects)]
+    key_subjects = [
+        subject for subject in subjects if subject in set(bundle.key_subjects)
+    ]
     strategies = {
         record["subject"]: record.get("strategy", "")
         for record in records
@@ -460,7 +464,11 @@ def subject_schema_version(subject: str, version: str):
         "subject": payload.get("subject", subject),
         "version": payload.get("version", version),
         "registry_identifier": payload.get("registry_identifier"),
-        **{key: value for key, value in payload.items() if key not in {"subject", "version", "registry_identifier"}},
+        **{
+            key: value
+            for key, value in payload.items()
+            if key not in {"subject", "version", "registry_identifier"}
+        },
     }
 
     return jsonify(response_body)

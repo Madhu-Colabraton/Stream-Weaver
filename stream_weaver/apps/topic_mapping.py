@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import weakref
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import (
     Any,
@@ -21,14 +22,12 @@ from typing import (
     Tuple,
 )
 
-from contextlib import suppress
-
 from flask import current_app
 
+from .json_utils import json_safe_data
 from .registry import SchemaRegistryError, SchemaRegistrySessionProtocol
 from .topics import _derive_subject_candidates, _extract_contract_topic
 from .transports import DEFAULT_ROLE_SUFFIXES, KAFKA_TRANSPORT, KafkaTransport
-from .json_utils import json_safe_data
 
 __all__ = [
     "SubjectTopicRecord",
@@ -150,7 +149,9 @@ def _version_key(version: Optional[str | int]) -> str:
     return str(version)
 
 
-def _normalise_schema_snapshot_payload(payload: Mapping[str, Any] | None) -> Dict[str, Any]:
+def _normalise_schema_snapshot_payload(
+    payload: Mapping[str, Any] | None,
+) -> Dict[str, Any]:
     if not isinstance(payload, Mapping):
         return {}
 
