@@ -44,7 +44,7 @@ from stream_weaver.apps.registry import (
     SchemaRegistryConnectionError,
 )
 from stream_weaver.apps.schema_studio import _json_safe_populated
-from stream_weaver.apps.topic_mapping import TopicMappingBundle, reset_topic_mapping_state
+from stream_weaver.apps.topic_mapping import reset_topic_mapping_state
 from stream_weaver.apps.transports import TRANSPORT
 from stream_weaver.apps.utils import APP_PROPERTIES_SCHEMA
 from stream_weaver.apps.workflows import ProducerWorkflow
@@ -639,43 +639,6 @@ def test_registry_session_upload(client, monkeypatch):
     )
     monkeypatch.setattr(registry_module, "SchemaRegistrySession", DummySession)
 
-    sample_bundle = TopicMappingBundle(
-        registry_id="https://example.com|key",
-        topics=["customers-topic"],
-        mapped_topics=["customers-topic"],
-        generic_topics=[],
-        subject_topics={"stream-weaver.customer-value": "customers-topic"},
-        subject_strategies={"stream-weaver.customer-value": "value"},
-        topic_subjects={
-            "customers-topic": [
-                {
-                    "subject": "stream-weaver.customer-value",
-                    "type": "value",
-                    "topic": "customers-topic",
-                    "strategy": "value",
-                    "qualifier": "topic-found",
-                    "candidates": [("customers-topic", "value")],
-                }
-            ]
-        },
-        topic_partitions={"customers-topic": 3},
-        value_subjects=["stream-weaver.customer-value"],
-        key_subjects=[],
-        generic_subjects=[],
-        dropped_subjects=[],
-        subject_candidates={
-            "stream-weaver.customer-value": [("customers-topic", "value")]
-        },
-        schema_scaffold={"stream-weaver.customer-value": {"type": "record"}},
-    )
-
-    def fake_build_topic_subject_mapping(_session):
-        return sample_bundle
-
-    monkeypatch.setattr(
-        registry_module, "build_topic_subject_mapping", fake_build_topic_subject_mapping
-    )
-
     properties = (
         "schema.registry.url=https://example.com\nbasic.auth.user.info=key:secret\n"
     )
@@ -694,15 +657,7 @@ def test_registry_session_upload(client, monkeypatch):
         "stream-weaver.order-json",
     ]
     bundle = payload["topic_bundle"]
-    assert bundle["topics"] == ["customers-topic"]
-    assert bundle["subject_topics"] == {
-        "stream-weaver.customer-value": "customers-topic"
-    }
-    assert bundle["topic_partitions"] == {"customers-topic": 3}
-    assert bundle["registry_identifier"] == "https://example.com|key"
-    assert "generated_at" in bundle
-    topic_subjects = bundle["topic_subjects"]["customers-topic"]
-    assert topic_subjects[0]["subject"] == "stream-weaver.customer-value"
+    assert bundle is None
 
 
 def test_registry_viewer_load(client, registry_session_id):
@@ -718,16 +673,6 @@ def test_registry_viewer_load(client, registry_session_id):
     assert payload["metadata"]["subject"] == subject
     assert payload["metadata"]["session"] == registry_session_id
 
-
-def test_kafka_producer_topics_endpoint_disabled(client):
-    session = InMemorySchemaRegistrySession(SAMPLE_REGISTRY_SCHEMAS)
-    session_id = SESSION_STORE.create(session, session_id="topics-session")
-
-    response = client.get(f"/kafka-producer/api/topics?session={session_id}")
-    assert response.status_code == 501
-    payload = response.get_json()
-    assert payload["session"] == session_id
-    assert "Topic-to-subject mapping heuristics" in payload["error"]
 
 
 def test_kafka_producer_app_properties_json_upload(client):
@@ -915,26 +860,6 @@ def test_kafka_producer_send_normalises_app_properties(
     assert normalised.get("avro", {}).get("entries") == {"alpha": "1"}
 
 
-def test_kafka_consumer_topics_endpoint_disabled(client, registry_session_id):
-    response = client.get(
-        f"/kafka-consumer/api/topics?session={registry_session_id}"
-    )
-    assert response.status_code == 501
-    payload = response.get_json()
-    assert payload["session"] == registry_session_id
-    assert "Topic-to-subject mapping heuristics" in payload["error"]
-
-
-def test_kafka_consumer_topic_subjects_endpoint_disabled(client, registry_session_id):
-    response = client.get(
-        "/kafka-consumer/api/topic-subjects",
-        query_string={"session": registry_session_id, "topic": "stream-weaver.customer"},
-    )
-    assert response.status_code == 501
-    payload = response.get_json()
-    assert payload["session"] == registry_session_id
-    assert payload["topic"] == "stream-weaver.customer"
-    assert "Topic-to-subject mapping heuristics" in payload["error"]
 
 
 def test_kafka_consumer_config_uses_group_id_from_client_properties():

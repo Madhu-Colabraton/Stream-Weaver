@@ -49,7 +49,7 @@ from .registry import (
     SchemaRegistryNotFound,
     extract_schema_display_name,
 )
-from .session_helpers import extract_session_id, resolve_session_from_query
+from .session_helpers import extract_session_id
 
 if TYPE_CHECKING:  # pragma: no cover - typing helper
     from .topic_mapping import TopicMappingBundle
@@ -1964,16 +1964,6 @@ def index():
         "export": safe_url("kafka_registry_schema_viewer.api_export"),
         "session": safe_url("kafka_registry_schema_viewer.create_session"),
         "subjects": safe_url("kafka_registry_schema_viewer.list_subjects"),
-        "topics": safe_url("kafka_consumer.list_topics"),
-        "topic_details": safe_url("kafka_producer.topic_details", topic="__TOPIC__"),
-        "subject_schemas": safe_url(
-            "kafka_producer.subject_schema_metadata", subject="__SUBJECT__"
-        ),
-        "subject_schema_version": safe_url(
-            "kafka_producer.subject_schema_version",
-            subject="__SUBJECT__",
-            version="__VERSION__",
-        ),
         "versions": safe_url(
             "kafka_registry_schema_viewer.list_subject_versions",
             subject="__SUBJECT__",
@@ -1990,39 +1980,6 @@ def index():
         subjects=subjects,
         endpoints=endpoints,
     )
-
-
-@kafka_consumer.get("/api/topics")
-def list_topics():
-    try:
-        session_id, _ = resolve_session_from_query(SESSION_STORE)
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
-
-    return jsonify(error=_TOPIC_MAPPING_UNAVAILABLE_ERROR, session=session_id), 501
-
-
-@kafka_consumer.get("/api/topic-subjects")
-def list_topic_subjects():
-    try:
-        session_id, _ = resolve_session_from_query(SESSION_STORE)
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
-
-    topic = (request.args.get("topic") or "").strip()
-    if not topic:
-        return jsonify(error="Provide a Kafka topic to inspect."), 400
-
-    return (
-        jsonify(
-            error=_TOPIC_MAPPING_UNAVAILABLE_ERROR,
-            session=session_id,
-            topic=topic,
-        ),
-        501,
-    )
-
-
 @kafka_consumer.post("/api/subscribe")
 def api_subscribe():
     payload = request.get_json(force=True, silent=False)
@@ -2483,8 +2440,3 @@ def api_consume():
 
     return jsonify(json_safe_data(result))
 
-
-_TOPIC_MAPPING_UNAVAILABLE_ERROR = (
-    "Topic-to-subject mapping heuristics have been removed. This endpoint is no "
-    "longer available."
-)
