@@ -16,11 +16,8 @@ from .json_utils import json_safe_data
 from .registry import SESSION_STORE, SchemaRegistryError, SchemaRegistryNotFound
 from .session_helpers import extract_session_id, resolve_session_from_query
 from .topic_mapping import (
-    build_topic_subject_mapping,
     get_subject_schema_metadata,
     get_subject_schema_version,
-    normalise_topic_subject_records,
-    topic_bundle_to_payload,
 )
 from .utils import convert_app_properties_payload
 from .workflows import ProducerWorkflow
@@ -147,32 +144,10 @@ def _normalise_app_properties_payload(
     return {"format": selected_format, "json": json_entries, "avro": avro_info}
 
 
-def _build_topic_details(bundle, topic: str) -> Optional[Dict[str, Any]]:
-    topic_key = (topic or "").strip()
-    if not topic_key:
-        return None
-
-    records = normalise_topic_subject_records(bundle.topic_subjects.get(topic_key, []))
-    subjects = sorted(
-        {record["subject"] for record in records if record.get("subject")}
-    )
-    key_subjects = [
-        subject for subject in subjects if subject in set(bundle.key_subjects)
-    ]
-    strategies = {
-        record["subject"]: record.get("strategy", "")
-        for record in records
-        if record.get("subject")
-    }
-
-    return {
-        "topic": topic_key,
-        "subjects": subjects,
-        "key_subjects": key_subjects,
-        "strategies": strategies,
-        "partition_count": bundle.topic_partitions.get(topic_key),
-        "is_generic": topic_key in set(bundle.generic_topics),
-    }
+_TOPIC_MAPPING_UNAVAILABLE_ERROR = (
+    "Topic-to-subject mapping heuristics have been removed. This endpoint is no "
+    "longer available."
+)
 
 
 @kafka_producer.get("/")
@@ -231,50 +206,25 @@ def index():
 @kafka_producer.get("/api/topics")
 def list_topics():
     try:
-        session_id, session = resolve_session_from_query(SESSION_STORE)
+        session_id, _ = resolve_session_from_query(SESSION_STORE)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
-    try:
-        bundle = build_topic_subject_mapping(session)
-    except SchemaRegistryError as exc:
-        return jsonify(error=str(exc)), 502
-    except Exception:
-        logger.exception("Failed to resolve Kafka topics")
-        return jsonify(error="Failed to resolve Kafka topics."), 502
-
-    payload = topic_bundle_to_payload(bundle, include_generated_at=True)
-    payload["session"] = session_id
-
-    return jsonify(payload)
+    return jsonify(error=_TOPIC_MAPPING_UNAVAILABLE_ERROR, session=session_id), 501
 
 
 @kafka_producer.get("/api/topics/<path:topic>")
 def topic_details(topic: str):
     try:
-        session_id, session = resolve_session_from_query(SESSION_STORE)
+        session_id, _ = resolve_session_from_query(SESSION_STORE)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
-    try:
-        bundle = build_topic_subject_mapping(session)
-    except SchemaRegistryError as exc:
-        return jsonify(error=str(exc)), 502
-    except Exception:
-        logger.exception("Failed to resolve Kafka topics")
-        return jsonify(error="Failed to resolve Kafka topics."), 502
-
-    details = _build_topic_details(bundle, topic)
-    if not details:
-        return jsonify(error="Topic not found."), 404
-
-    response_body = {
-        "session": session_id,
-        **details,
-        "registry_identifier": bundle.registry_id,
-    }
-
-    return jsonify(response_body)
+    return jsonify(
+        error=_TOPIC_MAPPING_UNAVAILABLE_ERROR,
+        session=session_id,
+        topic=(topic or "").strip(),
+    ), 501
 
 
 @kafka_producer.get("/api/subjects/<path:subject>/schemas")
