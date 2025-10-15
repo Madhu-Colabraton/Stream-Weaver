@@ -2273,9 +2273,7 @@ def api_subscribe():
     version = payload.get("version")
 
     try:
-        bundle = build_topic_subject_mapping(
-            session, subjects=[requested_subject] if requested_subject else None
-        )
+        bundle = build_topic_subject_mapping(session)
     except SchemaRegistryConnectionError:
         return jsonify(error=_SCHEMA_REGISTRY_CONNECTION_ERROR), 502
     except SchemaRegistryError as exc:
@@ -2286,6 +2284,8 @@ def api_subscribe():
         bundle.topic_subjects.get(topic, [])
     )
     inferred_subject = _select_topic_primary_subject(topic_records)
+
+    resolved_subject = requested_subject or inferred_subject
 
     if requested_subject:
         mapped_topic = bundle.subject_topics.get(requested_subject)
@@ -2301,9 +2301,6 @@ def api_subscribe():
                 ),
                 400,
             )
-        resolved_subject = requested_subject
-    else:
-        resolved_subject = inferred_subject
 
     if not resolved_subject:
         return (
