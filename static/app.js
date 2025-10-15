@@ -4438,15 +4438,19 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
           const topicKey = topic.trim();
           if (!topicKey) return;
 
-          const subjectList = Array.isArray(entries) ? entries : [entries];
-          subjectList.forEach((entry) => {
-            if (typeof entry !== "string") return;
-            const subjectKey = entry.trim();
+          const addSubjectMapping = (subjectKey) => {
             if (!subjectKey) return;
             addSubjectToTopic(topicKey, subjectKey);
             if (!topicMap.has(subjectKey)) {
               topicMap.set(subjectKey, topicKey);
             }
+          };
+
+          const subjectList = Array.isArray(entries) ? entries : [entries];
+          subjectList.forEach((entry) => {
+            if (typeof entry !== "string") return;
+            const subjectKey = entry.trim();
+            addSubjectMapping(subjectKey);
           });
 
           const normalisedEntries = normalizeTopicSubjectRecords(entries);
@@ -4456,11 +4460,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
                 record && typeof record.subject === "string"
                   ? record.subject.trim()
                   : "";
-              if (!subjectKey) return;
-              addSubjectToTopic(topicKey, subjectKey);
-              if (!topicMap.has(subjectKey)) {
-                topicMap.set(subjectKey, topicKey);
-              }
+              addSubjectMapping(subjectKey);
             });
           }
 
@@ -4808,12 +4808,6 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
         return { ok: false, reason: "no-session" };
       }
 
-      const normalizedSubjects = Array.isArray(options.subjects)
-        ? options.subjects
-            .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
-            .filter((entry) => entry.length > 0)
-        : [];
-
       if (options.resetTopics !== false) {
         resetKafkaTopicSuggestions({ clearInput: false });
       }
@@ -4824,9 +4818,6 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       }
 
       const params = { session: safeRegistryState.sessionId };
-      if (normalizedSubjects.length > 0) {
-        params.subject = normalizedSubjects;
-      }
 
       const endpoint = buildUrlWithParams(apiEndpoints.topics, params);
       if (!endpoint) {
@@ -4871,8 +4862,8 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
       }
     }
 
-    async function refreshKafkaTopics(subjects) {
-      return fetchKafkaTopicBundle({ subjects });
+    async function refreshKafkaTopics(options = {}) {
+      return fetchKafkaTopicBundle(options);
     }
 
     async function fetchTopicDetails(topic, { force = false } = {}) {
@@ -14216,7 +14207,6 @@ async function handleLoadResponse(res) {
 
     if (shouldRefreshTopics) {
       fetchKafkaTopicBundle({
-        subjects: metadataSubject ? [metadataSubject] : undefined,
         resetTopics: false,
       }).catch((err) => {
         console.error("Failed to refresh Kafka topics:", err);
@@ -19400,3 +19390,4 @@ if (
 
 updateAppPropsUseButtonState();
 updateAppPropsCheckboxState();
+
