@@ -111,7 +111,16 @@ def create_session():
             session_store=SESSION_STORE,
         )
     except SchemaRegistryError as exc:
-        return jsonify(error=str(exc)), 502
+        message = str(exc)
+        status_code = 502
+        if "confluent" in message.lower():
+            status_code = 503
+            message = (
+                "Stream-Weaver requires the 'confluent-kafka' package to connect to "
+                "the Schema Registry. Install 'confluent-kafka>=2.3.0' and try "
+                "again."
+            )
+        return jsonify(error=message), status_code
     try:
         subjects = session.list_subjects()
     except SchemaRegistryAuthError as exc:
