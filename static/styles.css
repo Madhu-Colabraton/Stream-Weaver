@@ -25,7 +25,7 @@ body {
     -apple-system,
     Segoe UI,
     Roboto,
-    "Helvetica Neue",
+    'Helvetica Neue',
     Arial,
     sans-serif;
   color: #111827;
@@ -126,7 +126,7 @@ select {
 }
 
 .topbar .help-card > summary::before {
-  content: "";
+  content: '';
   width: 10px;
   height: 10px;
   border: 2px solid currentColor;
@@ -910,7 +910,7 @@ body.landing {
 }
 
 .merged-control .record-json-input {
-  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
 }
 
 .merged-control .record-null-toggle {
@@ -1032,7 +1032,7 @@ body.landing {
   right: auto;
 }
 .has-tip[data-tip]:hover::before {
-  content: "";
+  content: '';
   position: absolute;
   top: 50%;
   right: calc(100% + 2px);
