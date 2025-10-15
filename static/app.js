@@ -9718,6 +9718,42 @@ async function deliverNextBufferedConsumerMessage() {
 function normalizeConsumerRequestDetail(rawDetail) {
   const detail = rawDetail && typeof rawDetail === 'object' ? rawDetail : {};
   const partitionExplicit = Boolean(detail && detail.partitionProvided === true);
+
+  const versionSource = (() => {
+    if (Object.prototype.hasOwnProperty.call(detail, 'version')) {
+      return detail.version;
+    }
+    if (Object.prototype.hasOwnProperty.call(detail, 'schema_version')) {
+      return detail.schema_version;
+    }
+    if (Object.prototype.hasOwnProperty.call(detail, 'schemaVersion')) {
+      return detail.schemaVersion;
+    }
+    return undefined;
+  })();
+
+  const schemaMetadataSource = (() => {
+    const direct = detail.schema_metadata;
+    if (direct && typeof direct === 'object' && direct !== null && !Array.isArray(direct)) {
+      return normalizeSchemaMetadata(direct);
+    }
+    const camel = detail.schemaMetadata;
+    if (camel && typeof camel === 'object' && camel !== null && !Array.isArray(camel)) {
+      return normalizeSchemaMetadata(camel);
+    }
+    return null;
+  })();
+
+  const schemaTextSource = (() => {
+    const candidates = [detail.schema_text, detail.schemaText, detail.schema];
+    for (const candidate of candidates) {
+      if (typeof candidate === 'string' && candidate.trim()) {
+        return candidate;
+      }
+    }
+    return '';
+  })();
+
   const normalized = {
     topic: typeof detail.topic === 'string' ? detail.topic.trim() : '',
     session: typeof detail.session === 'string' ? detail.session.trim() : '',
@@ -9728,6 +9764,9 @@ function normalizeConsumerRequestDetail(rawDetail) {
     groupId: typeof detail.groupId === 'string' ? detail.groupId.trim() : '',
     subjectProvided: Boolean(detail && detail.subjectProvided === true),
     partitionProvided: partitionExplicit,
+    version: versionSource,
+    schemaMetadata: schemaMetadataSource,
+    schemaText: schemaTextSource,
   };
 
   if (detail.partition !== undefined && detail.partition !== null) {
@@ -9793,6 +9832,57 @@ function resolveConsumerRequestDetail(rawDetail) {
         ? CURRENT.metadata.subject.trim()
         : '';
     normalized.subject = registrySubject || metadataSubject;
+  }
+
+  if (
+    normalized.version === undefined ||
+    normalized.version === null ||
+    normalized.version === ''
+  ) {
+    const versionCandidates = [
+      normalized.schemaMetadata && normalized.schemaMetadata.version,
+      CURRENT.metadata && CURRENT.metadata.version,
+      registryState && registryState.selectedVersion,
+    ];
+    for (const candidate of versionCandidates) {
+      if (candidate === undefined || candidate === null) {
+        continue;
+      }
+      if (typeof candidate === 'string') {
+        const trimmed = candidate.trim();
+        if (!trimmed) {
+          continue;
+        }
+        normalized.version = trimmed;
+        break;
+      }
+      normalized.version = candidate;
+      break;
+    }
+  }
+
+  if (
+    !normalized.schemaMetadata &&
+    CURRENT.metadata &&
+    typeof CURRENT.metadata === 'object' &&
+    !Array.isArray(CURRENT.metadata)
+  ) {
+    normalized.schemaMetadata = normalizeSchemaMetadata(CURRENT.metadata);
+  }
+
+  if (!normalized.schemaText) {
+    const schemaCandidates = [
+      normalized.schemaMetadata && normalized.schemaMetadata.schema,
+      normalized.schemaMetadata && normalized.schemaMetadata.schema_text,
+      normalized.schemaMetadata && normalized.schemaMetadata.schemaText,
+      CURRENT.metadata && CURRENT.metadata.schema,
+    ];
+    for (const candidate of schemaCandidates) {
+      if (typeof candidate === 'string' && candidate.trim()) {
+        normalized.schemaText = candidate;
+        break;
+      }
+    }
   }
 
   const subjectMapping =
@@ -9951,6 +10041,58 @@ function formatPartitionStatusText(baseText, topic, partition, options = {}) {
 function buildConsumerRequestPayload(detail) {
   const payload = {};
   if (detail && typeof detail === 'object') {
+    const resolveConsumerVersion = (...values) => {
+      for (const value of values) {
+        if (value === undefined || value === null) {
+          continue;
+        }
+        if (typeof value === 'string') {
+          const trimmed = value.trim();
+          if (!trimmed) {
+            continue;
+          }
+          return trimmed;
+        }
+        return value;
+      }
+      return undefined;
+    };
+
+    const resolveSchemaText = (...values) => {
+      for (const value of values) {
+        if (value === undefined || value === null) {
+          continue;
+        }
+        if (typeof value === 'string') {
+          const trimmed = value.trim();
+          if (trimmed) {
+            return trimmed;
+          }
+          continue;
+        }
+        if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
+          return String(value);
+        }
+        if (typeof value === 'object') {
+          try {
+            return JSON.stringify(value);
+          } catch {
+            continue;
+          }
+        }
+        try {
+          const coerced = String(value);
+          const trimmed = coerced.trim();
+          if (trimmed) {
+            return trimmed;
+          }
+        } catch {
+          /* ignore coercion failure */
+        }
+      }
+      return '';
+    };
+
     if (detail.session) {
       payload.session = detail.session;
     }
@@ -9978,6 +10120,83 @@ function buildConsumerRequestPayload(detail) {
     }
     if (detail.groupId) {
       payload.group_id = detail.groupId;
+    }
+    if (detail.subject) {
+      payload.subject = detail.subject;
+    }
+
+    const versionCandidate = resolveConsumerVersion(
+      detail.version,
+      detail.schemaMetadata && detail.schemaMetadata.version,
+      detail.schema_metadata && detail.schema_metadata.version,
+      CURRENT?.metadata && CURRENT.metadata.version,
+      registryState && registryState.selectedVersion
+    );
+    if (versionCandidate !== undefined) {
+      payload.version = versionCandidate;
+    }
+
+    const schemaMetadataCandidate = (() => {
+      if (
+        detail.schemaMetadata &&
+        typeof detail.schemaMetadata === 'object' &&
+        detail.schemaMetadata !== null &&
+        !Array.isArray(detail.schemaMetadata)
+      ) {
+        return normalizeSchemaMetadata(detail.schemaMetadata);
+      }
+      if (
+        detail.schema_metadata &&
+        typeof detail.schema_metadata === 'object' &&
+        detail.schema_metadata !== null &&
+        !Array.isArray(detail.schema_metadata)
+      ) {
+        return normalizeSchemaMetadata(detail.schema_metadata);
+      }
+      if (
+        CURRENT.metadata &&
+        typeof CURRENT.metadata === 'object' &&
+        !Array.isArray(CURRENT.metadata)
+      ) {
+        return normalizeSchemaMetadata(CURRENT.metadata);
+      }
+      return null;
+    })();
+
+    if (schemaMetadataCandidate) {
+      const schemaText = resolveSchemaText(
+        detail.schemaText,
+        detail.schema_text,
+        detail.schema,
+        schemaMetadataCandidate.schema,
+        schemaMetadataCandidate.schema_text,
+        schemaMetadataCandidate.schemaText,
+        CURRENT?.metadata && CURRENT.metadata.schema,
+        CURRENT?.original_schema,
+        CURRENT?.flattened_schema
+      );
+      if (schemaText) {
+        schemaMetadataCandidate.schema = schemaText;
+        if (payload.subject && !schemaMetadataCandidate.subject) {
+          schemaMetadataCandidate.subject = payload.subject;
+        }
+        if (payload.session && !schemaMetadataCandidate.session) {
+          schemaMetadataCandidate.session = payload.session;
+        }
+        if (
+          payload.version !== undefined &&
+          payload.version !== null &&
+          payload.version !== '' &&
+          schemaMetadataCandidate.version === undefined
+        ) {
+          schemaMetadataCandidate.version = payload.version;
+        }
+        if (payload.group_id && !schemaMetadataCandidate.group_id) {
+          schemaMetadataCandidate.group_id = payload.group_id;
+        }
+        schemaMetadataCandidate.available = true;
+        payload.schema_metadata = schemaMetadataCandidate;
+      }
     }
   }
   return payload;
@@ -10679,6 +10898,20 @@ async function handleConsumerSubscribeEvent(event) {
       'info'
     );
     const payload = buildConsumerRequestPayload(detail);
+    if (!payload.subject) {
+      setStatus('Select a Schema Registry subject before subscribing.', 'err');
+      return;
+    }
+    if (
+      !payload.schema_metadata ||
+      typeof payload.schema_metadata !== 'object' ||
+      !payload.schema_metadata.schema ||
+      typeof payload.schema_metadata.schema !== 'string' ||
+      !payload.schema_metadata.schema.trim()
+    ) {
+      setStatus('Load schema metadata before subscribing.', 'err');
+      return;
+    }
     const result = await postConsumerEndpoint(API_ENDPOINTS.subscribe, payload, 'subscribe');
     if (!result.ok) {
       return;
@@ -10696,23 +10929,6 @@ async function handleConsumerSubscribeEvent(event) {
     }
 
     const body = result.body;
-
-    const subscribeSubject = (() => {
-      if (typeof detail.subject === 'string' && detail.subject.trim()) {
-        return detail.subject.trim();
-      }
-      if (body && typeof body === 'object' && typeof body.subject === 'string') {
-        const trimmedSubject = body.subject.trim();
-        if (trimmedSubject) {
-          return trimmedSubject;
-        }
-      }
-      return '';
-    })();
-
-    if (subscribeSubject) {
-      await ensureSubjectSchemaMetadata(subscribeSubject);
-    }
 
     if (body && typeof body === 'object') {
       const messageDetail = { ...body };
