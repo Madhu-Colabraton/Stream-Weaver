@@ -181,6 +181,8 @@ def index():
         subjects=subjects,
         endpoints=endpoints,
     )
+
+
 @kafka_producer.post("/api/app-properties")
 def api_app_properties():
     file_storage = request.files.get("file")

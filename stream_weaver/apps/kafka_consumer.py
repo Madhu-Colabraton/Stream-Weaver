@@ -1980,6 +1980,8 @@ def index():
         subjects=subjects,
         endpoints=endpoints,
     )
+
+
 @kafka_consumer.post("/api/subscribe")
 def api_subscribe():
     payload = request.get_json(force=True, silent=False)
@@ -2439,4 +2441,3 @@ def api_consume():
         return jsonify(error=str(exc)), 400
 
     return jsonify(json_safe_data(result))
-
