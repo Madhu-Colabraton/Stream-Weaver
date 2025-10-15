@@ -1007,11 +1007,13 @@ def build_topic_subject_mapping(
             "registry": registry_id,
             "subject_topics": subject_topics,
             "subject_candidates": subject_candidates,
-            "topics": sorted({
-                topic
-                for candidates in subject_candidates.values()
-                for topic, _ in candidates
-            }),
+            "topics": sorted(
+                {
+                    topic
+                    for candidates in subject_candidates.values()
+                    for topic, _ in candidates
+                }
+            ),
         },
     )
 
