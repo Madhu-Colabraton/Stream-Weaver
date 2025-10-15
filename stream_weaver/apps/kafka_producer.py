@@ -14,7 +14,7 @@ from stream_weaver.core import FieldValidationError, SchemaProcessingError
 
 from .json_utils import json_safe_data
 from .registry import SESSION_STORE, SchemaRegistryError
-from .session_helpers import extract_session_id, resolve_session_from_query
+from .session_helpers import extract_session_id
 from .utils import convert_app_properties_payload
 from .workflows import ProducerWorkflow
 
