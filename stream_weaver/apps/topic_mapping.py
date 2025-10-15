@@ -59,13 +59,48 @@ def _debug_dump(step: str, payload: Mapping[str, Any]) -> None:
 
 
 def _resolve_registry_identifier(session: SchemaRegistrySessionProtocol) -> str:
+    def _clean(candidate: Any) -> str | None:
+        if isinstance(candidate, str):
+            trimmed = candidate.strip()
+            if trimmed:
+                return trimmed
+        return None
+
+    def _canonicalise(value: Any) -> str | None:
+        cleaned = _clean(value)
+        if cleaned:
+            return cleaned
+
+        if value is None:
+            return None
+
+        canonical_attr = getattr(value, "canonical", None)
+        if canonical_attr is not None:
+            try:
+                candidate = (
+                    canonical_attr() if callable(canonical_attr) else canonical_attr
+                )
+            except TypeError:
+                candidate = canonical_attr
+            cleaned = _clean(candidate)
+            if cleaned:
+                return cleaned
+
+        try:
+            stringified = str(value)
+        except Exception:  # pragma: no cover - defensive guard
+            return None
+        return _clean(stringified)
+
     identifier = getattr(session, "registry_identifier", None)
-    if isinstance(identifier, str) and identifier.strip():
-        return identifier.strip()
+    canonical_identifier = _canonicalise(identifier)
+    if canonical_identifier:
+        return canonical_identifier
 
     base_url = getattr(session, "base_url", None)
-    if isinstance(base_url, str) and base_url.strip():
-        return base_url.strip()
+    canonical_base_url = _canonicalise(base_url)
+    if canonical_base_url:
+        return canonical_base_url
 
     return f"registry://{id(session)}"
 

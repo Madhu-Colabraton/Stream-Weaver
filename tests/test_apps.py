@@ -40,6 +40,7 @@ from stream_weaver.apps.kafka_consumer import (
 from stream_weaver.apps.registry import (
     SESSION_STORE,
     InMemorySchemaRegistrySession,
+    RegistryIdentifier,
     SchemaRegistryConnectionError,
 )
 from stream_weaver.apps.schema_studio import _json_safe_populated
@@ -122,6 +123,17 @@ def clear_consumer_subscriptions():
 def registry_session_id():
     session = InMemorySchemaRegistrySession(SAMPLE_REGISTRY_SCHEMAS)
     return SESSION_STORE.create(session, session_id="test-session")
+
+
+def test_topic_mapping_resolves_registry_identifier_canonically():
+    identifier = RegistryIdentifier(
+        url="https://schemas.example.com", username="user"
+    )
+    session = types.SimpleNamespace(registry_identifier=identifier)
+
+    resolved = topic_mapping_module._resolve_registry_identifier(session)
+
+    assert resolved == "https://schemas.example.com|user"
 
 
 def test_homepage_lists_all_apps(client):
