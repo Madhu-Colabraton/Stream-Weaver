@@ -224,59 +224,6 @@ def _version_key(version: Optional[str | int]) -> str:
     return str(version)
 
 
-def _normalise_schema_snapshot_payload(
-    payload: Mapping[str, Any] | None,
-) -> Dict[str, Any]:
-    if not isinstance(payload, Mapping):
-        return {}
-
-    snapshot: Dict[str, Any] = {}
-
-    version_value = payload.get("version")
-    if isinstance(version_value, int):
-        snapshot["version"] = version_value
-    else:
-        try:
-            if version_value not in (None, ""):
-                snapshot["version"] = int(str(version_value))
-        except (TypeError, ValueError):
-            pass
-
-    schema_id = payload.get("id")
-    if schema_id is not None:
-        snapshot["id"] = schema_id
-
-    schema_type = payload.get("schemaType") or payload.get("schema_type")
-    if isinstance(schema_type, str) and schema_type.strip():
-        snapshot["schema_type"] = schema_type
-
-    if "schema" in payload:
-        snapshot["schema"] = payload.get("schema")
-
-    references = payload.get("references")
-    if references:
-        try:
-            snapshot["references"] = json_safe_data(references)
-        except TypeError:
-            snapshot["references"] = references
-
-    metadata: Dict[str, Any] = {}
-    for key in ("metadata", "schemaMetadata"):
-        section = payload.get(key)
-        if isinstance(section, Mapping):
-            try:
-                metadata.update(json_safe_data(section))
-            except TypeError:
-                metadata.update(dict(section))
-    name_value = payload.get("name")
-    if isinstance(name_value, str) and name_value.strip():
-        metadata.setdefault("name", name_value.strip())
-    if metadata:
-        snapshot["metadata"] = metadata
-
-    return snapshot
-
-
 _SERIALIZATION_SUFFIXES: Tuple[str, ...] = (
     "json",
     "avro",
