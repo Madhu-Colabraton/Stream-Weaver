@@ -22,7 +22,6 @@ from .registry import (
     SchemaRegistryConfigError,
     SchemaRegistryError,
     SchemaRegistryNotFound,
-    SchemaRegistrySession,
     SchemaRegistrySessionProtocol,
     build_registry_settings,
     create_schema_registry_session,
@@ -105,12 +104,23 @@ def create_session():
     except SchemaRegistryConfigError as exc:
         return jsonify(error=str(exc)), 400
 
-    session = create_schema_registry_session(
-        settings,
-        client_properties=properties,
-        session_store=SESSION_STORE,
-        legacy_factory=SchemaRegistrySession,
-    )
+    try:
+        session = create_schema_registry_session(
+            settings,
+            client_properties=properties,
+            session_store=SESSION_STORE,
+        )
+    except SchemaRegistryError as exc:
+        message = str(exc)
+        status_code = 502
+        if "confluent" in message.lower():
+            status_code = 503
+            message = (
+                "Stream-Weaver requires the 'confluent-kafka' package to connect to "
+                "the Schema Registry. Install 'confluent-kafka>=2.3.0' and try "
+                "again."
+            )
+        return jsonify(error=message), status_code
     try:
         subjects = session.list_subjects()
     except SchemaRegistryAuthError as exc:

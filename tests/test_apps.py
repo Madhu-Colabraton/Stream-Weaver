@@ -658,7 +658,20 @@ def test_registry_session_upload(client, monkeypatch):
     registry_module = importlib.import_module(
         "stream_weaver.apps.kafka_registry_schema_viewer"
     )
-    monkeypatch.setattr(registry_module, "SchemaRegistrySession", DummySession)
+
+    def fake_create_session(settings, *, client_properties=None, session_store=None):
+        return DummySession(settings, client_properties=client_properties)
+
+    monkeypatch.setattr(
+        registry_module,
+        "create_schema_registry_session",
+        fake_create_session,
+    )
+    monkeypatch.setattr(
+        registry_module,
+        "build_topic_subject_mapping",
+        lambda *_args, **_kwargs: None,
+    )
 
     properties = (
         "schema.registry.url=https://example.com\nbasic.auth.user.info=key:secret\n"
