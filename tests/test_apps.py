@@ -658,7 +658,17 @@ def test_registry_session_upload(client, monkeypatch):
     registry_module = importlib.import_module(
         "stream_weaver.apps.kafka_registry_schema_viewer"
     )
-    monkeypatch.setattr(registry_module, "SchemaRegistrySession", DummySession)
+    def create_dummy_session(
+        settings,
+        *,
+        client_properties=None,
+        session_store=None,
+    ):
+        return DummySession(settings, client_properties=client_properties)
+
+    monkeypatch.setattr(
+        registry_module, "create_schema_registry_session", create_dummy_session
+    )
 
     properties = (
         "schema.registry.url=https://example.com\nbasic.auth.user.info=key:secret\n"
@@ -678,7 +688,8 @@ def test_registry_session_upload(client, monkeypatch):
         "stream-weaver.order-json",
     ]
     bundle = payload["topic_bundle"]
-    assert bundle is None
+    assert bundle is not None
+    assert bundle["generic_subjects"] == ["stream-weaver.order-json"]
 
 
 def test_registry_viewer_load(client, registry_session_id):

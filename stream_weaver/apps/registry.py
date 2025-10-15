@@ -8,7 +8,6 @@ import importlib.util
 import json
 import secrets
 import threading
-from collections import OrderedDict
 from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import (
@@ -22,13 +21,6 @@ from typing import (
     Sequence,
     Tuple,
 )
-from urllib.parse import quote
-
-import requests
-from requests import Response
-from requests import Session as RequestsSession
-from requests.adapters import HTTPAdapter
-from urllib3.util import Retry
 
 __all__ = [
     "SchemaRegistryError",
@@ -40,7 +32,6 @@ __all__ = [
     "RegistryIdentifier",
     "parse_properties",
     "build_registry_settings",
-    "SchemaRegistrySession",
     "SchemaRegistrySessionProtocol",
     "SchemaRegistryClientSession",
     "InMemorySchemaRegistrySession",
@@ -76,6 +67,12 @@ def _load_schema_registry_client_class() -> type[_SchemaRegistryClient] | None:
 
 
 _SCHEMA_REGISTRY_CLIENT_CLS = _load_schema_registry_client_class()
+
+_CONFLUENT_MISSING_MESSAGE = (
+    "Schema Registry support requires the 'confluent-kafka' package with "
+    "Schema Registry extras installed. Install 'confluent-kafka[schema-registry]' "
+    "to continue."
+)
 
 
 def _load_confluent_error_class() -> type[Exception] | None:
@@ -368,314 +365,6 @@ class SchemaRegistrySessionProtocol:
         raise NotImplementedError
 
 
-class SchemaRegistrySession(SchemaRegistrySessionProtocol):
-    """Session that talks to a remote Schema Registry over HTTP."""
-
-    def __init__(
-        self,
-        settings: RegistrySettings,
-        *,
-        timeout: int = 15,
-        client_properties: Optional[Mapping[str, str]] = None,
-    ) -> None:
-        self._settings = settings
-        self.base_url = settings.url.rstrip("/")
-        self.client_id = settings.client_id
-        self.client_properties = dict(client_properties or {})
-        self.registry_identifier: Optional[RegistryIdentifier] = None
-        self.registry_client: Any = None
-        self._timeout = self._resolve_timeout(timeout)
-        self._max_retries = self._resolve_max_retries()
-        self._retry_backoff = self._resolve_retry_backoff()
-        self._cache_capacity = self._resolve_cache_capacity()
-        self._schema_cache: "OrderedDict[str, Mapping[str, Any]]" = OrderedDict()
-        self._session = self._build_http_session()
-        self._closed = False
-        self.kafka_resume_offsets: Dict[str, Dict[int, int]] = {}
-
-    # ----------------- HTTP helpers -----------------
-    def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        self._session.close()
-
-    def _assert_open(self) -> None:
-        if self._closed:
-            raise SchemaRegistryConnectionError(
-                "Schema Registry session has been closed."
-            )
-
-    def _build_http_session(self) -> RequestsSession:
-        session = RequestsSession()
-        if self._settings.auth:
-            session.auth = self._settings.auth
-        session.headers.update({"Accept": "application/json"})
-
-        retry = Retry(
-            total=self._max_retries,
-            connect=self._max_retries,
-            read=self._max_retries,
-            backoff_factor=self._retry_backoff,
-            status_forcelist={500, 502, 503, 504},
-            allowed_methods=frozenset(
-                {
-                    "GET",
-                    "POST",
-                    "PUT",
-                    "DELETE",
-                    "PATCH",
-                    "OPTIONS",
-                    "HEAD",
-                }
-            ),
-        )
-        adapter = HTTPAdapter(max_retries=retry)
-        session.mount("http://", adapter)
-        session.mount("https://", adapter)
-        return session
-
-    def _resolve_timeout(self, default_timeout: int) -> float:
-        timeout_value = self.client_properties.get("schema.registry.request.timeout.ms")
-        if timeout_value is None:
-            return float(default_timeout)
-        try:
-            timeout_ms = float(timeout_value)
-        except (TypeError, ValueError):
-            return float(default_timeout)
-        if timeout_ms <= 0:
-            return float(default_timeout)
-        return timeout_ms / 1000.0
-
-    def _resolve_max_retries(self) -> int:
-        value = self.client_properties.get("schema.registry.max.retries")
-        if value is None:
-            return 0
-        try:
-            retries = int(value)
-        except (TypeError, ValueError):
-            return 0
-        return max(retries, 0)
-
-    def _resolve_retry_backoff(self) -> float:
-        value = self.client_properties.get("schema.registry.retry.backoff.ms")
-        if value is None:
-            return 0.1
-        try:
-            backoff_ms = float(value)
-        except (TypeError, ValueError):
-            return 0.1
-        if backoff_ms < 0:
-            return 0.1
-        return backoff_ms / 1000.0
-
-    def _resolve_cache_capacity(self) -> Optional[int]:
-        for key in (
-            "schema.registry.cache.capacity",
-            "schema.registry.max.cached.schemas",
-        ):
-            value = self.client_properties.get(key)
-            if value is None:
-                continue
-            try:
-                capacity = int(value)
-            except (TypeError, ValueError):
-                continue
-            if capacity > 0:
-                return capacity
-            if capacity > 0:
-                return capacity
-        return None
-
-    def _cache_lookup(self, key: str) -> Optional[Mapping[str, Any]]:
-        if not self._cache_capacity:
-            return None
-        try:
-            cached = self._schema_cache[key]
-        except KeyError:
-            return None
-        self._schema_cache.move_to_end(key)
-        return cached
-
-    def _cache_store(self, key: str, payload: Mapping[str, Any]) -> None:
-        if not self._cache_capacity:
-            return
-        self._schema_cache[key] = dict(payload)
-        self._schema_cache.move_to_end(key)
-        while len(self._schema_cache) > self._cache_capacity:
-            self._schema_cache.popitem(last=False)
-
-    def _request(self, method: str, path: str) -> Response:
-        self._assert_open()
-        url = self._build_url(path)
-        try:
-            response = self._session.request(
-                method,
-                url,
-                timeout=self._timeout,
-            )
-        except (
-            requests.RequestException
-        ) as exc:  # pragma: no cover - network failure guard
-            raise SchemaRegistryConnectionError(
-                f"Failed to reach Schema Registry: {exc}"
-            ) from exc
-
-        if response.status_code in {401, 403}:
-            message = self._extract_error_message(response)
-            detail = message or "Schema Registry rejected the provided credentials."
-            raise SchemaRegistryAuthError(detail)
-
-        if response.status_code == 404:
-            message = self._extract_error_message(response)
-            detail = (
-                message or "Requested resource was not found in the Schema Registry."
-            )
-            raise SchemaRegistryNotFound(detail)
-
-        if response.status_code >= 400:
-            message = self._extract_error_message(response)
-            detail = (
-                message
-                or f"Schema Registry request failed with HTTP {response.status_code}."
-            )
-            raise SchemaRegistryError(detail)
-
-        return response
-
-    @staticmethod
-    def _extract_error_message(response: Response) -> Optional[str]:
-        try:
-            payload = response.json()
-        except ValueError:
-            return response.text.strip() or None
-
-        if isinstance(payload, Mapping):
-            for key in ("message", "error", "error_message"):
-                value = payload.get(key)
-                if isinstance(value, str) and value.strip():
-                    return value.strip()
-        return None
-
-    def _build_url(self, path: str) -> str:
-        if not path.startswith("/"):
-            path = "/" + path
-        return f"{self.base_url}{path}"
-
-    # ----------------- Registry operations -----------------
-    def list_subjects(self) -> Sequence[str]:
-        response = self._request("GET", "/subjects")
-        try:
-            payload = response.json()
-        except ValueError as exc:  # pragma: no cover - defensive
-            raise SchemaRegistryError(
-                "Schema Registry returned an invalid JSON payload while listing subjects."
-            ) from exc
-
-        if not isinstance(payload, list):
-            raise SchemaRegistryError(
-                "Schema Registry returned an unexpected response while listing subjects."
-            )
-
-        return [str(item) for item in payload]
-
-    def list_versions(self, subject: str) -> Sequence[int]:
-        encoded_subject = quote(subject, safe="")
-        response = self._request("GET", f"/subjects/{encoded_subject}/versions")
-        try:
-            payload = response.json()
-        except ValueError as exc:  # pragma: no cover - defensive
-            raise SchemaRegistryError(
-                "Schema Registry returned an invalid JSON payload while listing versions."
-            ) from exc
-
-        if not isinstance(payload, list):
-            raise SchemaRegistryError(
-                "Schema Registry returned an unexpected response while listing versions."
-            )
-
-        versions: list[int] = []
-        for item in payload:
-            try:
-                versions.append(int(item))
-            except (TypeError, ValueError) as exc:
-                raise SchemaRegistryError(
-                    f"Schema Registry returned an invalid version entry: {item!r}."
-                ) from exc
-
-        return versions
-
-    def get_schema(
-        self, subject: str, version: Optional[str | int] = None
-    ) -> Mapping[str, Any]:
-        version_segment = "latest" if version in (None, "latest") else str(version)
-        encoded_subject = quote(subject, safe="")
-        cache_key = f"schema:{encoded_subject}:{version_segment}"
-        cached_payload = self._cache_lookup(cache_key)
-        if cached_payload is not None:
-            return dict(cached_payload)
-
-        response = self._request(
-            "GET", f"/subjects/{encoded_subject}/versions/{version_segment}"
-        )
-        try:
-            payload = response.json()
-        except ValueError as exc:  # pragma: no cover - defensive
-            raise SchemaRegistryError(
-                "Schema Registry returned an invalid JSON payload while fetching schema."
-            ) from exc
-
-        if not isinstance(payload, Mapping):
-            raise SchemaRegistryError(
-                "Schema Registry returned an unexpected response while fetching schema."
-            )
-        payload_dict = dict(payload)
-        self._cache_store(cache_key, payload_dict)
-        return payload_dict
-
-    def get_schema_text(
-        self, subject: str, version: Optional[str | int] = None
-    ) -> Tuple[str, Mapping[str, Any]]:
-        payload = self.get_schema(subject, version=version)
-        schema = payload.get("schema")
-        if not isinstance(schema, str):
-            raise SchemaRegistryError(
-                "Schema Registry response did not include a schema definition."
-            )
-        return schema, payload
-
-    def get_schema_by_id(self, schema_id: int) -> Mapping[str, Any]:
-        try:
-            schema_key = int(schema_id)
-        except (TypeError, ValueError) as exc:
-            raise SchemaRegistryError(f"Invalid schema id '{schema_id}'.") from exc
-
-        cache_key = f"schema_id:{schema_key}"
-        cached_payload = self._cache_lookup(cache_key)
-        if cached_payload is not None:
-            return dict(cached_payload)
-
-        response = self._request("GET", f"/schemas/ids/{schema_key}")
-        try:
-            payload = response.json()
-        except ValueError as exc:  # pragma: no cover - defensive
-            raise SchemaRegistryError(
-                "Schema Registry returned an invalid JSON payload while "
-                "fetching schema by id."
-            ) from exc
-
-        if not isinstance(payload, Mapping):
-            raise SchemaRegistryError(
-                "Schema Registry returned an unexpected response while "
-                "fetching schema by id."
-            )
-
-        payload_dict = dict(payload)
-        payload_dict.setdefault("id", schema_key)
-        self._cache_store(cache_key, payload_dict)
-        return payload_dict
-
-
 class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
     """Adapter around ``confluent_kafka.SchemaRegistryClient``."""
 
@@ -687,10 +376,7 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
         session_store: "SchemaRegistrySessionStore",
     ) -> None:
         if _SCHEMA_REGISTRY_CLIENT_CLS is None:
-            raise SchemaRegistryError(
-                "confluent-kafka is not installed. Install 'confluent-kafka>=2.3.0' "
-                "to enable the Schema Registry client backend."
-            )
+            raise SchemaRegistryError(_CONFLUENT_MISSING_MESSAGE)
 
         self._settings = settings
         self.registry_identifier = RegistryIdentifier.from_settings(settings)
@@ -1173,24 +859,17 @@ def create_schema_registry_session(
     *,
     client_properties: Optional[Mapping[str, str]] = None,
     session_store: Optional[SchemaRegistrySessionStore] = None,
-    legacy_factory: Optional[Callable[..., SchemaRegistrySessionProtocol]] = None,
 ) -> SchemaRegistrySessionProtocol:
     """Create a registry session using the preferred backend."""
 
     store = session_store or SESSION_STORE
-    if _SCHEMA_REGISTRY_CLIENT_CLS is not None:
-        try:
-            return SchemaRegistryClientSession(
-                settings,
-                client_properties=client_properties,
-                session_store=store,
-            )
-        except Exception:
-            # Fall back to the legacy HTTP session when the native client cannot
-            # be initialised (e.g. dependency mismatch or invalid configuration).
-            pass
-    fallback_factory = legacy_factory or SchemaRegistrySession
-    return fallback_factory(settings, client_properties=client_properties)
+    if _SCHEMA_REGISTRY_CLIENT_CLS is None:
+        raise SchemaRegistryError(_CONFLUENT_MISSING_MESSAGE)
+    return SchemaRegistryClientSession(
+        settings,
+        client_properties=client_properties,
+        session_store=store,
+    )
 
 
 # Global session store shared across blueprints.
