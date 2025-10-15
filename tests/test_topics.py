@@ -55,6 +55,8 @@ class DummyTransport:
     ) -> Mapping[str, int]:  # pragma: no cover - trivial
         return {topic: 1 for topic in topics}
 
+def test_topic_mapping_respects_record_name_strategy() -> None:
+    topic_mapping_module.reset_topic_mapping_state()
 
 def _make_schema_payload(metadata: Mapping[str, Any]) -> Mapping[str, Any]:
     return {
