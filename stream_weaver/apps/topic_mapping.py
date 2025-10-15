@@ -130,6 +130,16 @@ def _resolve_registry_identifier(session: SchemaRegistrySessionProtocol) -> str:
         return canonical_identifier
 
     base_url = getattr(session, "base_url", None)
+    session_username = getattr(session, "username", None)
+    if session_username is None:
+        session_username = getattr(session, "registry_username", None)
+
+    structured_session_identifier = _structured_identifier(
+        {"url": base_url, "username": session_username}
+    )
+    if structured_session_identifier and session_username is not None:
+        return structured_session_identifier
+
     canonical_base_url = _canonicalise(base_url)
     if canonical_base_url:
         return canonical_base_url
