@@ -1106,6 +1106,8 @@ def _initialise_consumer_assignment(
 
 
 def _build_schema_payload(subscription: SubscriptionState) -> Dict[str, Any]:
+    """Create the payload that describes the active schema for a subscription."""
+
     return {
         "kind": subscription.kind,
         "fields": subscription.fields,
