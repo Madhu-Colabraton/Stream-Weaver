@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import weakref
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import (
     Any,
@@ -23,6 +24,7 @@ from typing import (
 
 from flask import current_app
 
+from .json_utils import json_safe_data
 from .registry import SchemaRegistryError, SchemaRegistrySessionProtocol
 from .topics import _derive_subject_candidates, _extract_contract_topic
 from .transports import DEFAULT_ROLE_SUFFIXES, KAFKA_TRANSPORT, KafkaTransport
@@ -32,6 +34,9 @@ __all__ = [
     "TopicMappingBundle",
     "build_topic_subject_mapping",
     "request_subject_schema",
+    "get_subject_schema_metadata",
+    "get_subject_schema_version",
+    "reset_topic_mapping_state",
 ]
 
 
@@ -142,6 +147,59 @@ def _version_key(version: Optional[str | int]) -> str:
     if version in (None, "latest"):
         return "latest"
     return str(version)
+
+
+def _normalise_schema_snapshot_payload(
+    payload: Mapping[str, Any] | None,
+) -> Dict[str, Any]:
+    if not isinstance(payload, Mapping):
+        return {}
+
+    snapshot: Dict[str, Any] = {}
+
+    version_value = payload.get("version")
+    if isinstance(version_value, int):
+        snapshot["version"] = version_value
+    else:
+        try:
+            if version_value not in (None, ""):
+                snapshot["version"] = int(str(version_value))
+        except (TypeError, ValueError):
+            pass
+
+    schema_id = payload.get("id")
+    if schema_id is not None:
+        snapshot["id"] = schema_id
+
+    schema_type = payload.get("schemaType") or payload.get("schema_type")
+    if isinstance(schema_type, str) and schema_type.strip():
+        snapshot["schema_type"] = schema_type
+
+    if "schema" in payload:
+        snapshot["schema"] = payload.get("schema")
+
+    references = payload.get("references")
+    if references:
+        try:
+            snapshot["references"] = json_safe_data(references)
+        except TypeError:
+            snapshot["references"] = references
+
+    metadata: Dict[str, Any] = {}
+    for key in ("metadata", "schemaMetadata"):
+        section = payload.get(key)
+        if isinstance(section, Mapping):
+            try:
+                metadata.update(json_safe_data(section))
+            except TypeError:
+                metadata.update(dict(section))
+    name_value = payload.get("name")
+    if isinstance(name_value, str) and name_value.strip():
+        metadata.setdefault("name", name_value.strip())
+    if metadata:
+        snapshot["metadata"] = metadata
+
+    return snapshot
 
 
 @dataclass
@@ -760,3 +818,166 @@ def request_subject_schema(
         },
     )
     return payload
+
+
+def get_subject_schema_metadata(
+    session: SchemaRegistrySessionProtocol, subject: str
+) -> Dict[str, Any]:
+    registry_id = _resolve_registry_identifier(session)
+    state = _get_registry_state(registry_id)
+    _register_session(state, session)
+
+    subject_key = (subject or "").strip()
+    if not subject_key:
+        raise ValueError("Provide a Schema Registry subject.")
+
+    latest_payload = _fetch_schema(
+        state, session, subject_key, version="latest", strict=False
+    )
+    latest_snapshot = _normalise_schema_snapshot_payload(latest_payload)
+
+    try:
+        raw_versions = session.list_versions(subject_key) or []
+    except SchemaRegistryError:
+        raise
+
+    versions: List[int] = []
+    version_details: List[Dict[str, Any]] = []
+    seen_versions: set[int] = set()
+    scaffold_updates: Dict[int, Dict[str, Any]] = {}
+
+    for value in raw_versions:
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            continue
+        if number in seen_versions:
+            continue
+        seen_versions.add(number)
+        versions.append(number)
+
+        cache_key = (subject_key, _version_key(number))
+        cached_payload = state.schema_cache.get(cache_key)
+        if cached_payload is None and isinstance(latest_payload, Mapping):
+            latest_version = latest_payload.get("version")
+            try:
+                latest_number = int(str(latest_version))
+            except (TypeError, ValueError):
+                latest_number = None
+            if latest_number == number:
+                cached_payload = latest_payload
+
+        detail_snapshot = _normalise_schema_snapshot_payload(cached_payload)
+        detail_entry: Dict[str, Any] = {"version": number}
+        for key, value in detail_snapshot.items():
+            if key == "schema":
+                continue
+            detail_entry[key] = value
+        version_details.append(detail_entry)
+
+        if isinstance(cached_payload, Mapping):
+            schema_id = cached_payload.get("id")
+            if schema_id is not None:
+                scaffold_updates.setdefault(number, {})["id"] = schema_id
+
+    versions.sort()
+    version_details.sort(key=lambda entry: entry.get("version", 0))
+
+    with state.lock:
+        scaffold = _ensure_schema_scaffold(state, subject_key)
+        versions_map = scaffold.setdefault("versions", {})
+        if isinstance(versions_map, MutableMapping):
+            for number in versions:
+                entry = versions_map.setdefault(number, {})
+                if isinstance(entry, MutableMapping):
+                    entry.update(scaffold_updates.get(number, {}))
+        latest_number = latest_snapshot.get("version")
+        if isinstance(latest_number, int):
+            scaffold["latest"] = latest_number
+        scaffold_copy = copy.deepcopy(scaffold)
+
+    payload = {
+        "subject": subject_key,
+        "registry_identifier": registry_id,
+        "versions": versions,
+        "version_details": version_details,
+        "latest": latest_snapshot,
+        "schema_scaffold": scaffold_copy,
+    }
+
+    _debug_dump(
+        "12-metadata",
+        {
+            "registry": registry_id,
+            "subject": subject_key,
+            "versions": versions,
+        },
+    )
+
+    return payload
+
+
+def get_subject_schema_version(
+    session: SchemaRegistrySessionProtocol,
+    subject: str,
+    version: int | str,
+) -> Mapping[str, Any]:
+    registry_id = _resolve_registry_identifier(session)
+    state = _get_registry_state(registry_id)
+    _register_session(state, session)
+
+    subject_key = (subject or "").strip()
+    if not subject_key:
+        raise ValueError("Provide a Schema Registry subject.")
+
+    if version in (None, "", "latest"):
+        version_value: str | int = "latest"
+    else:
+        try:
+            version_value = int(str(version))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Schema version must be an integer.") from exc
+
+    payload = _fetch_schema(
+        state, session, subject_key, version=version_value, strict=True
+    )
+    snapshot = _normalise_schema_snapshot_payload(payload)
+    snapshot.setdefault("version", snapshot.get("version") or version_value)
+    snapshot["subject"] = subject_key
+    snapshot["registry_identifier"] = registry_id
+
+    _debug_dump(
+        "12-version",
+        {
+            "registry": registry_id,
+            "subject": subject_key,
+            "version": _version_key(version_value),
+        },
+    )
+
+    return snapshot
+
+
+def reset_topic_mapping_state() -> None:
+    with _STATE_LOCK:
+        items = list(_REGISTRY_STATE.items())
+        _REGISTRY_STATE.clear()
+
+    for _identifier, state in items:
+        state.worker_stop.set()
+        state.worker_trigger.set()
+        thread = state.worker_thread
+        if thread and thread.is_alive():
+            with suppress(Exception):
+                thread.join(timeout=1.0)
+        with state.lock:
+            state.value_subjects.clear()
+            state.key_subjects.clear()
+            state.generic_subjects.clear()
+            state.dropped_subjects.clear()
+            state.topic_subjects.clear()
+            state.schema_scaffold.clear()
+            state.schema_cache.clear()
+            state.pending_topics.clear()
+            state.pending_generic_subjects.clear()
+            state.session_ref = None

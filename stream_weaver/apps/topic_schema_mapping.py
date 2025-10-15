@@ -1,5 +1,7 @@
 """Topic/schema mapping service for Kafka workflows."""
 
+# TSM_OLD: retained for reference until legacy paths are removed.
+
 from __future__ import annotations
 
 import logging
@@ -806,5 +808,10 @@ class TopicSchemaMappingService:
 
 # Shared singleton used across blueprints.
 TOPIC_SCHEMA_MAPPING_SERVICE = TopicSchemaMappingService()
+
+SchemaVersionSnapshot.TSM_OLD = True  # type: ignore[attr-defined]
+SubjectSchemaSnapshot.TSM_OLD = True  # type: ignore[attr-defined]
+TopicSchemaMappingSnapshot.TSM_OLD = True  # type: ignore[attr-defined]
+TopicSchemaMappingService.TSM_OLD = True  # type: ignore[attr-defined]
 
 logger = logging.getLogger(__name__)
