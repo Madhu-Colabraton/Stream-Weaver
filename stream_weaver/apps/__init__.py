@@ -15,7 +15,6 @@ _BLUEPRINT_NAMES: Dict[str, str] = {
 
 __all__ = [
     "BLUEPRINT_NAMES",
-    "iter_blueprints",
     "load_blueprint",
 ]
 
@@ -44,18 +43,6 @@ def load_blueprint(name: str):
         )
 
     return blueprint
-
-
-def iter_blueprints(names: Iterable[str] | None = None) -> Iterator[Tuple[str, object]]:
-    """Yield ``(name, blueprint)`` pairs for the requested blueprints."""
-
-    if names is None:
-        names = _BLUEPRINT_NAMES.keys()
-
-    for name in names:
-        if name not in _BLUEPRINT_NAMES:
-            continue
-        yield name, load_blueprint(name)
 
 
 class _BlueprintProxy:
