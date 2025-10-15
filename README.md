@@ -214,8 +214,6 @@ sync with the producer:
 
 ### Legacy heuristics
 
-The previous heuristic-based resolution logic is still available under the
-`TSM_OLD` guard. These guarded functions remain solely for backwards
-compatibility while downstream services migrate to TSM. They will be deleted in
-an upcoming release, so new integrations should rely on the endpoints and
-workflow described above.
+The previous heuristic-based resolution logic has been removed. All
+integrations should rely on the deterministic TSM workflow and associated
+endpoints described above.

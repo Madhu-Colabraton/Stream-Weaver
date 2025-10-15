@@ -1573,7 +1573,3 @@ class KafkaTransport:
 
 TRANSPORT = InMemoryTransport()
 KAFKA_TRANSPORT = KafkaTransport()
-
-KafkaTransport.resolve_topic.TSM_OLD = True  # type: ignore[attr-defined]
-KafkaTransport._extract_configured_topic.TSM_OLD = True  # type: ignore[attr-defined]
-KafkaTransport.infer_topic_candidates.TSM_OLD = True  # type: ignore[attr-defined]

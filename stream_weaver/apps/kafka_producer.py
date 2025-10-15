@@ -375,7 +375,6 @@ def api_app_properties():
     return jsonify(response_body)
 
 
-# TSM_OLD
 @kafka_producer.post("/api/send")
 def api_send():
     payload = request.get_json(force=True, silent=False)
