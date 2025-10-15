@@ -280,7 +280,6 @@ def test_subscribe_beginning_replays_from_start(
         "/kafka-consumer/api/subscribe",
         json={
             "session": registry_session_id,
-            "subject": subject,
             "topic": topic,
             "partition": 0,
             "offset_mode": "beginning",
@@ -323,7 +322,6 @@ def test_subscribe_latest_skips_to_end(
         "/kafka-consumer/api/subscribe",
         json={
             "session": registry_session_id,
-            "subject": subject,
             "topic": topic,
             "partition": 0,
             "offset_mode": "latest",
@@ -394,7 +392,6 @@ def test_next_skips_empty_messages_before_delivering_payload(
         "/kafka-consumer/api/subscribe",
         json={
             "session": session_id,
-            "subject": subject,
             "topic": topic,
             "partition": 0,
             "offset_mode": "beginning",
