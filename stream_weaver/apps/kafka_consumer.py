@@ -151,25 +151,35 @@ def _coerce_schema_text(value: Any) -> str:
     if isinstance(value, str):
         text = value.strip()
         if not text:
-            raise ValueError("Provide schema metadata with a non-empty schema definition.")
+            raise ValueError(
+                "Provide schema metadata with a non-empty schema definition."
+            )
         return text
 
     if isinstance(value, Mapping):
         try:
             text = json.dumps(json_safe_data(value))
         except Exception as exc:  # pragma: no cover - defensive
-            raise ValueError("Schema metadata schema value must be JSON serializable.") from exc
+            raise ValueError(
+                "Schema metadata schema value must be JSON serializable."
+            ) from exc
         if not text.strip():
-            raise ValueError("Provide schema metadata with a non-empty schema definition.")
+            raise ValueError(
+                "Provide schema metadata with a non-empty schema definition."
+            )
         return text
 
     if isinstance(value, (list, tuple, set)):
         try:
             text = json.dumps(json_safe_data(value))
         except Exception as exc:  # pragma: no cover - defensive
-            raise ValueError("Schema metadata schema value must be JSON serializable.") from exc
+            raise ValueError(
+                "Schema metadata schema value must be JSON serializable."
+            ) from exc
         if not text.strip():
-            raise ValueError("Provide schema metadata with a non-empty schema definition.")
+            raise ValueError(
+                "Provide schema metadata with a non-empty schema definition."
+            )
         return text
 
     text = str(value).strip()
@@ -2142,12 +2152,16 @@ def api_subscribe():
         schema_metadata.setdefault("requested_version", version_hint)
     schema_metadata.setdefault("available", True)
 
-    schema_type = schema_metadata.get("schema_type") or schema_metadata.get("schemaType")
+    schema_type = schema_metadata.get("schema_type") or schema_metadata.get(
+        "schemaType"
+    )
     schema_name = extract_schema_display_name(schema_text_value, schema_type)
     if schema_name and not schema_metadata.get("name"):
         schema_metadata["name"] = schema_name
 
-    schema_source = SchemaSource(inline=schema_text_value, metadata=dict(schema_metadata))
+    schema_source = SchemaSource(
+        inline=schema_text_value, metadata=dict(schema_metadata)
+    )
 
     try:
         load_result = workflow.load(schema_source)
