@@ -136,6 +136,17 @@ def test_topic_mapping_resolves_registry_identifier_canonically():
     assert resolved == "https://schemas.example.com|user"
 
 
+def test_topic_mapping_resolves_structured_identifier_from_namespace():
+    identifier = types.SimpleNamespace(
+        url="https://schemas.example.com", username="carol"
+    )
+    session = types.SimpleNamespace(registry_identifier=identifier)
+
+    resolved = topic_mapping_module._resolve_registry_identifier(session)
+
+    assert resolved == "https://schemas.example.com|carol"
+
+
 def test_topic_mapping_uses_structured_identifier_for_cache_keys(monkeypatch):
     session = InMemorySchemaRegistrySession(SAMPLE_REGISTRY_SCHEMAS)
     session.base_url = "https://schemas.example.com"
