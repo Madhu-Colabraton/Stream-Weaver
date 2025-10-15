@@ -10,7 +10,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional
 
 from .registry import SchemaRegistryError, SchemaRegistrySessionProtocol
 from .transports import DEFAULT_ROLE_SUFFIXES, KAFKA_TRANSPORT, KafkaTransport
@@ -278,7 +278,6 @@ class _MappingContext:
 @dataclass
 class _MappingTask:
     session_id: str
-    subjects: Tuple[str, ...] | None = None
 
 
 class TopicSchemaMappingService:
@@ -315,30 +314,13 @@ class TopicSchemaMappingService:
                 self._shutdown = False
                 self._worker.start()
 
-    def schedule_refresh(
-        self, session_id: str, subjects: Iterable[str] | None = None
-    ) -> None:
+    def schedule_refresh(self, session_id: str) -> None:
         """Queue a background refresh for ``session_id``."""
 
         with self._lock:
             if session_id not in self._contexts:
                 return
-        normalized_subjects: Tuple[str, ...] | None = None
-        if subjects is not None:
-            normalized_subjects = tuple(
-                sorted(
-                    {
-                        entry.strip()
-                        for entry in subjects
-                        if isinstance(entry, str) and entry.strip()
-                    }
-                )
-            )
-            if not normalized_subjects:
-                normalized_subjects = None
-        self._tasks.put(
-            _MappingTask(session_id=session_id, subjects=normalized_subjects)
-        )
+        self._tasks.put(_MappingTask(session_id=session_id))
 
     def drop_session(self, session_id: str) -> None:
         """Remove a session from the mapping cache."""
@@ -367,23 +349,12 @@ class TopicSchemaMappingService:
         self,
         session_id: str,
         session: SchemaRegistrySessionProtocol,
-        subjects: Iterable[str] | None = None,
     ) -> TopicSchemaMappingSnapshot:
         """Synchronously create a mapping snapshot for ``session``."""
 
         self.ensure_session(session_id, session)
-        normalized_subjects = (
-            tuple(
-                entry.strip()
-                for entry in subjects or []
-                if isinstance(entry, str) and entry.strip()
-            )
-            or None
-        )
 
-        snapshot, schema_updates = self._build_snapshot(
-            session, session_id, normalized_subjects
-        )
+        snapshot, schema_updates = self._build_snapshot(session, session_id)
 
         context = self._contexts.get(session_id)
         if context is not None:
@@ -544,10 +515,9 @@ class TopicSchemaMappingService:
                 context = self._contexts.get(task.session_id)
             if context is None:
                 continue
-            subjects = task.subjects
             try:
                 snapshot, schema_updates = self._build_snapshot(
-                    context.session, task.session_id, subjects
+                    context.session, task.session_id
                 )
             except Exception:
                 continue
@@ -561,22 +531,19 @@ class TopicSchemaMappingService:
         self,
         session: SchemaRegistrySessionProtocol,
         session_id: str,
-        subjects: Tuple[str, ...] | None,
-    ) -> Tuple[TopicSchemaMappingSnapshot, Dict[str, SubjectSchemaSnapshot]]:
+    ) -> tuple[TopicSchemaMappingSnapshot, Dict[str, SubjectSchemaSnapshot]]:
         transport = self._transport
         client_properties = getattr(session, "client_properties", None)
         registry_identifier = getattr(session, "registry_identifier", None)
 
-        subject_list = list(subjects or [])
-        if not subject_list:
-            try:
-                subject_list = [
-                    entry.strip()
-                    for entry in (session.list_subjects() or [])
-                    if isinstance(entry, str) and entry.strip()
-                ]
-            except SchemaRegistryError:
-                subject_list = []
+        try:
+            subject_list = [
+                entry.strip()
+                for entry in (session.list_subjects() or [])
+                if isinstance(entry, str) and entry.strip()
+            ]
+        except SchemaRegistryError:
+            subject_list = []
 
         subject_list = sorted({subject for subject in subject_list if subject})
 

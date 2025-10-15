@@ -79,9 +79,7 @@ def registry_session_id():
 
 
 def _resolve_topic(client: FlaskClient, session_id: str, subject: str) -> str:
-    response = client.get(
-        f"/kafka-consumer/api/topics?session={session_id}&subject={subject}"
-    )
+    response = client.get(f"/kafka-consumer/api/topics?session={session_id}")
     payload = response.get_json()
     return payload["subject_topics"][subject]
 

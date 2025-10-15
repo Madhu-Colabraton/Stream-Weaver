@@ -707,7 +707,7 @@ def test_kafka_producer_topics_handles_kafka_python_syntax_error(client, monkeyp
 
     subject = "stream-weaver.customer-value"
     response = client.get(
-        f"/kafka-producer/api/topics?session={session_id}&subject={subject}"
+        f"/kafka-producer/api/topics?session={session_id}"
     )
 
     assert response.status_code == 200
@@ -740,7 +740,7 @@ def test_kafka_producer_topics_handles_client_property_errors(client):
 
     subject = "stream-weaver.customer-value"
     response = client.get(
-        f"/kafka-producer/api/topics?session={session_id}&subject={subject}"
+        f"/kafka-producer/api/topics?session={session_id}"
     )
 
     assert response.status_code == 200
@@ -1057,7 +1057,7 @@ def test_kafka_consumer_subscribe_returns_schema_metadata(client, registry_sessi
     subject = "stream-weaver.customer-value"
 
     topics_response = client.get(
-        f"/kafka-consumer/api/topics?session={registry_session_id}&subject={subject}"
+        f"/kafka-consumer/api/topics?session={registry_session_id}"
     )
     assert topics_response.status_code == 200
     topics_payload = topics_response.get_json()
@@ -1090,7 +1090,7 @@ def test_kafka_consumer_subscribe_handles_schema_registry_connection_error(
 ):
     subject = "stream-weaver.customer-value"
     topics_response = client.get(
-        f"/kafka-consumer/api/topics?session={registry_session_id}&subject={subject}"
+        f"/kafka-consumer/api/topics?session={registry_session_id}"
     )
     assert topics_response.status_code == 200
     topics_payload = topics_response.get_json()
@@ -1122,7 +1122,7 @@ def test_kafka_consumer_subscribe_respects_request_group_id(
 ):
     subject = "stream-weaver.customer-value"
     topics_response = client.get(
-        f"/kafka-consumer/api/topics?session={registry_session_id}&subject={subject}"
+        f"/kafka-consumer/api/topics?session={registry_session_id}"
     )
     assert topics_response.status_code == 200
     topics_payload = topics_response.get_json()
@@ -1151,7 +1151,7 @@ def test_kafka_consumer_subscribe_respects_request_group_id(
 def test_kafka_consumer_next_consumes_transport_message(client, registry_session_id):
     subject = "stream-weaver.customer-value"
     topics_response = client.get(
-        f"/kafka-consumer/api/topics?session={registry_session_id}&subject={subject}"
+        f"/kafka-consumer/api/topics?session={registry_session_id}"
     )
     topic = topics_response.get_json()["subject_topics"][subject]
 
@@ -1203,7 +1203,7 @@ def test_kafka_consumer_next_sanitizes_temporal_and_bytes_payload(
 ):
     subject = "stream-weaver.customer-value"
     topics_response = client.get(
-        f"/kafka-consumer/api/topics?session={registry_session_id}&subject={subject}"
+        f"/kafka-consumer/api/topics?session={registry_session_id}"
     )
     topic = topics_response.get_json()["subject_topics"][subject]
 
@@ -1309,7 +1309,7 @@ def test_kafka_consumer_next_sanitizes_temporal_and_bytes_payload(
 def test_kafka_consumer_next_uses_server_buffer(client, registry_session_id):
     subject = "stream-weaver.customer-value"
     topics_response = client.get(
-        f"/kafka-consumer/api/topics?session={registry_session_id}&subject={subject}"
+        f"/kafka-consumer/api/topics?session={registry_session_id}"
     )
     topic = topics_response.get_json()["subject_topics"][subject]
 
@@ -1375,7 +1375,7 @@ def test_kafka_consumer_next_uses_server_buffer(client, registry_session_id):
 def test_kafka_consumer_next_splits_multi_record_payload(client, registry_session_id):
     subject = "stream-weaver.customer-value"
     topics_response = client.get(
-        f"/kafka-consumer/api/topics?session={registry_session_id}&subject={subject}"
+        f"/kafka-consumer/api/topics?session={registry_session_id}"
     )
     topic = topics_response.get_json()["subject_topics"][subject]
 
@@ -1441,7 +1441,7 @@ def test_kafka_consumer_next_splits_multi_record_payload(client, registry_sessio
 def test_kafka_consumer_next_splits_schema_data_batch(client, registry_session_id):
     subject = "stream-weaver.customer-value"
     topics_response = client.get(
-        f"/kafka-consumer/api/topics?session={registry_session_id}&subject={subject}"
+        f"/kafka-consumer/api/topics?session={registry_session_id}"
     )
     topic = topics_response.get_json()["subject_topics"][subject]
 
@@ -1525,7 +1525,7 @@ def test_kafka_consumer_skips_empty_messages_but_advances_progress(
 ):
     subject = "stream-weaver.customer-value"
     topics_response = client.get(
-        f"/kafka-consumer/api/topics?session={registry_session_id}&subject={subject}"
+        f"/kafka-consumer/api/topics?session={registry_session_id}"
     )
     topic = topics_response.get_json()["subject_topics"][subject]
 
@@ -1594,7 +1594,7 @@ def test_kafka_consumer_skips_empty_messages_but_advances_progress(
 def test_kafka_consumer_unsubscribe_clears_subscription(client, registry_session_id):
     subject = "stream-weaver.customer-value"
     topics_response = client.get(
-        f"/kafka-consumer/api/topics?session={registry_session_id}&subject={subject}"
+        f"/kafka-consumer/api/topics?session={registry_session_id}"
     )
     topic = topics_response.get_json()["subject_topics"][subject]
 
