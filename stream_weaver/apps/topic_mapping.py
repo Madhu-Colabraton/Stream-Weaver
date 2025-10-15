@@ -76,7 +76,9 @@ def _resolve_registry_identifier(session: SchemaRegistrySessionProtocol) -> str:
         canonical_attr = getattr(value, "canonical", None)
         if canonical_attr is not None:
             try:
-                candidate = canonical_attr() if callable(canonical_attr) else canonical_attr
+                candidate = (
+                    canonical_attr() if callable(canonical_attr) else canonical_attr
+                )
             except TypeError:
                 candidate = canonical_attr
             cleaned = _clean(candidate)
