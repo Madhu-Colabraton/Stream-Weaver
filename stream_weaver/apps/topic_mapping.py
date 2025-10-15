@@ -998,7 +998,7 @@ def build_topic_subject_mapping(
             dropped_subjects.add(subject)
             continue
 
-        subject_candidates[subject] = list(candidates)
+        subject_candidates[subject] = candidates
         for topic, _ in candidates:
             candidate_topics.add(topic)
 
