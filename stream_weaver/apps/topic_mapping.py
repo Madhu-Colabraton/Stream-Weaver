@@ -482,6 +482,35 @@ def _preferred_strategy_order(strategy_hint: Optional[str]) -> Tuple[str, ...]:
     return (TSM_STRATEGY_CONTRACT,) + heuristic_order + configured_order
 
 
+@dataclass
+class _SubjectCandidateState:
+    subject: str
+    subject_key: str
+    strategy_hint: Optional[str]
+    preference_order: Tuple[str, ...]
+    schema_payload: Mapping[str, Any] | None
+    working: str
+    trimmed: str
+    hyphen_source: str
+    removed_role: bool
+    serial_suffix: Optional[str]
+    removed_any: bool
+    tns_candidate: Optional[str]
+    record_fragment: Optional[str] = None
+    heuristics: Dict[str, str] = field(default_factory=dict)
+    candidates: List[Tuple[str, str]] = field(default_factory=list)
+    seen_topics: Set[str] = field(default_factory=set)
+
+    def add_candidate(self, topic: Optional[str], strategy: str) -> None:
+        if not isinstance(topic, str):
+            return
+        topic_key = topic.strip()
+        if not topic_key or topic_key in self.seen_topics:
+            return
+        self.seen_topics.add(topic_key)
+        self.candidates.append((topic_key, strategy))
+
+
 def _reorder_candidates(
     candidates: Sequence[Tuple[str, str]], chosen_topic: Optional[str]
 ) -> List[Tuple[str, str]]:
@@ -862,12 +891,20 @@ def build_topic_subject_mapping(
     client_property_map = (
         client_properties if isinstance(client_properties, Mapping) else None
     )
+    properties: Mapping[str, Any] = (
+        client_property_map if isinstance(client_property_map, Mapping) else {}
+    )
+    env_values: Mapping[str, Any] = (
+        transport_env if isinstance(transport_env, Mapping) else {}
+    )
+
     subject_preference_order: Dict[str, Tuple[str, ...]] = {}
     preliminary_subject_topics: Dict[str, str] = {}
 
     schema_payload_cache: Dict[str, Optional[Mapping[str, Any]]] = {}
+    subject_states: Dict[str, _SubjectCandidateState] = {}
+
     for subject in resolved_subjects:
-        schema_payload: Optional[Mapping[str, Any]]
         if subject in schema_payload_cache:
             schema_payload = schema_payload_cache[subject]
         else:
@@ -892,128 +929,142 @@ def build_topic_subject_mapping(
         if not subject_key:
             continue
 
-        properties = (
-            client_property_map if isinstance(client_property_map, Mapping) else {}
-        )
-        env_values = transport_env if isinstance(transport_env, Mapping) else {}
-
-        candidates: List[Tuple[str, str]] = []
-        seen_topics: Set[str] = set()
-
-        def _add_candidate(topic: Optional[str], strategy: str) -> None:
-            if not isinstance(topic, str):
-                return
-            topic_key = topic.strip()
-            if not topic_key or topic_key in seen_topics:
-                return
-            seen_topics.add(topic_key)
-            candidates.append((topic_key, strategy))
-            candidate_topics.add(topic_key)
-
-        # Step 1 – data contract metadata
-        contract_topic = _extract_contract_topic(
-            schema_payload if isinstance(schema_payload, Mapping) else None
-        )
-        if contract_topic:
-            _add_candidate(contract_topic, TSM_STRATEGY_CONTRACT)
-
-        # Step 2 – subject-level configuration and defaults
-        property_key = f"streamweaver.producer.topic.{subject_key}"
-        env_subject_key = (
-            f"STREAM_WEAVER_KAFKA_TOPIC_{_normalise_subject_for_env(subject_key)}"
-        )
-        default_property_topic = properties.get(
-            "streamweaver.producer.topic"
-        ) or properties.get("topic")
-
-        configured_topics: List[Tuple[Optional[str], str]] = [
-            (properties.get(property_key), TSM_STRATEGY_CONFIGURED_SUBJECT),
-            (env_values.get(env_subject_key), TSM_STRATEGY_CONFIGURED_SUBJECT),
-            (default_property_topic, TSM_STRATEGY_CONFIGURED_DEFAULT),
-            (env_values.get("STREAM_WEAVER_KAFKA_TOPIC"), TSM_STRATEGY_CONFIGURED_ENV),
-        ]
-
-        for topic_value, strategy_label in configured_topics:
-            if isinstance(topic_value, str):
-                candidate_topic = topic_value.strip()
-                if candidate_topic:
-                    _add_candidate(candidate_topic, strategy_label)
-
-        prefix_value = properties.get("streamweaver.producer.topic_prefix")
-        if isinstance(prefix_value, str):
-            prefix_candidate = prefix_value.strip()
-            if prefix_candidate:
-                _add_candidate(
-                    f"{prefix_candidate}{_normalise_subject_for_topic(subject_key)}",
-                    TSM_STRATEGY_CONFIGURED_PREFIX,
-                )
-
-        env_prefix_value = env_values.get("STREAM_WEAVER_KAFKA_TOPIC_PREFIX")
-        if isinstance(env_prefix_value, str):
-            env_prefix_candidate = env_prefix_value.strip()
-            if env_prefix_candidate:
-                _add_candidate(
-                    f"{env_prefix_candidate}{_normalise_subject_for_topic(subject_key)}",
-                    TSM_STRATEGY_CONFIGURED_ENV,
-                )
-
-        # Step 3 – suffix filtering and heuristic strategies (TNS/TRNS/RNS)
         working = _strip_role_prefix(subject_key)
         trimmed, removed_role = _strip_role_suffix(working)
         if not trimmed:
             trimmed = working
         trimmed, serial_suffix = _strip_serialization_suffix(trimmed)
-        hyphen_source = trimmed or working
-
-        trns_topic, record_fragment = _infer_trns_candidate(hyphen_source)
-        tns_candidate = trimmed or hyphen_source
+        hyphen_source = (trimmed or working).strip()
+        tns_candidate_value = trimmed or hyphen_source
+        tns_candidate = tns_candidate_value if tns_candidate_value else None
         removed_any = (
-            removed_role or serial_suffix is not None or tns_candidate != subject_key
+            removed_role
+            or serial_suffix is not None
+            or (tns_candidate is not None and tns_candidate != subject_key)
         )
 
-        heuristic_candidates: Dict[str, str] = {}
-        if trns_topic:
-            heuristic_candidates[TSM_STRATEGY_TRNS] = trns_topic
+        subject_states[subject] = _SubjectCandidateState(
+            subject=subject,
+            subject_key=subject_key,
+            strategy_hint=strategy_hint,
+            preference_order=preference_order,
+            schema_payload=(
+                schema_payload if isinstance(schema_payload, Mapping) else None
+            ),
+            working=working,
+            trimmed=trimmed,
+            hyphen_source=hyphen_source,
+            removed_role=removed_role,
+            serial_suffix=serial_suffix,
+            removed_any=removed_any,
+            tns_candidate=tns_candidate,
+        )
 
+    # Step 1 – data contract metadata
+    for state_entry in subject_states.values():
+        contract_topic = _extract_contract_topic(state_entry.schema_payload)
+        if contract_topic:
+            state_entry.add_candidate(contract_topic, TSM_STRATEGY_CONTRACT)
+
+    # Step 2 – subject-level configuration
+    for state_entry in subject_states.values():
+        property_key = f"streamweaver.producer.topic.{state_entry.subject_key}"
+        property_topic = properties.get(property_key)
+        if isinstance(property_topic, str) and property_topic.strip():
+            state_entry.add_candidate(property_topic, TSM_STRATEGY_CONFIGURED_SUBJECT)
+
+        env_subject_key = f"STREAM_WEAVER_KAFKA_TOPIC_{_normalise_subject_for_env(state_entry.subject_key)}"
+        env_subject_topic = env_values.get(env_subject_key)
+        if isinstance(env_subject_topic, str) and env_subject_topic.strip():
+            state_entry.add_candidate(
+                env_subject_topic, TSM_STRATEGY_CONFIGURED_SUBJECT
+            )
+
+    # Step 3 – default configuration hints
+    default_topic = properties.get("streamweaver.producer.topic") or properties.get(
+        "topic"
+    )
+    for state_entry in subject_states.values():
+        if isinstance(default_topic, str) and default_topic.strip():
+            state_entry.add_candidate(default_topic, TSM_STRATEGY_CONFIGURED_DEFAULT)
+
+        env_default = env_values.get("STREAM_WEAVER_KAFKA_TOPIC")
+        if isinstance(env_default, str) and env_default.strip():
+            state_entry.add_candidate(env_default, TSM_STRATEGY_CONFIGURED_ENV)
+
+        prefix = properties.get("streamweaver.producer.topic_prefix")
+        if isinstance(prefix, str) and prefix.strip():
+            state_entry.add_candidate(
+                f"{prefix.strip()}{_normalise_subject_for_topic(state_entry.subject_key)}",
+                TSM_STRATEGY_CONFIGURED_PREFIX,
+            )
+
+        env_prefix = env_values.get("STREAM_WEAVER_KAFKA_TOPIC_PREFIX")
+        if isinstance(env_prefix, str) and env_prefix.strip():
+            state_entry.add_candidate(
+                f"{env_prefix.strip()}{_normalise_subject_for_topic(state_entry.subject_key)}",
+                TSM_STRATEGY_CONFIGURED_ENV,
+            )
+
+    # Step 4 – suffix filtering
+    for state_entry in subject_states.values():
+        state_entry.heuristics = {}
+        state_entry.record_fragment = None
+
+        candidate = state_entry.tns_candidate
+        if candidate:
+            candidate_key = candidate.strip()
+        else:
+            candidate_key = ""
         if (
-            tns_candidate
-            and not _looks_like_topic_record_suffix(tns_candidate)
-            and (removed_any or "-" in tns_candidate)
+            candidate_key
+            and not _looks_like_topic_record_suffix(candidate_key)
+            and (state_entry.removed_any or "-" in candidate_key)
         ):
-            heuristic_candidates[TSM_STRATEGY_TNS] = tns_candidate
+            state_entry.heuristics[TSM_STRATEGY_TNS] = candidate_key
 
-        rns_candidate: Optional[str] = None
-        for fragment in (record_fragment, hyphen_source, subject_key):
-            if not fragment:
-                continue
-            candidate_fragment = _extract_rns_topic(fragment)
-            if candidate_fragment:
-                rns_candidate = candidate_fragment
-                break
+    # Step 5 – hyphen parsing for TRNS/RNS
+    for state_entry in subject_states.values():
+        trns_topic, record_fragment = _infer_trns_candidate(state_entry.hyphen_source)
+        state_entry.record_fragment = record_fragment
+        if trns_topic:
+            state_entry.heuristics[TSM_STRATEGY_TRNS] = trns_topic
+
+        rns_candidate = None
+        if record_fragment:
+            rns_candidate = _extract_rns_topic(record_fragment)
+        if not rns_candidate:
+            rns_candidate = _extract_rns_topic(state_entry.hyphen_source)
+        if not rns_candidate:
+            rns_candidate = _extract_rns_topic(state_entry.subject_key)
         if rns_candidate:
-            heuristic_candidates[TSM_STRATEGY_RNS] = rns_candidate
+            state_entry.heuristics[TSM_STRATEGY_RNS] = rns_candidate
 
-        for label in _heuristic_strategy_order(strategy_hint):
-            candidate_topic = heuristic_candidates.get(label)
+    # Step 6 – candidate qualification and ordering
+    for state_entry in subject_states.values():
+        for label in _heuristic_strategy_order(state_entry.strategy_hint):
+            candidate_topic = state_entry.heuristics.get(label)
             if candidate_topic:
-                _add_candidate(candidate_topic, label)
+                state_entry.add_candidate(candidate_topic, label)
 
-        if not candidates:
-            dropped_subjects.add(subject)
+        if not state_entry.candidates:
+            dropped_subjects.add(state_entry.subject)
             continue
 
-        subject_candidates[subject] = candidates
+        subject_candidates[state_entry.subject] = list(state_entry.candidates)
+        for topic, _ in state_entry.candidates:
+            candidate_topics.add(topic)
 
         chosen_topic: Optional[str] = None
-        for strategy_label in preference_order:
-            for topic, label in candidates:
+        for strategy_label in state_entry.preference_order:
+            for topic, label in state_entry.candidates:
                 if label == strategy_label:
                     chosen_topic = topic
                     break
             if chosen_topic:
                 break
         if chosen_topic:
-            preliminary_subject_topics[subject] = chosen_topic
+            preliminary_subject_topics[state_entry.subject] = chosen_topic
 
     _debug_dump(
         "03-candidates",

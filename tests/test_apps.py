@@ -763,7 +763,6 @@ def test_kafka_producer_topics_handles_client_property_errors(client):
     session.client_properties = "bootstrap.servers=localhost:9092"
     session_id = SESSION_STORE.create(session, session_id="topics-client-properties")
 
-    from stream_weaver.apps import topics as topics_module
     from stream_weaver.apps import transports as transports_module
 
     original_error = transports_module.KAFKA_TRANSPORT._load_error
@@ -983,7 +982,6 @@ def test_kafka_consumer_topics_endpoint_returns_subject_topics(client, monkeypat
     )
     session_id = SESSION_STORE.create(session, session_id="consumer-topics-session")
 
-    from stream_weaver.apps import topics as topics_module
     from stream_weaver.apps import transports as transports_module
 
     def fake_fetch_partitions(self, topics, *, client_properties=None):
@@ -996,9 +994,9 @@ def test_kafka_consumer_topics_endpoint_returns_subject_topics(client, monkeypat
     import types
 
     monkeypatch.setattr(
-        topics_module.KAFKA_TRANSPORT,
+        topic_mapping_module.KAFKA_TRANSPORT,
         "fetch_topic_partitions",
-        types.MethodType(fake_fetch_partitions, topics_module.KAFKA_TRANSPORT),
+        types.MethodType(fake_fetch_partitions, topic_mapping_module.KAFKA_TRANSPORT),
     )
 
     response = client.get(f"/kafka-consumer/api/topics?session={session_id}")

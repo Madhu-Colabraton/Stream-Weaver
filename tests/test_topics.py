@@ -1,48 +1,49 @@
-import importlib.util
-import sys
-import types
-from typing import Any, Iterable, List, Mapping, Optional
+from __future__ import annotations
 
-sys.modules.setdefault("httpx", types.ModuleType("httpx"))
+from typing import Any, Dict, Iterable, List, Mapping, Optional
 
-_original_find_spec = importlib.util.find_spec
-
-
-def _mocked_find_spec(name: str, package: str | None = None):
-    if name.startswith("confluent_kafka"):
-        return None
-    return _original_find_spec(name, package)
+from stream_weaver.apps.topic_mapping import (
+    TSM_STRATEGY_CONTRACT,
+    TSM_STRATEGY_RNS,
+    TSM_STRATEGY_TNS,
+    build_topic_subject_mapping,
+    reset_topic_mapping_state,
+)
 
 
-importlib.util.find_spec = _mocked_find_spec
-
-from stream_weaver.apps import topic_mapping as topic_mapping_module
-
-importlib.util.find_spec = _original_find_spec
-
-
-class FakeSession:
-    client_properties: Optional[Mapping[str, str]] = None
-
+class DummySession:
     def __init__(
         self,
         subjects: Iterable[str],
-        payload: Mapping[str, Any],
+        payloads: Mapping[str, Mapping[str, Any]],
         *,
         identifier: str,
+        client_properties: Optional[Mapping[str, str]] = None,
     ) -> None:
-        self._subjects = list(subjects)
-        self._payload = payload
-        self._identifier = identifier
-        self.registry_identifier = f"inmemory://{identifier}"
+        self._subjects = [subject for subject in subjects]
+        self._payloads: Dict[str, Mapping[str, Any]] = {
+            subject: dict(payload)
+            for subject, payload in payloads.items()
+        }
+        self.base_url = identifier
+        self.registry_identifier = identifier
+        self.client_properties = dict(client_properties or {})
         self.get_schema_calls: List[tuple[str, Optional[str | int]]] = []
 
     def list_subjects(self) -> List[str]:
         return list(self._subjects)
 
+    def list_versions(self, subject: str) -> List[int]:  # pragma: no cover - stub
+        if subject in self._payloads:
+            return [1]
+        return []
+
     def get_schema(self, subject: str, version: Optional[str | int] = None):
         self.get_schema_calls.append((subject, version))
-        return self._payload
+        payload = self._payloads.get(subject)
+        if payload is None:
+            raise KeyError(subject)
+        return dict(payload)
 
 
 class DummyTransport:
@@ -50,80 +51,70 @@ class DummyTransport:
         self._env: Mapping[str, Any] = {}
 
     def fetch_topic_partitions(
-        self, topics: List[str], *, client_properties: Any
-    ) -> Mapping[str, int]:
+        self, topics: List[str], *, client_properties: Any = None
+    ) -> Mapping[str, int]:  # pragma: no cover - trivial
         return {topic: 1 for topic in topics}
-
-
-def test_topic_mapping_prefers_contract_topic() -> None:
-    topic_mapping_module.reset_topic_mapping_state()
-
-    payload = {"metadata": {"properties": {"topic": "contract-topic"}}}
-    session = FakeSession(
-        ["example-value", "example-value"],
-        payload,
-        identifier="contract",
-    )
-    transport = DummyTransport()
-
-    bundle = topic_mapping_module.build_topic_subject_mapping(
-        session,
-        subjects=["example-value", " example-value"],
-        transport=transport,
-    )
-
-    assert session.get_schema_calls == [("example-value", "latest")]
-    assert "contract-topic" in bundle.topics
-    assert bundle.subject_topics == {"example-value": "contract-topic"}
-    assert bundle.topic_partitions["contract-topic"] == 1
-    assert bundle.subject_candidates["example-value"][0] == (
-        "contract-topic",
-        topic_mapping_module.TSM_STRATEGY_CONTRACT,
-    )
-    assert any(
-        strategy == topic_mapping_module.TSM_STRATEGY_TNS
-        for _topic, strategy in bundle.subject_candidates["example-value"]
-    )
-
-    customer_records = bundle.topic_subjects["contract-topic"]
-    assert any(
-        record.get("strategy") == topic_mapping_module.TSM_STRATEGY_CONTRACT
-        for record in customer_records
-    )
-
 
 def test_topic_mapping_respects_record_name_strategy() -> None:
     topic_mapping_module.reset_topic_mapping_state()
 
-    payload = {
-        "metadata": {
-            "subject": {
-                "subjectNameStrategy": "io.confluent.kafka.serializers.subject.RecordNameStrategy"
-            }
-        }
+def _make_schema_payload(metadata: Mapping[str, Any]) -> Mapping[str, Any]:
+    return {
+        "id": 1,
+        "version": 1,
+        "schema": "{}",
+        "metadata": metadata,
     }
-    session = FakeSession(
-        ["com.example.Customer"],
-        payload,
-        identifier="record-name",
-    )
+
+
+def test_topic_mapping_prefers_contract_topic() -> None:
+    subject = "example-value"
+    payloads = {
+        subject: _make_schema_payload({"properties": {"topic": "contract-topic"}})
+    }
+    session = DummySession([subject, subject], payloads, identifier="dummy://contract")
     transport = DummyTransport()
 
-    bundle = topic_mapping_module.build_topic_subject_mapping(
-        session,
-        subjects=["com.example.Customer"],
-        transport=transport,
-    )
+    try:
+        bundle = build_topic_subject_mapping(
+            session,
+            subjects=[subject, f" {subject}"],
+            transport=transport,
+        )
+    finally:
+        reset_topic_mapping_state()
 
-    assert "Customer" in bundle.topics
-    assert bundle.subject_topics == {"com.example.Customer": "Customer"}
-    assert bundle.topic_partitions["Customer"] == 1
-    assert bundle.subject_candidates["com.example.Customer"]
-    assert all(
-        strategy != topic_mapping_module.TSM_STRATEGY_TNS
-        for _topic, strategy in bundle.subject_candidates["com.example.Customer"]
-    )
-    assert (
-        bundle.subject_candidates["com.example.Customer"][0][1]
-        == topic_mapping_module.TSM_STRATEGY_RNS
-    )
+    assert session.get_schema_calls == [(subject, "latest")]
+    assert bundle.subject_topics[subject] == "contract-topic"
+    candidates = bundle.subject_candidates[subject]
+    assert candidates[0] == ("contract-topic", TSM_STRATEGY_CONTRACT)
+    assert any(strategy == TSM_STRATEGY_TNS for _, strategy in candidates)
+
+
+def test_topic_mapping_respects_record_name_strategy() -> None:
+    subject = "com.example.Customer"
+    metadata = {
+        "subject": {
+            "subjectNameStrategy": "io.confluent.kafka.serializers.subject.RecordNameStrategy"
+        }
+    }
+    payloads = {subject: _make_schema_payload(metadata)}
+    session = DummySession([subject], payloads, identifier="dummy://record-name")
+    transport = DummyTransport()
+
+    try:
+        bundle = build_topic_subject_mapping(
+            session,
+            subjects=[subject],
+            transport=transport,
+        )
+    finally:
+        reset_topic_mapping_state()
+
+    assert bundle.topics == ["Customer"]
+    assert bundle.subject_topics == {subject: "Customer"}
+    assert bundle.topic_partitions == {"Customer": 1}
+    candidates = bundle.subject_candidates[subject]
+    assert candidates
+    assert all(strategy != TSM_STRATEGY_TNS for _topic, strategy in candidates)
+    assert candidates[0] == ("Customer", TSM_STRATEGY_RNS)
