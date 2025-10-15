@@ -42,61 +42,52 @@ KafkaTransport = transports.KafkaTransport
 
 
 @pytest.mark.parametrize(
-    ("subject", "expected_topic", "expected_role"),
+    ("subject", "expected_topic", "expected_label"),
     [
-        ("key.orders-key", "orders", "key"),
-        ("Key.orders-key", "orders", "key"),
-        ("KEY.orders-key", "orders", "key"),
-        ("orders-value", "orders", "value"),
-        ("value.orders-value", "orders", "value"),
+        ("key.orders-key", "orders", "topic-name"),
+        ("Key.orders-key", "orders", "topic-name"),
+        ("KEY.orders-key", "orders", "topic-name"),
+        ("orders-value", "orders", "topic-name"),
+        ("value.orders-value", "orders", "topic-name"),
         (
             "partyref.partymaster.v1-value-value",
             "partyref.partymaster.v1-value",
-            "value",
+            "topic-name",
         ),
-        ("pho-com.sub.tropic-value", "pho-com.sub.tropic", "value"),
-        ("payments-com.example.Payment", "payments", None),
-        ("  payments-com.example.Payment-key  ", "payments", "key"),
+        ("pho-com.sub.tropic-value", "pho-com.sub.tropic", "topic-name"),
+        ("payments-com.example.Payment", "payments", "topic-record-name"),
         (
-            "partyref.partymaster.v1-value-value",
-            "partyref.partymaster.v1-value",
-            "value",
+            "  payments-com.example.Payment-key  ",
+            "Payment-key",
+            "record-name",
         ),
-        ("pho-com.sub.tropic-value", "pho-com.sub.tropic", "value"),
     ],
 )
-def test_derive_topic_from_subject_variants(
-    subject: str, expected_topic: str, expected_role: str | None
+def test_infer_topic_candidates_variants(
+    subject: str, expected_topic: str, expected_label: str
 ) -> None:
     transport = KafkaTransport(env={})
-    topic, role = transport._derive_topic_from_subject(subject)
+    candidates = transport.infer_topic_candidates(subject)
+    assert candidates
+    topic, label = candidates[0]
     assert topic == expected_topic
-    assert role == expected_role
+    assert label == expected_label
 
 
-def test_derive_topic_from_subject_edge_cases(caplog: pytest.LogCaptureFixture) -> None:
+def test_infer_topic_candidates_edge_cases() -> None:
     transport = KafkaTransport(env={})
-    caplog.set_level(logging.DEBUG)
 
-    topic, role = transport._derive_topic_from_subject(None)
-    assert topic is None
-    assert role is None
-    assert caplog.records
-    assert "not a string" in caplog.records[0].getMessage()
+    assert transport.infer_topic_candidates(None) == []
+    assert transport.infer_topic_candidates("   ") == []
 
-    caplog.clear()
-    topic, role = transport._derive_topic_from_subject("   ")
-    assert topic is None
-    assert role is None
-    assert caplog.records
-    assert "empty after stripping" in caplog.records[0].getMessage()
+    candidates = transport.infer_topic_candidates(" value.events ")
+    assert candidates == []
 
-    caplog.clear()
-    topic, role = transport._derive_topic_from_subject(" value.events ")
-    assert topic is None
+    role = KafkaTransport._detect_role_from_prefix("value.events")
     assert role == "value"
-    assert caplog.records
-    assert "Topic inference failed" in caplog.records[0].getMessage()
+    stripped, resolved_role = transport._strip_role_prefix("value.events", role)
+    assert stripped == "events"
+    assert resolved_role == "value"
 
 
 @pytest.mark.parametrize(
