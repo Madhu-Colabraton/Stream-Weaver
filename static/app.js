@@ -10573,10 +10573,7 @@ async function handleConsumerSubscribeEvent(event) {
           });
         } else {
           safeRegistryState.availableVersions = normalizedVersions;
-          safeRegistryState.versionDetails = mergeRegistryVersionDetails(
-            [],
-            normalizedDetails
-          );
+          safeRegistryState.versionDetails = mergeRegistryVersionDetails([], normalizedDetails);
         }
       }
     }
