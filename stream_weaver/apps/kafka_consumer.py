@@ -24,6 +24,7 @@ from typing import (
     Sequence,
     Set,
     Tuple,
+    TYPE_CHECKING,
 )
 
 from fastavro import parse_schema, schemaless_reader
@@ -50,7 +51,8 @@ from .registry import (
 from .session_helpers import extract_session_id, resolve_session_from_query
 from .topic_mapping import build_topic_subject_mapping, request_subject_schema
 
-collect_subject_topics = build_topic_subject_mapping
+if TYPE_CHECKING:  # pragma: no cover - typing helper
+    from .topic_mapping import TopicMappingBundle
 from .transports import KAFKA_TRANSPORT, TRANSPORT
 from .workflows import ConsumerWorkflow
 
@@ -182,6 +184,35 @@ def _normalise_subject_candidates(
         if formatted_entries:
             formatted[subject_key] = formatted_entries
     return formatted
+
+
+def _topic_bundle_to_payload(bundle: "TopicMappingBundle") -> Dict[str, Any]:
+    """Normalise a topic mapping bundle for API responses."""
+
+    topic_subject_payload = {
+        topic: _normalise_topic_subject_records(entries)
+        for topic, entries in (bundle.topic_subjects or {}).items()
+    }
+
+    payload: Dict[str, Any] = {
+        "registry_identifier": bundle.registry_id,
+        "topics": list(bundle.topics),
+        "mapped_topics": list(bundle.mapped_topics),
+        "generic_topics": list(bundle.generic_topics),
+        "subject_topics": dict(bundle.subject_topics),
+        "topic_subjects": topic_subject_payload,
+        "topic_partitions": dict(bundle.topic_partitions),
+        "subject_topic_candidates": _normalise_subject_candidates(
+            bundle.subject_candidates
+        ),
+        "value_subjects": list(bundle.value_subjects),
+        "key_subjects": list(bundle.key_subjects),
+        "generic_subjects": list(bundle.generic_subjects),
+        "dropped_subjects": list(bundle.dropped_subjects),
+        "schema_scaffold": json_safe_data(bundle.schema_scaffold),
+    }
+
+    return payload
 
 
 def _select_topic_primary_subject(
@@ -2099,31 +2130,17 @@ def list_topics():
         return jsonify(error=str(exc)), 400
 
     try:
-        bundle = collect_subject_topics(session)
+        bundle = build_topic_subject_mapping(session)
     except SchemaRegistryConnectionError:
         return jsonify(error=_SCHEMA_REGISTRY_CONNECTION_ERROR), 502
     except SchemaRegistryError as exc:
         return jsonify(error=str(exc)), 502
 
-    subject_topics = dict(bundle.subject_topics)
-    candidate_payload = _normalise_subject_candidates(bundle.subject_candidates)
-    topic_subject_payload = {
-        topic: _normalise_topic_subject_records(entries)
-        for topic, entries in (bundle.topic_subjects or {}).items()
-    }
+    payload = _topic_bundle_to_payload(bundle)
+    payload["session"] = session_id
+    payload["generated_at"] = time.time()
 
-    return jsonify(
-        session=session_id,
-        topics=bundle.topics,
-        subject_topics=subject_topics,
-        topic_partitions=bundle.topic_partitions,
-        subject_topic_candidates=candidate_payload,
-        topic_subjects=topic_subject_payload,
-        value_subjects=bundle.value_subjects,
-        key_subjects=bundle.key_subjects,
-        generic_subjects=bundle.generic_subjects,
-        dropped_subjects=bundle.dropped_subjects,
-    )
+    return jsonify(payload)
 
 
 @kafka_consumer.get("/api/topic-subjects")
