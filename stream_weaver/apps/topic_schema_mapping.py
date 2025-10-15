@@ -711,8 +711,7 @@ class TopicSchemaMappingService:
         }
 
         subject_strategies = {
-            subject: subject_strategies_map[subject]
-            for subject in subject_topics
+            subject: subject_strategies_map[subject] for subject in subject_topics
         }
 
         topics = sorted(filtered_partitions.keys())
@@ -721,11 +720,12 @@ class TopicSchemaMappingService:
         topic_strategies_map: Dict[str, Dict[str, str]] = {}
         for subject, topic in subject_topics.items():
             topic_subjects_unsorted.setdefault(topic, []).append(subject)
-            topic_strategies_map.setdefault(topic, {})[subject] = subject_strategies[subject]
+            topic_strategies_map.setdefault(topic, {})[subject] = subject_strategies[
+                subject
+            ]
 
         topic_subjects = {
-            topic: sorted(entries)
-            for topic, entries in topic_subjects_unsorted.items()
+            topic: sorted(entries) for topic, entries in topic_subjects_unsorted.items()
         }
         topic_subjects = {
             topic: topic_subjects[topic] for topic in sorted(topic_subjects)
