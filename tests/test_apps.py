@@ -691,7 +691,8 @@ def test_registry_session_upload(client, monkeypatch):
         "stream-weaver.order-json",
     ]
     bundle = payload["topic_bundle"]
-    assert bundle is None
+    assert bundle is not None
+    assert bundle["generic_subjects"] == ["stream-weaver.order-json"]
 
 
 def test_registry_viewer_load(client, registry_session_id):
