@@ -43,6 +43,8 @@ def load_blueprint(name: str):
         )
 
     return blueprint
+
+
 class _BlueprintProxy:
     """Proxy object that resolves a blueprint on first attribute access."""
 
