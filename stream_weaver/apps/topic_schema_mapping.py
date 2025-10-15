@@ -154,9 +154,11 @@ def _derive_subject_candidates(subject: str) -> List[Tuple[str, str]]:
         if removed_any or "-" in tns_candidate:
             _add(tns_candidate, "TNS")
 
-    rns_candidate = (_extract_rns_topic(record_fragment) or
-                     _extract_rns_topic(hyphen_source) or
-                     _extract_rns_topic(subject_key))
+    rns_candidate = (
+        _extract_rns_topic(record_fragment)
+        or _extract_rns_topic(hyphen_source)
+        or _extract_rns_topic(subject_key)
+    )
     if rns_candidate:
         _add(rns_candidate, "RNS")
 
