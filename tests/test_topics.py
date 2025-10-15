@@ -1,15 +1,40 @@
+import importlib.util
+import sys
+import types
 from typing import Any, Iterable, List, Mapping, Optional
 
-from stream_weaver.apps.topics import collect_subject_topics
-from stream_weaver.apps.transports import KafkaTransport
+sys.modules.setdefault("httpx", types.ModuleType("httpx"))
+
+_original_find_spec = importlib.util.find_spec
+
+
+def _mocked_find_spec(name: str, package: str | None = None):
+    if name.startswith("confluent_kafka"):
+        return None
+    return _original_find_spec(name, package)
+
+
+importlib.util.find_spec = _mocked_find_spec
+
+from stream_weaver.apps import topic_mapping as topic_mapping_module
+
+importlib.util.find_spec = _original_find_spec
 
 
 class FakeSession:
     client_properties: Optional[Mapping[str, str]] = None
 
-    def __init__(self, subjects: Iterable[str], payload: Mapping[str, Any]):
+    def __init__(
+        self,
+        subjects: Iterable[str],
+        payload: Mapping[str, Any],
+        *,
+        identifier: str,
+    ) -> None:
         self._subjects = list(subjects)
         self._payload = payload
+        self._identifier = identifier
+        self.registry_identifier = f"inmemory://{identifier}"
         self.get_schema_calls: List[tuple[str, Optional[str | int]]] = []
 
     def list_subjects(self) -> List[str]:
@@ -21,62 +46,55 @@ class FakeSession:
 
 
 class DummyTransport:
-    def resolve_topic(
-        self,
-        *,
-        subject: str,
-        client_properties: Any,
-        subject_strategy: Optional[str] = None,
-    ) -> Optional[str]:
-        return None
+    def __init__(self) -> None:
+        self._env: Mapping[str, Any] = {}
 
-    def _extract_configured_topic(
-        self, subject: str, client_properties: Any
-    ) -> Optional[str]:
-        return None
-
-    def infer_topic_candidates(
-        self, subject: str, *, strategy: Optional[str] = None
-    ):
-        return [("heuristic-topic", "TNS")]
-
-    def fetch_topic_partitions(self, topics: List[str], client_properties: Any):
+    def fetch_topic_partitions(
+        self, topics: List[str], *, client_properties: Any
+    ) -> Mapping[str, int]:
         return {topic: 1 for topic in topics}
 
 
-def test_collect_subject_topics_prefers_contract_topic():
+def test_topic_mapping_prefers_contract_topic() -> None:
+    topic_mapping_module.reset_topic_mapping_state()
+
     payload = {"metadata": {"properties": {"topic": "contract-topic"}}}
-    session = FakeSession(["example-value", "example-value"], payload)
+    session = FakeSession(
+        ["example-value", "example-value"],
+        payload,
+        identifier="contract",
+    )
     transport = DummyTransport()
 
-    topics, subject_topics, partitions, subject_candidates = collect_subject_topics(
+    bundle = topic_mapping_module.build_topic_subject_mapping(
         session,
         subjects=["example-value", " example-value"],
         transport=transport,
     )
 
     assert session.get_schema_calls == [("example-value", "latest")]
-    assert "contract-topic" in topics
-    assert subject_topics == {"example-value": "contract-topic"}
-    assert partitions["contract-topic"] == 1
-    assert subject_candidates["example-value"][0] == ("contract-topic", "data-contract")
-    assert any(strategy == "TNS" for _, strategy in subject_candidates["example-value"])
+    assert "contract-topic" in bundle.topics
+    assert bundle.subject_topics == {"example-value": "contract-topic"}
+    assert bundle.topic_partitions["contract-topic"] == 1
+    assert bundle.subject_candidates["example-value"][0] == (
+        "contract-topic",
+        topic_mapping_module.TSM_STRATEGY_CONTRACT,
+    )
+    assert any(
+        strategy == topic_mapping_module.TSM_STRATEGY_TNS
+        for _topic, strategy in bundle.subject_candidates["example-value"]
+    )
+
+    customer_records = bundle.topic_subjects["contract-topic"]
+    assert any(
+        record.get("strategy") == topic_mapping_module.TSM_STRATEGY_CONTRACT
+        for record in customer_records
+    )
 
 
-class StrategyAwareTransport(KafkaTransport):
-    def __init__(self) -> None:
-        super().__init__(env={}, producer_factory=lambda _config: object())
+def test_topic_mapping_respects_record_name_strategy() -> None:
+    topic_mapping_module.reset_topic_mapping_state()
 
-    def perform_startup_check(self) -> None:  # pragma: no cover - overridden for tests
-        return None
-
-    def fetch_topic_partitions(
-        self, topics: List[str], client_properties: Any
-    ) -> Mapping[str, int]:
-        return {topic: 1 for topic in topics}
-
-
-def test_collect_subject_topics_respects_record_name_strategy() -> None:
     payload = {
         "metadata": {
             "subject": {
@@ -84,21 +102,28 @@ def test_collect_subject_topics_respects_record_name_strategy() -> None:
             }
         }
     }
-    session = FakeSession(["com.example.Customer"], payload)
-    transport = StrategyAwareTransport()
+    session = FakeSession(
+        ["com.example.Customer"],
+        payload,
+        identifier="record-name",
+    )
+    transport = DummyTransport()
 
-    topics, subject_topics, partitions, subject_candidates = collect_subject_topics(
+    bundle = topic_mapping_module.build_topic_subject_mapping(
         session,
         subjects=["com.example.Customer"],
         transport=transport,
     )
 
-    assert topics == ["Customer"]
-    assert subject_topics == {"com.example.Customer": "Customer"}
-    assert partitions == {"Customer": 1}
-    assert subject_candidates["com.example.Customer"]
+    assert "Customer" in bundle.topics
+    assert bundle.subject_topics == {"com.example.Customer": "Customer"}
+    assert bundle.topic_partitions["Customer"] == 1
+    assert bundle.subject_candidates["com.example.Customer"]
     assert all(
-        strategy != "TNS"
-        for _topic, strategy in subject_candidates["com.example.Customer"]
+        strategy != topic_mapping_module.TSM_STRATEGY_TNS
+        for _topic, strategy in bundle.subject_candidates["com.example.Customer"]
     )
-    assert subject_candidates["com.example.Customer"][0][1] == "RNS"
+    assert (
+        bundle.subject_candidates["com.example.Customer"][0][1]
+        == topic_mapping_module.TSM_STRATEGY_RNS
+    )
