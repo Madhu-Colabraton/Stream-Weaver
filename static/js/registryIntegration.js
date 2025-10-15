@@ -1706,8 +1706,7 @@
       }
 
       safeRegistryState.topicBundleLoadedAt = Date.now();
-      safeRegistryState.cachedTopicBundle =
-        payload && typeof payload === 'object' ? payload : null;
+      safeRegistryState.cachedTopicBundle = payload && typeof payload === 'object' ? payload : null;
     }
 
     async function refreshKafkaTopics({ resetTopics = false } = {}) {
