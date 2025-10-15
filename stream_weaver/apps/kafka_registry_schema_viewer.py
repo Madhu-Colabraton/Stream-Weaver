@@ -27,7 +27,7 @@ from .registry import (
     extract_schema_display_name,
     parse_properties,
 )
-from .topic_mapping import build_topic_subject_mapping
+from .topic_mapping import build_topic_subject_mapping, topic_bundle_to_payload
 from .utils import send_delivery
 from .workflows import RegistryWorkflow
 
@@ -119,14 +119,24 @@ def create_session():
         return jsonify(error=str(exc)), 502
 
     session_id = SESSION_STORE.create(session)
+    topic_bundle_payload: Dict[str, Any] | None = None
     try:
-        build_topic_subject_mapping(session)
+        bundle = build_topic_subject_mapping(session)
     except Exception:
         logger.exception("Failed to warm topic mapping state")
+    else:
+        try:
+            topic_bundle_payload = topic_bundle_to_payload(
+                bundle, include_generated_at=True
+            )
+        except Exception:
+            logger.exception("Failed to serialise topic bundle for session connect")
+            topic_bundle_payload = None
     return (
         jsonify(
             session={"id": session_id, **settings.describe()},
             subjects=subjects,
+            topic_bundle=topic_bundle_payload,
         ),
         201,
     )

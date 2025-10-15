@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
-import time
 from copy import deepcopy
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set
 
 from flask import Blueprint, jsonify, render_template, request, url_for
 from server.validate_export import _normalize_avro_preview_types
@@ -20,6 +19,8 @@ from .topic_mapping import (
     build_topic_subject_mapping,
     get_subject_schema_metadata,
     get_subject_schema_version,
+    normalise_topic_subject_records,
+    topic_bundle_to_payload,
 )
 from .utils import convert_app_properties_payload
 from .workflows import ProducerWorkflow
@@ -146,144 +147,12 @@ def _normalise_app_properties_payload(
     return {"format": selected_format, "json": json_entries, "avro": avro_info}
 
 
-def _normalise_topic_subject_records(
-    entries: Sequence[Mapping[str, Any]] | None,
-) -> List[Dict[str, Any]]:
-    normalised: List[Dict[str, Any]] = []
-    if not entries:
-        return normalised
-    for entry in entries:
-        if not isinstance(entry, Mapping):
-            continue
-        subject = entry.get("subject")
-        if not isinstance(subject, str):
-            continue
-        subject_key = subject.strip()
-        if not subject_key:
-            continue
-        subject_type = str(entry.get("type") or "").strip()
-        qualifier = str(entry.get("qualifier") or "").strip()
-        strategy = str(entry.get("strategy") or "").strip()
-        candidates_raw = entry.get("candidates") or []
-        candidate_list: List[Dict[str, str]] = []
-        if isinstance(candidates_raw, Iterable):
-            for candidate in candidates_raw:
-                topic_value = ""
-                strategy_value = ""
-                if isinstance(candidate, Mapping):
-                    topic_value = str(candidate.get("topic") or "").strip()
-                    strategy_value = str(candidate.get("strategy") or "").strip()
-                else:
-                    try:
-                        topic_raw, strategy_raw = candidate  # type: ignore[misc]
-                    except Exception:
-                        continue
-                    topic_value = str(topic_raw or "").strip()
-                    strategy_value = str(strategy_raw or "").strip()
-                if not topic_value:
-                    continue
-                candidate_list.append(
-                    {
-                        "topic": topic_value,
-                        "strategy": strategy_value,
-                    }
-                )
-        normalised.append(
-            {
-                "subject": subject_key,
-                "type": subject_type,
-                "qualifier": qualifier,
-                "strategy": strategy,
-                "candidates": candidate_list,
-            }
-        )
-    return normalised
-
-
-def _bundle_to_payload(bundle) -> Dict[str, Any]:
-    topic_records: Dict[str, List[Dict[str, Any]]] = {}
-    for topic, entries in bundle.topic_subjects.items():
-        topic_records[topic] = _normalise_topic_subject_records(entries)
-
-    topic_subject_names = {
-        topic: [record["subject"] for record in records]
-        for topic, records in topic_records.items()
-    }
-
-    topic_strategies: Dict[str, Dict[str, str]] = {}
-    for topic, records in topic_records.items():
-        strategies: Dict[str, str] = {}
-        for record in records:
-            subject = record.get("subject")
-            strategy = record.get("strategy")
-            if subject and strategy:
-                strategies[subject] = strategy
-        if strategies:
-            topic_strategies[topic] = strategies
-
-    subject_strategies: Dict[str, str] = {}
-    for records in topic_records.values():
-        for record in records:
-            subject = record.get("subject")
-            strategy = record.get("strategy")
-            qualifier = str(record.get("qualifier") or "").strip().lower()
-            if not subject or not strategy:
-                continue
-            if qualifier == "topic-found" and subject not in subject_strategies:
-                subject_strategies[subject] = strategy
-    for subject, entries in bundle.subject_candidates.items():
-        if subject in subject_strategies:
-            continue
-        for _topic, strategy in entries:
-            strategy_text = str(strategy or "").strip()
-            if strategy_text:
-                subject_strategies[subject] = strategy_text
-                break
-
-    subject_candidates: Dict[str, List[Dict[str, str]]] = {}
-    for subject, entries in bundle.subject_candidates.items():
-        formatted: List[Dict[str, str]] = []
-        for topic, strategy in entries:
-            topic_key = str(topic or "").strip()
-            if not topic_key:
-                continue
-            formatted.append(
-                {"topic": topic_key, "strategy": str(strategy or "").strip()}
-            )
-        if formatted:
-            subject_candidates[subject] = formatted
-
-    dropped_subjects = {subject: "dropped" for subject in bundle.dropped_subjects}
-
-    payload: Dict[str, Any] = {
-        "registry_identifier": bundle.registry_id,
-        "generated_at": time.time(),
-        "topics": list(bundle.topics),
-        "mapped_topics": list(bundle.mapped_topics),
-        "generic_topics": list(bundle.generic_topics),
-        "subject_topics": dict(bundle.subject_topics),
-        "topic_subjects": topic_records,
-        "topic_subject_names": topic_subject_names,
-        "topic_partitions": dict(bundle.topic_partitions),
-        "topic_strategies": topic_strategies,
-        "subject_strategies": subject_strategies,
-        "subject_topic_candidates": subject_candidates,
-        "key_subjects": list(bundle.key_subjects),
-        "value_subjects": list(bundle.value_subjects),
-        "generic_subjects": list(bundle.generic_subjects),
-        "dropped_subjects": dropped_subjects,
-        "schema_scaffold": json_safe_data(bundle.schema_scaffold),
-    }
-
-    return payload
-
-
 def _build_topic_details(bundle, topic: str) -> Optional[Dict[str, Any]]:
     topic_key = (topic or "").strip()
     if not topic_key:
         return None
 
-    records = _normalise_topic_subject_records(bundle.topic_subjects.get(topic_key, []))
+    records = normalise_topic_subject_records(bundle.topic_subjects.get(topic_key, []))
     subjects = sorted(
         {record["subject"] for record in records if record.get("subject")}
     )
@@ -374,7 +243,7 @@ def list_topics():
         logger.exception("Failed to resolve Kafka topics")
         return jsonify(error="Failed to resolve Kafka topics."), 502
 
-    payload = _bundle_to_payload(bundle)
+    payload = topic_bundle_to_payload(bundle, include_generated_at=True)
     payload["session"] = session_id
 
     return jsonify(payload)
