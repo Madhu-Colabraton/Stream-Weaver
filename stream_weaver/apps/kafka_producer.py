@@ -220,11 +220,14 @@ def topic_details(topic: str):
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
-    return jsonify(
-        error=_TOPIC_MAPPING_UNAVAILABLE_ERROR,
-        session=session_id,
-        topic=(topic or "").strip(),
-    ), 501
+    return (
+        jsonify(
+            error=_TOPIC_MAPPING_UNAVAILABLE_ERROR,
+            session=session_id,
+            topic=(topic or "").strip(),
+        ),
+        501,
+    )
 
 
 @kafka_producer.get("/api/subjects/<path:subject>/schemas")
