@@ -2098,17 +2098,8 @@ def list_topics():
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
-    raw_subjects = request.args.getlist("subject")
-    requested_subjects: List[str] = []
-    for entry in raw_subjects:
-        candidate = (entry or "").strip()
-        if candidate:
-            requested_subjects.append(candidate)
-
     try:
-        bundle = collect_subject_topics(
-            session, subjects=requested_subjects if requested_subjects else None
-        )
+        bundle = collect_subject_topics(session)
     except SchemaRegistryConnectionError:
         return jsonify(error=_SCHEMA_REGISTRY_CONNECTION_ERROR), 502
     except SchemaRegistryError as exc:

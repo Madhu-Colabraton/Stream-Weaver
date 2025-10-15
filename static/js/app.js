@@ -7123,7 +7123,6 @@ async function handleLoadResponse(res) {
 
     if (shouldRefreshTopics) {
       fetchKafkaTopicBundle({
-        subjects: metadataSubject ? [metadataSubject] : undefined,
         resetTopics: false,
       }).catch((err) => {
         console.error("Failed to refresh Kafka topics:", err);

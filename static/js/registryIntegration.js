@@ -1829,12 +1829,6 @@
         return { ok: false, reason: "no-session" };
       }
 
-      const normalizedSubjects = Array.isArray(options.subjects)
-        ? options.subjects
-            .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
-            .filter((entry) => entry.length > 0)
-        : [];
-
       if (options.resetTopics !== false) {
         resetKafkaTopicSuggestions({ clearInput: false });
       }
@@ -1845,9 +1839,6 @@
       }
 
       const params = { session: safeRegistryState.sessionId };
-      if (normalizedSubjects.length > 0) {
-        params.subject = normalizedSubjects;
-      }
 
       const endpoint = buildUrlWithParams(apiEndpoints.topics, params);
       if (!endpoint) {
@@ -1892,8 +1883,8 @@
       }
     }
 
-    async function refreshKafkaTopics(subjects) {
-      return fetchKafkaTopicBundle({ subjects });
+    async function refreshKafkaTopics(options = {}) {
+      return fetchKafkaTopicBundle(options);
     }
 
     async function fetchTopicDetails(topic, { force = false } = {}) {
