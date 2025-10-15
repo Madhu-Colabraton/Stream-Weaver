@@ -1231,9 +1231,11 @@ def build_topic_subject_mapping(
             for entry in sorted(
                 entries,
                 key=lambda entry: (
-                    0
-                    if str(entry.get("qualifier") or "").lower() == "topic-found"
-                    else 1,
+                    (
+                        0
+                        if str(entry.get("qualifier") or "").lower() == "topic-found"
+                        else 1
+                    ),
                     str(entry.get("subject") or ""),
                     str(entry.get("strategy") or ""),
                 ),
