@@ -510,6 +510,7 @@ class _SubjectCandidateState:
         self.seen_topics.add(topic_key)
         self.candidates.append((topic_key, strategy))
 
+
 def _reorder_candidates(
     candidates: Sequence[Tuple[str, str]], chosen_topic: Optional[str]
 ) -> List[Tuple[str, str]]:
@@ -947,7 +948,9 @@ def build_topic_subject_mapping(
             subject_key=subject_key,
             strategy_hint=strategy_hint,
             preference_order=preference_order,
-            schema_payload=schema_payload if isinstance(schema_payload, Mapping) else None,
+            schema_payload=(
+                schema_payload if isinstance(schema_payload, Mapping) else None
+            ),
             working=working,
             trimmed=trimmed,
             hyphen_source=hyphen_source,
@@ -970,9 +973,7 @@ def build_topic_subject_mapping(
         if isinstance(property_topic, str) and property_topic.strip():
             state_entry.add_candidate(property_topic, TSM_STRATEGY_CONFIGURED_SUBJECT)
 
-        env_subject_key = (
-            f"STREAM_WEAVER_KAFKA_TOPIC_{_normalise_subject_for_env(state_entry.subject_key)}"
-        )
+        env_subject_key = f"STREAM_WEAVER_KAFKA_TOPIC_{_normalise_subject_for_env(state_entry.subject_key)}"
         env_subject_topic = env_values.get(env_subject_key)
         if isinstance(env_subject_topic, str) and env_subject_topic.strip():
             state_entry.add_candidate(
