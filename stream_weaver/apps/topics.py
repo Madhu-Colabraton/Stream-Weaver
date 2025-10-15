@@ -294,6 +294,15 @@ def _derive_subject_candidates(
     return candidates
 
 
+_strip_role_prefix.TSM_OLD = True  # type: ignore[attr-defined]
+_strip_role_suffix.TSM_OLD = True  # type: ignore[attr-defined]
+_strip_serialization_suffix.TSM_OLD = True  # type: ignore[attr-defined]
+_looks_like_topic_record_suffix.TSM_OLD = True  # type: ignore[attr-defined]
+_infer_trns_candidate.TSM_OLD = True  # type: ignore[attr-defined]
+_extract_rns_topic.TSM_OLD = True  # type: ignore[attr-defined]
+_derive_subject_candidates.TSM_OLD = True  # type: ignore[attr-defined]
+
+
 def collect_subject_topics(
     session: SchemaRegistrySessionProtocol,
     subjects: Optional[Iterable[str]] = None,
