@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from copy import deepcopy
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set
 
 from flask import Blueprint, jsonify, render_template, request, url_for
 from server.validate_export import _normalize_avro_preview_types
@@ -15,7 +16,11 @@ from stream_weaver.core import FieldValidationError, SchemaProcessingError
 from .json_utils import json_safe_data
 from .registry import SESSION_STORE, SchemaRegistryError, SchemaRegistryNotFound
 from .session_helpers import extract_session_id, resolve_session_from_query
-from .topic_schema_mapping import TOPIC_SCHEMA_MAPPING_SERVICE
+from .topic_mapping import (
+    build_topic_subject_mapping,
+    get_subject_schema_metadata,
+    get_subject_schema_version,
+)
 from .utils import convert_app_properties_payload
 from .workflows import ProducerWorkflow
 
@@ -141,6 +146,166 @@ def _normalise_app_properties_payload(
     return {"format": selected_format, "json": json_entries, "avro": avro_info}
 
 
+def _normalise_topic_subject_records(
+    entries: Sequence[Mapping[str, Any]] | None,
+) -> List[Dict[str, Any]]:
+    normalised: List[Dict[str, Any]] = []
+    if not entries:
+        return normalised
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            continue
+        subject = entry.get("subject")
+        if not isinstance(subject, str):
+            continue
+        subject_key = subject.strip()
+        if not subject_key:
+            continue
+        subject_type = str(entry.get("type") or "").strip()
+        qualifier = str(entry.get("qualifier") or "").strip()
+        strategy = str(entry.get("strategy") or "").strip()
+        candidates_raw = entry.get("candidates") or []
+        candidate_list: List[Dict[str, str]] = []
+        if isinstance(candidates_raw, Iterable):
+            for candidate in candidates_raw:
+                topic_value = ""
+                strategy_value = ""
+                if isinstance(candidate, Mapping):
+                    topic_value = str(candidate.get("topic") or "").strip()
+                    strategy_value = str(candidate.get("strategy") or "").strip()
+                else:
+                    try:
+                        topic_raw, strategy_raw = candidate  # type: ignore[misc]
+                    except Exception:
+                        continue
+                    topic_value = str(topic_raw or "").strip()
+                    strategy_value = str(strategy_raw or "").strip()
+                if not topic_value:
+                    continue
+                candidate_list.append(
+                    {
+                        "topic": topic_value,
+                        "strategy": strategy_value,
+                    }
+                )
+        normalised.append(
+            {
+                "subject": subject_key,
+                "type": subject_type,
+                "qualifier": qualifier,
+                "strategy": strategy,
+                "candidates": candidate_list,
+            }
+        )
+    return normalised
+
+
+def _bundle_to_payload(bundle) -> Dict[str, Any]:
+    topic_records: Dict[str, List[Dict[str, Any]]] = {}
+    for topic, entries in bundle.topic_subjects.items():
+        topic_records[topic] = _normalise_topic_subject_records(entries)
+
+    topic_subject_names = {
+        topic: [record["subject"] for record in records]
+        for topic, records in topic_records.items()
+    }
+
+    topic_strategies: Dict[str, Dict[str, str]] = {}
+    for topic, records in topic_records.items():
+        strategies: Dict[str, str] = {}
+        for record in records:
+            subject = record.get("subject")
+            strategy = record.get("strategy")
+            if subject and strategy:
+                strategies[subject] = strategy
+        if strategies:
+            topic_strategies[topic] = strategies
+
+    subject_strategies: Dict[str, str] = {}
+    for records in topic_records.values():
+        for record in records:
+            subject = record.get("subject")
+            strategy = record.get("strategy")
+            qualifier = str(record.get("qualifier") or "").strip().lower()
+            if not subject or not strategy:
+                continue
+            if qualifier == "topic-found" and subject not in subject_strategies:
+                subject_strategies[subject] = strategy
+    for subject, entries in bundle.subject_candidates.items():
+        if subject in subject_strategies:
+            continue
+        for _topic, strategy in entries:
+            strategy_text = str(strategy or "").strip()
+            if strategy_text:
+                subject_strategies[subject] = strategy_text
+                break
+
+    subject_candidates: Dict[str, List[Dict[str, str]]] = {}
+    for subject, entries in bundle.subject_candidates.items():
+        formatted: List[Dict[str, str]] = []
+        for topic, strategy in entries:
+            topic_key = str(topic or "").strip()
+            if not topic_key:
+                continue
+            formatted.append(
+                {"topic": topic_key, "strategy": str(strategy or "").strip()}
+            )
+        if formatted:
+            subject_candidates[subject] = formatted
+
+    dropped_subjects = {subject: "dropped" for subject in bundle.dropped_subjects}
+
+    payload: Dict[str, Any] = {
+        "registry_identifier": bundle.registry_id,
+        "generated_at": time.time(),
+        "topics": list(bundle.topics),
+        "mapped_topics": list(bundle.mapped_topics),
+        "generic_topics": list(bundle.generic_topics),
+        "subject_topics": dict(bundle.subject_topics),
+        "topic_subjects": topic_records,
+        "topic_subject_names": topic_subject_names,
+        "topic_partitions": dict(bundle.topic_partitions),
+        "topic_strategies": topic_strategies,
+        "subject_strategies": subject_strategies,
+        "subject_topic_candidates": subject_candidates,
+        "key_subjects": list(bundle.key_subjects),
+        "value_subjects": list(bundle.value_subjects),
+        "generic_subjects": list(bundle.generic_subjects),
+        "dropped_subjects": dropped_subjects,
+        "schema_scaffold": json_safe_data(bundle.schema_scaffold),
+    }
+
+    return payload
+
+
+def _build_topic_details(bundle, topic: str) -> Optional[Dict[str, Any]]:
+    topic_key = (topic or "").strip()
+    if not topic_key:
+        return None
+
+    records = _normalise_topic_subject_records(bundle.topic_subjects.get(topic_key, []))
+    subjects = sorted(
+        {record["subject"] for record in records if record.get("subject")}
+    )
+    key_subjects = [
+        subject for subject in subjects if subject in set(bundle.key_subjects)
+    ]
+    strategies = {
+        record["subject"]: record.get("strategy", "")
+        for record in records
+        if record.get("subject")
+    }
+
+    return {
+        "topic": topic_key,
+        "subjects": subjects,
+        "key_subjects": key_subjects,
+        "strategies": strategies,
+        "partition_count": bundle.topic_partitions.get(topic_key),
+        "is_generic": topic_key in set(bundle.generic_topics),
+    }
+
+
 @kafka_producer.get("/")
 def index():
     seen: Set[str] = set()
@@ -201,19 +366,16 @@ def list_topics():
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
-    mapping_service = TOPIC_SCHEMA_MAPPING_SERVICE
     try:
-        snapshot = mapping_service.generate_snapshot(session_id, session)
+        bundle = build_topic_subject_mapping(session)
     except SchemaRegistryError as exc:
         return jsonify(error=str(exc)), 502
     except Exception:
-        logger.exception("Failed to build topic mapping snapshot")
+        logger.exception("Failed to resolve Kafka topics")
         return jsonify(error="Failed to resolve Kafka topics."), 502
 
-    payload = snapshot.to_payload()
+    payload = _bundle_to_payload(bundle)
     payload["session"] = session_id
-
-    mapping_service.schedule_refresh(session_id)
 
     return jsonify(payload)
 
@@ -225,29 +387,23 @@ def topic_details(topic: str):
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
-    mapping_service = TOPIC_SCHEMA_MAPPING_SERVICE
-    mapping_service.ensure_session(session_id, session)
+    try:
+        bundle = build_topic_subject_mapping(session)
+    except SchemaRegistryError as exc:
+        return jsonify(error=str(exc)), 502
+    except Exception:
+        logger.exception("Failed to resolve Kafka topics")
+        return jsonify(error="Failed to resolve Kafka topics."), 502
 
-    details = mapping_service.get_topic_details(session_id, topic)
-    if details is None:
-        try:
-            mapping_service.generate_snapshot(session_id, session)
-        except SchemaRegistryError as exc:
-            return jsonify(error=str(exc)), 502
-        except Exception:
-            logger.exception("Failed to refresh topic mapping snapshot")
-            return jsonify(error="Failed to resolve Kafka topics."), 502
-        details = mapping_service.get_topic_details(session_id, topic)
-
-    if details is None:
+    details = _build_topic_details(bundle, topic)
+    if not details:
         return jsonify(error="Topic not found."), 404
 
-    snapshot = mapping_service.get_snapshot(session_id)
-    registry_identifier = snapshot.registry_identifier if snapshot else None
-
-    response_body = {"session": session_id, **details}
-    if registry_identifier:
-        response_body["registry_identifier"] = registry_identifier
+    response_body = {
+        "session": session_id,
+        **details,
+        "registry_identifier": bundle.registry_id,
+    }
 
     return jsonify(response_body)
 
@@ -259,9 +415,8 @@ def subject_schema_metadata(subject: str):
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
-    mapping_service = TOPIC_SCHEMA_MAPPING_SERVICE
     try:
-        payload = mapping_service.get_subject_schemas(session_id, session, subject)
+        metadata = get_subject_schema_metadata(session, subject)
     except SchemaRegistryNotFound as exc:
         return jsonify(error=str(exc)), 404
     except SchemaRegistryError as exc:
@@ -270,11 +425,15 @@ def subject_schema_metadata(subject: str):
         logger.exception("Failed to load schema metadata for subject %s", subject)
         return jsonify(error="Failed to load schema metadata."), 502
 
-    response_body = {"session": session_id, "subject": subject, **payload}
-
-    snapshot = mapping_service.get_snapshot(session_id)
-    if snapshot and snapshot.registry_identifier:
-        response_body["registry_identifier"] = snapshot.registry_identifier
+    response_body = {
+        "session": session_id,
+        "subject": metadata.get("subject", subject),
+        "registry_identifier": metadata.get("registry_identifier"),
+        "versions": metadata.get("versions", []),
+        "version_details": metadata.get("version_details", []),
+        "latest": metadata.get("latest", {}),
+        "schema_scaffold": metadata.get("schema_scaffold", {}),
+    }
 
     return jsonify(response_body)
 
@@ -286,11 +445,8 @@ def subject_schema_version(subject: str, version: str):
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
-    mapping_service = TOPIC_SCHEMA_MAPPING_SERVICE
     try:
-        payload = mapping_service.get_subject_version(
-            session_id, session, subject, version
-        )
+        payload = get_subject_schema_version(session, subject, version)
     except SchemaRegistryNotFound as exc:
         return jsonify(error=str(exc)), 404
     except SchemaRegistryError as exc:
@@ -305,14 +461,15 @@ def subject_schema_version(subject: str, version: str):
 
     response_body = {
         "session": session_id,
-        "subject": subject,
-        "version": version,
-        **payload,
+        "subject": payload.get("subject", subject),
+        "version": payload.get("version", version),
+        "registry_identifier": payload.get("registry_identifier"),
+        **{
+            key: value
+            for key, value in payload.items()
+            if key not in {"subject", "version", "registry_identifier"}
+        },
     }
-
-    snapshot = mapping_service.get_snapshot(session_id)
-    if snapshot and snapshot.registry_identifier:
-        response_body["registry_identifier"] = snapshot.registry_identifier
 
     return jsonify(response_body)
 

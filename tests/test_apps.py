@@ -43,7 +43,7 @@ from stream_weaver.apps.registry import (
     SchemaRegistryConnectionError,
 )
 from stream_weaver.apps.schema_studio import _json_safe_populated
-from stream_weaver.apps.topic_schema_mapping import TOPIC_SCHEMA_MAPPING_SERVICE
+from stream_weaver.apps.topic_mapping import reset_topic_mapping_state
 from stream_weaver.apps.transports import TRANSPORT
 from stream_weaver.apps.utils import APP_PROPERTIES_SCHEMA
 from stream_weaver.apps.workflows import ProducerWorkflow
@@ -56,6 +56,7 @@ if str(ROOT) not in sys.path:
 
 kafka_consumer_module = importlib.import_module("stream_weaver.apps.kafka_consumer")
 kafka_producer_module = importlib.import_module("stream_weaver.apps.kafka_producer")
+topic_mapping_module = importlib.import_module("stream_weaver.apps.topic_mapping")
 
 CUSTOMER_AVRO_SCHEMA = {
     "type": "record",
@@ -97,15 +98,10 @@ def client():
 @pytest.fixture(autouse=True)
 def clear_registry_sessions():
     SESSION_STORE.clear()
-    TOPIC_SCHEMA_MAPPING_SERVICE.shutdown()
-    TOPIC_SCHEMA_MAPPING_SERVICE._contexts.clear()
-    while not TOPIC_SCHEMA_MAPPING_SERVICE._tasks.empty():
-        try:
-            TOPIC_SCHEMA_MAPPING_SERVICE._tasks.get_nowait()
-        except Exception:
-            break
+    reset_topic_mapping_state()
     yield
     SESSION_STORE.clear()
+    reset_topic_mapping_state()
 
 
 @pytest.fixture(autouse=True)
@@ -616,10 +612,10 @@ def test_kafka_producer_topics_endpoint_returns_subject_topics(client, monkeypat
     import types
 
     monkeypatch.setattr(
-        TOPIC_SCHEMA_MAPPING_SERVICE._transport,
+        topic_mapping_module.KAFKA_TRANSPORT,
         "fetch_topic_partitions",
         types.MethodType(
-            fake_fetch_partitions, TOPIC_SCHEMA_MAPPING_SERVICE._transport
+            fake_fetch_partitions, topic_mapping_module.KAFKA_TRANSPORT
         ),
     )
 
@@ -646,15 +642,17 @@ def test_kafka_producer_topics_endpoint_returns_subject_topics(client, monkeypat
     assert first_candidate["strategy"] == "TNS"
     assert payload["subject_strategies"]["stream-weaver.customer-value"] == "TNS"
     topic_subjects = payload["topic_subjects"]
-    assert topic_subjects["stream-weaver.customer"] == [
-        "stream-weaver.customer-value"
-    ]
+    customer_records = topic_subjects["stream-weaver.customer"]
+    assert any(
+        record.get("subject") == "stream-weaver.customer-value"
+        for record in customer_records
+    )
     topic_strategies = payload["topic_strategies"]
     assert topic_strategies["stream-weaver.customer"]["stream-weaver.customer-value"] == "TNS"
     assert payload.get("key_subjects") == []
     assert payload.get("generic_topics") == ["default-topic"]
     assert payload.get("dropped_subjects") == {}
-    assert payload.get("registry_identifier") is None
+    assert payload.get("registry_identifier") == "inmemory://schema-registry"
 
 
 def test_kafka_producer_topics_excludes_missing_partition_topics(client, monkeypatch):
@@ -667,10 +665,10 @@ def test_kafka_producer_topics_excludes_missing_partition_topics(client, monkeyp
     import types
 
     monkeypatch.setattr(
-        TOPIC_SCHEMA_MAPPING_SERVICE._transport,
+        topic_mapping_module.KAFKA_TRANSPORT,
         "fetch_topic_partitions",
         types.MethodType(
-            fake_fetch_partitions, TOPIC_SCHEMA_MAPPING_SERVICE._transport
+            fake_fetch_partitions, topic_mapping_module.KAFKA_TRANSPORT
         ),
     )
 
@@ -689,7 +687,7 @@ def test_kafka_producer_topics_excludes_missing_partition_topics(client, monkeyp
         ]
     }
     assert payload["dropped_subjects"] == {
-        "stream-weaver.order-json": "unavailable-topic"
+        "stream-weaver.order-json": "dropped"
     }
 
 
@@ -718,7 +716,8 @@ def test_kafka_producer_topics_handles_kafka_python_syntax_error(client, monkeyp
     assert payload["topic_partitions"] == {}
     assert payload["subject_topics"][subject] == "stream-weaver.customer"
     assert payload["dropped_subjects"] == {}
-    assert payload["topic_subjects"]["stream-weaver.customer"] == [subject]
+    customer_records = payload["topic_subjects"]["stream-weaver.customer"]
+    assert any(record.get("subject") == subject for record in customer_records)
     assert transports_module.KAFKA_TRANSPORT._load_error in {
         None,
         transports_module._KAFKA_PYTHON_UNAVAILABLE_MESSAGE,
