@@ -267,109 +267,6 @@ class KafkaTransport:
     _ROLE_SUFFIXES: Tuple[Tuple[str, str], ...] = DEFAULT_ROLE_SUFFIXES
     _SUBJECT_STRATEGIES: Tuple[SubjectStrategy, ...] = DEFAULT_SUBJECT_STRATEGIES
 
-    def _derive_topic_from_subject(
-        self, subject: Optional[str], *, strategy: Optional[str] = None
-    ) -> Tuple[Optional[str], Optional[str]]:
-        """Infer a Kafka topic name from a Schema Registry subject.
-
-        The helper mirrors the subject naming strategies supported by Schema Registry
-        so that the transport can opportunistically pick a topic without requiring
-        additional configuration. It trims the subject, notes any ``key.``/``value.``
-        prefixes for role detection, then applies the naming strategies in the
-        following order:
-
-        * :class:`~TopicNameStrategy`: remove ``-key``/``-value`` suffixes.
-        * :class:`~TopicRecordNameStrategy`: look for the last hyphen followed by a
-          fully qualified record name (e.g. ``com.example.User``).
-
-        Returns the inferred topic (if any) alongside the detected role so callers
-        may surface the information when useful.
-        """
-
-        if not isinstance(subject, str):
-            LOGGER.debug(
-                "Subject %r is not a string; skipping topic inference", subject
-            )
-            return None, None
-
-        subject_key = subject.strip()
-        if not subject_key:
-            LOGGER.debug(
-                "Subject %r is empty after stripping; skipping topic inference",
-                subject,
-            )
-            return None, None
-
-        working = subject_key
-        role = self._detect_role_from_prefix(working)
-
-        working = working.strip()
-        if not working:
-            LOGGER.debug(
-                "Subject %r is empty after stripping; skipping topic inference",
-                subject_key,
-            )
-            return None, role
-
-        strategy_key = self._normalise_subject_strategy(strategy)
-        allow_topic_name = strategy_key in (None, "topic-name")
-        allow_topic_record = strategy_key in (None, "topic-record-name")
-
-        suffix_candidate: Optional[str] = None
-        suffix_topic: Optional[str] = None
-        if allow_topic_name:
-            lowered = working.lower()
-            for suffix, suffix_role in self._ROLE_SUFFIXES:
-                suffix_lower = suffix.lower()
-                if not lowered.endswith(suffix_lower):
-                    continue
-                candidate = working[: -len(suffix)]
-                candidate = candidate.strip()
-                if not candidate:
-                    break
-                if role is None:
-                    role = suffix_role
-                working = candidate
-                suffix_candidate = candidate
-                break
-
-            if suffix_candidate:
-                final_topic, role = self._finalise_topic_candidate(
-                    suffix_candidate, role
-                )
-                if final_topic:
-                    suffix_topic = final_topic
-
-        if allow_topic_record:
-            for strategy_fn in self._SUBJECT_STRATEGIES:
-                try:
-                    candidate = strategy_fn(working)
-                except Exception:  # pragma: no cover - defensive against custom hooks
-                    continue
-                if not candidate:
-                    continue
-                final_topic, role = self._finalise_topic_candidate(candidate, role)
-                if final_topic:
-                    return final_topic, role
-
-        if "-" in working:
-            base, suffix = working.rsplit("-", 1)
-            suffix_lower = suffix.strip().lower()
-            if suffix_lower in {"json", "avro", "proto", "protobuf", "binary"}:
-                final_topic, role = self._finalise_topic_candidate(base, role)
-                if final_topic:
-                    return final_topic, role
-
-        if allow_topic_name and suffix_topic:
-            return suffix_topic, role
-
-        LOGGER.debug(
-            "Topic inference failed for subject %r; detected role=%s",
-            subject_key,
-            role or "unknown",
-        )
-        return None, role
-
     def infer_topic_candidates(
         self, subject: Optional[str], *, strategy: Optional[str] = None
     ) -> List[Tuple[str, str]]:
@@ -618,7 +515,7 @@ class KafkaTransport:
         1. An explicit topic provided by the caller. This allows manual
            overrides when inference would otherwise select a different topic.
         2. Automatic inference from the Schema Registry subject using
-           :meth:`_derive_topic_from_subject`.
+           :meth:`infer_topic_candidates`.
         3. Subject-specific environment variables and client properties, followed
            by the generic configuration fallbacks (default topic keys and
            prefix-based composition).
