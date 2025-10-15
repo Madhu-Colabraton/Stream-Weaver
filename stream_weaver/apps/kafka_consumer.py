@@ -1925,27 +1925,6 @@ def _close_subscription(subscription: Optional[SubscriptionState]) -> None:
 
 @kafka_consumer.get("/")
 def index():
-    seen: Set[str] = set()
-    subjects: List[str] = []
-    for _session_id, session in SESSION_STORE.items():
-        try:
-            entries = session.list_subjects()
-        except SchemaRegistryError:
-            continue
-        except Exception:
-            continue
-
-        for entry in entries or []:
-            if not isinstance(entry, str):
-                continue
-            candidate = entry.strip()
-            if not candidate or candidate in seen:
-                continue
-            seen.add(candidate)
-            subjects.append(candidate)
-
-    subjects.sort()
-
     def safe_url(endpoint: str, **values: object) -> str:
         try:
             return url_for(endpoint, **values)
@@ -1980,7 +1959,7 @@ def index():
     return render_template(
         "apps/kafka_consumer.html",
         app_title="Stream-Weaver Kafka-Consumer",
-        subjects=subjects,
+        subjects=[],
         endpoints=endpoints,
     )
 
