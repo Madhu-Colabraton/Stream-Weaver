@@ -64,7 +64,6 @@ const registryIntegrationFallback = {
     initializeRegistryIntegration: () => {},
     updateSchemaMetadataDisplay: () => {},
     resetRegistryWorkflow: () => {},
-    refreshKafkaTopics: async () => {},
     updateClientLoadButtonState: () => {},
     storeRegistryTopicsFromResponse: () => {},
     setRegistrySchemaSelectValue: () => {},
@@ -4590,6 +4589,7 @@ const registryState = {
   topicDetailsByTopic: new Map(),
   subjectFilterText: '',
   topicBundleLoadedAt: 0,
+  cachedTopicBundle: null,
   clientProperties: {},
   subjectManuallySelected: false,
   valueSubjects: [],
@@ -6566,11 +6566,13 @@ async function handleLoadResponse(res) {
     );
 
     if (shouldRefreshTopics) {
-      fetchKafkaTopicBundle({
-        resetTopics: false,
-      }).catch((err) => {
-        console.error('Failed to refresh Kafka topics:', err);
-      });
+      const outcome = await refreshKafkaTopics({ resetTopics: false });
+      if (!outcome || !outcome.ok) {
+        console.warn('Kafka topic bundle was not available for refresh.');
+      }
+      if (metadataSubject) {
+        applyKafkaTopicSuggestionForSubject(metadataSubject);
+      }
     } else if (metadataSubject) {
       applyKafkaTopicSuggestionForSubject(metadataSubject);
     }
@@ -6673,7 +6675,6 @@ const {
   updateSchemaMetadataDisplay,
   resetRegistryWorkflow,
   refreshKafkaTopics,
-  fetchKafkaTopicBundle,
   fetchTopicDetails,
   updateSubjectsForTopic,
   updateClientLoadButtonState,

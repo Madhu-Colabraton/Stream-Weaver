@@ -49,7 +49,12 @@ from .registry import (
     extract_schema_display_name,
 )
 from .session_helpers import extract_session_id, resolve_session_from_query
-from .topic_mapping import build_topic_subject_mapping, request_subject_schema
+from .topic_mapping import (
+    build_topic_subject_mapping,
+    normalise_topic_subject_records,
+    request_subject_schema,
+    topic_bundle_to_payload,
+)
 
 if TYPE_CHECKING:  # pragma: no cover - typing helper
     from .topic_mapping import TopicMappingBundle
@@ -136,90 +141,6 @@ def _format_candidate_entries(
         strategy_text = str(strategy_value or "").strip()
         formatted.append({"topic": topic_text, "strategy": strategy_text})
     return formatted
-
-
-def _normalise_topic_subject_records(
-    entries: Sequence[Mapping[str, Any]] | None,
-) -> List[Dict[str, Any]]:
-    normalised: List[Dict[str, Any]] = []
-    if not entries:
-        return normalised
-    for entry in entries:
-        if not isinstance(entry, Mapping):
-            continue
-        subject = entry.get("subject")
-        if not isinstance(subject, str):
-            continue
-        subject_value = subject.strip()
-        if not subject_value:
-            continue
-        subject_type = str(entry.get("type") or "").strip()
-        qualifier = str(entry.get("qualifier") or "").strip()
-        strategy = str(entry.get("strategy") or "").strip()
-        candidates = _format_candidate_entries(entry.get("candidates") or [])
-        normalised.append(
-            {
-                "subject": subject_value,
-                "type": subject_type,
-                "qualifier": qualifier,
-                "strategy": strategy,
-                "candidates": candidates,
-            }
-        )
-    return normalised
-
-
-_normalise_topic_subject_records.TSM_OLD = True  # type: ignore[attr-defined]
-
-
-def _normalise_subject_candidates(
-    candidate_map: Mapping[str, Sequence[Tuple[str, str]]] | None,
-) -> Dict[str, List[Dict[str, str]]]:
-    if not candidate_map:
-        return {}
-    formatted: Dict[str, List[Dict[str, str]]] = {}
-    for subject, entries in candidate_map.items():
-        if not isinstance(subject, str):
-            continue
-        subject_key = subject.strip()
-        if not subject_key:
-            continue
-        formatted_entries = _format_candidate_entries(entries or [])
-        if formatted_entries:
-            formatted[subject_key] = formatted_entries
-    return formatted
-
-
-_normalise_subject_candidates.TSM_OLD = True  # type: ignore[attr-defined]
-
-
-def _topic_bundle_to_payload(bundle: "TopicMappingBundle") -> Dict[str, Any]:
-    """Normalise a topic mapping bundle for API responses."""
-
-    topic_subject_payload = {
-        topic: _normalise_topic_subject_records(entries)
-        for topic, entries in (bundle.topic_subjects or {}).items()
-    }
-
-    payload: Dict[str, Any] = {
-        "registry_identifier": bundle.registry_id,
-        "topics": list(bundle.topics),
-        "mapped_topics": list(bundle.mapped_topics),
-        "generic_topics": list(bundle.generic_topics),
-        "subject_topics": dict(bundle.subject_topics),
-        "topic_subjects": topic_subject_payload,
-        "topic_partitions": dict(bundle.topic_partitions),
-        "subject_topic_candidates": _normalise_subject_candidates(
-            bundle.subject_candidates
-        ),
-        "value_subjects": list(bundle.value_subjects),
-        "key_subjects": list(bundle.key_subjects),
-        "generic_subjects": list(bundle.generic_subjects),
-        "dropped_subjects": list(bundle.dropped_subjects),
-        "schema_scaffold": json_safe_data(bundle.schema_scaffold),
-    }
-
-    return payload
 
 
 def _select_topic_primary_subject(
@@ -2123,7 +2044,7 @@ def list_topics():
     except SchemaRegistryError as exc:
         return jsonify(error=str(exc)), 502
 
-    payload = _topic_bundle_to_payload(bundle)
+    payload = topic_bundle_to_payload(bundle)
     payload["session"] = session_id
     payload["generated_at"] = time.time()
 
@@ -2156,7 +2077,7 @@ def list_topic_subjects():
         return jsonify(error=str(exc)), 502
 
     raw_records = bundle.topic_subjects.get(topic, [])
-    subject_records = _normalise_topic_subject_records(raw_records)
+    subject_records = normalise_topic_subject_records(raw_records)
 
     subjects_payload: List[Dict[str, Any]] = []
     for record in subject_records:
@@ -2275,7 +2196,7 @@ def api_subscribe():
         return jsonify(error=str(exc)), 502
 
     topic_partitions = dict(bundle.topic_partitions)
-    topic_records = _normalise_topic_subject_records(
+    topic_records = normalise_topic_subject_records(
         bundle.topic_subjects.get(topic, [])
     )
     inferred_subject = _select_topic_primary_subject(topic_records)

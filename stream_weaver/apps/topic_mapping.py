@@ -34,6 +34,8 @@ __all__ = [
     "SubjectTopicRecord",
     "TopicMappingBundle",
     "build_topic_subject_mapping",
+    "normalise_topic_subject_records",
+    "topic_bundle_to_payload",
     "request_subject_schema",
     "get_subject_schema_metadata",
     "get_subject_schema_version",
@@ -596,6 +598,170 @@ class TopicMappingBundle:
     dropped_subjects: List[str]
     subject_candidates: Dict[str, List[Tuple[str, str]]]
     schema_scaffold: Dict[str, Any]
+
+
+def normalise_topic_subject_records(
+    entries: Sequence[Mapping[str, Any]] | None,
+) -> List[Dict[str, Any]]:
+    """Normalise topic-subject records into a JSON serialisable structure."""
+
+    normalised: List[Dict[str, Any]] = []
+    if not entries:
+        return normalised
+
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            continue
+        subject = entry.get("subject")
+        if not isinstance(subject, str):
+            continue
+        subject_key = subject.strip()
+        if not subject_key:
+            continue
+
+        subject_type = str(entry.get("type") or "").strip()
+        qualifier = str(entry.get("qualifier") or "").strip()
+        strategy = str(entry.get("strategy") or "").strip()
+        candidates_raw = entry.get("candidates") or []
+        candidate_list: List[Dict[str, str]] = []
+
+        if isinstance(candidates_raw, Iterable):
+            for candidate in candidates_raw:
+                topic_value = ""
+                strategy_value = ""
+                if isinstance(candidate, Mapping):
+                    topic_value = str(candidate.get("topic") or "").strip()
+                    strategy_value = str(candidate.get("strategy") or "").strip()
+                else:
+                    try:
+                        topic_raw, strategy_raw = candidate  # type: ignore[misc]
+                    except Exception:
+                        continue
+                    topic_value = str(topic_raw or "").strip()
+                    strategy_value = str(strategy_raw or "").strip()
+                if not topic_value:
+                    continue
+                candidate_list.append({"topic": topic_value, "strategy": strategy_value})
+
+        normalised.append(
+            {
+                "subject": subject_key,
+                "type": subject_type,
+                "qualifier": qualifier,
+                "strategy": strategy,
+                "candidates": candidate_list,
+            }
+        )
+
+    return normalised
+
+
+def _normalise_subject_candidates(
+    candidate_map: Mapping[str, Sequence[Tuple[str, str]]] | None,
+) -> Dict[str, List[Dict[str, str]]]:
+    if not candidate_map:
+        return {}
+
+    formatted: Dict[str, List[Dict[str, str]]] = {}
+    for subject, entries in candidate_map.items():
+        if not isinstance(subject, str):
+            continue
+        subject_key = subject.strip()
+        if not subject_key:
+            continue
+        normalised_entries: List[Dict[str, str]] = []
+        for topic, strategy in entries or []:
+            topic_key = str(topic or "").strip()
+            if not topic_key:
+                continue
+            strategy_value = str(strategy or "").strip()
+            normalised_entries.append({"topic": topic_key, "strategy": strategy_value})
+        if normalised_entries:
+            formatted[subject_key] = normalised_entries
+
+    return formatted
+
+
+def topic_bundle_to_payload(
+    bundle: "TopicMappingBundle", *, include_generated_at: bool = False
+) -> Dict[str, Any]:
+    """Serialise a :class:`TopicMappingBundle` for API responses."""
+
+    topic_records: Dict[str, List[Dict[str, Any]]] = {}
+    for topic, entries in (bundle.topic_subjects or {}).items():
+        topic_key = str(topic or "").strip()
+        if not topic_key:
+            continue
+        topic_records[topic_key] = normalise_topic_subject_records(entries)
+
+    topic_subject_names = {
+        topic: [record["subject"] for record in records]
+        for topic, records in topic_records.items()
+    }
+
+    topic_strategies: Dict[str, Dict[str, str]] = {}
+    for topic, records in topic_records.items():
+        strategies: Dict[str, str] = {}
+        for record in records:
+            subject = record.get("subject")
+            strategy = record.get("strategy")
+            if subject and strategy:
+                strategies[subject] = strategy
+        if strategies:
+            topic_strategies[topic] = strategies
+
+    subject_strategies: Dict[str, str] = {}
+    for records in topic_records.values():
+        for record in records:
+            subject = record.get("subject")
+            strategy = record.get("strategy")
+            qualifier = str(record.get("qualifier") or "").strip().lower()
+            if not subject or not strategy:
+                continue
+            if qualifier == "topic-found" and subject not in subject_strategies:
+                subject_strategies[subject] = strategy
+
+    for subject, entries in (bundle.subject_candidates or {}).items():
+        if subject in subject_strategies:
+            continue
+        for _topic, strategy in entries:
+            strategy_text = str(strategy or "").strip()
+            if strategy_text:
+                subject_strategies[subject] = strategy_text
+                break
+
+    subject_candidates = _normalise_subject_candidates(bundle.subject_candidates)
+
+    dropped_subjects = {subject: "dropped" for subject in bundle.dropped_subjects}
+
+    payload: Dict[str, Any] = {
+        "registry_identifier": bundle.registry_id,
+        "topics": list(bundle.topics),
+        "mapped_topics": list(bundle.mapped_topics),
+        "generic_topics": list(bundle.generic_topics),
+        "subject_topics": dict(bundle.subject_topics),
+        "topic_subjects": topic_records,
+        "topic_subject_names": topic_subject_names,
+        "topic_partitions": dict(bundle.topic_partitions),
+        "topic_strategies": topic_strategies,
+        "subject_strategies": subject_strategies,
+        "subject_topic_candidates": subject_candidates,
+        "value_subjects": list(bundle.value_subjects),
+        "key_subjects": list(bundle.key_subjects),
+        "generic_subjects": list(bundle.generic_subjects),
+        "dropped_subjects": dropped_subjects,
+        "dropped_subject_list": list(bundle.dropped_subjects),
+        "schema_scaffold": json_safe_data(bundle.schema_scaffold),
+    }
+
+    if include_generated_at:
+        payload["generated_at"] = time.time()
+
+    return payload
+
+
+normalise_topic_subject_records.TSM_OLD = True  # type: ignore[attr-defined]
+topic_bundle_to_payload.TSM_OLD = True  # type: ignore[attr-defined]
 
 
 @dataclass
