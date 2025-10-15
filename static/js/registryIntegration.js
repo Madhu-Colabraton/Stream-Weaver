@@ -2177,8 +2177,29 @@
 
         const session = payload && typeof payload === 'object' ? payload.session : null;
         const subjects = payload && Array.isArray(payload.subjects) ? payload.subjects : [];
+        const bundlePayload = (() => {
+          if (!payload || typeof payload !== 'object') return null;
+          const direct = payload.topic_bundle ?? payload.topicBundle;
+          return direct && typeof direct === 'object' ? direct : null;
+        })();
+
         safeRegistryState.sessionId = session && typeof session.id === 'string' ? session.id : null;
         safeRegistryState.sessionMeta = session || null;
+
+        if (usesKafkaWorkflow) {
+          if (bundlePayload) {
+            resetKafkaTopicSuggestions({ clearInput: false });
+            safeRegistryState.topicBundleLoadedAt = 0;
+            safeRegistryState.cachedTopicBundle = bundlePayload;
+          } else {
+            safeRegistryState.topicBundleLoadedAt = null;
+            safeRegistryState.cachedTopicBundle = null;
+            resetKafkaTopicSuggestions({ clearInput: true });
+            if (isKafkaConsumer) {
+              syncConsumerControls();
+            }
+          }
+        }
 
         populateRegistrySubjects(subjects);
         resetRegistrySchemaSelect();
@@ -2211,24 +2232,6 @@
         }
 
         if (usesKafkaWorkflow) {
-          const bundlePayload = (() => {
-            if (!payload || typeof payload !== 'object') return null;
-            const direct = payload.topic_bundle ?? payload.topicBundle;
-            return direct && typeof direct === 'object' ? direct : null;
-          })();
-
-          if (bundlePayload) {
-            resetKafkaTopicSuggestions({ clearInput: false });
-            storeRegistryTopicsFromResponse(bundlePayload);
-          } else {
-            safeRegistryState.topicBundleLoadedAt = null;
-            safeRegistryState.cachedTopicBundle = null;
-            resetKafkaTopicSuggestions({ clearInput: true });
-            if (isKafkaConsumer) {
-              syncConsumerControls();
-            }
-          }
-
           if (isKafkaProducer && kafkaTopicInput) {
             const currentTopic =
               typeof kafkaTopicInput.value === 'string' ? kafkaTopicInput.value.trim() : '';
