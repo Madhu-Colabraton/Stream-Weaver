@@ -5118,12 +5118,12 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
           if (isKafkaProducer) {
             applyKafkaTopicSuggestionForSubject(safeRegistryState.selectedSubject);
             if (!safeRegistryState.topicBundleLoadedAt) {
-              fetchKafkaTopicBundle({ subjects: unique }).catch((err) => {
+              fetchKafkaTopicBundle().catch((err) => {
                 console.error('Failed to refresh Kafka topics:', err);
               });
             }
           } else {
-            fetchKafkaTopicBundle({ subjects: unique }).catch((err) => {
+            fetchKafkaTopicBundle().catch((err) => {
               console.error('Failed to refresh Kafka topics:', err);
             });
           }
