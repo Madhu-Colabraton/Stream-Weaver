@@ -177,8 +177,9 @@ The producer application exposes a set of topic-driven endpoints backed by TSM:
 - `GET /kafka-producer/api/topics` builds (or reuses) a TSM snapshot for the
   current registry session and returns the full classification, candidate topic
   lists, and partition counts. The UI calls this endpoint whenever the session
-  selector changes or a user requests a focused list of subjects via the
-  `subject=` query parameter.
+  selector changes to refresh the complete mapping. Subject filter query
+  parameters are ignored; the snapshot always reflects the full set of subjects
+  registered on the server.
 - `GET /kafka-producer/api/topics/<topic>` retrieves the hydrated view for a
   single topic, including the subjects that map to it and the schema versions
   already cached by the background worker.
