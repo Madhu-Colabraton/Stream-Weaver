@@ -1042,6 +1042,13 @@ def build_topic_subject_mapping(
             "registry": registry_id,
             "subject_topics": subject_topics,
             "subject_candidates": subject_candidates,
+            "topics": sorted(
+                {
+                    topic
+                    for candidates in subject_candidates.values()
+                    for topic, _ in candidates
+                }
+            ),
         },
     )
 
@@ -1155,6 +1162,7 @@ def build_topic_subject_mapping(
         {
             "registry": registry_id,
             "topic_subjects": topic_subjects,
+            "topics": sorted(topic_subjects),
             "dropped": sorted(dropped_subjects),
         },
     )
@@ -1177,6 +1185,9 @@ def build_topic_subject_mapping(
             "registry": registry_id,
             "mapped": mapped_topics,
             "generic": generic_topics,
+            "key_subjects": sorted(key_subjects),
+            "generic_subjects": sorted(generic_subjects),
+            "dropped_subjects": sorted(dropped_subjects),
         },
     )
 
