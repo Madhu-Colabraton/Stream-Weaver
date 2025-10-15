@@ -13,12 +13,8 @@ from server.validate_export import _normalize_avro_preview_types
 from stream_weaver.core import FieldValidationError, SchemaProcessingError
 
 from .json_utils import json_safe_data
-from .registry import SESSION_STORE, SchemaRegistryError, SchemaRegistryNotFound
+from .registry import SESSION_STORE, SchemaRegistryError
 from .session_helpers import extract_session_id, resolve_session_from_query
-from .topic_mapping import (
-    get_subject_schema_metadata,
-    get_subject_schema_version,
-)
 from .utils import convert_app_properties_payload
 from .workflows import ProducerWorkflow
 
@@ -144,12 +140,6 @@ def _normalise_app_properties_payload(
     return {"format": selected_format, "json": json_entries, "avro": avro_info}
 
 
-_TOPIC_MAPPING_UNAVAILABLE_ERROR = (
-    "Topic-to-subject mapping heuristics have been removed. This endpoint is no "
-    "longer available."
-)
-
-
 @kafka_producer.get("/")
 def index():
     endpoints = {
@@ -157,16 +147,6 @@ def index():
         "export": url_for("kafka_registry_schema_viewer.api_export"),
         "session": url_for("kafka_registry_schema_viewer.create_session"),
         "subjects": url_for("kafka_registry_schema_viewer.list_subjects"),
-        "topics": url_for("kafka_producer.list_topics"),
-        "topic_details": url_for("kafka_producer.topic_details", topic="__TOPIC__"),
-        "subject_schemas": url_for(
-            "kafka_producer.subject_schema_metadata", subject="__SUBJECT__"
-        ),
-        "subject_schema_version": url_for(
-            "kafka_producer.subject_schema_version",
-            subject="__SUBJECT__",
-            version="__VERSION__",
-        ),
         "versions": url_for(
             "kafka_registry_schema_viewer.list_subject_versions",
             subject="__SUBJECT__",
@@ -180,99 +160,6 @@ def index():
         subjects=[],
         endpoints=endpoints,
     )
-
-
-@kafka_producer.get("/api/topics")
-def list_topics():
-    try:
-        session_id, _ = resolve_session_from_query(SESSION_STORE)
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
-
-    return jsonify(error=_TOPIC_MAPPING_UNAVAILABLE_ERROR, session=session_id), 501
-
-
-@kafka_producer.get("/api/topics/<path:topic>")
-def topic_details(topic: str):
-    try:
-        session_id, _ = resolve_session_from_query(SESSION_STORE)
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
-
-    return (
-        jsonify(
-            error=_TOPIC_MAPPING_UNAVAILABLE_ERROR,
-            session=session_id,
-            topic=(topic or "").strip(),
-        ),
-        501,
-    )
-
-
-@kafka_producer.get("/api/subjects/<path:subject>/schemas")
-def subject_schema_metadata(subject: str):
-    try:
-        session_id, session = resolve_session_from_query(SESSION_STORE)
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
-
-    try:
-        metadata = get_subject_schema_metadata(session, subject)
-    except SchemaRegistryNotFound as exc:
-        return jsonify(error=str(exc)), 404
-    except SchemaRegistryError as exc:
-        return jsonify(error=str(exc)), 502
-    except Exception:
-        logger.exception("Failed to load schema metadata for subject %s", subject)
-        return jsonify(error="Failed to load schema metadata."), 502
-
-    response_body = {
-        "session": session_id,
-        "subject": metadata.get("subject", subject),
-        "registry_identifier": metadata.get("registry_identifier"),
-        "versions": metadata.get("versions", []),
-        "version_details": metadata.get("version_details", []),
-        "latest": metadata.get("latest", {}),
-        "schema_scaffold": metadata.get("schema_scaffold", {}),
-    }
-
-    return jsonify(response_body)
-
-
-@kafka_producer.get("/api/subjects/<path:subject>/schemas/<version>")
-def subject_schema_version(subject: str, version: str):
-    try:
-        session_id, session = resolve_session_from_query(SESSION_STORE)
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
-
-    try:
-        payload = get_subject_schema_version(session, subject, version)
-    except SchemaRegistryNotFound as exc:
-        return jsonify(error=str(exc)), 404
-    except SchemaRegistryError as exc:
-        return jsonify(error=str(exc)), 502
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
-    except Exception:
-        logger.exception(
-            "Failed to load schema version %s for subject %s", version, subject
-        )
-        return jsonify(error="Failed to load schema version."), 502
-
-    response_body = {
-        "session": session_id,
-        "subject": payload.get("subject", subject),
-        "version": payload.get("version", version),
-        "registry_identifier": payload.get("registry_identifier"),
-        **{
-            key: value
-            for key, value in payload.items()
-            if key not in {"subject", "version", "registry_identifier"}
-        },
-    }
-
-    return jsonify(response_body)
 
 
 @kafka_producer.post("/api/app-properties")

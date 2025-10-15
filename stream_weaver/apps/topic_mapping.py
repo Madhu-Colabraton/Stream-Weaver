@@ -34,7 +34,6 @@ __all__ = [
     "SubjectTopicRecord",
     "TopicMappingBundle",
     "build_topic_subject_mapping",
-    "request_subject_schema",
     "get_subject_schema_metadata",
     "get_subject_schema_version",
     "reset_topic_mapping_state",
@@ -223,59 +222,6 @@ def _version_key(version: Optional[str | int]) -> str:
     if version in (None, "latest"):
         return "latest"
     return str(version)
-
-
-def _normalise_schema_snapshot_payload(
-    payload: Mapping[str, Any] | None,
-) -> Dict[str, Any]:
-    if not isinstance(payload, Mapping):
-        return {}
-
-    snapshot: Dict[str, Any] = {}
-
-    version_value = payload.get("version")
-    if isinstance(version_value, int):
-        snapshot["version"] = version_value
-    else:
-        try:
-            if version_value not in (None, ""):
-                snapshot["version"] = int(str(version_value))
-        except (TypeError, ValueError):
-            pass
-
-    schema_id = payload.get("id")
-    if schema_id is not None:
-        snapshot["id"] = schema_id
-
-    schema_type = payload.get("schemaType") or payload.get("schema_type")
-    if isinstance(schema_type, str) and schema_type.strip():
-        snapshot["schema_type"] = schema_type
-
-    if "schema" in payload:
-        snapshot["schema"] = payload.get("schema")
-
-    references = payload.get("references")
-    if references:
-        try:
-            snapshot["references"] = json_safe_data(references)
-        except TypeError:
-            snapshot["references"] = references
-
-    metadata: Dict[str, Any] = {}
-    for key in ("metadata", "schemaMetadata"):
-        section = payload.get(key)
-        if isinstance(section, Mapping):
-            try:
-                metadata.update(json_safe_data(section))
-            except TypeError:
-                metadata.update(dict(section))
-    name_value = payload.get("name")
-    if isinstance(name_value, str) and name_value.strip():
-        metadata.setdefault("name", name_value.strip())
-    if metadata:
-        snapshot["metadata"] = metadata
-
-    return snapshot
 
 
 _SERIALIZATION_SUFFIXES: Tuple[str, ...] = (
@@ -1400,28 +1346,6 @@ def build_topic_subject_mapping(
     )
 
     return bundle
-
-
-def request_subject_schema(
-    session: SchemaRegistrySessionProtocol,
-    subject: str,
-    *,
-    version: Optional[str | int] = "latest",
-) -> Mapping[str, Any] | None:
-    registry_id = _resolve_registry_identifier(session)
-    state = _get_registry_state(registry_id)
-    _register_session(state, session)
-    payload = _fetch_schema(state, session, subject, version=version, strict=True)
-    _debug_dump(
-        "12-request",
-        {
-            "registry": registry_id,
-            "subject": subject,
-            "version": _version_key(version),
-            "cached": bool(payload),
-        },
-    )
-    return payload
 
 
 def get_subject_schema_metadata(

@@ -48,7 +48,7 @@ from .registry import (
     SchemaRegistryError,
     extract_schema_display_name,
 )
-from .session_helpers import extract_session_id, resolve_session_from_query
+from .session_helpers import extract_session_id
 
 if TYPE_CHECKING:  # pragma: no cover - typing helper
     from .topic_mapping import TopicMappingBundle
@@ -1115,43 +1115,6 @@ def _build_schema_payload(subscription: SubscriptionState) -> Dict[str, Any]:
     }
 
 
-def _matches_subscription(
-    subscription: SubscriptionState, payload: Dict[str, Any]
-) -> bool:
-    if not isinstance(payload, dict):
-        return False
-
-    transport_info = payload.get("transport")
-    transport_map = transport_info if isinstance(transport_info, dict) else {}
-
-    topic_candidate = (transport_map.get("topic") or payload.get("topic") or "").strip()
-    if topic_candidate and topic_candidate != subscription.topic:
-        return False
-
-    if subscription.partition is not None:
-        partition_candidate = transport_map.get("partition") or payload.get("partition")
-        try:
-            partition_value = _coerce_partition(partition_candidate)
-        except ValueError:
-            partition_value = None
-        if partition_value is not None and partition_value != subscription.partition:
-            return False
-
-    session_candidate = (
-        transport_map.get("session") or payload.get("session") or ""
-    ).strip()
-    if session_candidate and session_candidate != subscription.session_id:
-        return False
-
-    subject_candidate = (
-        transport_map.get("subject") or payload.get("subject") or ""
-    ).strip()
-    if subject_candidate and subject_candidate != subscription.subject:
-        return False
-
-    return True
-
-
 def _decode_message_value(raw_value: Any) -> Dict[str, Any]:
     if raw_value is None:
         return {}
@@ -1915,16 +1878,6 @@ def index():
         "export": safe_url("kafka_registry_schema_viewer.api_export"),
         "session": safe_url("kafka_registry_schema_viewer.create_session"),
         "subjects": safe_url("kafka_registry_schema_viewer.list_subjects"),
-        "topics": safe_url("kafka_consumer.list_topics"),
-        "topic_details": safe_url("kafka_producer.topic_details", topic="__TOPIC__"),
-        "subject_schemas": safe_url(
-            "kafka_producer.subject_schema_metadata", subject="__SUBJECT__"
-        ),
-        "subject_schema_version": safe_url(
-            "kafka_producer.subject_schema_version",
-            subject="__SUBJECT__",
-            version="__VERSION__",
-        ),
         "versions": safe_url(
             "kafka_registry_schema_viewer.list_subject_versions",
             subject="__SUBJECT__",
@@ -1940,37 +1893,6 @@ def index():
         app_title="Stream-Weaver Kafka-Consumer",
         subjects=[],
         endpoints=endpoints,
-    )
-
-
-@kafka_consumer.get("/api/topics")
-def list_topics():
-    try:
-        session_id, _ = resolve_session_from_query(SESSION_STORE)
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
-
-    return jsonify(error=_TOPIC_MAPPING_UNAVAILABLE_ERROR, session=session_id), 501
-
-
-@kafka_consumer.get("/api/topic-subjects")
-def list_topic_subjects():
-    try:
-        session_id, _ = resolve_session_from_query(SESSION_STORE)
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
-
-    topic = (request.args.get("topic") or "").strip()
-    if not topic:
-        return jsonify(error="Provide a Kafka topic to inspect."), 400
-
-    return (
-        jsonify(
-            error=_TOPIC_MAPPING_UNAVAILABLE_ERROR,
-            session=session_id,
-            topic=topic,
-        ),
-        501,
     )
 
 
@@ -2460,9 +2382,3 @@ def api_consume():
         return jsonify(error=str(exc)), 400
 
     return jsonify(json_safe_data(result))
-
-
-_TOPIC_MAPPING_UNAVAILABLE_ERROR = (
-    "Topic-to-subject mapping heuristics have been removed. This endpoint is no "
-    "longer available."
-)
