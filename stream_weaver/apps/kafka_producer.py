@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from copy import deepcopy
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Set
+from typing import Any, Dict, Mapping, Optional, Sequence
 
 from flask import Blueprint, jsonify, render_template, request, url_for
 from server.validate_export import _normalize_avro_preview_types
@@ -142,27 +142,6 @@ def _normalise_app_properties_payload(
 
 @kafka_producer.get("/")
 def index():
-    seen: Set[str] = set()
-    subjects: List[str] = []
-    for _session_id, session in SESSION_STORE.items():
-        try:
-            entries = session.list_subjects()
-        except SchemaRegistryError:
-            continue
-        except Exception:
-            continue
-
-        for entry in entries or []:
-            if not isinstance(entry, str):
-                continue
-            candidate = entry.strip()
-            if not candidate or candidate in seen:
-                continue
-            seen.add(candidate)
-            subjects.append(candidate)
-
-    subjects.sort()
-
     endpoints = {
         "load": url_for("kafka_registry_schema_viewer.api_load"),
         "export": url_for("kafka_registry_schema_viewer.api_export"),
@@ -178,7 +157,7 @@ def index():
     return render_template(
         "apps/kafka_producer.html",
         app_title="Stream-Weaver Kafka-Producer",
-        subjects=subjects,
+        subjects=[],
         endpoints=endpoints,
     )
 

@@ -46,7 +46,6 @@ from .registry import (
     SESSION_STORE,
     SchemaRegistryConnectionError,
     SchemaRegistryError,
-    SchemaRegistryNotFound,
     extract_schema_display_name,
 )
 from .session_helpers import extract_session_id
@@ -138,61 +137,55 @@ def _format_candidate_entries(
     return formatted
 
 
-def _build_schema_metadata(
-    session_id: str,
-    subject: str,
-    schema_payload: Mapping[str, Any] | None,
-    *,
-    requested_version: Optional[str | int] = None,
-    scaffold: Mapping[str, Any] | None = None,
-    error: Optional[str] = None,
-) -> Dict[str, Any]:
-    metadata: Dict[str, Any] = {"subject": subject, "session": session_id}
-    if requested_version not in (None, "", "latest"):
-        metadata["requested_version"] = requested_version
-    if scaffold and isinstance(scaffold, Mapping):
-        metadata["scaffold"] = json_safe_data(scaffold)
+def _coerce_schema_text(value: Any) -> str:
+    if value is None:
+        raise ValueError("Provide schema metadata with a schema definition.")
 
-    available = isinstance(schema_payload, Mapping)
-    metadata["available"] = available
+    if isinstance(value, bytes):
+        try:
+            decoded = value.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError("Schema text must be a UTF-8 encoded string.") from exc
+        value = decoded
 
-    if available:
-        payload_subject = schema_payload.get("subject")
-        if isinstance(payload_subject, str) and payload_subject.strip():
-            metadata["subject"] = payload_subject.strip()
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            raise ValueError(
+                "Provide schema metadata with a non-empty schema definition."
+            )
+        return text
 
-        version_value = schema_payload.get("version")
-        if version_value is not None:
-            metadata["version"] = version_value
+    if isinstance(value, Mapping):
+        try:
+            text = json.dumps(json_safe_data(value))
+        except Exception as exc:  # pragma: no cover - defensive
+            raise ValueError(
+                "Schema metadata schema value must be JSON serializable."
+            ) from exc
+        if not text.strip():
+            raise ValueError(
+                "Provide schema metadata with a non-empty schema definition."
+            )
+        return text
 
-        schema_id = schema_payload.get("id")
-        if schema_id is not None:
-            metadata["schema_id"] = schema_id
+    if isinstance(value, (list, tuple, set)):
+        try:
+            text = json.dumps(json_safe_data(value))
+        except Exception as exc:  # pragma: no cover - defensive
+            raise ValueError(
+                "Schema metadata schema value must be JSON serializable."
+            ) from exc
+        if not text.strip():
+            raise ValueError(
+                "Provide schema metadata with a non-empty schema definition."
+            )
+        return text
 
-        schema_type = schema_payload.get("schemaType")
-        if isinstance(schema_type, str) and schema_type.strip():
-            metadata["schema_type"] = schema_type.strip()
-
-        references = schema_payload.get("references")
-        if isinstance(references, list) and references:
-            metadata["references"] = json_safe_data(references)
-
-        schema_text = schema_payload.get("schema")
-        schema_name = extract_schema_display_name(
-            schema_text, metadata.get("schema_type")
-        )
-        if schema_name:
-            metadata["name"] = schema_name
-
-    if "version" not in metadata and isinstance(scaffold, Mapping):
-        latest = scaffold.get("latest")
-        if latest is not None:
-            metadata["version"] = latest
-
-    if error:
-        metadata["error"] = error
-
-    return metadata
+    text = str(value).strip()
+    if not text:
+        raise ValueError("Provide schema metadata with a non-empty schema definition.")
+    return text
 
 
 class _InMemoryKafkaMessage:
@@ -1932,27 +1925,6 @@ def _close_subscription(subscription: Optional[SubscriptionState]) -> None:
 
 @kafka_consumer.get("/")
 def index():
-    seen: Set[str] = set()
-    subjects: List[str] = []
-    for _session_id, session in SESSION_STORE.items():
-        try:
-            entries = session.list_subjects()
-        except SchemaRegistryError:
-            continue
-        except Exception:
-            continue
-
-        for entry in entries or []:
-            if not isinstance(entry, str):
-                continue
-            candidate = entry.strip()
-            if not candidate or candidate in seen:
-                continue
-            seen.add(candidate)
-            subjects.append(candidate)
-
-    subjects.sort()
-
     def safe_url(endpoint: str, **values: object) -> str:
         try:
             return url_for(endpoint, **values)
@@ -1977,7 +1949,7 @@ def index():
     return render_template(
         "apps/kafka_consumer.html",
         app_title="Stream-Weaver Kafka-Consumer",
-        subjects=subjects,
+        subjects=[],
         endpoints=endpoints,
     )
 
@@ -2071,39 +2043,63 @@ def api_subscribe():
             400,
         )
 
-    try:
-        schema_payload = session.get_schema(subject, version=version_hint)
-    except SchemaRegistryNotFound as exc:
-        return jsonify(error=str(exc)), 404
-    except SchemaRegistryConnectionError:
-        return jsonify(error=_SCHEMA_REGISTRY_CONNECTION_ERROR), 502
-    except SchemaRegistryError as exc:
-        return jsonify(error=str(exc)), 502
-    except Exception as exc:  # pragma: no cover - defensive guard
-        _log_consumer_warning(f"Failed to load schema for subject {subject!r}: {exc}")
-        return jsonify(error="Failed to load schema metadata."), 502
+    schema_metadata_payload = payload.get("schema_metadata")
+    if not isinstance(schema_metadata_payload, Mapping):
+        return jsonify(error="Provide schema_metadata as a JSON object."), 400
 
-    if not isinstance(schema_payload, Mapping):
-        return (
-            jsonify(error="Schema metadata for the resolved subject is unavailable."),
-            502,
+    sanitized_metadata = json_safe_data(schema_metadata_payload)
+    if isinstance(sanitized_metadata, Mapping):
+        schema_metadata = dict(sanitized_metadata)
+    else:
+        schema_metadata = dict(schema_metadata_payload)
+
+    schema_text_error: Optional[ValueError] = None
+    schema_text_value: Optional[str] = None
+    for candidate in (
+        schema_metadata.get("schema"),
+        schema_metadata.get("schema_text"),
+        schema_metadata.get("schemaText"),
+        payload.get("schema"),
+        payload.get("schema_text"),
+        payload.get("schemaText"),
+    ):
+        if candidate is None:
+            continue
+        try:
+            schema_text_value = _coerce_schema_text(candidate)
+        except ValueError as exc:
+            schema_text_error = exc
+            continue
+        else:
+            break
+
+    if schema_text_value is None:
+        error_message = (
+            str(schema_text_error)
+            if schema_text_error is not None
+            else "Provide schema metadata with a schema definition."
         )
+        return jsonify(error=error_message), 400
 
-    schema_text = schema_payload.get("schema")
-    if not isinstance(schema_text, str) or not schema_text.strip():
-        return (
-            jsonify(error="Schema Registry response did not include schema content."),
-            502,
-        )
+    schema_metadata["schema"] = schema_text_value
+    schema_metadata.setdefault("session", session_id)
+    schema_metadata.setdefault("subject", subject)
+    if version not in (None, ""):
+        schema_metadata.setdefault("version", version)
+    if version_hint not in (None, "", "latest"):
+        schema_metadata.setdefault("requested_version", version_hint)
+    schema_metadata.setdefault("available", True)
 
-    schema_metadata = _build_schema_metadata(
-        session_id,
-        subject,
-        schema_payload,
-        requested_version=version_hint,
+    schema_type = schema_metadata.get("schema_type") or schema_metadata.get(
+        "schemaType"
     )
+    schema_name = extract_schema_display_name(schema_text_value, schema_type)
+    if schema_name and not schema_metadata.get("name"):
+        schema_metadata["name"] = schema_name
 
-    schema_source = SchemaSource(inline=schema_text, metadata=schema_metadata)
+    schema_source = SchemaSource(
+        inline=schema_text_value, metadata=dict(schema_metadata)
+    )
 
     try:
         load_result = workflow.load(schema_source)
@@ -2114,7 +2110,10 @@ def api_subscribe():
     except SchemaProcessingError as exc:
         return jsonify(error=str(exc)), 400
 
-    enriched_metadata = dict(load_result.metadata or {})
+    enriched_metadata = dict(schema_metadata)
+    load_metadata = load_result.metadata or {}
+    if isinstance(load_metadata, Mapping):
+        enriched_metadata.update(load_metadata)
     enriched_metadata.setdefault("subject", subject)
     enriched_metadata.setdefault("session", session_id)
     if version not in (None, ""):

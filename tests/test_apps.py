@@ -8,7 +8,7 @@ import types
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from io import BytesIO
-from typing import Any
+from typing import Any, Dict
 
 import pytest
 from fastavro import reader as avro_reader
@@ -86,6 +86,27 @@ SAMPLE_REGISTRY_SCHEMAS = {
     "stream-weaver.customer-value": [json.dumps(CUSTOMER_AVRO_SCHEMA)],
     "stream-weaver.order-json": [json.dumps(ORDER_JSON_SCHEMA)],
 }
+
+
+def build_schema_metadata(subject: str, session_id: str, version: int | None = None) -> Dict[str, Any]:
+    schemas = SAMPLE_REGISTRY_SCHEMAS.get(subject) or []
+    if not schemas:
+        raise ValueError(f"Unknown subject for schema metadata: {subject}")
+    if version is None:
+        version_number = len(schemas)
+    else:
+        version_number = version
+    if version_number < 1 or version_number > len(schemas):
+        raise ValueError(f"Version {version_number} is unavailable for subject {subject}")
+    schema_text = schemas[version_number - 1]
+    return {
+        "subject": subject,
+        "session": session_id,
+        "version": version_number,
+        "id": version_number,
+        "schema": schema_text,
+        "available": True,
+    }
 
 
 @pytest.fixture
@@ -916,6 +937,8 @@ def test_kafka_consumer_subscribe_returns_schema_metadata(client, registry_sessi
             "session": registry_session_id,
             "topic": topic,
             "subject": subject,
+            "version": 1,
+            "schema_metadata": build_schema_metadata(subject, registry_session_id, version=1),
         },
     )
 
@@ -930,6 +953,10 @@ def test_kafka_consumer_subscribe_returns_schema_metadata(client, registry_sessi
     assert schema_payload["metadata"]["subject"] == subject
     assert schema_payload["metadata"]["session"] == registry_session_id
     assert schema_payload["metadata"]["group_id"] == expected_group_id
+    assert (
+        schema_payload["metadata"]["schema"]
+        == SAMPLE_REGISTRY_SCHEMAS[subject][0]
+    )
 
 
 def test_kafka_consumer_subscribe_requires_subject(client, registry_session_id):
@@ -966,6 +993,8 @@ def test_kafka_consumer_subscribe_handles_schema_registry_connection_error(
             "session": registry_session_id,
             "topic": topic,
             "subject": subject,
+            "version": 1,
+            "schema_metadata": build_schema_metadata(subject, registry_session_id, version=1),
         },
     )
 
@@ -987,6 +1016,8 @@ def test_kafka_consumer_subscribe_respects_request_group_id(
             "session": registry_session_id,
             "topic": topic,
             "subject": subject,
+            "version": 1,
+            "schema_metadata": build_schema_metadata(subject, registry_session_id, version=1),
             "group_id": custom_group,
         },
     )
@@ -998,6 +1029,7 @@ def test_kafka_consumer_subscribe_respects_request_group_id(
     assert payload["group_id"] == custom_group
     schema_payload = payload["schema"]
     assert schema_payload["metadata"]["group_id"] == custom_group
+    assert schema_payload["metadata"]["schema"] == SAMPLE_REGISTRY_SCHEMAS[subject][0]
 
 
 def test_kafka_consumer_next_consumes_transport_message(client, registry_session_id):
@@ -1010,6 +1042,8 @@ def test_kafka_consumer_next_consumes_transport_message(client, registry_session
             "session": registry_session_id,
             "topic": topic,
             "subject": subject,
+            "version": 1,
+            "schema_metadata": build_schema_metadata(subject, registry_session_id, version=1),
         },
     )
     assert subscribe_response.status_code == 200
@@ -1063,6 +1097,8 @@ def test_kafka_consumer_next_sanitizes_temporal_and_bytes_payload(
             "session": registry_session_id,
             "topic": topic,
             "subject": subject,
+            "version": 1,
+            "schema_metadata": build_schema_metadata(subject, registry_session_id, version=1),
         },
     )
     assert subscribe_response.status_code == 200
@@ -1170,6 +1206,8 @@ def test_kafka_consumer_next_uses_server_buffer(client, registry_session_id):
             "session": registry_session_id,
             "topic": topic,
             "subject": subject,
+            "version": 1,
+            "schema_metadata": build_schema_metadata(subject, registry_session_id, version=1),
         },
     )
     assert subscribe_response.status_code == 200
@@ -1237,6 +1275,8 @@ def test_kafka_consumer_next_splits_multi_record_payload(client, registry_sessio
             "session": registry_session_id,
             "topic": topic,
             "subject": subject,
+            "version": 1,
+            "schema_metadata": build_schema_metadata(subject, registry_session_id, version=1),
         },
     )
     assert subscribe_response.status_code == 200
@@ -1304,6 +1344,8 @@ def test_kafka_consumer_next_splits_schema_data_batch(client, registry_session_i
             "session": registry_session_id,
             "topic": topic,
             "subject": subject,
+            "version": 1,
+            "schema_metadata": build_schema_metadata(subject, registry_session_id, version=1),
         },
     )
     assert subscribe_response.status_code == 200
@@ -1389,6 +1431,8 @@ def test_kafka_consumer_skips_empty_messages_but_advances_progress(
             "session": registry_session_id,
             "topic": topic,
             "subject": subject,
+            "version": 1,
+            "schema_metadata": build_schema_metadata(subject, registry_session_id, version=1),
         },
     )
     assert subscribe_response.status_code == 200
@@ -1459,6 +1503,8 @@ def test_kafka_consumer_unsubscribe_clears_subscription(client, registry_session
             "session": registry_session_id,
             "topic": topic,
             "subject": subject,
+            "version": 1,
+            "schema_metadata": build_schema_metadata(subject, registry_session_id, version=1),
         },
     )
     assert subscribe_response.status_code == 200
