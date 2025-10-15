@@ -14,6 +14,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from io import BytesIO
 from typing import (
+    TYPE_CHECKING,
     Any,
     Deque,
     Dict,
@@ -24,7 +25,6 @@ from typing import (
     Sequence,
     Set,
     Tuple,
-    TYPE_CHECKING,
 )
 
 from fastavro import parse_schema, schemaless_reader
@@ -53,6 +53,7 @@ from .topic_mapping import build_topic_subject_mapping, request_subject_schema
 
 if TYPE_CHECKING:  # pragma: no cover - typing helper
     from .topic_mapping import TopicMappingBundle
+
 from .transports import KAFKA_TRANSPORT, TRANSPORT
 from .workflows import ConsumerWorkflow
 
