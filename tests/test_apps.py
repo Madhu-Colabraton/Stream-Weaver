@@ -42,6 +42,8 @@ from stream_weaver.apps.registry import (
     InMemorySchemaRegistrySession,
     RegistryIdentifier,
     SchemaRegistryConnectionError,
+    SchemaRegistryError,
+    SchemaRegistryNotFound,
 )
 from stream_weaver.apps.schema_studio import _json_safe_populated
 from stream_weaver.apps.topic_mapping import reset_topic_mapping_state
@@ -640,34 +642,157 @@ def test_json_safe_populated_serializes_temporal_values():
 
 
 def test_registry_session_upload(client, monkeypatch):
-    class DummySession:
-        def __init__(self, settings, *, client_properties=None):
-            self.settings = settings
-            self.base_url = settings.url
-            self.client_properties = dict(client_properties or {})
-
-        def close(self):
-            self.closed = True
-
-        @staticmethod
-        def list_subjects():
-            return ["stream-weaver.customer-value", "stream-weaver.order-json"]
-
     import importlib
 
-    registry_module = importlib.import_module(
-        "stream_weaver.apps.kafka_registry_schema_viewer"
-    )
-    def create_dummy_session(
-        settings,
-        *,
-        client_properties=None,
-        session_store=None,
-    ):
-        return DummySession(settings, client_properties=client_properties)
+    class FakeSchemaRegistryClientSession:
+        def __init__(
+            self,
+            settings,
+            *,
+            client_properties=None,
+            session_store=None,
+        ):
+            self.settings = settings
+            self.base_url = RegistryIdentifier.from_settings(settings).url
+            self.client_id = settings.client_id
+            self.client_properties = dict(client_properties or {})
+            self.registry_identifier = RegistryIdentifier.from_settings(settings)
+            self.kafka_resume_offsets: dict[str, dict[int, int]] = {}
+            self._session_store = session_store
+            self._closed = False
+
+            self._schemas: dict[str, list[str]] = {
+                subject: list(versions)
+                for subject, versions in SAMPLE_REGISTRY_SCHEMAS.items()
+            }
+            self._schema_ids: dict[str, list[int]] = {}
+            self._schemas_by_id: dict[int, dict[str, Any]] = {}
+            next_id = 1
+            for subject, versions in self._schemas.items():
+                ids: list[int] = []
+                for index, schema_text in enumerate(versions, start=1):
+                    schema_id = next_id
+                    next_id += 1
+                    ids.append(schema_id)
+                    self._schemas_by_id[schema_id] = {
+                        "id": schema_id,
+                        "schema": schema_text,
+                    }
+                self._schema_ids[subject] = ids
+
+            def _client_get_subjects() -> list[str]:
+                return sorted(self._schemas.keys())
+
+            def _client_get_versions(subject: str) -> list[int]:
+                return list(range(1, len(self._schemas.get(subject, [])) + 1))
+
+            def _client_get_version(subject: str, version: int | str):
+                version_number, schema_text, schema_id = self._resolve_schema(
+                    subject, version
+                )
+                return types.SimpleNamespace(
+                    subject=subject,
+                    version=version_number,
+                    schema_id=schema_id,
+                    schema=types.SimpleNamespace(
+                        schema_str=schema_text, schema_type=None, references=[]
+                    ),
+                )
+
+            def _client_get_latest_version(subject: str):
+                return _client_get_version(subject, "latest")
+
+            def _client_get_schema(schema_id: int):
+                payload = self.get_schema_by_id(schema_id)
+                return types.SimpleNamespace(
+                    schema_str=payload["schema"],
+                    schema_type=None,
+                    references=[],
+                )
+
+            self.registry_client = types.SimpleNamespace(
+                get_subjects=_client_get_subjects,
+                get_versions=_client_get_versions,
+                get_version=_client_get_version,
+                get_latest_version=_client_get_latest_version,
+                get_schema=_client_get_schema,
+            )
+
+        def _resolve_schema(
+            self, subject: str, version: int | str | None
+        ) -> tuple[int, str, int]:
+            try:
+                schemas = self._schemas[subject]
+                schema_ids = self._schema_ids[subject]
+            except KeyError as exc:
+                raise SchemaRegistryNotFound(
+                    f"Subject '{subject}' was not found in the Schema Registry."
+                ) from exc
+
+            if version in (None, "latest"):
+                version_number = len(schemas)
+            else:
+                try:
+                    version_number = int(version)
+                except (TypeError, ValueError) as exc:
+                    raise SchemaRegistryError(
+                        f"Invalid schema version '{version}' for subject '{subject}'."
+                    ) from exc
+
+            if version_number < 1 or version_number > len(schemas):
+                raise SchemaRegistryNotFound(
+                    f"Subject '{subject}' does not have version {version_number}."
+                )
+
+            schema_text = schemas[version_number - 1]
+            schema_id = schema_ids[version_number - 1]
+            return version_number, schema_text, schema_id
+
+        def close(self):
+            self._closed = True
+
+        def list_subjects(self):
+            return sorted(self._schemas.keys())
+
+        def list_versions(self, subject: str):
+            return list(range(1, len(self._schemas.get(subject, [])) + 1))
+
+        def get_schema(self, subject: str, version: int | str | None = None):
+            version_number, schema_text, schema_id = self._resolve_schema(
+                subject, version
+            )
+            return {
+                "subject": subject,
+                "version": version_number,
+                "id": schema_id,
+                "schema": schema_text,
+            }
+
+        def get_schema_text(
+            self, subject: str, version: int | str | None = None
+        ) -> tuple[str, dict[str, Any]]:
+            payload = self.get_schema(subject, version=version)
+            return payload["schema"], payload
+
+        def get_schema_by_id(self, schema_id: int) -> dict[str, Any]:
+            try:
+                resolved = int(schema_id)
+            except (TypeError, ValueError) as exc:
+                raise SchemaRegistryError(f"Invalid schema id '{schema_id}'.") from exc
+
+            try:
+                payload = self._schemas_by_id[resolved]
+            except KeyError as exc:
+                raise SchemaRegistryNotFound(
+                    f"Schema id '{schema_id}' was not found in the Schema Registry."
+                ) from exc
+
+            return dict(payload)
+
+    registry_impl = importlib.import_module("stream_weaver.apps.registry")
 
     monkeypatch.setattr(
-        registry_module, "create_schema_registry_session", create_dummy_session
+        registry_impl, "SchemaRegistryClientSession", FakeSchemaRegistryClientSession
     )
 
     properties = (
