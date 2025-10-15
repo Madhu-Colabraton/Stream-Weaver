@@ -9734,21 +9734,11 @@ function normalizeConsumerRequestDetail(rawDetail) {
 
   const schemaMetadataSource = (() => {
     const direct = detail.schema_metadata;
-    if (
-      direct &&
-      typeof direct === 'object' &&
-      direct !== null &&
-      !Array.isArray(direct)
-    ) {
+    if (direct && typeof direct === 'object' && direct !== null && !Array.isArray(direct)) {
       return normalizeSchemaMetadata(direct);
     }
     const camel = detail.schemaMetadata;
-    if (
-      camel &&
-      typeof camel === 'object' &&
-      camel !== null &&
-      !Array.isArray(camel)
-    ) {
+    if (camel && typeof camel === 'object' && camel !== null && !Array.isArray(camel)) {
       return normalizeSchemaMetadata(camel);
     }
     return null;
@@ -10140,7 +10130,7 @@ function buildConsumerRequestPayload(detail) {
       detail.schemaMetadata && detail.schemaMetadata.version,
       detail.schema_metadata && detail.schema_metadata.version,
       CURRENT?.metadata && CURRENT.metadata.version,
-      registryState && registryState.selectedVersion,
+      registryState && registryState.selectedVersion
     );
     if (versionCandidate !== undefined) {
       payload.version = versionCandidate;
@@ -10183,7 +10173,7 @@ function buildConsumerRequestPayload(detail) {
         schemaMetadataCandidate.schemaText,
         CURRENT?.metadata && CURRENT.metadata.schema,
         CURRENT?.original_schema,
-        CURRENT?.flattened_schema,
+        CURRENT?.flattened_schema
       );
       if (schemaText) {
         schemaMetadataCandidate.schema = schemaText;
