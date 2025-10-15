@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import sys
 import threading
 import time
@@ -22,8 +23,6 @@ from typing import (
     Set,
     Tuple,
 )
-
-import re
 
 from flask import current_app
 
@@ -961,7 +960,9 @@ def build_topic_subject_mapping(
     dropped_subjects: set[str] = set()
 
     client_properties = getattr(session, "client_properties", None)
-    client_property_map = client_properties if isinstance(client_properties, Mapping) else None
+    client_property_map = (
+        client_properties if isinstance(client_properties, Mapping) else None
+    )
     subject_strategy_hints: Dict[str, Optional[str]] = {}
 
     schema_payload_cache: Dict[str, Optional[Mapping[str, Any]]] = {}
@@ -985,7 +986,9 @@ def build_topic_subject_mapping(
 
         formatted_candidates = _generate_subject_candidates(
             subject,
-            schema_payload=schema_payload if isinstance(schema_payload, Mapping) else None,
+            schema_payload=(
+                schema_payload if isinstance(schema_payload, Mapping) else None
+            ),
             client_properties=client_property_map,
             strategy_hint=strategy_hint,
             transport_env=transport_env,
