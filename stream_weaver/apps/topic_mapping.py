@@ -908,6 +908,7 @@ def build_topic_subject_mapping(
                 return
             seen_topics.add(topic_key)
             candidates.append((topic_key, strategy))
+            candidate_topics.add(topic_key)
 
         # Step 1 – data contract metadata
         contract_topic = _extract_contract_topic(
@@ -916,45 +917,47 @@ def build_topic_subject_mapping(
         if contract_topic:
             _add_candidate(contract_topic, TSM_STRATEGY_CONTRACT)
 
-        # Step 2 – subject-level configuration
+        # Step 2 – subject-level configuration and defaults
         property_key = f"streamweaver.producer.topic.{subject_key}"
-        property_topic = properties.get(property_key)
-        if isinstance(property_topic, str) and property_topic.strip():
-            _add_candidate(property_topic, TSM_STRATEGY_CONFIGURED_SUBJECT)
-
         env_subject_key = (
             f"STREAM_WEAVER_KAFKA_TOPIC_{_normalise_subject_for_env(subject_key)}"
         )
-        env_subject_topic = env_values.get(env_subject_key)
-        if isinstance(env_subject_topic, str) and env_subject_topic.strip():
-            _add_candidate(env_subject_topic, TSM_STRATEGY_CONFIGURED_SUBJECT)
+        default_property_topic = properties.get(
+            "streamweaver.producer.topic"
+        ) or properties.get("topic")
 
-        # Step 3 – default configuration hints
-        default_topic = properties.get("streamweaver.producer.topic") or properties.get(
-            "topic"
-        )
-        if isinstance(default_topic, str) and default_topic.strip():
-            _add_candidate(default_topic, TSM_STRATEGY_CONFIGURED_DEFAULT)
+        configured_topics: List[Tuple[Optional[str], str]] = [
+            (properties.get(property_key), TSM_STRATEGY_CONFIGURED_SUBJECT),
+            (env_values.get(env_subject_key), TSM_STRATEGY_CONFIGURED_SUBJECT),
+            (default_property_topic, TSM_STRATEGY_CONFIGURED_DEFAULT),
+            (env_values.get("STREAM_WEAVER_KAFKA_TOPIC"), TSM_STRATEGY_CONFIGURED_ENV),
+        ]
 
-        env_default = env_values.get("STREAM_WEAVER_KAFKA_TOPIC")
-        if isinstance(env_default, str) and env_default.strip():
-            _add_candidate(env_default, TSM_STRATEGY_CONFIGURED_ENV)
+        for topic_value, strategy_label in configured_topics:
+            if isinstance(topic_value, str):
+                candidate_topic = topic_value.strip()
+                if candidate_topic:
+                    _add_candidate(candidate_topic, strategy_label)
 
-        prefix = properties.get("streamweaver.producer.topic_prefix")
-        if isinstance(prefix, str) and prefix.strip():
-            _add_candidate(
-                f"{prefix.strip()}{_normalise_subject_for_topic(subject_key)}",
-                TSM_STRATEGY_CONFIGURED_PREFIX,
-            )
+        prefix_value = properties.get("streamweaver.producer.topic_prefix")
+        if isinstance(prefix_value, str):
+            prefix_candidate = prefix_value.strip()
+            if prefix_candidate:
+                _add_candidate(
+                    f"{prefix_candidate}{_normalise_subject_for_topic(subject_key)}",
+                    TSM_STRATEGY_CONFIGURED_PREFIX,
+                )
 
-        env_prefix = env_values.get("STREAM_WEAVER_KAFKA_TOPIC_PREFIX")
-        if isinstance(env_prefix, str) and env_prefix.strip():
-            _add_candidate(
-                f"{env_prefix.strip()}{_normalise_subject_for_topic(subject_key)}",
-                TSM_STRATEGY_CONFIGURED_ENV,
-            )
+        env_prefix_value = env_values.get("STREAM_WEAVER_KAFKA_TOPIC_PREFIX")
+        if isinstance(env_prefix_value, str):
+            env_prefix_candidate = env_prefix_value.strip()
+            if env_prefix_candidate:
+                _add_candidate(
+                    f"{env_prefix_candidate}{_normalise_subject_for_topic(subject_key)}",
+                    TSM_STRATEGY_CONFIGURED_ENV,
+                )
 
-        # Step 4 – suffix filtering and heuristic strategies (TNS/TRNS/RNS)
+        # Step 3 – suffix filtering and heuristic strategies (TNS/TRNS/RNS)
         working = _strip_role_prefix(subject_key)
         trimmed, removed_role = _strip_role_suffix(working)
         if not trimmed:
@@ -968,29 +971,30 @@ def build_topic_subject_mapping(
             removed_role or serial_suffix is not None or tns_candidate != subject_key
         )
 
-        heuristics: Dict[str, Optional[str]] = {}
+        heuristic_candidates: Dict[str, str] = {}
         if trns_topic:
-            heuristics[TSM_STRATEGY_TRNS] = trns_topic
+            heuristic_candidates[TSM_STRATEGY_TRNS] = trns_topic
 
         if (
             tns_candidate
             and not _looks_like_topic_record_suffix(tns_candidate)
             and (removed_any or "-" in tns_candidate)
         ):
-            heuristics[TSM_STRATEGY_TNS] = tns_candidate
+            heuristic_candidates[TSM_STRATEGY_TNS] = tns_candidate
 
-        rns_candidate = None
-        if record_fragment:
-            rns_candidate = _extract_rns_topic(record_fragment)
-        if not rns_candidate:
-            rns_candidate = _extract_rns_topic(hyphen_source)
-        if not rns_candidate:
-            rns_candidate = _extract_rns_topic(subject_key)
+        rns_candidate: Optional[str] = None
+        for fragment in (record_fragment, hyphen_source, subject_key):
+            if not fragment:
+                continue
+            candidate_fragment = _extract_rns_topic(fragment)
+            if candidate_fragment:
+                rns_candidate = candidate_fragment
+                break
         if rns_candidate:
-            heuristics[TSM_STRATEGY_RNS] = rns_candidate
+            heuristic_candidates[TSM_STRATEGY_RNS] = rns_candidate
 
         for label in _heuristic_strategy_order(strategy_hint):
-            candidate_topic = heuristics.get(label)
+            candidate_topic = heuristic_candidates.get(label)
             if candidate_topic:
                 _add_candidate(candidate_topic, label)
 
@@ -999,8 +1003,6 @@ def build_topic_subject_mapping(
             continue
 
         subject_candidates[subject] = candidates
-        for topic, _ in candidates:
-            candidate_topics.add(topic)
 
         chosen_topic: Optional[str] = None
         for strategy_label in preference_order:
