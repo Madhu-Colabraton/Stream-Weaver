@@ -528,6 +528,7 @@ class _SubjectCandidateState:
     serial_suffix: Optional[str]
     removed_any: bool
     tns_candidate: Optional[str]
+    agreed_strategy: Optional[str] = None
     candidates: List[Tuple[str, str]] = field(default_factory=list)
     seen_topics: Set[str] = field(default_factory=set)
 
@@ -590,6 +591,7 @@ class TopicMappingBundle:
     mapped_topics: List[str]
     generic_topics: List[str]
     subject_topics: Dict[str, str]
+    subject_strategies: Dict[str, str]
     topic_subjects: Dict[str, List[Dict[str, Any]]]
     topic_partitions: Dict[str, int]
     value_subjects: List[str]
@@ -707,12 +709,13 @@ def topic_bundle_to_payload(
         for record in records:
             subject = record.get("subject")
             strategy = record.get("strategy")
-            if subject and strategy:
-                strategies[subject] = strategy
+            chosen = bundle.subject_strategies.get(subject or "")
+            if subject and (chosen or strategy):
+                strategies[subject] = chosen or strategy
         if strategies:
             topic_strategies[topic] = strategies
 
-    subject_strategies: Dict[str, str] = {}
+    subject_strategies: Dict[str, str] = dict(bundle.subject_strategies)
     for records in topic_records.values():
         for record in records:
             subject = record.get("subject")
@@ -1231,6 +1234,7 @@ def build_topic_subject_mapping(
 
     # Step 6 – candidate qualification and ordering
     preliminary_candidates: Dict[str, List[Tuple[str, str]]] = {}
+    preliminary_subject_strategies: Dict[str, str] = {}
 
     for subject_key in sorted(subject_states):
         state_entry = subject_states[subject_key]
@@ -1248,9 +1252,22 @@ def build_topic_subject_mapping(
             if chosen_topic:
                 break
 
+        chosen_label: Optional[str] = None
         if chosen_topic is None:
             dropped_subjects.add(state_entry.subject)
             continue
+
+        for topic, label in state_entry.candidates:
+            if topic == chosen_topic:
+                chosen_label = label
+                break
+
+        if chosen_label is None and state_entry.candidates:
+            chosen_label = state_entry.candidates[0][1]
+
+        if chosen_label:
+            state_entry.agreed_strategy = chosen_label
+            preliminary_subject_strategies[state_entry.subject] = chosen_label
 
         reordered_candidates = _reorder_candidates(
             list(state_entry.candidates), chosen_topic
@@ -1263,12 +1280,14 @@ def build_topic_subject_mapping(
             candidate_topics.add(topic)
 
     subject_candidates = preliminary_candidates
+    subject_strategies = preliminary_subject_strategies
 
     _debug_dump(
         "03-candidates",
         {
             "registry": registry_id,
             "subject_topics": preliminary_subject_topics,
+            "subject_strategies": subject_strategies,
             "subject_candidates": subject_candidates,
             "topics": sorted(
                 {
@@ -1326,6 +1345,7 @@ def build_topic_subject_mapping(
 
     final_candidates: Dict[str, List[Tuple[str, str]]] = {}
     final_subject_topics: Dict[str, str] = {}
+    final_subject_strategies: Dict[str, str] = {}
 
     for subject, candidates in subject_candidates.items():
         order = subject_preference_order.get(subject, _preferred_strategy_order(None))
@@ -1360,15 +1380,26 @@ def build_topic_subject_mapping(
         final_candidates[subject] = _reorder_candidates(candidates, chosen_topic)
         final_subject_topics[subject] = chosen_topic
         preliminary_subject_topics[subject] = chosen_topic
+        chosen_label = next(
+            (label for topic, label in final_candidates[subject] if topic == chosen_topic),
+            None,
+        )
+        if chosen_label:
+            final_subject_strategies[subject] = chosen_label
+        elif final_candidates[subject]:
+            fallback_label = final_candidates[subject][0][1]
+            final_subject_strategies[subject] = fallback_label
 
     subject_candidates = final_candidates
     subject_topics = final_subject_topics
+    subject_strategies = final_subject_strategies or subject_strategies
 
     _debug_dump(
         "06-final-candidates",
         {
             "registry": registry_id,
             "subject_topics": subject_topics,
+            "subject_strategies": subject_strategies,
         },
     )
 
@@ -1376,13 +1407,17 @@ def build_topic_subject_mapping(
     for subject, candidates in sorted(subject_candidates.items()):
         role = _classify_subject(subject)
         chosen_topic = subject_topics.get(subject)
+        chosen_strategy = subject_strategies.get(subject)
         qualifier = "topic-found" if chosen_topic else "generic"
         for topic, strategy in candidates:
+            record_strategy = strategy
+            if topic == chosen_topic and chosen_strategy:
+                record_strategy = chosen_strategy
             record = SubjectTopicRecord(
                 subject=subject,
                 subject_type=role,
                 topic=topic,
-                strategy=strategy,
+                strategy=record_strategy,
                 qualifier="topic-found" if topic == chosen_topic else "candidate",
                 candidates=list(candidates),
             )
@@ -1490,6 +1525,7 @@ def build_topic_subject_mapping(
         mapped_topics=mapped_topics,
         generic_topics=generic_topics,
         subject_topics=dict(sorted(subject_topics.items())),
+        subject_strategies=dict(sorted(subject_strategies.items())),
         topic_subjects={
             topic: [dict(entry) for entry in entries]
             for topic, entries in topic_subjects_payload.items()
