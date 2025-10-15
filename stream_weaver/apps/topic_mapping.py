@@ -66,6 +66,32 @@ def _resolve_registry_identifier(session: SchemaRegistrySessionProtocol) -> str:
                 return trimmed
         return None
 
+    def _structured_identifier(value: Any) -> str | None:
+        url_candidate: Any = getattr(value, "url", None)
+        username_candidate: Any = getattr(value, "username", None)
+
+        if isinstance(value, Mapping):
+            url_candidate = value.get("url", url_candidate)
+            username_candidate = value.get("username", username_candidate)
+
+        def _as_clean_string(candidate: Any) -> str | None:
+            cleaned = _clean(candidate)
+            if cleaned:
+                return cleaned
+            if candidate is None:
+                return None
+            try:
+                return _clean(str(candidate))
+            except Exception:  # pragma: no cover - defensive guard
+                return None
+
+        canonical_url = _as_clean_string(url_candidate)
+        if not canonical_url:
+            return None
+
+        canonical_username = _as_clean_string(username_candidate) or ""
+        return f"{canonical_url}|{canonical_username}"
+
     def _canonicalise(value: Any) -> str | None:
         cleaned = _clean(value)
         if cleaned:
@@ -85,6 +111,10 @@ def _resolve_registry_identifier(session: SchemaRegistrySessionProtocol) -> str:
             cleaned = _clean(candidate)
             if cleaned:
                 return cleaned
+
+        structured = _structured_identifier(value)
+        if structured:
+            return structured
 
         try:
             stringified = str(value)
@@ -592,12 +622,12 @@ _REGISTRY_STATE: Dict[str, _RegistryState] = {}
 _STATE_LOCK = threading.RLock()
 
 
-def _get_registry_state(identifier: str) -> _RegistryState:
+def _get_registry_state(registry_key: str) -> _RegistryState:
     with _STATE_LOCK:
-        state = _REGISTRY_STATE.get(identifier)
+        state = _REGISTRY_STATE.get(registry_key)
         if state is None:
             state = _RegistryState()
-            _REGISTRY_STATE[identifier] = state
+            _REGISTRY_STATE[registry_key] = state
         return state
 
 
@@ -705,7 +735,7 @@ def _preload_topic_schemas(
 
 
 def _start_worker(
-    identifier: str,
+    registry_key: str,
     state: _RegistryState,
 ) -> None:
     if state.worker_thread and state.worker_thread.is_alive():
@@ -745,7 +775,7 @@ def _start_worker(
                     _debug_dump(
                         "13-worker-pass",
                         {
-                            "registry": identifier,
+                            "registry": registry_key,
                             "topics": topics_snapshot,
                         },
                     )
@@ -812,21 +842,22 @@ def _start_worker(
                         ]
                         state.pending_generic_subjects = remaining
 
-                _debug_dump(
-                    "14-worker-generic",
-                    {
-                        "registry": identifier,
-                        "subjects": processed_subjects,
-                        "promoted_keys": promoted_keys,
-                    },
-                )
+                    _debug_dump(
+                        "14-worker-generic",
+                        {
+                            "registry": registry_key,
+                            "subjects": processed_subjects,
+                            "promoted_keys": promoted_keys,
+                        },
+                    )
 
                 if state.worker_stop.is_set():
                     break
 
+    worker_name = f"topic-mapping:{registry_key}"
     worker = threading.Thread(
         target=_worker_loop,
-        name=f"topic-mapping:{identifier}",
+        name=worker_name,
         daemon=True,
     )
     state.worker_thread = worker
