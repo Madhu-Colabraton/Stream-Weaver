@@ -2276,11 +2276,9 @@ def api_subscribe():
     )
     inferred_subject = _select_topic_primary_subject(topic_records)
 
-    resolved_subject = requested_subject or inferred_subject
-
     if requested_subject:
         mapped_topic = bundle.subject_topics.get(requested_subject)
-        if not mapped_topic:
+        if mapped_topic is None:
             return (
                 jsonify(error="Requested subject is not available for this session."),
                 404,
@@ -2292,14 +2290,16 @@ def api_subscribe():
                 ),
                 400,
             )
-
-    if not resolved_subject:
-        return (
-            jsonify(
-                error="Unable to resolve the Schema Registry subject for the selected topic.",
-            ),
-            404,
-        )
+        resolved_subject = requested_subject
+    else:
+        resolved_subject = inferred_subject
+        if not resolved_subject:
+            return (
+                jsonify(
+                    error="Unable to resolve the Schema Registry subject for the selected topic.",
+                ),
+                404,
+            )
 
     partition_count = topic_partitions.get(topic)
     if (
@@ -2319,11 +2319,7 @@ def api_subscribe():
     else:
         version_hint = version
 
-    scaffold = (
-        bundle.schema_scaffold.get(resolved_subject)
-        if isinstance(bundle.schema_scaffold, Mapping)
-        else None
-    )
+    scaffold = bundle.schema_scaffold.get(resolved_subject)
 
     try:
         schema_payload = request_subject_schema(
