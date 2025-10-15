@@ -599,25 +599,6 @@ class KafkaTransport:
 
         return None
 
-    def _baseline_topic_from_subject(self, subject: str) -> Optional[str]:
-        working = subject.strip()
-        if not working:
-            return None
-        role = self._detect_role_from_prefix(working)
-        working, role = self._strip_role_prefix(working, role)
-        working = working.strip()
-        if not working:
-            return None
-
-        lowered = working.lower()
-        for suffix, _role in self._ROLE_SUFFIXES:
-            suffix_lower = suffix.lower()
-            if lowered.endswith(suffix_lower):
-                candidate = working[: -len(suffix)].strip()
-                if candidate:
-                    return candidate
-        return working
-
     def fetch_topic_partitions(
         self,
         topics: Iterable[str],
