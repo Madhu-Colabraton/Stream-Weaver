@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import logging
 import queue
+import re
 import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional
 
 from .registry import SchemaRegistryError, SchemaRegistrySessionProtocol
-from .topics import _derive_subject_candidates, _extract_contract_topic
-from .transports import KAFKA_TRANSPORT, KafkaTransport
+from .transports import DEFAULT_ROLE_SUFFIXES, KAFKA_TRANSPORT, KafkaTransport
 
 __all__ = [
     "TopicSchemaMappingSnapshot",
@@ -20,6 +20,154 @@ __all__ = [
 
 
 CandidateList = List[Dict[str, str]]
+
+
+_ROLE_PREFIXES: Tuple[str, ...] = ("key.", "value.")
+_SERIALIZATION_SUFFIXES: Tuple[str, ...] = (
+    "json",
+    "avro",
+    "proto",
+    "protobuf",
+    "binary",
+)
+_RECORD_NAME_PATTERN = re.compile(
+    r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$"
+)
+
+
+def _strip_role_prefix(text: str) -> str:
+    lowered = text.lower()
+    for prefix in _ROLE_PREFIXES:
+        if lowered.startswith(prefix):
+            remainder = text[len(prefix) :].strip()
+            if remainder:
+                return remainder
+            break
+    return text
+
+
+def _strip_role_suffix(text: str) -> Tuple[str, bool]:
+    lowered = text.lower()
+    for suffix, _label in DEFAULT_ROLE_SUFFIXES:
+        suffix_lower = suffix.lower()
+        if lowered.endswith(suffix_lower):
+            base = text[: -len(suffix)].strip()
+            if base:
+                return base, True
+            break
+    return text.strip(), False
+
+
+def _strip_serialization_suffix(text: str) -> Tuple[str, Optional[str]]:
+    if "-" not in text:
+        return text.strip(), None
+
+    base, suffix = text.rsplit("-", 1)
+    suffix_key = suffix.strip().lower()
+    if suffix_key in _SERIALIZATION_SUFFIXES:
+        return base.strip(), suffix_key
+    return text.strip(), None
+
+
+def _looks_like_topic_record_suffix(candidate: str) -> bool:
+    pivot = candidate.rfind("-")
+    while pivot > 0:
+        record_name = candidate[pivot + 1 :]
+        if not record_name:
+            break
+        if _RECORD_NAME_PATTERN.match(record_name):
+            return any(ch.isalpha() and ch.isupper() for ch in record_name)
+        pivot = candidate.rfind("-", 0, pivot)
+    return False
+
+
+def _infer_trns_candidate(text: str) -> Tuple[Optional[str], Optional[str]]:
+    pivot = text.rfind("-")
+    while pivot > 0:
+        record = text[pivot + 1 :].strip()
+        base = text[:pivot].strip()
+        if not base or not record:
+            pivot = text.rfind("-", 0, pivot)
+            continue
+        record_lower = record.lower()
+        if record_lower in {"key", "value"}:
+            pivot = text.rfind("-", 0, pivot)
+            continue
+        if _RECORD_NAME_PATTERN.match(record):
+            tail = record.rsplit(".", 1)[-1]
+            if any(ch.isalpha() and ch.isupper() for ch in tail):
+                return base, record
+        pivot = text.rfind("-", 0, pivot)
+    return None, None
+
+
+def _extract_rns_topic(record: str) -> Optional[str]:
+    if not record:
+        return None
+    candidate = record.rsplit(".", 1)[-1].strip()
+    if not candidate:
+        return None
+    lowered = candidate.lower()
+    if lowered in {"key", "value"}:
+        return None
+    if not any(ch.isalpha() and ch.isupper() for ch in candidate):
+        return None
+    return candidate
+
+
+def _derive_subject_candidates(subject: str) -> List[Tuple[str, str]]:
+    if not isinstance(subject, str):
+        return []
+
+    subject_key = subject.strip()
+    if not subject_key:
+        return []
+
+    candidates: List[Tuple[str, str]] = []
+    seen: set[str] = set()
+
+    def _add(topic: Optional[str], strategy: str) -> None:
+        if not isinstance(topic, str):
+            return
+        topic_key = topic.strip()
+        if not topic_key or topic_key in seen:
+            return
+        seen.add(topic_key)
+        candidates.append((topic_key, strategy))
+
+    working = _strip_role_prefix(subject_key)
+    trimmed, removed_role = _strip_role_suffix(working)
+    if not trimmed:
+        trimmed = working
+    trimmed, serial_suffix = _strip_serialization_suffix(trimmed)
+    hyphen_source = trimmed or working
+
+    trns_topic, record_fragment = _infer_trns_candidate(hyphen_source)
+    if trns_topic:
+        _add(trns_topic, "TRNS")
+
+    tns_candidate = trimmed or hyphen_source
+    removed_any = (
+        removed_role or serial_suffix is not None or tns_candidate != subject_key
+    )
+    if tns_candidate and not _looks_like_topic_record_suffix(tns_candidate):
+        if removed_any or "-" in tns_candidate:
+            _add(tns_candidate, "TNS")
+
+    rns_candidate = (
+        _extract_rns_topic(record_fragment)
+        or _extract_rns_topic(hyphen_source)
+        or _extract_rns_topic(subject_key)
+    )
+    if rns_candidate:
+        _add(rns_candidate, "RNS")
+
+    return candidates
+
+
+def _is_key_subject(subject: str) -> bool:
+    lowered = subject.lower()
+    return lowered.endswith(("-key", ".key", "_key")) or lowered.startswith("key.")
 
 
 @dataclass
@@ -395,15 +543,12 @@ class TopicSchemaMappingService:
         except SchemaRegistryError:
             subject_list = []
 
-        subject_candidates: Dict[str, CandidateList] = {}
-        subject_strategies: Dict[str, str] = {}
-        chosen_topics: Dict[str, str] = {}
+        subject_list = sorted({subject for subject in subject_list if subject})
+
         dropped_subjects: Dict[str, str] = {}
         schema_cache_updates: Dict[str, SubjectSchemaSnapshot] = {}
-        candidate_topics: set[str] = set()
 
         for subject in subject_list:
-            contract_topic_key: Optional[str] = None
             schema_snapshot = SubjectSchemaSnapshot(subject=subject)
 
             try:
@@ -412,9 +557,6 @@ class TopicSchemaMappingService:
                 schema_payload = None
 
             if isinstance(schema_payload, Mapping):
-                contract_topic = _extract_contract_topic(schema_payload)
-                if isinstance(contract_topic, str) and contract_topic.strip():
-                    contract_topic_key = contract_topic.strip()
                 entry = self._build_schema_version_snapshot(schema_payload)
                 schema_snapshot.latest = entry
                 version_number = entry.version
@@ -442,30 +584,21 @@ class TopicSchemaMappingService:
                 seen_versions.add(number)
             schema_cache_updates[subject] = schema_snapshot
 
-            inferred_candidates = _derive_subject_candidates(
-                subject, contract_topic=contract_topic_key
-            )
-            formatted_candidates: CandidateList = [
-                {"topic": topic, "strategy": strategy}
-                for topic, strategy in inferred_candidates
-            ]
-
-            if not formatted_candidates:
-                dropped_subjects[subject] = "no-candidates"
+        candidate_topics: set[str] = set()
+        raw_candidates: Dict[str, List[Tuple[str, str]]] = {}
+        for subject in subject_list:
+            inferred_candidates = _derive_subject_candidates(subject)
+            if not inferred_candidates:
+                dropped_subjects.setdefault(subject, "no-candidates")
                 continue
-
-            subject_candidates[subject] = formatted_candidates
-            chosen_topic = formatted_candidates[0]["topic"]
-            candidate_topics.add(chosen_topic)
-            subject_strategies[subject] = formatted_candidates[0].get("strategy", "")
-            chosen_topics[subject] = chosen_topic
-            for entry in formatted_candidates[1:]:
-                candidate_topics.add(entry["topic"])
+            raw_candidates[subject] = inferred_candidates
+            for topic, _strategy in inferred_candidates:
+                candidate_topics.add(topic)
 
         partition_lookup_failed = False
         try:
             topic_partitions = transport.fetch_topic_partitions(
-                list(candidate_topics), client_properties=client_properties
+                sorted(candidate_topics), client_properties=client_properties
             )
         except Exception as exc:  # pragma: no cover - defensive fallback
             logger.warning(
@@ -487,9 +620,9 @@ class TopicSchemaMappingService:
             }
 
         available_topics = (
-            set(filtered_partitions)
-            if not partition_lookup_failed
-            else set(candidate_topics)
+            set(candidate_topics)
+            if partition_lookup_failed
+            else set(filtered_partitions)
         )
         zero_partition_topics = (
             {topic for topic, count in topic_partitions.items() if count == 0}
@@ -497,75 +630,86 @@ class TopicSchemaMappingService:
             else set()
         )
 
-        if zero_partition_topics:
-            for subject, topic in list(chosen_topics.items()):
+        filtered_candidates_raw: Dict[str, List[Tuple[str, str]]] = {}
+        subject_topics_map: Dict[str, str] = {}
+        subject_strategies_map: Dict[str, str] = {}
+
+        for subject in subject_list:
+            candidates = raw_candidates.get(subject)
+            if not candidates:
+                continue
+            filtered: List[Tuple[str, str]] = []
+            encountered_zero = False
+            for topic, strategy in candidates:
                 if topic in zero_partition_topics:
-                    dropped_subjects[subject] = "no-partitions"
-                    chosen_topics.pop(subject, None)
-
-        filtered_candidates: Dict[str, CandidateList] = {}
-        chosen_topics = {
-            subject: candidates[0]["topic"]
-            for subject, candidates in subject_candidates.items()
-        }
-        subject_strategies = {
-            subject: candidates[0].get("strategy", "")
-            for subject, candidates in subject_candidates.items()
-        }
-
-        if zero_partition_topics:
-            for subject, topic in list(chosen_topics.items()):
-                if topic in zero_partition_topics:
-                    dropped_subjects[subject] = "no-partitions"
-                    chosen_topics.pop(subject, None)
-                    subject_candidates.pop(subject, None)
-                    subject_strategies.pop(subject, None)
-
-        if available_topics:
-            filtered_candidates: Dict[str, CandidateList] = {}
-            for subject, candidates in subject_candidates.items():
-                filtered = [
-                    candidate
-                    for candidate in candidates
-                    if candidate.get("topic") in available_topics
-                ]
-                if not filtered:
+                    encountered_zero = True
+                    continue
+                if available_topics and topic not in available_topics:
+                    continue
+                filtered.append((topic, strategy))
+            if not filtered:
+                if encountered_zero:
+                    dropped_subjects.setdefault(subject, "no-partitions")
+                    continue
+                if available_topics:
                     if subject not in dropped_subjects:
                         dropped_subjects[subject] = "unavailable-topic"
                     continue
-                filtered_candidates[subject] = filtered
+                filtered = list(candidates)
+            filtered_candidates_raw[subject] = filtered
+            chosen_topic, chosen_strategy = filtered[0]
+            subject_topics_map[subject] = chosen_topic
+            subject_strategies_map[subject] = chosen_strategy
 
-            subject_candidates = filtered_candidates
-            chosen_topics = {
-                subject: candidates[0]["topic"]
-                for subject, candidates in subject_candidates.items()
-            }
-            subject_strategies = {
-                subject: candidates[0].get("strategy", "")
-                for subject, candidates in subject_candidates.items()
-            }
+        subject_candidates: Dict[str, CandidateList] = {
+            subject: [
+                {"topic": topic, "strategy": strategy}
+                for topic, strategy in filtered_candidates_raw[subject]
+            ]
+            for subject in sorted(filtered_candidates_raw)
+        }
+
+        subject_topics = {
+            subject: subject_topics_map[subject]
+            for subject in sorted(subject_topics_map)
+            if subject in filtered_candidates_raw
+        }
+
+        subject_strategies = {
+            subject: subject_strategies_map[subject] for subject in subject_topics
+        }
 
         topics = sorted(filtered_partitions.keys())
 
-        topic_subjects: Dict[str, List[str]] = {}
-        topic_strategies: Dict[str, Dict[str, str]] = {}
-        for subject, topic in chosen_topics.items():
-            topic_subjects.setdefault(topic, []).append(subject)
-            topic_strategies.setdefault(topic, {})[subject] = subject_strategies.get(
-                subject, ""
-            )
+        topic_subjects_unsorted: Dict[str, List[str]] = {}
+        topic_strategies_map: Dict[str, Dict[str, str]] = {}
+        for subject, topic in subject_topics.items():
+            topic_subjects_unsorted.setdefault(topic, []).append(subject)
+            topic_strategies_map.setdefault(topic, {})[subject] = subject_strategies[
+                subject
+            ]
 
-        for subject_list in topic_subjects.values():
-            subject_list.sort()
+        topic_subjects = {
+            topic: sorted(entries) for topic, entries in topic_subjects_unsorted.items()
+        }
+        topic_subjects = {
+            topic: topic_subjects[topic] for topic in sorted(topic_subjects)
+        }
+
+        topic_strategies = {
+            topic: {
+                subject: topic_strategies_map[topic][subject]
+                for subject in sorted(topic_strategies_map[topic])
+            }
+            for topic in sorted(topic_strategies_map)
+        }
 
         key_subjects = sorted(
-            subject
-            for subject in chosen_topics
-            if subject.lower().endswith(("-key", ".key", "_key"))
-            or subject.lower().startswith("key.")
+            subject for subject in subject_topics if _is_key_subject(subject)
         )
 
         generic_topics = self._collect_generic_topics(client_properties)
+        dropped_subjects = dict(sorted(dropped_subjects.items()))
 
         identifier_value: Optional[str]
         if registry_identifier is None:
@@ -579,7 +723,7 @@ class TopicSchemaMappingService:
             session_id=session_id,
             generated_at=time.time(),
             topics=topics,
-            subject_topics=chosen_topics,
+            subject_topics=subject_topics,
             topic_partitions=filtered_partitions,
             subject_candidates=subject_candidates,
             topic_subjects=topic_subjects,
