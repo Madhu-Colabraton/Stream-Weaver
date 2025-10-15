@@ -27,7 +27,7 @@ from .registry import (
     extract_schema_display_name,
     parse_properties,
 )
-from .topic_schema_mapping import TOPIC_SCHEMA_MAPPING_SERVICE
+from .topic_mapping import build_topic_subject_mapping
 from .utils import send_delivery
 from .workflows import RegistryWorkflow
 
@@ -120,10 +120,9 @@ def create_session():
 
     session_id = SESSION_STORE.create(session)
     try:
-        TOPIC_SCHEMA_MAPPING_SERVICE.ensure_session(session_id, session)
-        TOPIC_SCHEMA_MAPPING_SERVICE.schedule_refresh(session_id)
+        build_topic_subject_mapping(session)
     except Exception:
-        logger.exception("Failed to schedule topic mapping refresh")
+        logger.exception("Failed to warm topic mapping state")
     return (
         jsonify(
             session={"id": session_id, **settings.describe()},
