@@ -9966,9 +9966,6 @@ function buildConsumerRequestPayload(detail) {
     if (detail.session) {
       payload.session = detail.session;
     }
-    if (detail.subjectProvided && detail.subject) {
-      payload.subject = detail.subject;
-    }
     if (detail.topic) {
       payload.topic = detail.topic;
     }

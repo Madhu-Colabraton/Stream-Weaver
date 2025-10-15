@@ -1103,7 +1103,6 @@ def test_kafka_consumer_subscribe_returns_schema_metadata(client, registry_sessi
         "/kafka-consumer/api/subscribe",
         json={
             "session": registry_session_id,
-            "subject": subject,
             "topic": topic,
         },
     )
@@ -1145,7 +1144,7 @@ def test_kafka_consumer_subscribe_handles_schema_registry_connection_error(
 
     response = client.post(
         "/kafka-consumer/api/subscribe",
-        json={"session": registry_session_id, "topic": topic, "subject": subject},
+        json={"session": registry_session_id, "topic": topic},
     )
 
     assert response.status_code == 502
@@ -1169,7 +1168,6 @@ def test_kafka_consumer_subscribe_respects_request_group_id(
         "/kafka-consumer/api/subscribe",
         json={
             "session": registry_session_id,
-            "subject": subject,
             "topic": topic,
             "group_id": custom_group,
         },
@@ -1193,7 +1191,7 @@ def test_kafka_consumer_next_consumes_transport_message(client, registry_session
 
     subscribe_response = client.post(
         "/kafka-consumer/api/subscribe",
-        json={"session": registry_session_id, "subject": subject, "topic": topic},
+        json={"session": registry_session_id, "topic": topic},
     )
     assert subscribe_response.status_code == 200
 
@@ -1245,7 +1243,7 @@ def test_kafka_consumer_next_sanitizes_temporal_and_bytes_payload(
 
     subscribe_response = client.post(
         "/kafka-consumer/api/subscribe",
-        json={"session": registry_session_id, "subject": subject, "topic": topic},
+        json={"session": registry_session_id, "topic": topic},
     )
     assert subscribe_response.status_code == 200
 
@@ -1351,7 +1349,7 @@ def test_kafka_consumer_next_uses_server_buffer(client, registry_session_id):
 
     subscribe_response = client.post(
         "/kafka-consumer/api/subscribe",
-        json={"session": registry_session_id, "subject": subject, "topic": topic},
+        json={"session": registry_session_id, "topic": topic},
     )
     assert subscribe_response.status_code == 200
 
@@ -1417,7 +1415,7 @@ def test_kafka_consumer_next_splits_multi_record_payload(client, registry_sessio
 
     subscribe_response = client.post(
         "/kafka-consumer/api/subscribe",
-        json={"session": registry_session_id, "subject": subject, "topic": topic},
+        json={"session": registry_session_id, "topic": topic},
     )
     assert subscribe_response.status_code == 200
 
@@ -1483,7 +1481,7 @@ def test_kafka_consumer_next_splits_schema_data_batch(client, registry_session_i
 
     subscribe_response = client.post(
         "/kafka-consumer/api/subscribe",
-        json={"session": registry_session_id, "subject": subject, "topic": topic},
+        json={"session": registry_session_id, "topic": topic},
     )
     assert subscribe_response.status_code == 200
 
@@ -1567,7 +1565,7 @@ def test_kafka_consumer_skips_empty_messages_but_advances_progress(
 
     subscribe_response = client.post(
         "/kafka-consumer/api/subscribe",
-        json={"session": registry_session_id, "subject": subject, "topic": topic},
+        json={"session": registry_session_id, "topic": topic},
     )
     assert subscribe_response.status_code == 200
 
@@ -1636,7 +1634,7 @@ def test_kafka_consumer_unsubscribe_clears_subscription(client, registry_session
 
     subscribe_response = client.post(
         "/kafka-consumer/api/subscribe",
-        json={"session": registry_session_id, "subject": subject, "topic": topic},
+        json={"session": registry_session_id, "topic": topic},
     )
     assert subscribe_response.status_code == 200
 

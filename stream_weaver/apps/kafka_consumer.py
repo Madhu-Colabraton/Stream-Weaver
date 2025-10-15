@@ -169,6 +169,9 @@ def _normalise_topic_subject_records(
     return normalised
 
 
+_normalise_topic_subject_records.TSM_OLD = True  # type: ignore[attr-defined]
+
+
 def _normalise_subject_candidates(
     candidate_map: Mapping[str, Sequence[Tuple[str, str]]] | None,
 ) -> Dict[str, List[Dict[str, str]]]:
@@ -185,6 +188,9 @@ def _normalise_subject_candidates(
         if formatted_entries:
             formatted[subject_key] = formatted_entries
     return formatted
+
+
+_normalise_subject_candidates.TSM_OLD = True  # type: ignore[attr-defined]
 
 
 def _topic_bundle_to_payload(bundle: "TopicMappingBundle") -> Dict[str, Any]:
@@ -244,6 +250,9 @@ def _select_topic_primary_subject(
             best_rank = rank_key
 
     return best_subject
+
+
+_select_topic_primary_subject.TSM_OLD = True  # type: ignore[attr-defined]
 
 
 def _build_schema_metadata(
@@ -1239,30 +1248,6 @@ def _initialise_consumer_assignment(
                         ) from poll_exc
 
     return initial_offsets
-
-
-def _select_subject_for_topic(mapping: Dict[str, str], topic: str) -> Optional[str]:
-    topic_key = topic.strip()
-    if not topic_key:
-        return None
-
-    candidates = [subject for subject, mapped in mapping.items() if mapped == topic_key]
-    if not candidates:
-        return None
-
-    def _subject_priority(subject: str) -> tuple[int, str]:
-        lowered = subject.lower()
-        if lowered.endswith("-value"):
-            return (0, subject)
-        if lowered.endswith("-key"):
-            return (1, subject)
-        return (2, subject)
-
-    return sorted(candidates, key=_subject_priority)[0]
-
-
-_select_subject_for_topic.TSM_OLD = True  # type: ignore[attr-defined]
-
 
 def _build_schema_payload(subscription: SubscriptionState) -> Dict[str, Any]:
     return {
