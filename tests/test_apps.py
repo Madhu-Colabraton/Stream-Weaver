@@ -44,7 +44,7 @@ from stream_weaver.apps.registry import (
     SchemaRegistryConnectionError,
 )
 from stream_weaver.apps.schema_studio import _json_safe_populated
-from stream_weaver.apps.topic_mapping import reset_topic_mapping_state
+from stream_weaver.apps.topic_mapping import TopicMappingBundle, reset_topic_mapping_state
 from stream_weaver.apps.transports import TRANSPORT
 from stream_weaver.apps.utils import APP_PROPERTIES_SCHEMA
 from stream_weaver.apps.workflows import ProducerWorkflow
@@ -639,6 +639,43 @@ def test_registry_session_upload(client, monkeypatch):
     )
     monkeypatch.setattr(registry_module, "SchemaRegistrySession", DummySession)
 
+    sample_bundle = TopicMappingBundle(
+        registry_id="https://example.com|key",
+        topics=["customers-topic"],
+        mapped_topics=["customers-topic"],
+        generic_topics=[],
+        subject_topics={"stream-weaver.customer-value": "customers-topic"},
+        subject_strategies={"stream-weaver.customer-value": "value"},
+        topic_subjects={
+            "customers-topic": [
+                {
+                    "subject": "stream-weaver.customer-value",
+                    "type": "value",
+                    "topic": "customers-topic",
+                    "strategy": "value",
+                    "qualifier": "topic-found",
+                    "candidates": [("customers-topic", "value")],
+                }
+            ]
+        },
+        topic_partitions={"customers-topic": 3},
+        value_subjects=["stream-weaver.customer-value"],
+        key_subjects=[],
+        generic_subjects=[],
+        dropped_subjects=[],
+        subject_candidates={
+            "stream-weaver.customer-value": [("customers-topic", "value")]
+        },
+        schema_scaffold={"stream-weaver.customer-value": {"type": "record"}},
+    )
+
+    def fake_build_topic_subject_mapping(_session):
+        return sample_bundle
+
+    monkeypatch.setattr(
+        registry_module, "build_topic_subject_mapping", fake_build_topic_subject_mapping
+    )
+
     properties = (
         "schema.registry.url=https://example.com\nbasic.auth.user.info=key:secret\n"
     )
@@ -656,6 +693,16 @@ def test_registry_session_upload(client, monkeypatch):
         "stream-weaver.customer-value",
         "stream-weaver.order-json",
     ]
+    bundle = payload["topic_bundle"]
+    assert bundle["topics"] == ["customers-topic"]
+    assert bundle["subject_topics"] == {
+        "stream-weaver.customer-value": "customers-topic"
+    }
+    assert bundle["topic_partitions"] == {"customers-topic": 3}
+    assert bundle["registry_identifier"] == "https://example.com|key"
+    assert "generated_at" in bundle
+    topic_subjects = bundle["topic_subjects"]["customers-topic"]
+    assert topic_subjects[0]["subject"] == "stream-weaver.customer-value"
 
 
 def test_registry_viewer_load(client, registry_session_id):
