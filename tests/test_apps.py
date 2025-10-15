@@ -672,190 +672,15 @@ def test_registry_viewer_load(client, registry_session_id):
     assert payload["metadata"]["session"] == registry_session_id
 
 
-def test_kafka_producer_topics_endpoint_returns_subject_topics(client, monkeypatch):
-    properties = {
-        "streamweaver.producer.topic.stream-weaver.customer-value": "customers-topic",
-        "streamweaver.producer.topic": "default-topic",
-    }
-    session = InMemorySchemaRegistrySession(
-        SAMPLE_REGISTRY_SCHEMAS,
-        client_properties=properties,
-    )
+def test_kafka_producer_topics_endpoint_disabled(client):
+    session = InMemorySchemaRegistrySession(SAMPLE_REGISTRY_SCHEMAS)
     session_id = SESSION_STORE.create(session, session_id="topics-session")
 
-    calls: list[list[str]] = []
-
-    def fake_fetch_partitions(self, topics, *, client_properties=None):
-        calls.append(list(topics))
-        available = {
-            "stream-weaver.customer": 4,
-            "stream-weaver.order": 2,
-        }
-        return {topic: available[topic] for topic in topics if topic in available}
-
-    import types
-
-    monkeypatch.setattr(
-        topic_mapping_module.KAFKA_TRANSPORT,
-        "fetch_topic_partitions",
-        types.MethodType(
-            fake_fetch_partitions, topic_mapping_module.KAFKA_TRANSPORT
-        ),
-    )
-
     response = client.get(f"/kafka-producer/api/topics?session={session_id}")
-    assert response.status_code == 200
+    assert response.status_code == 501
     payload = response.get_json()
-    assert calls, "expected fetch_topic_partitions to be invoked"
     assert payload["session"] == session_id
-    assert payload["topics"] == [
-        "stream-weaver.customer",
-        "stream-weaver.order",
-        "customers-topic",
-        "default-topic",
-    ]
-    assert (
-        payload["subject_topics"]["stream-weaver.customer-value"]
-        == "stream-weaver.customer"
-    )
-    assert (
-        payload["subject_topics"]["stream-weaver.order-json"] == "stream-weaver.order"
-    )
-    assert payload["topic_partitions"] == {
-        "stream-weaver.customer": 4,
-        "stream-weaver.order": 2,
-    }
-    candidates = payload["subject_topic_candidates"]
-    first_candidate = candidates["stream-weaver.customer-value"][0]
-    assert first_candidate["topic"] == "stream-weaver.customer"
-    assert first_candidate["strategy"] == "TSM:TNS"
-    assert payload["subject_strategies"]["stream-weaver.customer-value"] == "TSM:TNS"
-    topic_subjects = payload["topic_subjects"]
-    customer_records = topic_subjects["stream-weaver.customer"]
-    assert any(
-        record.get("subject") == "stream-weaver.customer-value"
-        for record in customer_records
-    )
-    topic_strategies = payload["topic_strategies"]
-    assert (
-        topic_strategies["stream-weaver.customer"]["stream-weaver.customer-value"]
-        == "TSM:TNS"
-    )
-    candidate_topics = [
-        entry["topic"]
-        for entry in candidates["stream-weaver.customer-value"]
-    ]
-    assert "customers-topic" in candidate_topics
-    configured_entry = next(
-        entry
-        for entry in candidates["stream-weaver.customer-value"]
-        if entry["topic"] == "customers-topic"
-    )
-    assert configured_entry["strategy"] == "TSM:configured:subject"
-    assert payload.get("key_subjects") == []
-    assert payload.get("generic_topics") == ["customers-topic", "default-topic"]
-    assert payload.get("dropped_subjects") == {}
-    assert payload.get("registry_identifier") == "inmemory://schema-registry"
-
-
-def test_kafka_producer_topics_excludes_missing_partition_topics(client, monkeypatch):
-    session = InMemorySchemaRegistrySession(SAMPLE_REGISTRY_SCHEMAS)
-    session_id = SESSION_STORE.create(session, session_id="topics-missing-partitions")
-
-    def fake_fetch_partitions(self, topics, *, client_properties=None):
-        return {"stream-weaver.customer": 3}
-
-    import types
-
-    monkeypatch.setattr(
-        topic_mapping_module.KAFKA_TRANSPORT,
-        "fetch_topic_partitions",
-        types.MethodType(
-            fake_fetch_partitions, topic_mapping_module.KAFKA_TRANSPORT
-        ),
-    )
-
-    response = client.get(f"/kafka-producer/api/topics?session={session_id}")
-    assert response.status_code == 200
-    payload = response.get_json()
-
-    assert payload["topics"] == ["stream-weaver.customer"]
-    assert payload["topic_partitions"] == {"stream-weaver.customer": 3}
-    assert payload["subject_topics"] == {
-        "stream-weaver.customer-value": "stream-weaver.customer"
-    }
-    assert payload["subject_topic_candidates"] == {
-        "stream-weaver.customer-value": [
-            {"topic": "stream-weaver.customer", "strategy": "TSM:TNS"}
-        ]
-    }
-    assert payload["dropped_subjects"] == {
-        "stream-weaver.order-json": "dropped"
-    }
-
-
-def test_kafka_producer_topics_handles_kafka_python_syntax_error(client, monkeypatch):
-    session = InMemorySchemaRegistrySession(
-        SAMPLE_REGISTRY_SCHEMAS,
-        client_properties={"bootstrap.servers": "localhost:9092"},
-    )
-    session_id = SESSION_STORE.create(session, session_id="topics-syntax-error")
-
-    from stream_weaver.apps import transports as transports_module
-
-    def boom(_self, _config):
-        raise SyntaxError("bad syntax")
-
-    monkeypatch.setattr(transports_module.KafkaTransport, "_get_producer", boom)
-
-    subject = "stream-weaver.customer-value"
-    response = client.get(
-        f"/kafka-producer/api/topics?session={session_id}"
-    )
-
-    assert response.status_code == 200
-    payload = response.get_json()
-    assert payload["topics"] == ["stream-weaver.customer", "stream-weaver.order"]
-    assert payload["topic_partitions"] == {}
-    assert payload["subject_topics"][subject] == "stream-weaver.customer"
-    assert payload["dropped_subjects"] == {}
-    customer_records = payload["topic_subjects"]["stream-weaver.customer"]
-    assert any(record.get("subject") == subject for record in customer_records)
-    assert transports_module.KAFKA_TRANSPORT._load_error in {
-        None,
-        transports_module._KAFKA_PYTHON_UNAVAILABLE_MESSAGE,
-    }
-
-
-def test_kafka_producer_topics_handles_client_property_errors(client):
-    session = InMemorySchemaRegistrySession(
-        SAMPLE_REGISTRY_SCHEMAS,
-        client_properties={"bootstrap.servers": "localhost:9092"},
-    )
-    session.client_properties = "bootstrap.servers=localhost:9092"
-    session_id = SESSION_STORE.create(session, session_id="topics-client-properties")
-
-    from stream_weaver.apps import transports as transports_module
-
-    original_error = transports_module.KAFKA_TRANSPORT._load_error
-    transports_module.KAFKA_TRANSPORT._load_error = None
-
-    subject = "stream-weaver.customer-value"
-    response = client.get(
-        f"/kafka-producer/api/topics?session={session_id}"
-    )
-
-    assert response.status_code == 200
-    payload = response.get_json()
-    assert payload["topics"] == ["stream-weaver.customer", "stream-weaver.order"]
-    assert payload["topic_partitions"] == {}
-    assert payload["subject_topics"][subject] == "stream-weaver.customer"
-    try:
-        message = transports_module.KAFKA_TRANSPORT._load_error
-        if message is not None:
-            assert message.startswith("Invalid Kafka client configuration")
-    finally:
-        transports_module.KAFKA_TRANSPORT._load_error = original_error
+    assert "Topic-to-subject mapping heuristics" in payload["error"]
 
 
 def test_kafka_producer_app_properties_json_upload(client):
@@ -1043,76 +868,26 @@ def test_kafka_producer_send_normalises_app_properties(
     assert normalised.get("avro", {}).get("entries") == {"alpha": "1"}
 
 
-def test_kafka_consumer_topics_endpoint_returns_subject_topics(client, monkeypatch):
-    properties = {
-        "streamweaver.producer.topic.stream-weaver.customer-value": "customers-topic",
-        "streamweaver.producer.topic": "default-topic",
-    }
-    session = InMemorySchemaRegistrySession(
-        SAMPLE_REGISTRY_SCHEMAS,
-        client_properties=properties,
+def test_kafka_consumer_topics_endpoint_disabled(client, registry_session_id):
+    response = client.get(
+        f"/kafka-consumer/api/topics?session={registry_session_id}"
     )
-    session_id = SESSION_STORE.create(session, session_id="consumer-topics-session")
-
-    from stream_weaver.apps import transports as transports_module
-
-    def fake_fetch_partitions(self, topics, *, client_properties=None):
-        available = {
-            "stream-weaver.customer": 4,
-            "stream-weaver.order": 2,
-        }
-        return {topic: available[topic] for topic in topics if topic in available}
-
-    import types
-
-    monkeypatch.setattr(
-        topic_mapping_module.KAFKA_TRANSPORT,
-        "fetch_topic_partitions",
-        types.MethodType(fake_fetch_partitions, topic_mapping_module.KAFKA_TRANSPORT),
-    )
-
-    response = client.get(f"/kafka-consumer/api/topics?session={session_id}")
-    assert response.status_code == 200
+    assert response.status_code == 501
     payload = response.get_json()
-    assert payload["session"] == session_id
-    assert payload["topics"] == [
-        "stream-weaver.customer",
-        "stream-weaver.order",
-        "customers-topic",
-        "default-topic",
-    ]
-    assert (
-        payload["subject_topics"]["stream-weaver.customer-value"]
-        == "stream-weaver.customer"
+    assert payload["session"] == registry_session_id
+    assert "Topic-to-subject mapping heuristics" in payload["error"]
+
+
+def test_kafka_consumer_topic_subjects_endpoint_disabled(client, registry_session_id):
+    response = client.get(
+        "/kafka-consumer/api/topic-subjects",
+        query_string={"session": registry_session_id, "topic": "stream-weaver.customer"},
     )
-    assert (
-        payload["subject_topics"]["stream-weaver.order-json"] == "stream-weaver.order"
-    )
-    assert payload["topic_partitions"] == {
-        "stream-weaver.customer": 4,
-        "stream-weaver.order": 2,
-    }
-
-
-def test_kafka_consumer_topics_handles_schema_registry_connection_error(
-    client, monkeypatch
-):
-    session = InMemorySchemaRegistrySession(SAMPLE_REGISTRY_SCHEMAS)
-    session_id = SESSION_STORE.create(session, session_id="consumer-topics-error")
-
-    def fake_build_topic_subject_mapping(*args, **kwargs):
-        raise SchemaRegistryConnectionError("Failed to reach Schema Registry: boom")
-
-    monkeypatch.setattr(
-        kafka_consumer_module,
-        "build_topic_subject_mapping",
-        fake_build_topic_subject_mapping,
-    )
-
-    response = client.get(f"/kafka-consumer/api/topics?session={session_id}")
-    assert response.status_code == 502
+    assert response.status_code == 501
     payload = response.get_json()
-    assert payload["error"] == _SCHEMA_REGISTRY_CONNECTION_ERROR
+    assert payload["session"] == registry_session_id
+    assert payload["topic"] == "stream-weaver.customer"
+    assert "Topic-to-subject mapping heuristics" in payload["error"]
 
 
 def test_kafka_consumer_config_uses_group_id_from_client_properties():
@@ -1161,19 +936,14 @@ def test_kafka_consumer_config_preserves_session_tuning_properties():
 
 def test_kafka_consumer_subscribe_returns_schema_metadata(client, registry_session_id):
     subject = "stream-weaver.customer-value"
-
-    topics_response = client.get(
-        f"/kafka-consumer/api/topics?session={registry_session_id}"
-    )
-    assert topics_response.status_code == 200
-    topics_payload = topics_response.get_json()
-    topic = topics_payload["subject_topics"][subject]
+    topic = "stream-weaver.customer"
 
     response = client.post(
         "/kafka-consumer/api/subscribe",
         json={
             "session": registry_session_id,
             "topic": topic,
+            "subject": subject,
         },
     )
 
@@ -1190,16 +960,22 @@ def test_kafka_consumer_subscribe_returns_schema_metadata(client, registry_sessi
     assert schema_payload["metadata"]["group_id"] == expected_group_id
 
 
+def test_kafka_consumer_subscribe_requires_subject(client, registry_session_id):
+    response = client.post(
+        "/kafka-consumer/api/subscribe",
+        json={"session": registry_session_id, "topic": "stream-weaver.customer"},
+    )
+
+    assert response.status_code == 400
+    payload = response.get_json()
+    assert "Provide a Schema Registry subject" in payload["error"]
+
+
 def test_kafka_consumer_subscribe_handles_schema_registry_connection_error(
     client, registry_session_id, monkeypatch
 ):
     subject = "stream-weaver.customer-value"
-    topics_response = client.get(
-        f"/kafka-consumer/api/topics?session={registry_session_id}"
-    )
-    assert topics_response.status_code == 200
-    topics_payload = topics_response.get_json()
-    topic = topics_payload["subject_topics"][subject]
+    topic = "stream-weaver.customer"
 
     connection_error = SchemaRegistryConnectionError(
         "Failed to reach Schema Registry: boom"
@@ -1214,7 +990,11 @@ def test_kafka_consumer_subscribe_handles_schema_registry_connection_error(
 
     response = client.post(
         "/kafka-consumer/api/subscribe",
-        json={"session": registry_session_id, "topic": topic},
+        json={
+            "session": registry_session_id,
+            "topic": topic,
+            "subject": subject,
+        },
     )
 
     assert response.status_code == 502
@@ -1226,12 +1006,7 @@ def test_kafka_consumer_subscribe_respects_request_group_id(
     client, registry_session_id
 ):
     subject = "stream-weaver.customer-value"
-    topics_response = client.get(
-        f"/kafka-consumer/api/topics?session={registry_session_id}"
-    )
-    assert topics_response.status_code == 200
-    topics_payload = topics_response.get_json()
-    topic = topics_payload["subject_topics"][subject]
+    topic = "stream-weaver.customer"
 
     custom_group = "custom-consumer-group"
     response = client.post(
@@ -1239,6 +1014,7 @@ def test_kafka_consumer_subscribe_respects_request_group_id(
         json={
             "session": registry_session_id,
             "topic": topic,
+            "subject": subject,
             "group_id": custom_group,
         },
     )
@@ -1254,14 +1030,15 @@ def test_kafka_consumer_subscribe_respects_request_group_id(
 
 def test_kafka_consumer_next_consumes_transport_message(client, registry_session_id):
     subject = "stream-weaver.customer-value"
-    topics_response = client.get(
-        f"/kafka-consumer/api/topics?session={registry_session_id}"
-    )
-    topic = topics_response.get_json()["subject_topics"][subject]
+    topic = "stream-weaver.customer"
 
     subscribe_response = client.post(
         "/kafka-consumer/api/subscribe",
-        json={"session": registry_session_id, "topic": topic},
+        json={
+            "session": registry_session_id,
+            "topic": topic,
+            "subject": subject,
+        },
     )
     assert subscribe_response.status_code == 200
 
@@ -1306,14 +1083,15 @@ def test_kafka_consumer_next_sanitizes_temporal_and_bytes_payload(
     client, registry_session_id
 ):
     subject = "stream-weaver.customer-value"
-    topics_response = client.get(
-        f"/kafka-consumer/api/topics?session={registry_session_id}"
-    )
-    topic = topics_response.get_json()["subject_topics"][subject]
+    topic = "stream-weaver.customer"
 
     subscribe_response = client.post(
         "/kafka-consumer/api/subscribe",
-        json={"session": registry_session_id, "topic": topic},
+        json={
+            "session": registry_session_id,
+            "topic": topic,
+            "subject": subject,
+        },
     )
     assert subscribe_response.status_code == 200
 
@@ -1412,14 +1190,15 @@ def test_kafka_consumer_next_sanitizes_temporal_and_bytes_payload(
 
 def test_kafka_consumer_next_uses_server_buffer(client, registry_session_id):
     subject = "stream-weaver.customer-value"
-    topics_response = client.get(
-        f"/kafka-consumer/api/topics?session={registry_session_id}"
-    )
-    topic = topics_response.get_json()["subject_topics"][subject]
+    topic = "stream-weaver.customer"
 
     subscribe_response = client.post(
         "/kafka-consumer/api/subscribe",
-        json={"session": registry_session_id, "topic": topic},
+        json={
+            "session": registry_session_id,
+            "topic": topic,
+            "subject": subject,
+        },
     )
     assert subscribe_response.status_code == 200
 
@@ -1478,14 +1257,15 @@ def test_kafka_consumer_next_uses_server_buffer(client, registry_session_id):
 
 def test_kafka_consumer_next_splits_multi_record_payload(client, registry_session_id):
     subject = "stream-weaver.customer-value"
-    topics_response = client.get(
-        f"/kafka-consumer/api/topics?session={registry_session_id}"
-    )
-    topic = topics_response.get_json()["subject_topics"][subject]
+    topic = "stream-weaver.customer"
 
     subscribe_response = client.post(
         "/kafka-consumer/api/subscribe",
-        json={"session": registry_session_id, "topic": topic},
+        json={
+            "session": registry_session_id,
+            "topic": topic,
+            "subject": subject,
+        },
     )
     assert subscribe_response.status_code == 200
 
@@ -1544,14 +1324,15 @@ def test_kafka_consumer_next_splits_multi_record_payload(client, registry_sessio
 
 def test_kafka_consumer_next_splits_schema_data_batch(client, registry_session_id):
     subject = "stream-weaver.customer-value"
-    topics_response = client.get(
-        f"/kafka-consumer/api/topics?session={registry_session_id}"
-    )
-    topic = topics_response.get_json()["subject_topics"][subject]
+    topic = "stream-weaver.customer"
 
     subscribe_response = client.post(
         "/kafka-consumer/api/subscribe",
-        json={"session": registry_session_id, "topic": topic},
+        json={
+            "session": registry_session_id,
+            "topic": topic,
+            "subject": subject,
+        },
     )
     assert subscribe_response.status_code == 200
 
@@ -1628,14 +1409,15 @@ def test_kafka_consumer_skips_empty_messages_but_advances_progress(
     client, registry_session_id
 ):
     subject = "stream-weaver.customer-value"
-    topics_response = client.get(
-        f"/kafka-consumer/api/topics?session={registry_session_id}"
-    )
-    topic = topics_response.get_json()["subject_topics"][subject]
+    topic = "stream-weaver.customer"
 
     subscribe_response = client.post(
         "/kafka-consumer/api/subscribe",
-        json={"session": registry_session_id, "topic": topic},
+        json={
+            "session": registry_session_id,
+            "topic": topic,
+            "subject": subject,
+        },
     )
     assert subscribe_response.status_code == 200
 
@@ -1697,14 +1479,15 @@ def test_kafka_consumer_skips_empty_messages_but_advances_progress(
 
 def test_kafka_consumer_unsubscribe_clears_subscription(client, registry_session_id):
     subject = "stream-weaver.customer-value"
-    topics_response = client.get(
-        f"/kafka-consumer/api/topics?session={registry_session_id}"
-    )
-    topic = topics_response.get_json()["subject_topics"][subject]
+    topic = "stream-weaver.customer"
 
     subscribe_response = client.post(
         "/kafka-consumer/api/subscribe",
-        json={"session": registry_session_id, "topic": topic},
+        json={
+            "session": registry_session_id,
+            "topic": topic,
+            "subject": subject,
+        },
     )
     assert subscribe_response.status_code == 200
 

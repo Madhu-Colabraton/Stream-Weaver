@@ -79,9 +79,7 @@ def registry_session_id():
 
 
 def _resolve_topic(client: FlaskClient, session_id: str, subject: str) -> str:
-    response = client.get(f"/kafka-consumer/api/topics?session={session_id}")
-    payload = response.get_json()
-    return payload["subject_topics"][subject]
+    return "stream-weaver.customer"
 
 
 def _seed_transport_message(
@@ -281,6 +279,7 @@ def test_subscribe_beginning_replays_from_start(
         json={
             "session": registry_session_id,
             "topic": topic,
+            "subject": subject,
             "partition": 0,
             "offset_mode": "beginning",
         },
@@ -323,6 +322,7 @@ def test_subscribe_latest_skips_to_end(
         json={
             "session": registry_session_id,
             "topic": topic,
+            "subject": subject,
             "partition": 0,
             "offset_mode": "latest",
         },
@@ -393,6 +393,7 @@ def test_next_skips_empty_messages_before_delivering_payload(
         json={
             "session": session_id,
             "topic": topic,
+            "subject": subject,
             "partition": 0,
             "offset_mode": "beginning",
         },

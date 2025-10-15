@@ -563,7 +563,7 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
         return f"{self.base_url}{path}"
 
     # ----------------- Registry operations -----------------
-    def list_subjects(self) -> Sequence[str]:  # TSM_OLD
+    def list_subjects(self) -> Sequence[str]:
         response = self._request("GET", "/subjects")
         try:
             payload = response.json()
@@ -579,7 +579,7 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
 
         return [str(item) for item in payload]
 
-    def list_versions(self, subject: str) -> Sequence[int]:  # TSM_OLD
+    def list_versions(self, subject: str) -> Sequence[int]:
         encoded_subject = quote(subject, safe="")
         response = self._request("GET", f"/subjects/{encoded_subject}/versions")
         try:
@@ -607,7 +607,7 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
 
     def get_schema(
         self, subject: str, version: Optional[str | int] = None
-    ) -> Mapping[str, Any]:  # TSM_OLD
+    ) -> Mapping[str, Any]:
         version_segment = "latest" if version in (None, "latest") else str(version)
         encoded_subject = quote(subject, safe="")
         cache_key = f"schema:{encoded_subject}:{version_segment}"
@@ -635,7 +635,7 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
 
     def get_schema_text(
         self, subject: str, version: Optional[str | int] = None
-    ) -> Tuple[str, Mapping[str, Any]]:  # TSM_OLD
+    ) -> Tuple[str, Mapping[str, Any]]:
         payload = self.get_schema(subject, version=version)
         schema = payload.get("schema")
         if not isinstance(schema, str):
@@ -644,7 +644,7 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
             )
         return schema, payload
 
-    def get_schema_by_id(self, schema_id: int) -> Mapping[str, Any]:  # TSM_OLD
+    def get_schema_by_id(self, schema_id: int) -> Mapping[str, Any]:
         try:
             schema_key = int(schema_id)
         except (TypeError, ValueError) as exc:
