@@ -34,7 +34,6 @@ __all__ = [
     "SubjectTopicRecord",
     "TopicMappingBundle",
     "build_topic_subject_mapping",
-    "request_subject_schema",
     "get_subject_schema_metadata",
     "get_subject_schema_version",
     "reset_topic_mapping_state",
@@ -1400,30 +1399,6 @@ def build_topic_subject_mapping(
     )
 
     return bundle
-
-
-def request_subject_schema(
-    session: SchemaRegistrySessionProtocol,
-    subject: str,
-    *,
-    version: Optional[str | int] = "latest",
-) -> Mapping[str, Any] | None:
-    registry_id = _resolve_registry_identifier(session)
-    state = _get_registry_state(registry_id)
-    _register_session(state, session)
-    payload = _fetch_schema(state, session, subject, version=version, strict=True)
-    _debug_dump(
-        "12-request",
-        {
-            "registry": registry_id,
-            "subject": subject,
-            "version": _version_key(version),
-            "cached": bool(payload),
-        },
-    )
-    return payload
-
-
 def get_subject_schema_metadata(
     session: SchemaRegistrySessionProtocol, subject: str
 ) -> Dict[str, Any]:
