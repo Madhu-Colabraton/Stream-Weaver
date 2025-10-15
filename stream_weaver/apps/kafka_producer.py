@@ -201,20 +201,9 @@ def list_topics():
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
-    raw_subjects = request.args.getlist("subject")
-    requested_subjects: List[str] = []
-    for entry in raw_subjects:
-        candidate = (entry or "").strip()
-        if candidate:
-            requested_subjects.append(candidate)
-
     mapping_service = TOPIC_SCHEMA_MAPPING_SERVICE
     try:
-        snapshot = mapping_service.generate_snapshot(
-            session_id,
-            session,
-            requested_subjects if requested_subjects else None,
-        )
+        snapshot = mapping_service.generate_snapshot(session_id, session)
     except SchemaRegistryError as exc:
         return jsonify(error=str(exc)), 502
     except Exception:
@@ -224,9 +213,7 @@ def list_topics():
     payload = snapshot.to_payload()
     payload["session"] = session_id
 
-    mapping_service.schedule_refresh(
-        session_id, requested_subjects if requested_subjects else None
-    )
+    mapping_service.schedule_refresh(session_id)
 
     return jsonify(payload)
 
