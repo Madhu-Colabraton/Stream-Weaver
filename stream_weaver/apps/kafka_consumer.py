@@ -1134,6 +1134,8 @@ def _build_schema_payload(subscription: SubscriptionState) -> Dict[str, Any]:
         "ast": subscription.ast,
         "metadata": subscription.metadata,
     }
+
+
 def _decode_message_value(raw_value: Any) -> Dict[str, Any]:
     if raw_value is None:
         return {}
