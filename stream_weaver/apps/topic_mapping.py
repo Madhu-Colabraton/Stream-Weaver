@@ -1399,6 +1399,8 @@ def build_topic_subject_mapping(
     )
 
     return bundle
+
+
 def get_subject_schema_metadata(
     session: SchemaRegistrySessionProtocol, subject: str
 ) -> Dict[str, Any]:
