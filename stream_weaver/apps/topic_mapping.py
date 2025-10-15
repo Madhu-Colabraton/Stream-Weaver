@@ -641,7 +641,9 @@ def normalise_topic_subject_records(
                     strategy_value = str(strategy_raw or "").strip()
                 if not topic_value:
                     continue
-                candidate_list.append({"topic": topic_value, "strategy": strategy_value})
+                candidate_list.append(
+                    {"topic": topic_value, "strategy": strategy_value}
+                )
 
         normalised.append(
             {
