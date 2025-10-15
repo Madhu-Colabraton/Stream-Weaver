@@ -6,6 +6,7 @@ import sys
 
 import pytest
 from flask.testing import FlaskClient
+from typing import Any, Dict
 
 from stream_weaver import create_app
 from stream_weaver.apps.kafka_consumer import SUBSCRIPTIONS
@@ -41,6 +42,27 @@ CUSTOMER_AVRO_SCHEMA = {
 SAMPLE_REGISTRY_SCHEMAS = {
     "stream-weaver.customer-value": [json.dumps(CUSTOMER_AVRO_SCHEMA)],
 }
+
+
+def build_schema_metadata(subject: str, session_id: str, version: int | None = None) -> Dict[str, Any]:
+    schemas = SAMPLE_REGISTRY_SCHEMAS.get(subject) or []
+    if not schemas:
+        raise ValueError(f"Unknown subject for schema metadata: {subject}")
+    if version is None:
+        version_number = len(schemas)
+    else:
+        version_number = version
+    if version_number < 1 or version_number > len(schemas):
+        raise ValueError(f"Version {version_number} is unavailable for subject {subject}")
+    schema_text = schemas[version_number - 1]
+    return {
+        "subject": subject,
+        "session": session_id,
+        "version": version_number,
+        "id": version_number,
+        "schema": schema_text,
+        "available": True,
+    }
 
 
 @pytest.fixture
@@ -282,6 +304,8 @@ def test_subscribe_beginning_replays_from_start(
             "subject": subject,
             "partition": 0,
             "offset_mode": "beginning",
+            "version": 1,
+            "schema_metadata": build_schema_metadata(subject, registry_session_id, version=1),
         },
     )
     assert subscribe_response.status_code == HTTP_OK
@@ -325,6 +349,8 @@ def test_subscribe_latest_skips_to_end(
             "subject": subject,
             "partition": 0,
             "offset_mode": "latest",
+            "version": 1,
+            "schema_metadata": build_schema_metadata(subject, registry_session_id, version=1),
         },
     )
     assert subscribe_response.status_code == HTTP_OK
@@ -396,6 +422,8 @@ def test_next_skips_empty_messages_before_delivering_payload(
             "subject": subject,
             "partition": 0,
             "offset_mode": "beginning",
+            "version": 1,
+            "schema_metadata": build_schema_metadata(subject, session_id, version=1),
         },
     )
     assert subscribe_response.status_code == HTTP_OK
