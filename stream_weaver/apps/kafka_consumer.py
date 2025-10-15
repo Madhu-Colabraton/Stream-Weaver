@@ -1134,45 +1134,6 @@ def _build_schema_payload(subscription: SubscriptionState) -> Dict[str, Any]:
         "ast": subscription.ast,
         "metadata": subscription.metadata,
     }
-
-
-def _matches_subscription(
-    subscription: SubscriptionState, payload: Dict[str, Any]
-) -> bool:
-    if not isinstance(payload, dict):
-        return False
-
-    transport_info = payload.get("transport")
-    transport_map = transport_info if isinstance(transport_info, dict) else {}
-
-    topic_candidate = (transport_map.get("topic") or payload.get("topic") or "").strip()
-    if topic_candidate and topic_candidate != subscription.topic:
-        return False
-
-    if subscription.partition is not None:
-        partition_candidate = transport_map.get("partition") or payload.get("partition")
-        try:
-            partition_value = _coerce_partition(partition_candidate)
-        except ValueError:
-            partition_value = None
-        if partition_value is not None and partition_value != subscription.partition:
-            return False
-
-    session_candidate = (
-        transport_map.get("session") or payload.get("session") or ""
-    ).strip()
-    if session_candidate and session_candidate != subscription.session_id:
-        return False
-
-    subject_candidate = (
-        transport_map.get("subject") or payload.get("subject") or ""
-    ).strip()
-    if subject_candidate and subject_candidate != subscription.subject:
-        return False
-
-    return True
-
-
 def _decode_message_value(raw_value: Any) -> Dict[str, Any]:
     if raw_value is None:
         return {}
