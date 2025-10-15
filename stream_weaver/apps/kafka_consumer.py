@@ -48,7 +48,7 @@ from .registry import (
     SchemaRegistryError,
     extract_schema_display_name,
 )
-from .session_helpers import extract_session_id, resolve_session_from_query
+from .session_helpers import extract_session_id
 
 if TYPE_CHECKING:  # pragma: no cover - typing helper
     from .topic_mapping import TopicMappingBundle
@@ -114,27 +114,6 @@ def _log_consumer_warning(message: str) -> None:
         logger = getattr(current_app, "logger", None)
         if logger is not None:
             logger.warning(message)
-
-
-def _format_candidate_entries(
-    entries: Iterable[Any],
-) -> List[Dict[str, str]]:
-    formatted: List[Dict[str, str]] = []
-    for raw_entry in entries:
-        if isinstance(raw_entry, Mapping):
-            topic_value = raw_entry.get("topic")
-            strategy_value = raw_entry.get("strategy")
-        else:
-            try:
-                topic_value, strategy_value = raw_entry  # type: ignore[misc]
-            except Exception:  # pragma: no cover - defensive
-                continue
-        topic_text = str(topic_value or "").strip()
-        if not topic_text:
-            continue
-        strategy_text = str(strategy_value or "").strip()
-        formatted.append({"topic": topic_text, "strategy": strategy_text})
-    return formatted
 
 
 def _coerce_schema_text(value: Any) -> str:
@@ -1899,16 +1878,6 @@ def index():
         "export": safe_url("kafka_registry_schema_viewer.api_export"),
         "session": safe_url("kafka_registry_schema_viewer.create_session"),
         "subjects": safe_url("kafka_registry_schema_viewer.list_subjects"),
-        "topics": safe_url("kafka_consumer.list_topics"),
-        "topic_details": safe_url("kafka_producer.topic_details", topic="__TOPIC__"),
-        "subject_schemas": safe_url(
-            "kafka_producer.subject_schema_metadata", subject="__SUBJECT__"
-        ),
-        "subject_schema_version": safe_url(
-            "kafka_producer.subject_schema_version",
-            subject="__SUBJECT__",
-            version="__VERSION__",
-        ),
         "versions": safe_url(
             "kafka_registry_schema_viewer.list_subject_versions",
             subject="__SUBJECT__",
@@ -1924,37 +1893,6 @@ def index():
         app_title="Stream-Weaver Kafka-Consumer",
         subjects=[],
         endpoints=endpoints,
-    )
-
-
-@kafka_consumer.get("/api/topics")
-def list_topics():
-    try:
-        session_id, _ = resolve_session_from_query(SESSION_STORE)
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
-
-    return jsonify(error=_TOPIC_MAPPING_UNAVAILABLE_ERROR, session=session_id), 501
-
-
-@kafka_consumer.get("/api/topic-subjects")
-def list_topic_subjects():
-    try:
-        session_id, _ = resolve_session_from_query(SESSION_STORE)
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
-
-    topic = (request.args.get("topic") or "").strip()
-    if not topic:
-        return jsonify(error="Provide a Kafka topic to inspect."), 400
-
-    return (
-        jsonify(
-            error=_TOPIC_MAPPING_UNAVAILABLE_ERROR,
-            session=session_id,
-            topic=topic,
-        ),
-        501,
     )
 
 
@@ -2444,9 +2382,3 @@ def api_consume():
         return jsonify(error=str(exc)), 400
 
     return jsonify(json_safe_data(result))
-
-
-_TOPIC_MAPPING_UNAVAILABLE_ERROR = (
-    "Topic-to-subject mapping heuristics have been removed. This endpoint is no "
-    "longer available."
-)
