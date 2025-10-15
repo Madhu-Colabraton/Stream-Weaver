@@ -526,8 +526,6 @@ class _SubjectCandidateState:
     serial_suffix: Optional[str]
     removed_any: bool
     tns_candidate: Optional[str]
-    record_fragment: Optional[str] = None
-    heuristics: Dict[str, str] = field(default_factory=dict)
     candidates: List[Tuple[str, str]] = field(default_factory=list)
     seen_topics: Set[str] = field(default_factory=set)
 
@@ -1039,52 +1037,39 @@ def build_topic_subject_mapping(
 
     # Step 4 – suffix filtering
     for state_entry in subject_states.values():
-        state_entry.heuristics = {}
-        state_entry.record_fragment = None
-
         candidate = state_entry.tns_candidate
-        if candidate:
-            candidate_key = candidate.strip()
-        else:
-            candidate_key = ""
-        if (
-            candidate_key
-            and not _looks_like_topic_record_suffix(candidate_key)
-            and (state_entry.removed_any or "-" in candidate_key)
-        ):
-            state_entry.heuristics[TSM_STRATEGY_TNS] = candidate_key
+        candidate_key = candidate.strip() if isinstance(candidate, str) else ""
+        if not candidate_key:
+            continue
+        if _looks_like_topic_record_suffix(candidate_key):
+            continue
+        if not (state_entry.removed_any or "-" in candidate_key):
+            continue
+        state_entry.add_candidate(candidate_key, TSM_STRATEGY_TNS)
 
     # Step 5 – hyphen parsing for TRNS/RNS
     for state_entry in subject_states.values():
         trns_topic, record_fragment = _infer_trns_candidate(state_entry.hyphen_source)
-        state_entry.record_fragment = record_fragment
         if trns_topic:
-            state_entry.heuristics[TSM_STRATEGY_TRNS] = trns_topic
+            state_entry.add_candidate(trns_topic, TSM_STRATEGY_TRNS)
 
-        rns_candidate = None
-        if record_fragment:
-            rns_candidate = _extract_rns_topic(record_fragment)
-        if not rns_candidate:
-            rns_candidate = _extract_rns_topic(state_entry.hyphen_source)
-        if not rns_candidate:
-            rns_candidate = _extract_rns_topic(state_entry.subject_key)
+        rns_candidate = (
+            _extract_rns_topic(record_fragment)
+            or _extract_rns_topic(state_entry.hyphen_source)
+            or _extract_rns_topic(state_entry.subject_key)
+        )
         if rns_candidate:
-            state_entry.heuristics[TSM_STRATEGY_RNS] = rns_candidate
+            state_entry.add_candidate(rns_candidate, TSM_STRATEGY_RNS)
 
     # Step 6 – candidate qualification and ordering
-    for state_entry in subject_states.values():
-        for label in _heuristic_strategy_order(state_entry.strategy_hint):
-            candidate_topic = state_entry.heuristics.get(label)
-            if candidate_topic:
-                state_entry.add_candidate(candidate_topic, label)
+    preliminary_candidates: Dict[str, List[Tuple[str, str]]] = {}
+
+    for subject_key in sorted(subject_states):
+        state_entry = subject_states[subject_key]
 
         if not state_entry.candidates:
             dropped_subjects.add(state_entry.subject)
             continue
-
-        subject_candidates[state_entry.subject] = list(state_entry.candidates)
-        for topic, _ in state_entry.candidates:
-            candidate_topics.add(topic)
 
         chosen_topic: Optional[str] = None
         for strategy_label in state_entry.preference_order:
@@ -1094,8 +1079,22 @@ def build_topic_subject_mapping(
                     break
             if chosen_topic:
                 break
-        if chosen_topic:
-            preliminary_subject_topics[state_entry.subject] = chosen_topic
+
+        if chosen_topic is None:
+            dropped_subjects.add(state_entry.subject)
+            continue
+
+        reordered_candidates = _reorder_candidates(
+            list(state_entry.candidates), chosen_topic
+        )
+        state_entry.candidates = reordered_candidates
+        preliminary_candidates[state_entry.subject] = reordered_candidates
+        preliminary_subject_topics[state_entry.subject] = chosen_topic
+
+        for topic, _ in reordered_candidates:
+            candidate_topics.add(topic)
+
+    subject_candidates = preliminary_candidates
 
     _debug_dump(
         "03-candidates",
@@ -1206,7 +1205,7 @@ def build_topic_subject_mapping(
     )
 
     topic_subjects: Dict[str, List[Dict[str, Any]]] = {}
-    for subject, candidates in subject_candidates.items():
+    for subject, candidates in sorted(subject_candidates.items()):
         role = _classify_subject(subject)
         chosen_topic = subject_topics.get(subject)
         qualifier = "topic-found" if chosen_topic else "generic"
@@ -1226,19 +1225,36 @@ def build_topic_subject_mapping(
     ]
     dropped_subjects.update(generic_only_subjects)
 
+    topic_subjects_payload: Dict[str, List[Dict[str, Any]]] = {
+        topic: [
+            dict(entry)
+            for entry in sorted(
+                entries,
+                key=lambda entry: (
+                    0
+                    if str(entry.get("qualifier") or "").lower() == "topic-found"
+                    else 1,
+                    str(entry.get("subject") or ""),
+                    str(entry.get("strategy") or ""),
+                ),
+            )
+        ]
+        for topic, entries in sorted(topic_subjects.items())
+    }
+
     _debug_dump(
         "07-topic-map",
         {
             "registry": registry_id,
-            "topic_subjects": topic_subjects,
-            "topics": sorted(topic_subjects),
+            "topic_subjects": topic_subjects_payload,
+            "topics": sorted(topic_subjects_payload),
             "dropped": sorted(dropped_subjects),
         },
     )
 
     mapped_topics = []
     generic_topics = []
-    for topic, entries in topic_subjects.items():
+    for topic, entries in topic_subjects_payload.items():
         if any(entry.get("qualifier") == "topic-found" for entry in entries):
             mapped_topics.append(topic)
         else:
@@ -1267,7 +1283,7 @@ def build_topic_subject_mapping(
         state.dropped_subjects = set(dropped_subjects)
         state.topic_subjects = {
             topic: [dict(record) for record in records]
-            for topic, records in topic_subjects.items()
+            for topic, records in topic_subjects_payload.items()
         }
 
     preload_topics = sorted_topics[:5]
@@ -1303,10 +1319,10 @@ def build_topic_subject_mapping(
         topics=sorted_topics,
         mapped_topics=mapped_topics,
         generic_topics=generic_topics,
-        subject_topics=dict(subject_topics),
+        subject_topics=dict(sorted(subject_topics.items())),
         topic_subjects={
             topic: [dict(entry) for entry in entries]
-            for topic, entries in state.topic_subjects.items()
+            for topic, entries in topic_subjects_payload.items()
         },
         topic_partitions=dict(filtered_partitions),
         value_subjects=sorted(state.value_subjects),
@@ -1315,7 +1331,7 @@ def build_topic_subject_mapping(
         dropped_subjects=sorted(state.dropped_subjects),
         subject_candidates={
             subject: list(candidates)
-            for subject, candidates in subject_candidates.items()
+            for subject, candidates in sorted(subject_candidates.items())
         },
         schema_scaffold=copy.deepcopy(state.schema_scaffold),
     )
