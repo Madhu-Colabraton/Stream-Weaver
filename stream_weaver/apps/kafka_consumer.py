@@ -116,27 +116,6 @@ def _log_consumer_warning(message: str) -> None:
             logger.warning(message)
 
 
-def _format_candidate_entries(
-    entries: Iterable[Any],
-) -> List[Dict[str, str]]:
-    formatted: List[Dict[str, str]] = []
-    for raw_entry in entries:
-        if isinstance(raw_entry, Mapping):
-            topic_value = raw_entry.get("topic")
-            strategy_value = raw_entry.get("strategy")
-        else:
-            try:
-                topic_value, strategy_value = raw_entry  # type: ignore[misc]
-            except Exception:  # pragma: no cover - defensive
-                continue
-        topic_text = str(topic_value or "").strip()
-        if not topic_text:
-            continue
-        strategy_text = str(strategy_value or "").strip()
-        formatted.append({"topic": topic_text, "strategy": strategy_text})
-    return formatted
-
-
 def _coerce_schema_text(value: Any) -> str:
     if value is None:
         raise ValueError("Provide schema metadata with a schema definition.")
