@@ -922,9 +922,9 @@ def build_topic_subject_mapping(
         env_subject_key = (
             f"STREAM_WEAVER_KAFKA_TOPIC_{_normalise_subject_for_env(subject_key)}"
         )
-        default_property_topic = (
-            properties.get("streamweaver.producer.topic") or properties.get("topic")
-        )
+        default_property_topic = properties.get(
+            "streamweaver.producer.topic"
+        ) or properties.get("topic")
 
         configured_topics: List[Tuple[Optional[str], str]] = [
             (properties.get(property_key), TSM_STRATEGY_CONFIGURED_SUBJECT),
