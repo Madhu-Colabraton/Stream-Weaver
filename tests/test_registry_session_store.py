@@ -1,4 +1,5 @@
 import json
+import math
 import sys
 import types
 from pathlib import Path
@@ -286,9 +287,15 @@ def test_session_filters_unrecognized_client_properties(
 
     assert "schema.registry.url" not in confluent_config
     assert "bootstrap.servers" not in confluent_config
-    assert confluent_config["basic.auth.credentials.source"] == "USER_INFO"
+    assert "basic.auth.credentials.source" not in confluent_config
     assert "client.id" not in confluent_config
     assert "http.connect.timeout.ms" not in confluent_config
+    timeout_value = confluent_config["timeout"]
+    if hasattr(timeout_value, "read"):
+        assert math.isclose(timeout_value.read, 180.0)
+        assert math.isclose(timeout_value.connect, 120.0)
+    else:
+        assert math.isclose(timeout_value, 180.0)
     assert confluent_config["url"] == "https://registry"
     assert confluent_config["basic.auth.user.info"] == "alice:secret"
     assert confluent_config["max.retries"] == 7

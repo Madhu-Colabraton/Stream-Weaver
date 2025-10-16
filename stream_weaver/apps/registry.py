@@ -129,7 +129,13 @@ _DEFAULT_CLIENT_TIMEOUT_CONFIG: Dict[str, int] = {
     "retries.max.wait.ms": 20000,
 }
 
+_DEFAULT_HTTP_TIMEOUT_CONFIG: Dict[str, int] = {
+    "http.connect.timeout.ms": 120_000,
+    "http.read.timeout.ms": 180_000,
+}
+
 _NUMERIC_CLIENT_PROPERTY_KEYS = tuple(_DEFAULT_CLIENT_TIMEOUT_CONFIG.keys())
+_HTTP_TIMEOUT_PROPERTY_KEYS = tuple(_DEFAULT_HTTP_TIMEOUT_CONFIG.keys())
 
 _BEARER_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = (
     "bearer.auth.credentials.source",
@@ -146,7 +152,6 @@ _BEARER_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = (
 
 _CLIENT_PROPERTY_PASSTHROUGH_KEYS: Tuple[str, ...] = (
     "basic.auth.user.info",
-    "basic.auth.credentials.source",
     "client.id",
     "proxy",
     "timeout",
@@ -167,7 +172,6 @@ _CONFLUENT_NUMERIC_CLIENT_KEYS: Tuple[str, ...] = (
 _CONFLUENT_CLIENT_ALLOWED_KEYS = {
     "url",
     "basic.auth.user.info",
-    "basic.auth.credentials.source",
     "proxy",
     "timeout",
     "cache.capacity",
@@ -203,6 +207,57 @@ def _parse_numeric_client_properties(properties: Mapping[str, Any]) -> Dict[str,
             ) from exc
 
     return parsed
+
+
+def _parse_http_timeout_properties(properties: Mapping[str, Any]) -> Dict[str, int]:
+    """Return parsed integer overrides for recognised HTTP timeout keys."""
+
+    parsed: Dict[str, int] = {}
+    for key in _HTTP_TIMEOUT_PROPERTY_KEYS:
+        if key not in properties:
+            continue
+
+        raw_value = properties[key]
+        if isinstance(raw_value, str):
+            candidate: Any = raw_value.strip()
+        else:
+            candidate = raw_value
+
+        try:
+            parsed[key] = int(candidate)
+        except (TypeError, ValueError) as exc:
+            raise SchemaRegistryConfigError(
+                f"Schema Registry property '{key}' must be an integer value."
+            ) from exc
+
+    return parsed
+
+
+def _build_http_timeout(timeout_config: Mapping[str, int]) -> Any:
+    """Build the timeout object passed to the Confluent client."""
+
+    connect_ms = timeout_config.get("http.connect.timeout.ms")
+    read_ms = timeout_config.get("http.read.timeout.ms")
+
+    if connect_ms is None and read_ms is None:
+        return None
+
+    connect_s = (connect_ms or 0) / 1000.0
+    read_s = (read_ms or 0) / 1000.0
+
+    try:  # pragma: no cover - exercised when httpx is installed
+        import httpx
+
+        return httpx.Timeout(
+            connect=connect_s or None,
+            read=read_s or None,
+            write=read_s or None,
+        )
+    except ImportError:  # pragma: no cover - httpx optional dependency in tests
+        # Fall back to the most conservative timeout (the largest value) so the
+        # client still benefits from the extended defaults even when httpx is
+        # unavailable in the test environment.
+        return max(connect_s, read_s)
 
 
 def _filter_confluent_client_config(config: Mapping[str, Any]) -> Dict[str, Any]:
@@ -843,6 +898,15 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
         numeric_overrides = _parse_numeric_client_properties(client_properties)
         if numeric_overrides:
             config.update(numeric_overrides)
+
+        timeout_config: Dict[str, int] = dict(_DEFAULT_HTTP_TIMEOUT_CONFIG)
+        timeout_overrides = _parse_http_timeout_properties(client_properties)
+        if timeout_overrides:
+            timeout_config.update(timeout_overrides)
+        timeout_value = _build_http_timeout(timeout_config)
+        if timeout_value is not None:
+            config["timeout"] = timeout_value
+
         for key in _CLIENT_PROPERTY_PASSTHROUGH_KEYS:
             if key in client_properties:
                 value = client_properties[key]
@@ -852,9 +916,6 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
         if settings.auth:
             username, password = settings.auth
             config.setdefault("basic.auth.user.info", f"{username}:{password}")
-            config.setdefault(
-                "basic.auth.credentials.source", settings.credentials_source
-            )
         if settings.client_id:
             config.setdefault("client.id", settings.client_id)
         return config
