@@ -10,7 +10,9 @@ import secrets
 import shutil
 import threading
 from contextlib import suppress
+from copy import deepcopy
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -158,6 +160,234 @@ class RegistryIdentifier:
 
     def __str__(self) -> str:
         return self.canonical
+
+
+@dataclass
+class CachedSchemaMetadata:
+    """Metadata describing a cached schema payload."""
+
+    subject: Optional[str]
+    version: Optional[int]
+    schema_id: Optional[int]
+    schema_type: Optional[str]
+    schema_name: Optional[str]
+    filename: Optional[str]
+    payload: Dict[str, Any] = field(default_factory=dict)
+
+    def as_payload(self, schema_text: str) -> Dict[str, Any]:
+        payload = deepcopy(self.payload)
+        payload["schema"] = schema_text
+        return payload
+
+
+class RegistryMetadataCache:
+    """Cache that stores schema registry metadata for a given identifier."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._subjects: Optional[list[str]] = None
+        self._subject_versions: Dict[str, list[int]] = {}
+        self._schemas_by_id: Dict[int, CachedSchemaMetadata] = {}
+        self._schemas_by_subject_version: Dict[
+            tuple[str, int], CachedSchemaMetadata
+        ] = {}
+
+    def get_subjects(self) -> Optional[list[str]]:
+        with self._lock:
+            if self._subjects is None:
+                return None
+            return list(self._subjects)
+
+    def set_subjects(self, subjects: Sequence[str]) -> None:
+        normalized = sorted({str(subject) for subject in subjects})
+        with self._lock:
+            self._subjects = normalized
+
+    def add_subject(self, subject: str) -> None:
+        key = str(subject)
+        with self._lock:
+            if self._subjects is None:
+                self._subjects = [key]
+            elif key not in self._subjects:
+                self._subjects.append(key)
+                self._subjects.sort()
+
+    def get_versions(self, subject: str) -> Optional[list[int]]:
+        normalized = str(subject)
+        with self._lock:
+            versions = self._subject_versions.get(normalized)
+            if versions is None:
+                return None
+            return list(versions)
+
+    def set_versions(self, subject: str, versions: Sequence[int]) -> None:
+        normalized_subject = str(subject)
+        normalized_versions = sorted({int(version) for version in versions})
+        with self._lock:
+            self._subject_versions[normalized_subject] = normalized_versions
+            if self._subjects is None:
+                self._subjects = [normalized_subject]
+            elif normalized_subject not in self._subjects:
+                self._subjects.append(normalized_subject)
+                self._subjects.sort()
+
+    def get_latest_version(self, subject: str) -> Optional[int]:
+        normalized = str(subject)
+        with self._lock:
+            versions = self._subject_versions.get(normalized)
+            if versions:
+                return max(versions)
+            candidates = [
+                version
+                for (cached_subject, version) in self._schemas_by_subject_version
+                if cached_subject == normalized
+            ]
+        if candidates:
+            return max(candidates)
+        return None
+
+    def get_schema(self, subject: str, version: int) -> Optional[CachedSchemaMetadata]:
+        key = (str(subject), int(version))
+        with self._lock:
+            return self._schemas_by_subject_version.get(key)
+
+    def get_schema_by_id(self, schema_id: int) -> Optional[CachedSchemaMetadata]:
+        key = int(schema_id)
+        with self._lock:
+            return self._schemas_by_id.get(key)
+
+    def store_schema(self, metadata: CachedSchemaMetadata) -> None:
+        subject = metadata.subject
+        version = metadata.version
+        schema_id = metadata.schema_id
+        with self._lock:
+            if subject is not None and version is not None:
+                key = (subject, version)
+                self._schemas_by_subject_version[key] = metadata
+                versions = self._subject_versions.setdefault(subject, [])
+                if version not in versions:
+                    versions.append(version)
+                    versions.sort()
+                if self._subjects is None:
+                    self._subjects = [subject]
+                elif subject not in self._subjects:
+                    self._subjects.append(subject)
+                    self._subjects.sort()
+            if schema_id is not None:
+                self._schemas_by_id[schema_id] = metadata
+
+    def invalidate(self, metadata: CachedSchemaMetadata) -> None:
+        subject = metadata.subject
+        version = metadata.version
+        schema_id = metadata.schema_id
+        with self._lock:
+            if schema_id is not None:
+                existing = self._schemas_by_id.get(schema_id)
+                if existing is metadata:
+                    self._schemas_by_id.pop(schema_id, None)
+            if subject is not None and version is not None:
+                key = (subject, version)
+                existing = self._schemas_by_subject_version.get(key)
+                if existing is metadata:
+                    self._schemas_by_subject_version.pop(key, None)
+
+
+def _schema_type_to_extension(schema_type: Optional[str]) -> str:
+    if not schema_type:
+        return "txt"
+    normalized = schema_type.strip().lower()
+    mapping = {
+        "avro": "avsc",
+        "json": "json",
+        "jsonschema": "json",
+        "json_schema": "json",
+        "json-schema": "json",
+        "protobuf": "proto",
+        "proto": "proto",
+    }
+    return mapping.get(normalized, "txt")
+
+
+def _ensure_schema_text(schema_text: Any) -> str:
+    if isinstance(schema_text, bytes):
+        return schema_text.decode("utf-8")
+    return str(schema_text)
+
+
+def _persist_schema_text(schema_text: Any, schema_type: Optional[str]) -> str:
+    directory = Path.cwd() / "tmpSchemas"
+    directory.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.utcnow().strftime("%Y%m%d%H%M%S%f")
+    extension = _schema_type_to_extension(schema_type)
+    candidate = directory / f"{timestamp}.{extension}"
+    counter = 1
+    while candidate.exists():
+        candidate = directory / f"{timestamp}_{counter}.{extension}"
+        counter += 1
+    text = _ensure_schema_text(schema_text)
+    candidate.write_text(text, encoding="utf-8")
+    return str(candidate)
+
+
+def _load_cached_schema_payload(
+    cache: "RegistryMetadataCache",
+    *,
+    subject: Optional[str] = None,
+    version: Optional[int] = None,
+    schema_id: Optional[int] = None,
+) -> Optional[Dict[str, Any]]:
+    metadata: Optional[CachedSchemaMetadata] = None
+    if subject is not None and version is not None:
+        metadata = cache.get_schema(subject, version)
+    elif schema_id is not None:
+        metadata = cache.get_schema_by_id(schema_id)
+    if metadata is None:
+        return None
+    filename = metadata.filename
+    if not filename:
+        return None
+    try:
+        schema_text = Path(filename).read_text(encoding="utf-8")
+    except OSError:
+        cache.invalidate(metadata)
+        return None
+    return metadata.as_payload(schema_text)
+
+
+def _cache_schema_payload(
+    cache: "RegistryMetadataCache", payload: Mapping[str, Any]
+) -> Dict[str, Any]:
+    if "schema" not in payload:
+        return dict(payload)
+    schema_text = payload["schema"]
+    schema_type = payload.get("schemaType")
+    filename = _persist_schema_text(schema_text, schema_type)
+    schema_id_value = payload.get("id")
+    try:
+        schema_id = int(schema_id_value) if schema_id_value is not None else None
+    except (TypeError, ValueError):
+        schema_id = None
+    version_value = payload.get("version")
+    try:
+        version = int(version_value) if version_value is not None else None
+    except (TypeError, ValueError):
+        version = None
+    subject_value = payload.get("subject")
+    subject = str(subject_value) if subject_value is not None else None
+    schema_name = extract_schema_display_name(schema_text, schema_type)
+    cached_payload = deepcopy(dict(payload))
+    cached_payload.pop("schema", None)
+    metadata = CachedSchemaMetadata(
+        subject=subject,
+        version=version,
+        schema_id=schema_id,
+        schema_type=schema_type,
+        schema_name=schema_name,
+        filename=filename,
+        payload=cached_payload,
+    )
+    cache.store_schema(metadata)
+    return metadata.as_payload(_ensure_schema_text(schema_text))
 
 
 def parse_properties(raw_text: str) -> Dict[str, str]:
@@ -389,6 +619,7 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
         self.client_properties = dict(client_properties or {})
         self.kafka_resume_offsets: Dict[str, Dict[int, int]] = {}
         self._store = session_store
+        self._metadata_cache = self._store.get_metadata_cache(self.registry_identifier)
         self._closed = False
         self._client_config = self._build_client_config(
             settings, self.client_properties
@@ -407,26 +638,47 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
 
     # ----------------- Registry operations -----------------
     def list_subjects(self) -> Sequence[str]:
+        cached_subjects = self._metadata_cache.get_subjects()
+        if cached_subjects is not None:
+            return list(cached_subjects)
         try:
             subjects = self.registry_client.get_subjects()
         except Exception as exc:  # pragma: no cover - dependency surface area
             raise self._translate_error(exc) from exc
-        return [str(subject) for subject in subjects]
+        normalized = [str(subject) for subject in subjects]
+        self._metadata_cache.set_subjects(normalized)
+        return normalized
 
     def list_versions(self, subject: str) -> Sequence[int]:
+        cached_versions = self._metadata_cache.get_versions(subject)
+        if cached_versions is not None:
+            return list(cached_versions)
         try:
-            return list(self.registry_client.get_versions(subject))
+            versions = list(self.registry_client.get_versions(subject))
         except Exception as exc:  # pragma: no cover - dependency surface area
             raise self._translate_error(exc) from exc
+        normalized = [int(version) for version in versions]
+        self._metadata_cache.set_versions(subject, normalized)
+        return normalized
 
     def get_schema(
         self, subject: str, version: Optional[str | int] = None
     ) -> Mapping[str, Any]:
+        resolved_version: Optional[int]
+        cached_payload: Optional[Dict[str, Any]] = None
         if version in (None, "latest"):
+            resolved_version = self._metadata_cache.get_latest_version(subject)
+            if resolved_version is not None:
+                cached_payload = _load_cached_schema_payload(
+                    self._metadata_cache, subject=subject, version=resolved_version
+                )
+                if cached_payload is not None:
+                    return cached_payload
             try:
                 registered = self.registry_client.get_latest_version(subject)
             except Exception as exc:  # pragma: no cover - dependency surface area
                 raise self._translate_error(exc) from exc
+            payload = self._registered_schema_to_payload(registered)
         else:
             try:
                 resolved_version = int(version)
@@ -434,12 +686,22 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
                 raise SchemaRegistryError(
                     f"Invalid schema version '{version}' for subject '{subject}'."
                 ) from exc
+            cached_payload = _load_cached_schema_payload(
+                self._metadata_cache, subject=subject, version=resolved_version
+            )
+            if cached_payload is not None:
+                return cached_payload
             try:
                 registered = self.registry_client.get_version(subject, resolved_version)
             except Exception as exc:  # pragma: no cover - dependency surface area
                 raise self._translate_error(exc) from exc
+            payload = self._registered_schema_to_payload(registered)
 
-        return self._registered_schema_to_payload(registered)
+        if cached_payload is not None:
+            return cached_payload
+
+        cached = _cache_schema_payload(self._metadata_cache, payload)
+        return cached
 
     def get_schema_text(
         self, subject: str, version: Optional[str | int] = None
@@ -453,12 +715,19 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
         except (TypeError, ValueError) as exc:
             raise SchemaRegistryError(f"Invalid schema id '{schema_id}'.") from exc
 
+        cached = _load_cached_schema_payload(
+            self._metadata_cache, schema_id=resolved_id
+        )
+        if cached is not None:
+            return cached
+
         try:
             schema = self.registry_client.get_schema(resolved_id)
         except Exception as exc:  # pragma: no cover - dependency surface area
             raise self._translate_error(exc) from exc
 
-        return self._schema_to_payload(resolved_id, schema)
+        payload = self._schema_to_payload(resolved_id, schema)
+        return _cache_schema_payload(self._metadata_cache, payload)
 
     # ----------------- Internal helpers -----------------
     def _build_client(self) -> _SchemaRegistryClient:
@@ -544,32 +813,46 @@ class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
         subjects: Mapping[str, Sequence[str]],
         *,
         client_properties: Optional[Mapping[str, str]] = None,
+        metadata_cache: Optional[RegistryMetadataCache] = None,
     ):
         self.base_url = "inmemory://schema-registry"
         self.client_id: Optional[str] = None
         self.client_properties = dict(client_properties or {})
-        self.registry_identifier: Optional[RegistryIdentifier] = None
+        self.registry_identifier: Optional[RegistryIdentifier] = RegistryIdentifier(
+            url=self.base_url
+        )
         self.registry_client: Any = None
         self._subjects: Dict[str, list[str]] = {
             subject: list(versions) for subject, versions in subjects.items()
         }
         self.kafka_resume_offsets: Dict[str, Dict[int, int]] = {}
         self._schemas_by_id: Dict[int, Mapping[str, Any]] = {}
+        self._metadata_cache = metadata_cache or RegistryMetadataCache()
 
     def close(self) -> None:
         return None
 
     def list_subjects(self) -> Sequence[str]:
-        return sorted(self._subjects.keys())
+        cached_subjects = self._metadata_cache.get_subjects()
+        if cached_subjects is not None:
+            return list(cached_subjects)
+        subjects = sorted(self._subjects.keys())
+        self._metadata_cache.set_subjects(subjects)
+        return subjects
 
     def list_versions(self, subject: str) -> Sequence[int]:
+        cached_versions = self._metadata_cache.get_versions(subject)
+        if cached_versions is not None:
+            return list(cached_versions)
         try:
             schemas = self._subjects[subject]
         except KeyError as exc:
             raise SchemaRegistryNotFound(
                 f"Subject '{subject}' was not found in the Schema Registry."
             ) from exc
-        return list(range(1, len(schemas) + 1))
+        versions = list(range(1, len(schemas) + 1))
+        self._metadata_cache.set_versions(subject, versions)
+        return versions
 
     def _resolve_schema(
         self, subject: str, version: Optional[str | int]
@@ -608,13 +891,40 @@ class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
     def get_schema(
         self, subject: str, version: Optional[str | int] = None
     ) -> Mapping[str, Any]:
-        version_number, schema_text = self._resolve_schema(subject, version)
-        return {
+        resolved_version: Optional[int]
+        cached_payload: Optional[Dict[str, Any]] = None
+        if version in (None, "latest"):
+            resolved_version = self._metadata_cache.get_latest_version(subject)
+            if resolved_version is not None:
+                cached_payload = _load_cached_schema_payload(
+                    self._metadata_cache, subject=subject, version=resolved_version
+                )
+                if cached_payload is not None:
+                    return cached_payload
+            version_number, schema_text = self._resolve_schema(subject, version)
+        else:
+            try:
+                resolved_version = int(version)
+            except (TypeError, ValueError) as exc:
+                raise SchemaRegistryError(
+                    f"Invalid schema version '{version}' for subject '{subject}'."
+                ) from exc
+            cached_payload = _load_cached_schema_payload(
+                self._metadata_cache, subject=subject, version=resolved_version
+            )
+            if cached_payload is not None:
+                return cached_payload
+            version_number, schema_text = self._resolve_schema(
+                subject, resolved_version
+            )
+
+        payload = {
             "subject": subject,
             "version": version_number,
             "id": version_number,
             "schema": schema_text,
         }
+        return _cache_schema_payload(self._metadata_cache, payload)
 
     def get_schema_text(
         self, subject: str, version: Optional[str | int] = None
@@ -657,6 +967,10 @@ class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
         except (TypeError, ValueError) as exc:
             raise SchemaRegistryError(f"Invalid schema id '{schema_id}'.") from exc
 
+        cached = _load_cached_schema_payload(self._metadata_cache, schema_id=key)
+        if cached is not None:
+            return cached
+
         try:
             payload = self._schemas_by_id[key]
         except KeyError as exc:
@@ -664,7 +978,7 @@ class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
                 f"Schema id '{schema_id}' was not found in the Schema Registry."
             ) from exc
 
-        return dict(payload)
+        return _cache_schema_payload(self._metadata_cache, payload)
 
 
 @dataclass
@@ -705,7 +1019,7 @@ class SchemaRegistrySessionStore:
         self._sessions: Dict[str, _StoredSession] = {}
         self._registry_clients: Dict[RegistryIdentifier, _RegistryClientHandle] = {}
         self._registry_locks: Dict[RegistryIdentifier, threading.RLock] = {}
-        self._schema_caches: Dict[RegistryIdentifier, RegistrySchemaCache] = {}
+        self._metadata_caches: Dict[str, RegistryMetadataCache] = {}
         self._lock = threading.RLock()
         base_dir = Path(__file__).resolve().parent.parent
         self._schema_cache_dir = (schema_cache_dir or base_dir / "tmpSchemas").resolve()
@@ -893,7 +1207,8 @@ class SchemaRegistrySessionStore:
             self._sessions.clear()
             self._registry_clients.clear()
             self._registry_locks.clear()
-            self._schema_caches.clear()
+            # Metadata caches are retained so they can be reused when the
+            # application spins up new sessions after shutdown.
         for record in sessions:
             try:
                 record.session.close()
@@ -912,6 +1227,17 @@ class SchemaRegistrySessionStore:
                 lock = threading.RLock()
                 self._registry_locks[identifier] = lock
         return lock
+
+    def get_metadata_cache(
+        self, identifier: Optional[RegistryIdentifier]
+    ) -> RegistryMetadataCache:
+        key = identifier.canonical if identifier is not None else "__default__"
+        with self._lock:
+            cache = self._metadata_caches.get(key)
+            if cache is None:
+                cache = RegistryMetadataCache()
+                self._metadata_caches[key] = cache
+        return cache
 
     @staticmethod
     def _close_registry_client(client: Any) -> None:
