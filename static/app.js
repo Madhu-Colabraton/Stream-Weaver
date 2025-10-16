@@ -9687,10 +9687,11 @@ function normalizeConsumerRequestDetail(rawDetail) {
   return normalized;
 }
 
-function getSchemaMetadataNormalizer() {
+function resolveSchemaNormalizer() {
   if (typeof normalizeSchemaMetadata === 'function') {
     return normalizeSchemaMetadata;
   }
+
   return (metadata) => {
     if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
       return metadata ?? null;
@@ -9701,7 +9702,7 @@ function getSchemaMetadataNormalizer() {
 
 function resolveConsumerRequestDetail(rawDetail) {
   const normalized = normalizeConsumerRequestDetail(rawDetail);
-  const schemaNormalizer = getSchemaMetadataNormalizer();
+  const schemaNormalizer = resolveSchemaNormalizer();
 
   if (!normalized.topic) {
     const activeTopic =
@@ -9945,7 +9946,7 @@ function formatPartitionStatusText(baseText, topic, partition, options = {}) {
 
 function buildConsumerRequestPayload(detail) {
   const payload = {};
-  const schemaNormalizer = getSchemaMetadataNormalizer();
+  const schemaNormalizer = resolveSchemaNormalizer();
   if (detail && typeof detail === 'object') {
     const resolveConsumerVersion = (...values) => {
       for (const value of values) {

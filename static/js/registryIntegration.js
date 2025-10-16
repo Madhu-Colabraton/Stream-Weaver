@@ -650,10 +650,12 @@
       }
       safeRegistryState.availableVersions = normalized.slice();
 
-      const incomingDetails = normalizeRegistryVersionDetails(normalizedDetailEntries, normalized);
-      if (normalized.length === 0) {
-        safeRegistryState.versionDetails = incomingDetails.length ? incomingDetails : [];
-      } else {
+      let finalDetails = [];
+      if (normalized.length > 0) {
+        const incomingDetails = normalizeRegistryVersionDetails(
+          normalizedDetailEntries,
+          normalized
+        );
         const merged = mergeRegistryVersionDetails(
           safeRegistryState.versionDetails,
           incomingDetails
@@ -661,11 +663,11 @@
         const fallbackDetails = normalized.map((versionNumber) => ({
           version: versionNumber,
         }));
-        const finalDetails = mergeRegistryVersionDetails(merged, fallbackDetails).filter((detail) =>
+        finalDetails = mergeRegistryVersionDetails(merged, fallbackDetails).filter((detail) =>
           normalized.includes(detail.version)
         );
-        safeRegistryState.versionDetails = finalDetails;
       }
+      safeRegistryState.versionDetails = finalDetails;
 
       registrySchemaSelect.innerHTML = '';
       const placeholder = document.createElement('option');
