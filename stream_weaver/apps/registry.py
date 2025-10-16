@@ -124,11 +124,13 @@ _DEFAULT_CLIENT_CONFIG: Dict[str, int] = {
     "max.retries": 10,
     "retries.wait.ms": 2000,
     "retries.max.wait.ms": 30000,
-    "http.connect.timeout.ms": 15000,
-    "http.read.timeout.ms": 180000,
 }
 
-_NUMERIC_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = tuple(_DEFAULT_CLIENT_CONFIG.keys())
+_NUMERIC_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = (
+    *_DEFAULT_CLIENT_CONFIG.keys(),
+    "http.connect.timeout.ms",
+    "http.read.timeout.ms",
+)
 
 _BOOLEAN_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = ("schema.registry.url.randomize",)
 
@@ -1141,8 +1143,8 @@ class SchemaRegistrySessionStore:
         self._metadata_caches: Dict[str, RegistryMetadataCache] = {}
         self._schema_caches: Dict[RegistryIdentifier, RegistrySchemaCache] = {}
         self._lock = threading.RLock()
-        base_dir = Path(__file__).resolve().parent.parent
-        self._schema_cache_dir = (schema_cache_dir or base_dir / "tmpSchemas").resolve()
+        default_cache_dir = Path.cwd() / "tmpSchemas"
+        self._schema_cache_dir = (schema_cache_dir or default_cache_dir).resolve()
 
     @property
     def schema_cache_dir(self) -> Path:

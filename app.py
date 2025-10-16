@@ -23,7 +23,17 @@ if __name__ == "__main__":
         action="store_true",
         help="Enable the HTTP debug pane across all applications.",
     )
+    parser.add_argument(
+        "--schema-cache-dir",
+        type=str,
+        help="Directory used to cache downloaded schemas.",
+    )
     options = parser.parse_args()
 
-    app.config["HTTP_DEBUG_ENABLED"] = bool(options.http_debug)
-    app.run(debug=True, use_reloader=False, port=options.port)
+    config = {}
+    if options.schema_cache_dir:
+        config["SCHEMA_CACHE_DIR"] = options.schema_cache_dir
+
+    cli_app = create_app(config=config or None)
+    cli_app.config["HTTP_DEBUG_ENABLED"] = bool(options.http_debug)
+    cli_app.run(debug=True, use_reloader=False, port=options.port)
