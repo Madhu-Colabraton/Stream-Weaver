@@ -130,9 +130,7 @@ _DEFAULT_CLIENT_CONFIG: Dict[str, int] = {
 
 _NUMERIC_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = tuple(_DEFAULT_CLIENT_CONFIG.keys())
 
-_BOOLEAN_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = (
-    "schema.registry.url.randomize",
-)
+_BOOLEAN_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = ("schema.registry.url.randomize",)
 
 _CLIENT_CONFIG_ALLOWED_KEYS: Tuple[str, ...] = (
     "url",
