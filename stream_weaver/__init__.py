@@ -40,6 +40,7 @@ def create_app(
                 schema_cache_dir=desired_path
             )
             registry_module.SESSION_STORE = store
+            atexit.register(store.shutdown)
 
     store.prepare_runtime()
 
