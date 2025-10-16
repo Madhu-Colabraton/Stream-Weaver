@@ -955,13 +955,13 @@ def test_topics_endpoint_returns_catalogue(client, monkeypatch):
             return {"orders": 3, "payments": 1}
 
     monkeypatch.setattr(
-        kafka_registry_module,
+        kafka_producer_module,
         "KafkaTransport",
         lambda: StubTransport(),
     )
 
     response = client.post(
-        "/kafka-registry-schema-viewer/api/topics",
+        "/kafka-producer/api/topics",
         json={"properties": properties},
     )
 
