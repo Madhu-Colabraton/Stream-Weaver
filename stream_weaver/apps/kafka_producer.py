@@ -18,7 +18,11 @@ from server.validate_export import _normalize_avro_preview_types
 from stream_weaver.core import FieldValidationError, SchemaProcessingError
 
 from .json_utils import json_safe_data
-from .registry import SESSION_STORE, SchemaRegistryError
+from .registry import (
+    SESSION_STORE,
+    SchemaRegistryError,
+    SchemaRegistrySessionProtocol,
+)
 from .session_helpers import extract_session_id
 from .utils import convert_app_properties_payload
 from .workflows import ProducerWorkflow
@@ -26,6 +30,15 @@ from .workflows import ProducerWorkflow
 kafka_producer = Blueprint("kafka_producer", __name__, url_prefix="/kafka-producer")
 workflow = ProducerWorkflow(session_store=SESSION_STORE)
 logger = logging.getLogger(__name__)
+
+
+def bind_session_store(store: SchemaRegistrySessionProtocol) -> None:
+    """Rebind module-level references to the provided session store."""
+
+    global SESSION_STORE
+
+    SESSION_STORE = store
+    workflow.session_store = store
 
 
 def _normalise_json_field(value: Any) -> Any:

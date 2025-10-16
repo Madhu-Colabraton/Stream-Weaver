@@ -44,6 +44,15 @@ workflow = RegistryWorkflow(session_store=SESSION_STORE)
 logger = logging.getLogger(__name__)
 
 
+def bind_session_store(store: SchemaRegistrySessionProtocol) -> None:
+    """Rebind module-level references to the provided session store."""
+
+    global SESSION_STORE
+
+    SESSION_STORE = store
+    workflow.session_store = store
+
+
 def _resolve_session_from_request(
     payload: Dict[str, Any] | None = None,
 ) -> Tuple[str, SchemaRegistrySessionProtocol]:
