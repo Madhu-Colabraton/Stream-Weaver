@@ -6,6 +6,8 @@
   --bg: #ffffff;
   --muted: #6b7280;
   --preview-tip-width: clamp(220px, 42vw, 720px);
+  --button-padding-block: 7.5px;
+  --dropdown-padding-block: 5.5px;
 }
 
 /* Base */
@@ -23,11 +25,39 @@ body {
     -apple-system,
     Segoe UI,
     Roboto,
-    "Helvetica Neue",
+    'Helvetica Neue',
     Arial,
     sans-serif;
   color: #111827;
   background: #fff;
+}
+
+h1 {
+  font-size: calc(2rem - 1px);
+}
+
+h2 {
+  font-size: calc(1.5rem - 1px);
+}
+
+h3 {
+  font-size: calc(1.17rem - 1px);
+}
+
+h4 {
+  font-size: calc(1rem - 1px);
+}
+
+h5 {
+  font-size: calc(0.83rem - 1px);
+}
+
+h6 {
+  font-size: calc(0.67rem - 1px);
+}
+
+select {
+  padding-block: var(--dropdown-padding-block);
 }
 
 .visually-hidden {
@@ -50,7 +80,7 @@ body {
 }
 .app-header h1 {
   margin: 0;
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 600;
 }
 
@@ -96,7 +126,7 @@ body {
 }
 
 .topbar .help-card > summary::before {
-  content: "";
+  content: '';
   width: 10px;
   height: 10px;
   border: 2px solid currentColor;
@@ -144,7 +174,7 @@ body {
   flex: 0 1 260px;
   min-width: 220px;
   max-width: 320px;
-  padding: 6px 10px;
+  padding: var(--dropdown-padding-block) 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
 }
@@ -153,7 +183,7 @@ body {
   flex: 0 1 220px;
   min-width: 200px;
   max-width: 280px;
-  padding: 6px 10px;
+  padding: var(--dropdown-padding-block) 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
 }
@@ -190,7 +220,7 @@ body {
 
 /* Buttons */
 button {
-  padding: 8px 12px;
+  padding: var(--button-padding-block) 12px;
   border-radius: 10px;
   border: 1px solid var(--border);
   background: #f9fafb;
@@ -328,7 +358,7 @@ button:disabled {
 .pane {
   width: 95vw; /* use most of the browser width */
   max-width: 1600px; /* high cap for big screens */
-  min-height: 520px;
+  min-height: 518px;
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 8px;
@@ -426,7 +456,7 @@ button:disabled {
 
 .preview-title {
   margin: 0;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   color: #111827;
   white-space: nowrap;
@@ -538,7 +568,7 @@ button:disabled {
 
 .schema-hint-inline {
   margin: 0;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--muted);
   text-align: right;
@@ -797,7 +827,7 @@ body.landing {
 
 .landing-card-title {
   margin: 0;
-  font-size: 19px;
+  font-size: 18px;
   line-height: 1.3;
 }
 
@@ -810,7 +840,7 @@ body.landing {
 
 .landing-card-link {
   align-self: flex-start;
-  padding: 8px 12px;
+  padding: var(--button-padding-block) 12px;
   border-radius: 10px;
   border: 1px solid #111827;
   background: #111827;
@@ -864,7 +894,6 @@ body.landing {
 .merged-control input,
 .merged-control select {
   width: 100%;
-  padding: 8px;
   border: 1px solid var(--border);
   border-radius: 8px;
   min-width: 0;
@@ -872,8 +901,16 @@ body.landing {
   color: inherit;
 }
 
+.merged-control input {
+  padding: 8px;
+}
+
+.merged-control select {
+  padding: var(--dropdown-padding-block) 8px;
+}
+
 .merged-control .record-json-input {
-  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
 }
 
 .merged-control .record-null-toggle {
@@ -884,7 +921,7 @@ body.landing {
 .merged-control .record-null-select {
   width: auto;
   min-width: 0;
-  padding: 4px 6px;
+  padding: 3.5px 6px;
   font-size: 0.85rem;
 }
 
@@ -995,7 +1032,7 @@ body.landing {
   right: auto;
 }
 .has-tip[data-tip]:hover::before {
-  content: "";
+  content: '';
   position: absolute;
   top: 50%;
   right: calc(100% + 2px);
