@@ -656,7 +656,10 @@
           normalizedDetailEntries,
           normalized
         );
-        const merged = mergeRegistryVersionDetails(safeRegistryState.versionDetails, incomingDetails);
+        const merged = mergeRegistryVersionDetails(
+          safeRegistryState.versionDetails,
+          incomingDetails
+        );
         const fallbackDetails = normalized.map((versionNumber) => ({
           version: versionNumber,
         }));
