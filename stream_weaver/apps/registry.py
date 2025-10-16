@@ -125,7 +125,6 @@ _DEFAULT_CLIENT_CONFIG: Dict[str, int] = {
     "retries.wait.ms": 2000,
     "retries.max.wait.ms": 30000,
     "http.connect.timeout.ms": 120_000,
-    "http.read.timeout.ms": 180_000,
 }
 
 _NUMERIC_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = tuple(_DEFAULT_CLIENT_CONFIG.keys())
