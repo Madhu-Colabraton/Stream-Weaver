@@ -3,6 +3,7 @@ import importlib
 import importlib.machinery
 import json
 import pathlib
+import collections
 import sys
 import types
 from datetime import date, datetime, time, timezone
@@ -41,9 +42,12 @@ from stream_weaver.apps.registry import (
     SESSION_STORE,
     InMemorySchemaRegistrySession,
     RegistryIdentifier,
+    RegistrySettings,
+    SchemaRegistryClientSession,
     SchemaRegistryConnectionError,
     SchemaRegistryError,
     SchemaRegistryNotFound,
+    SchemaRegistrySessionStore,
 )
 from stream_weaver.apps.schema_studio import _json_safe_populated
 from stream_weaver.apps.topic_mapping import reset_topic_mapping_state
@@ -147,6 +151,119 @@ def registry_session_id():
     session = InMemorySchemaRegistrySession(SAMPLE_REGISTRY_SCHEMAS)
     return SESSION_STORE.create(session, session_id="test-session")
 
+
+def test_inmemory_schema_session_reuses_cached_schemas(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    session = InMemorySchemaRegistrySession({"alpha": ['{"type": "string"}']})
+
+    call_count = {"calls": 0}
+    original_resolve = session._resolve_schema
+
+    def tracking(subject, version):
+        call_count["calls"] += 1
+        return original_resolve(subject, version)
+
+    session._resolve_schema = tracking  # type: ignore[assignment]
+
+    first = session.get_schema("alpha")
+    schema_dir = tmp_path / "tmpSchemas"
+    assert schema_dir.is_dir()
+    assert call_count["calls"] == 1
+
+    second = session.get_schema("alpha")
+    assert call_count["calls"] == 1
+    assert second == first
+
+    payload = session.get_schema_by_id(1)
+    session._schemas_by_id.clear()
+    cached = session.get_schema_by_id(1)
+    assert cached == payload
+
+
+def test_client_session_reuses_cache_across_sessions(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    call_counts = collections.Counter()
+
+    class FakeRegistered:
+        def __init__(self, subject: str = "alpha", version: int = 1, schema_id: int = 42):
+            self.subject = subject
+            self.version = version
+            self.schema_id = schema_id
+            self.schema = types.SimpleNamespace(
+                schema_str=json.dumps({"type": "record", "name": "Alpha", "fields": []}),
+                schema_type="AVRO",
+                references=[],
+            )
+
+    class FakeClient:
+        def __init__(self, config):
+            self.config = config
+
+        def get_subjects(self):
+            call_counts["get_subjects"] += 1
+            return ["alpha"]
+
+        def get_versions(self, subject):
+            call_counts["get_versions"] += 1
+            return [1]
+
+        def get_latest_version(self, subject):
+            call_counts["get_latest_version"] += 1
+            return FakeRegistered(subject=subject)
+
+        def get_version(self, subject, version):
+            call_counts["get_version"] += 1
+            return FakeRegistered(subject=subject, version=version)
+
+        def get_schema(self, schema_id):
+            call_counts["get_schema"] += 1
+            return types.SimpleNamespace(
+                schema_str=json.dumps({"type": "string"}),
+                schema_type="AVRO",
+                references=[],
+            )
+
+        def close(self):
+            call_counts["close"] += 1
+
+    monkeypatch.setattr(
+        "stream_weaver.apps.registry._SCHEMA_REGISTRY_CLIENT_CLS", FakeClient
+    )
+
+    settings = RegistrySettings(
+        url="https://schemas.example.com",
+        auth=("user", "pass"),
+        credentials_source="USER_INFO",
+        client_id="cache-test",
+    )
+
+    store = SchemaRegistrySessionStore()
+    session1 = SchemaRegistryClientSession(settings, session_store=store)
+
+    subjects = session1.list_subjects()
+    assert subjects == ["alpha"]
+    payload = session1.get_schema("alpha")
+    assert payload["schema"]
+    session1.close()
+
+    subjects_calls = call_counts["get_subjects"]
+    latest_calls = call_counts["get_latest_version"]
+
+    session2 = SchemaRegistryClientSession(settings, session_store=store)
+    assert session2.list_subjects() == subjects
+    assert call_counts["get_subjects"] == subjects_calls
+
+    cached_payload = session2.get_schema("alpha")
+    assert cached_payload == payload
+    assert call_counts["get_latest_version"] == latest_calls
+
+    cached_by_id = session2.get_schema_by_id(payload["id"])
+    assert cached_by_id["schema"] == payload["schema"]
+    assert call_counts["get_schema"] == 0
+
+    session2.close()
+    store.shutdown()
 
 def test_topic_mapping_resolves_registry_identifier_canonically():
     identifier = RegistryIdentifier(
