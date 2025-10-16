@@ -67,6 +67,16 @@ python app.py --port 7000
 
 Omit the `--port` flag to stick with the default of `5000`.
 
+### CLI options
+
+The `app.py` entry point accepts a few additional flags to tailor the runtime:
+
+- `--http-debug` exposes the HTTP debug pane in every application so you can
+  inspect request/response payloads while developing features.
+- `--schema-cache-dir /path/to/cache` overrides where schema downloads are
+  stored on disk. The default is `<cwd>/tmpSchemas`, matching the directory that
+  the registry session store prepares when no explicit path is supplied.
+
 - Visit `http://localhost:5000/` to choose from all four applications.
 - `http://localhost:5000/schema-studio/` launches Schema-Studio (App A).
 - `http://localhost:5000/kafka-registry-schema-viewer/` lists registry subjects and documents the API.
