@@ -152,14 +152,10 @@
         }
         const label = option.textContent || option.value || '';
         const matches = !normalizedText || label.toLowerCase().includes(normalizedText);
-        if (!matches && option.selected) {
+        if (matches || option.selected) {
           showOption(option);
         } else {
-          if (matches) {
-            showOption(option);
-          } else {
-            hideOption(option);
-          }
+          hideOption(option);
         }
       });
     }
@@ -654,14 +650,20 @@
       }
       safeRegistryState.availableVersions = normalized.slice();
 
-      const incomingDetails = normalizeRegistryVersionDetails(normalizedDetailEntries, normalized);
-      const merged = mergeRegistryVersionDetails(safeRegistryState.versionDetails, incomingDetails);
-      const fallbackDetails = normalized.map((versionNumber) => ({
-        version: versionNumber,
-      }));
-      const finalDetails = mergeRegistryVersionDetails(merged, fallbackDetails).filter((detail) =>
-        normalized.length === 0 ? true : normalized.includes(detail.version)
-      );
+      let finalDetails = [];
+      if (normalized.length > 0) {
+        const incomingDetails = normalizeRegistryVersionDetails(
+          normalizedDetailEntries,
+          normalized
+        );
+        const merged = mergeRegistryVersionDetails(safeRegistryState.versionDetails, incomingDetails);
+        const fallbackDetails = normalized.map((versionNumber) => ({
+          version: versionNumber,
+        }));
+        finalDetails = mergeRegistryVersionDetails(merged, fallbackDetails).filter((detail) =>
+          normalized.includes(detail.version)
+        );
+      }
       safeRegistryState.versionDetails = finalDetails;
 
       registrySchemaSelect.innerHTML = '';

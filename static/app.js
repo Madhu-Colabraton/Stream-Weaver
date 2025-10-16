@@ -9687,17 +9687,21 @@ function normalizeConsumerRequestDetail(rawDetail) {
   return normalized;
 }
 
+function getSchemaMetadataNormalizer() {
+  if (typeof normalizeSchemaMetadata === 'function') {
+    return normalizeSchemaMetadata;
+  }
+  return (metadata) => {
+    if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
+      return metadata ?? null;
+    }
+    return { ...metadata };
+  };
+}
+
 function resolveConsumerRequestDetail(rawDetail) {
   const normalized = normalizeConsumerRequestDetail(rawDetail);
-  const schemaNormalizer =
-    typeof normalizeSchemaMetadata === 'function'
-      ? normalizeSchemaMetadata
-      : (metadata) => {
-          if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
-            return metadata ?? null;
-          }
-          return { ...metadata };
-        };
+  const schemaNormalizer = getSchemaMetadataNormalizer();
 
   if (!normalized.topic) {
     const activeTopic =
@@ -9941,15 +9945,7 @@ function formatPartitionStatusText(baseText, topic, partition, options = {}) {
 
 function buildConsumerRequestPayload(detail) {
   const payload = {};
-  const schemaNormalizer =
-    typeof normalizeSchemaMetadata === 'function'
-      ? normalizeSchemaMetadata
-      : (metadata) => {
-          if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
-            return metadata ?? null;
-          }
-          return { ...metadata };
-        };
+  const schemaNormalizer = getSchemaMetadataNormalizer();
   if (detail && typeof detail === 'object') {
     const resolveConsumerVersion = (...values) => {
       for (const value of values) {
