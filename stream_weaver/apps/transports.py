@@ -601,24 +601,27 @@ class KafkaTransport:
 
     def fetch_topic_partitions(
         self,
-        topics: Iterable[str],
+        topics: Iterable[str] | None = None,
         *,
         client_properties: Mapping[str, str] | None = None,
     ) -> Dict[str, int]:
         """Return partition counts for the provided topics when available."""
 
+        fetch_all = topics is None
         cleaned: List[str] = []
         seen: set[str] = set()
-        for entry in topics:
-            if not isinstance(entry, str):
-                continue
-            candidate = entry.strip()
-            if not candidate or candidate in seen:
-                continue
-            cleaned.append(candidate)
-            seen.add(candidate)
 
-        if not cleaned:
+        if topics is not None:
+            for entry in topics:
+                if not isinstance(entry, str):
+                    continue
+                candidate = entry.strip()
+                if not candidate or candidate in seen:
+                    continue
+                cleaned.append(candidate)
+                seen.add(candidate)
+
+        if not cleaned and not fetch_all:
             return {}
 
         try:
@@ -665,23 +668,28 @@ class KafkaTransport:
             remaining = [topic for topic in remaining if topic not in partition_counts]
 
         list_topics_fn = getattr(producer, "list_topics", None)
-        if callable(list_topics_fn) and remaining:
+        if callable(list_topics_fn) and (remaining or fetch_all):
             metadata = self._invoke_list_topics(list_topics_fn)
             if metadata is not None:
                 extracted = self._extract_partition_counts_from_metadata(
-                    metadata, remaining
+                    metadata, None if fetch_all else remaining
                 )
                 partition_counts.update(extracted)
 
-            missing = [topic for topic in remaining if topic not in partition_counts]
-            for topic in missing:
-                topic_metadata = self._invoke_list_topics(list_topics_fn, topic=topic)
-                if topic_metadata is None:
-                    continue
-                extracted = self._extract_partition_counts_from_metadata(
-                    topic_metadata, [topic]
-                )
-                partition_counts.update(extracted)
+            if not fetch_all:
+                missing = [
+                    topic for topic in remaining if topic not in partition_counts
+                ]
+                for topic in missing:
+                    topic_metadata = self._invoke_list_topics(
+                        list_topics_fn, topic=topic
+                    )
+                    if topic_metadata is None:
+                        continue
+                    extracted = self._extract_partition_counts_from_metadata(
+                        topic_metadata, [topic]
+                    )
+                    partition_counts.update(extracted)
 
         remaining = [topic for topic in cleaned if topic not in partition_counts]
 

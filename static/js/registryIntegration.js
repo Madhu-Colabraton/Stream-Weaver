@@ -1390,8 +1390,13 @@
       }
     }
 
-    function storeRegistryTopicsFromResponse(payload) {
+    function storeRegistryTopicsFromResponse(payload, options = {}) {
       if (!usesKafkaWorkflow) return;
+
+      const { cache = true } = options || {};
+      const previousBundleLoadedAt = Number.isFinite(safeRegistryState.topicBundleLoadedAt)
+        ? safeRegistryState.topicBundleLoadedAt
+        : 0;
 
       const mappingSource =
         payload && typeof payload === 'object'
@@ -1786,8 +1791,94 @@
         }
       }
 
-      safeRegistryState.topicBundleLoadedAt = Date.now();
-      safeRegistryState.cachedTopicBundle = payload && typeof payload === 'object' ? payload : null;
+      if (cache) {
+        safeRegistryState.topicBundleLoadedAt = Date.now();
+        safeRegistryState.cachedTopicBundle =
+          payload && typeof payload === 'object' ? payload : null;
+      } else {
+        safeRegistryState.topicBundleLoadedAt = previousBundleLoadedAt || 0;
+        safeRegistryState.cachedTopicBundle = null;
+      }
+    }
+
+    function applyKafkaTopics(payload, options = {}) {
+      if (!usesKafkaWorkflow) {
+        return { ok: false, reason: 'unsupported' };
+      }
+
+      const { cache = false } = options || {};
+      storeRegistryTopicsFromResponse(payload, { cache });
+      return { ok: true, data: payload };
+    }
+
+    async function fetchKafkaTopicCatalogue({ propertiesText: overrideProperties } = {}) {
+      if (!usesKafkaWorkflow) {
+        return { ok: false, reason: 'unsupported' };
+      }
+
+      if (!apiEndpoints.topics) {
+        return { ok: false, reason: 'missing-endpoint' };
+      }
+
+      const candidateText = (() => {
+        if (typeof overrideProperties === 'string' && overrideProperties.trim()) {
+          return overrideProperties;
+        }
+        if (typeof safeRegistryState.propertiesText === 'string') {
+          return safeRegistryState.propertiesText;
+        }
+        return '';
+      })();
+
+      if (!candidateText || !candidateText.trim()) {
+        return { ok: false, reason: 'missing-properties' };
+      }
+
+      try {
+        const res = await fetch(apiEndpoints.topics, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ properties: candidateText }),
+        });
+
+        let responseText = '';
+        try {
+          responseText = await res.text();
+        } catch (err) {
+          console.error('Failed to read Kafka topics response body:', err);
+          return { ok: false, reason: 'read-error', error: err };
+        }
+
+        let payload = {};
+        const trimmed = typeof responseText === 'string' ? responseText.trim() : '';
+        if (trimmed) {
+          try {
+            payload = JSON.parse(trimmed);
+          } catch (err) {
+            console.error('Failed to parse Kafka topics response JSON:', err);
+            console.error('Kafka topics response text:', responseText);
+            return { ok: false, reason: 'invalid-json', error: err };
+          }
+        }
+
+        if (!res.ok) {
+          const message =
+            payload && typeof payload === 'object' && payload.error
+              ? payload.error
+              : 'Failed to load Kafka topics.';
+          console.error(message);
+          return { ok: false, reason: 'http', status: res.status, message };
+        }
+
+        if (!payload || typeof payload !== 'object') {
+          return { ok: false, reason: 'invalid-payload' };
+        }
+
+        return { ok: true, data: payload };
+      } catch (err) {
+        console.error('Failed to fetch Kafka topics:', err);
+        return { ok: false, reason: 'network', error: err };
+      }
     }
 
     async function refreshKafkaTopics({ resetTopics = false } = {}) {
@@ -1813,6 +1904,16 @@
       if (bundle) {
         storeRegistryTopicsFromResponse(bundle);
         return { ok: true, data: bundle };
+      }
+
+      const catalogue = await fetchKafkaTopicCatalogue();
+      if (catalogue?.ok) {
+        storeRegistryTopicsFromResponse(catalogue.data, { cache: false });
+        return { ok: true, data: catalogue.data };
+      }
+
+      if (catalogue) {
+        return catalogue;
       }
 
       return { ok: false, reason: 'no-bundle' };
@@ -2224,6 +2325,33 @@
       clearUI();
       resetRegistrySchemaSelect();
       safeRegistryState.selectedSubject = '';
+      if (usesKafkaWorkflow) {
+        resetKafkaTopicSuggestions({ clearInput: true });
+      }
+
+      let topicCatalogueLoaded = false;
+
+      if (usesKafkaWorkflow && apiEndpoints.topics) {
+        setStatus('Fetching Kafka topics…', 'info');
+        const topicCatalogue = await fetchKafkaTopicCatalogue({ propertiesText });
+        if (topicCatalogue?.ok) {
+          applyKafkaTopics(topicCatalogue.data, { cache: false });
+          if (
+            Array.isArray(safeRegistryState.availableTopics) &&
+            safeRegistryState.availableTopics.length > 0
+          ) {
+            topicCatalogueLoaded = true;
+          }
+        } else if (
+          topicCatalogue &&
+          topicCatalogue.reason !== 'unsupported' &&
+          topicCatalogue.reason !== 'missing-endpoint' &&
+          topicCatalogue.reason !== 'missing-properties'
+        ) {
+          console.warn('Kafka topics catalogue request did not succeed.', topicCatalogue);
+        }
+      }
+
       setStatus('Connecting to Schema Registry…', 'info');
 
       try {
@@ -2285,13 +2413,17 @@
         if (usesKafkaWorkflow) {
           if (bundlePayload) {
             resetKafkaTopicSuggestions({ clearInput: false });
-            safeRegistryState.topicBundleLoadedAt = 0;
-            safeRegistryState.cachedTopicBundle = bundlePayload;
+            storeRegistryTopicsFromResponse(bundlePayload, { cache: true });
           } else {
-            safeRegistryState.topicBundleLoadedAt = null;
+            safeRegistryState.topicBundleLoadedAt = 0;
             safeRegistryState.cachedTopicBundle = null;
-            resetKafkaTopicSuggestions({ clearInput: true });
-            if (isKafkaConsumer) {
+            if (
+              (!Array.isArray(safeRegistryState.availableTopics) ||
+                safeRegistryState.availableTopics.length === 0) &&
+              !topicCatalogueLoaded
+            ) {
+              resetKafkaTopicSuggestions({ clearInput: true });
+            } else if (isKafkaConsumer) {
               syncConsumerControls();
             }
           }
@@ -2811,6 +2943,8 @@
       updateSchemaMetadataDisplay,
       resetRegistryWorkflow,
       refreshKafkaTopics,
+      fetchKafkaTopicCatalogue,
+      applyKafkaTopics,
       fetchTopicDetails,
       updateSubjectsForTopic,
       updateClientLoadButtonState,

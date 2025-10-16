@@ -169,6 +169,7 @@ def index():
             "kafka_registry_schema_viewer.list_subject_versions",
             subject="__SUBJECT__",
         ),
+        "topics": url_for("kafka_registry_schema_viewer.list_topics_catalogue"),
         "send": url_for("kafka_producer.api_send"),
     }
 
