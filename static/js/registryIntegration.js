@@ -654,10 +654,7 @@
       }
       safeRegistryState.availableVersions = normalized.slice();
 
-      const incomingDetails = normalizeRegistryVersionDetails(
-        normalizedDetailEntries,
-        normalized
-      );
+      const incomingDetails = normalizeRegistryVersionDetails(normalizedDetailEntries, normalized);
       const merged = mergeRegistryVersionDetails(safeRegistryState.versionDetails, incomingDetails);
       const fallbackDetails = normalized.map((versionNumber) => ({
         version: versionNumber,
