@@ -64,6 +64,9 @@ if str(ROOT) not in sys.path:
 kafka_consumer_module = importlib.import_module("stream_weaver.apps.kafka_consumer")
 kafka_producer_module = importlib.import_module("stream_weaver.apps.kafka_producer")
 topic_mapping_module = importlib.import_module("stream_weaver.apps.topic_mapping")
+kafka_registry_module = importlib.import_module(
+    "stream_weaver.apps.kafka_registry_schema_viewer"
+)
 
 CUSTOMER_AVRO_SCHEMA = {
     "type": "record",
@@ -309,8 +312,10 @@ def test_topic_mapping_uses_structured_identifier_for_cache_keys(monkeypatch):
             self._env = {}
 
         def fetch_topic_partitions(
-            self, topics, *, client_properties=None
+            self, topics=None, *, client_properties=None
         ) -> dict[str, int]:
+            if topics is None:
+                return {}
             return {topic: 1 for topic in topics}
 
     captured_names: list[str | None] = []
@@ -932,6 +937,41 @@ def test_registry_session_upload(client, monkeypatch):
     bundle = payload["topic_bundle"]
     assert bundle is not None
     assert bundle["generic_subjects"] == ["stream-weaver.order-json"]
+
+
+def test_topics_endpoint_returns_catalogue(client, monkeypatch):
+    properties = "bootstrap.servers=broker:9092\nsecurity.protocol=PLAINTEXT\n"
+
+    captured: Dict[str, Any] = {}
+
+    class StubTransport:
+        def __init__(self) -> None:
+            captured["created"] = True
+
+        def fetch_topic_partitions(
+            self, topics=None, *, client_properties=None
+        ) -> Dict[str, int]:
+            captured["client_properties"] = dict(client_properties or {})
+            return {"orders": 3, "payments": 1}
+
+    monkeypatch.setattr(
+        kafka_registry_module,
+        "KafkaTransport",
+        lambda: StubTransport(),
+    )
+
+    response = client.post(
+        "/kafka-registry-schema-viewer/api/topics",
+        json={"properties": properties},
+    )
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["topics"] == ["orders", "payments"]
+    assert payload["topic_partitions"] == {"orders": 3, "payments": 1}
+    assert "generated_at" in payload
+    assert captured.get("created")
+    assert captured["client_properties"]["bootstrap.servers"] == "broker:9092"
 
 
 def test_registry_viewer_load(client, registry_session_id):

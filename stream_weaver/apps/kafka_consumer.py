@@ -1889,6 +1889,7 @@ def index():
             "kafka_registry_schema_viewer.list_subject_versions",
             subject="__SUBJECT__",
         ),
+        "topics": safe_url("kafka_registry_schema_viewer.list_topics_catalogue"),
         "send": safe_url("kafka_producer.api_send"),
         "subscribe": safe_url("kafka_consumer.api_subscribe"),
         "unsubscribe": safe_url("kafka_consumer.api_unsubscribe"),
