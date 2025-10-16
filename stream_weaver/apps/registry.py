@@ -177,14 +177,12 @@ _CONFLUENT_CLIENT_ALLOWED_KEYS = {
     "ssl.certificate.location",
     "ssl.key.location",
     "ssl.key.password",
-    * _CONFLUENT_NUMERIC_CLIENT_KEYS,
-    * _BEARER_CLIENT_PROPERTY_KEYS,
+    *_CONFLUENT_NUMERIC_CLIENT_KEYS,
+    *_BEARER_CLIENT_PROPERTY_KEYS,
 }
 
 
-def _parse_numeric_client_properties(
-    properties: Mapping[str, Any]
-) -> Dict[str, int]:
+def _parse_numeric_client_properties(properties: Mapping[str, Any]) -> Dict[str, int]:
     """Return parsed integer overrides for recognised numeric client keys."""
 
     parsed: Dict[str, int] = {}
