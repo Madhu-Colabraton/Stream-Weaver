@@ -126,8 +126,8 @@ _DEFAULT_SCHEMA_REGISTRY_CLIENT_CONFIG: Dict[str, int] = {
     "retries.max.wait.ms": 30000,
 }
 
-_NUMERIC_SCHEMA_REGISTRY_PROPERTY_KEYS: Tuple[str, ...] = (
-    tuple(_DEFAULT_SCHEMA_REGISTRY_CLIENT_CONFIG.keys())
+_NUMERIC_SCHEMA_REGISTRY_PROPERTY_KEYS: Tuple[str, ...] = tuple(
+    _DEFAULT_SCHEMA_REGISTRY_CLIENT_CONFIG.keys()
 )
 
 _BOOLEAN_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = ("schema.registry.url.randomize",)

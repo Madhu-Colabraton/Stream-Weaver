@@ -27,8 +27,8 @@ from .registry import (
     parse_properties,
 )
 from .session_helpers import extract_session_id
-from .utils import convert_app_properties_payload
 from .transports import KafkaTransport
+from .utils import convert_app_properties_payload
 from .workflows import ProducerWorkflow
 
 kafka_producer = Blueprint("kafka_producer", __name__, url_prefix="/kafka-producer")
