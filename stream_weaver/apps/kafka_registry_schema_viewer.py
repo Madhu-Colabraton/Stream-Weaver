@@ -1,4 +1,9 @@
-"""Stream-Weaver Kafka-Schema-Registry-Viewer (App B)."""
+"""Stream-Weaver Kafka-Schema-Registry-Viewer (App B).
+
+This module uses the shared :mod:`tmpSchemas` cache maintained by
+``SESSION_STORE`` alongside the producer and consumer apps so they remain in
+sync when running together.
+"""
 
 from __future__ import annotations
 

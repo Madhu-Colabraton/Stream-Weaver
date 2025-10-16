@@ -1,4 +1,9 @@
-"""Stream-Weaver Kafka-Producer (App C)."""
+"""Stream-Weaver Kafka-Producer (App C).
+
+The producer shares the :mod:`tmpSchemas` cache directory managed by
+``SESSION_STORE`` with the consumer and viewer modules so resolved schemas are
+reused when the applications run concurrently.
+"""
 
 from __future__ import annotations
 
