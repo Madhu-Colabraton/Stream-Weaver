@@ -172,6 +172,11 @@ def test_session_numeric_client_properties_are_integers(
             "max.retries": "4",
             "retries.wait.ms": "2000",
             "retries.max.wait.ms": "3000",
+            "http.connect.timeout.ms": "150000",
+            "http.read.timeout.ms": "210000",
+            "schema.registry.url.randomize": "true",
+            "bootstrap.servers": "ignore-me",
+            "client.id": "ignored",
         },
         session_store=DummyStore(),
     )
@@ -185,16 +190,37 @@ def test_session_numeric_client_properties_are_integers(
         "max.retries",
         "retries.wait.ms",
         "retries.max.wait.ms",
+        "http.connect.timeout.ms",
+        "http.read.timeout.ms",
     ):
         assert isinstance(effective_config[key], int)
 
     assert effective_config["max.retries"] == 4
     assert effective_config["retries.wait.ms"] == 2000
     assert effective_config["retries.max.wait.ms"] == 3000
+    assert effective_config["http.connect.timeout.ms"] == 150000
+    assert effective_config["http.read.timeout.ms"] == 210000
+    assert effective_config["schema.registry.url.randomize"] is True
 
     assert client_config["max.retries"] == 4
     assert client_config["retries.wait.ms"] == 2000
     assert client_config["retries.max.wait.ms"] == 3000
+    assert client_config["http.connect.timeout.ms"] == 150000
+    assert client_config["http.read.timeout.ms"] == 210000
+    assert client_config["schema.registry.url.randomize"] is True
+
+    expected_keys = {
+        "url",
+        "basic.auth.user.info",
+        "max.retries",
+        "retries.wait.ms",
+        "retries.max.wait.ms",
+        "http.connect.timeout.ms",
+        "http.read.timeout.ms",
+        "schema.registry.url.randomize",
+    }
+    assert set(effective_config.keys()) == expected_keys
+    assert set(client_config.keys()) == expected_keys
 
 
 def test_session_numeric_client_property_validation(
@@ -286,9 +312,10 @@ def test_session_filters_unrecognized_client_properties(
 
     assert "schema.registry.url" not in confluent_config
     assert "bootstrap.servers" not in confluent_config
-    assert confluent_config["basic.auth.credentials.source"] == "USER_INFO"
+    assert "basic.auth.credentials.source" not in confluent_config
     assert "client.id" not in confluent_config
-    assert "http.connect.timeout.ms" not in confluent_config
+    assert confluent_config["http.connect.timeout.ms"] == 1800
+    assert confluent_config["http.read.timeout.ms"] == 180_000
     assert confluent_config["url"] == "https://registry"
     assert confluent_config["basic.auth.user.info"] == "alice:secret"
     assert confluent_config["max.retries"] == 7

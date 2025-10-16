@@ -120,65 +120,54 @@ class SchemaRegistryConfigError(ValueError):
     """Raised when the uploaded client properties cannot be parsed."""
 
 
-_DEFAULT_CLIENT_TIMEOUT_CONFIG: Dict[str, int] = {
-    # Match the default behaviour in confluent_kafka's Schema Registry client
-    # so Stream-Weaver keeps the same retry cadence when no overrides are
-    # supplied.
-    "max.retries": 3,
-    "retries.wait.ms": 1000,
-    "retries.max.wait.ms": 20000,
+_DEFAULT_CLIENT_CONFIG: Dict[str, int] = {
+    "max.retries": 10,
+    "retries.wait.ms": 2000,
+    "retries.max.wait.ms": 30000,
+    "http.connect.timeout.ms": 120_000,
+    "http.read.timeout.ms": 180_000,
 }
 
-_NUMERIC_CLIENT_PROPERTY_KEYS = tuple(_DEFAULT_CLIENT_TIMEOUT_CONFIG.keys())
+_NUMERIC_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = tuple(_DEFAULT_CLIENT_CONFIG.keys())
 
-_BEARER_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = (
-    "bearer.auth.credentials.source",
-    "bearer.auth.logical.cluster",
-    "bearer.auth.identity.pool.id",
-    "bearer.auth.client.id",
-    "bearer.auth.client.secret",
-    "bearer.auth.scope",
-    "bearer.auth.issuer.endpoint.url",
-    "bearer.auth.token",
-    "bearer.auth.custom.provider.function",
-    "bearer.auth.custom.provider.config",
+_BOOLEAN_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = (
+    "schema.registry.url.randomize",
 )
 
-_CLIENT_PROPERTY_PASSTHROUGH_KEYS: Tuple[str, ...] = (
+_CLIENT_CONFIG_ALLOWED_KEYS: Tuple[str, ...] = (
+    "url",
     "basic.auth.user.info",
-    "basic.auth.credentials.source",
-    "client.id",
-    "proxy",
-    "timeout",
-    "cache.capacity",
-    "cache.latest.ttl.sec",
-    "ssl.ca.location",
-    "ssl.certificate.location",
-    "ssl.key.location",
-    "ssl.key.password",
-) + _BEARER_CLIENT_PROPERTY_KEYS
-
-_CONFLUENT_NUMERIC_CLIENT_KEYS: Tuple[str, ...] = (
     "max.retries",
     "retries.wait.ms",
     "retries.max.wait.ms",
+    "http.connect.timeout.ms",
+    "http.read.timeout.ms",
+    "schema.registry.url.randomize",
 )
 
-_CONFLUENT_CLIENT_ALLOWED_KEYS = {
-    "url",
-    "basic.auth.user.info",
+_KAFKA_ONLY_CLIENT_PROPERTIES: Tuple[str, ...] = (
+    "bootstrap.servers",
+    "security.protocol",
+    "sasl.mechanisms",
+    "sasl.username",
+    "sasl.password",
+    "session.timeout.ms",
+    "group.id",
+    "group_id",
+    "auto_offset_reset",
+    "enable_auto_commit",
+    "heartbeat_interval_ms",
+    "session_timeout_ms",
+    "max_poll_interval_ms",
+    "max_poll_records",
+    "confluent.schema.registry.data.contract.enable",
+)
+
+_REDUNDANT_CLIENT_PROPERTIES: Tuple[str, ...] = (
+    "schema.registry.url",
+    "schema.registry.basic.auth.user.info",
     "basic.auth.credentials.source",
-    "proxy",
-    "timeout",
-    "cache.capacity",
-    "cache.latest.ttl.sec",
-    "ssl.ca.location",
-    "ssl.certificate.location",
-    "ssl.key.location",
-    "ssl.key.password",
-    *_CONFLUENT_NUMERIC_CLIENT_KEYS,
-    *_BEARER_CLIENT_PROPERTY_KEYS,
-}
+)
 
 
 def _parse_numeric_client_properties(properties: Mapping[str, Any]) -> Dict[str, int]:
@@ -205,13 +194,45 @@ def _parse_numeric_client_properties(properties: Mapping[str, Any]) -> Dict[str,
     return parsed
 
 
+def _parse_boolean_client_properties(properties: Mapping[str, Any]) -> Dict[str, bool]:
+    """Return parsed boolean overrides for recognised client keys."""
+
+    parsed: Dict[str, bool] = {}
+    for key in _BOOLEAN_CLIENT_PROPERTY_KEYS:
+        if key not in properties:
+            continue
+
+        raw_value = properties[key]
+        if isinstance(raw_value, bool):
+            parsed[key] = raw_value
+            continue
+
+        if isinstance(raw_value, str):
+            lowered = raw_value.strip().lower()
+            if lowered in {"true", "1", "yes", "on"}:
+                parsed[key] = True
+                continue
+            if lowered in {"false", "0", "no", "off"}:
+                parsed[key] = False
+                continue
+
+        raise SchemaRegistryConfigError(
+            f"Schema Registry property '{key}' must be a boolean value."
+        )
+
+    return parsed
+
+
 def _filter_confluent_client_config(config: Mapping[str, Any]) -> Dict[str, Any]:
     """Return a mapping containing only keys accepted by the client library."""
 
     return {
         key: value
         for key, value in config.items()
-        if key in _CONFLUENT_CLIENT_ALLOWED_KEYS and value is not None
+        if key in _CLIENT_CONFIG_ALLOWED_KEYS
+        and key not in _KAFKA_ONLY_CLIENT_PROPERTIES
+        and key not in _REDUNDANT_CLIENT_PROPERTIES
+        and value is not None
     }
 
 
@@ -839,25 +860,21 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
         settings: RegistrySettings,
         client_properties: Mapping[str, str],
     ) -> Dict[str, Any]:
-        config: Dict[str, Any] = dict(_DEFAULT_CLIENT_TIMEOUT_CONFIG)
+        config: Dict[str, Any] = {"url": settings.url.rstrip("/")}
+        config.update(_DEFAULT_CLIENT_CONFIG)
+
         numeric_overrides = _parse_numeric_client_properties(client_properties)
         if numeric_overrides:
             config.update(numeric_overrides)
-        for key in _CLIENT_PROPERTY_PASSTHROUGH_KEYS:
-            if key in client_properties:
-                value = client_properties[key]
-                if value is not None:
-                    config[key] = value
-        config["url"] = settings.url.rstrip("/")
+
+        boolean_overrides = _parse_boolean_client_properties(client_properties)
+        if boolean_overrides:
+            config.update(boolean_overrides)
+
         if settings.auth:
             username, password = settings.auth
-            config.setdefault("basic.auth.user.info", f"{username}:{password}")
-            config.setdefault(
-                "basic.auth.credentials.source", settings.credentials_source
-            )
-        if settings.client_id:
-            config.setdefault("client.id", settings.client_id)
-        return config
+            config["basic.auth.user.info"] = f"{username}:{password}"
+        return _filter_confluent_client_config(config)
 
     def _registered_schema_to_payload(self, registered: Any) -> Mapping[str, Any]:
         schema = registered.schema
