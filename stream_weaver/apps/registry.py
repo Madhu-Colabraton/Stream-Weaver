@@ -124,10 +124,6 @@ _DEFAULT_CLIENT_CONFIG: Dict[str, int] = {
     "max.retries": 10,
     "retries.wait.ms": 2000,
     "retries.max.wait.ms": 30000,
-    "http.connect.timeout.ms": 120_000,
-```    "http.connect.timeout.ms": 120000,
-    "http.read.timeout.ms": 180_000,
-```http.read.timeout.ms": 180000,
 }
 
 _NUMERIC_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = tuple(_DEFAULT_CLIENT_CONFIG.keys())
@@ -140,9 +136,30 @@ _CLIENT_CONFIG_ALLOWED_KEYS: Tuple[str, ...] = (
     "max.retries",
     "retries.wait.ms",
     "retries.max.wait.ms",
-    "http.connect.timeout.ms",
-    "http.read.timeout.ms",
-    "schema.registry.url.randomize",
+)
+
+_KAFKA_ONLY_CLIENT_PROPERTIES: Tuple[str, ...] = (
+    "bootstrap.servers",
+    "security.protocol",
+    "sasl.mechanisms",
+    "sasl.username",
+    "sasl.password",
+    "session.timeout.ms",
+    "group.id",
+    "group_id",
+    "auto_offset_reset",
+    "enable_auto_commit",
+    "heartbeat_interval_ms",
+    "session_timeout_ms",
+    "max_poll_interval_ms",
+    "max_poll_records",
+    "confluent.schema.registry.data.contract.enable",
+)
+
+_REDUNDANT_CLIENT_PROPERTIES: Tuple[str, ...] = (
+    "schema.registry.url",
+    "schema.registry.basic.auth.user.info",
+    "basic.auth.credentials.source",
 )
 
 
@@ -205,7 +222,10 @@ def _filter_confluent_client_config(config: Mapping[str, Any]) -> Dict[str, Any]
     return {
         key: value
         for key, value in config.items()
-        if key in _CLIENT_CONFIG_ALLOWED_KEYS and value is not None
+        if key in _CLIENT_CONFIG_ALLOWED_KEYS
+        and key not in _KAFKA_ONLY_CLIENT_PROPERTIES
+        and key not in _REDUNDANT_CLIENT_PROPERTIES
+        and value is not None
     }
 
 
@@ -847,7 +867,7 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
         if settings.auth:
             username, password = settings.auth
             config["basic.auth.user.info"] = f"{username}:{password}"
-        return config
+        return _filter_confluent_client_config(config)
 
     def _registered_schema_to_payload(self, registered: Any) -> Mapping[str, Any]:
         schema = registered.schema
