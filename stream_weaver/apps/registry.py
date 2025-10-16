@@ -124,7 +124,6 @@ _DEFAULT_CLIENT_CONFIG: Dict[str, int] = {
     "max.retries": 10,
     "retries.wait.ms": 2000,
     "retries.max.wait.ms": 30000,
-    "http.connect.timeout.ms": 120_000,
 }
 
 _NUMERIC_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = tuple(_DEFAULT_CLIENT_CONFIG.keys())
@@ -137,9 +136,6 @@ _CLIENT_CONFIG_ALLOWED_KEYS: Tuple[str, ...] = (
     "max.retries",
     "retries.wait.ms",
     "retries.max.wait.ms",
-    "http.connect.timeout.ms",
-    "http.read.timeout.ms",
-    "schema.registry.url.randomize",
 )
 
 _KAFKA_ONLY_CLIENT_PROPERTIES: Tuple[str, ...] = (
