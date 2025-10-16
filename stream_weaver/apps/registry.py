@@ -128,9 +128,7 @@ _DEFAULT_CLIENT_CONFIG: Dict[str, int] = {
     "http.read.timeout.ms": 180000,
 }
 
-_NUMERIC_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = (
-    tuple(_DEFAULT_CLIENT_CONFIG.keys())
-)
+_NUMERIC_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = tuple(_DEFAULT_CLIENT_CONFIG.keys())
 
 _BOOLEAN_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = ("schema.registry.url.randomize",)
 

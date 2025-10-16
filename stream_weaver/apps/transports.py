@@ -677,9 +677,13 @@ class KafkaTransport:
                 partition_counts.update(extracted)
 
             if not fetch_all:
-                missing = [topic for topic in remaining if topic not in partition_counts]
+                missing = [
+                    topic for topic in remaining if topic not in partition_counts
+                ]
                 for topic in missing:
-                    topic_metadata = self._invoke_list_topics(list_topics_fn, topic=topic)
+                    topic_metadata = self._invoke_list_topics(
+                        list_topics_fn, topic=topic
+                    )
                     if topic_metadata is None:
                         continue
                     extracted = self._extract_partition_counts_from_metadata(
