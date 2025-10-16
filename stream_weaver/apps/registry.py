@@ -134,9 +134,7 @@ _DEFAULT_CLIENT_TIMEOUT_CONFIG: Dict[str, int] = {
 _NUMERIC_CLIENT_PROPERTY_KEYS = tuple(_DEFAULT_CLIENT_TIMEOUT_CONFIG.keys())
 
 
-def _parse_numeric_client_properties(
-    properties: Mapping[str, Any]
-) -> Dict[str, int]:
+def _parse_numeric_client_properties(properties: Mapping[str, Any]) -> Dict[str, int]:
     """Return parsed integer overrides for recognised numeric client keys."""
 
     parsed: Dict[str, int] = {}
