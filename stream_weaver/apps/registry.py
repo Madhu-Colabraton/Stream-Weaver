@@ -120,69 +120,30 @@ class SchemaRegistryConfigError(ValueError):
     """Raised when the uploaded client properties cannot be parsed."""
 
 
-_DEFAULT_CLIENT_TIMEOUT_CONFIG: Dict[str, int] = {
-    # Match the default behaviour in confluent_kafka's Schema Registry client
-    # so Stream-Weaver keeps the same retry cadence when no overrides are
-    # supplied.
-    "max.retries": 3,
-    "retries.wait.ms": 1000,
-    "retries.max.wait.ms": 20000,
-}
-
-_DEFAULT_HTTP_TIMEOUT_CONFIG: Dict[str, int] = {
+_DEFAULT_CLIENT_CONFIG: Dict[str, int] = {
+    "max.retries": 10,
+    "retries.wait.ms": 2000,
+    "retries.max.wait.ms": 30000,
     "http.connect.timeout.ms": 120_000,
     "http.read.timeout.ms": 180_000,
 }
 
-_NUMERIC_CLIENT_PROPERTY_KEYS = tuple(_DEFAULT_CLIENT_TIMEOUT_CONFIG.keys())
-_HTTP_TIMEOUT_PROPERTY_KEYS = tuple(_DEFAULT_HTTP_TIMEOUT_CONFIG.keys())
+_NUMERIC_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = tuple(_DEFAULT_CLIENT_CONFIG.keys())
 
-_BEARER_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = (
-    "bearer.auth.credentials.source",
-    "bearer.auth.logical.cluster",
-    "bearer.auth.identity.pool.id",
-    "bearer.auth.client.id",
-    "bearer.auth.client.secret",
-    "bearer.auth.scope",
-    "bearer.auth.issuer.endpoint.url",
-    "bearer.auth.token",
-    "bearer.auth.custom.provider.function",
-    "bearer.auth.custom.provider.config",
+_BOOLEAN_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = (
+    "schema.registry.url.randomize",
 )
 
-_CLIENT_PROPERTY_PASSTHROUGH_KEYS: Tuple[str, ...] = (
+_CLIENT_CONFIG_ALLOWED_KEYS: Tuple[str, ...] = (
+    "url",
     "basic.auth.user.info",
-    "client.id",
-    "proxy",
-    "timeout",
-    "cache.capacity",
-    "cache.latest.ttl.sec",
-    "ssl.ca.location",
-    "ssl.certificate.location",
-    "ssl.key.location",
-    "ssl.key.password",
-) + _BEARER_CLIENT_PROPERTY_KEYS
-
-_CONFLUENT_NUMERIC_CLIENT_KEYS: Tuple[str, ...] = (
     "max.retries",
     "retries.wait.ms",
     "retries.max.wait.ms",
+    "http.connect.timeout.ms",
+    "http.read.timeout.ms",
+    "schema.registry.url.randomize",
 )
-
-_CONFLUENT_CLIENT_ALLOWED_KEYS = {
-    "url",
-    "basic.auth.user.info",
-    "proxy",
-    "timeout",
-    "cache.capacity",
-    "cache.latest.ttl.sec",
-    "ssl.ca.location",
-    "ssl.certificate.location",
-    "ssl.key.location",
-    "ssl.key.password",
-    *_CONFLUENT_NUMERIC_CLIENT_KEYS,
-    *_BEARER_CLIENT_PROPERTY_KEYS,
-}
 
 
 def _parse_numeric_client_properties(properties: Mapping[str, Any]) -> Dict[str, int]:
@@ -209,55 +170,33 @@ def _parse_numeric_client_properties(properties: Mapping[str, Any]) -> Dict[str,
     return parsed
 
 
-def _parse_http_timeout_properties(properties: Mapping[str, Any]) -> Dict[str, int]:
-    """Return parsed integer overrides for recognised HTTP timeout keys."""
+def _parse_boolean_client_properties(properties: Mapping[str, Any]) -> Dict[str, bool]:
+    """Return parsed boolean overrides for recognised client keys."""
 
-    parsed: Dict[str, int] = {}
-    for key in _HTTP_TIMEOUT_PROPERTY_KEYS:
+    parsed: Dict[str, bool] = {}
+    for key in _BOOLEAN_CLIENT_PROPERTY_KEYS:
         if key not in properties:
             continue
 
         raw_value = properties[key]
-        if isinstance(raw_value, str):
-            candidate: Any = raw_value.strip()
-        else:
-            candidate = raw_value
+        if isinstance(raw_value, bool):
+            parsed[key] = raw_value
+            continue
 
-        try:
-            parsed[key] = int(candidate)
-        except (TypeError, ValueError) as exc:
-            raise SchemaRegistryConfigError(
-                f"Schema Registry property '{key}' must be an integer value."
-            ) from exc
+        if isinstance(raw_value, str):
+            lowered = raw_value.strip().lower()
+            if lowered in {"true", "1", "yes", "on"}:
+                parsed[key] = True
+                continue
+            if lowered in {"false", "0", "no", "off"}:
+                parsed[key] = False
+                continue
+
+        raise SchemaRegistryConfigError(
+            f"Schema Registry property '{key}' must be a boolean value."
+        )
 
     return parsed
-
-
-def _build_http_timeout(timeout_config: Mapping[str, int]) -> Any:
-    """Build the timeout object passed to the Confluent client."""
-
-    connect_ms = timeout_config.get("http.connect.timeout.ms")
-    read_ms = timeout_config.get("http.read.timeout.ms")
-
-    if connect_ms is None and read_ms is None:
-        return None
-
-    connect_s = (connect_ms or 0) / 1000.0
-    read_s = (read_ms or 0) / 1000.0
-
-    try:  # pragma: no cover - exercised when httpx is installed
-        import httpx
-
-        return httpx.Timeout(
-            connect=connect_s or None,
-            read=read_s or None,
-            write=read_s or None,
-        )
-    except ImportError:  # pragma: no cover - httpx optional dependency in tests
-        # Fall back to the most conservative timeout (the largest value) so the
-        # client still benefits from the extended defaults even when httpx is
-        # unavailable in the test environment.
-        return max(connect_s, read_s)
 
 
 def _filter_confluent_client_config(config: Mapping[str, Any]) -> Dict[str, Any]:
@@ -266,7 +205,7 @@ def _filter_confluent_client_config(config: Mapping[str, Any]) -> Dict[str, Any]
     return {
         key: value
         for key, value in config.items()
-        if key in _CONFLUENT_CLIENT_ALLOWED_KEYS and value is not None
+        if key in _CLIENT_CONFIG_ALLOWED_KEYS and value is not None
     }
 
 
@@ -894,30 +833,20 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
         settings: RegistrySettings,
         client_properties: Mapping[str, str],
     ) -> Dict[str, Any]:
-        config: Dict[str, Any] = dict(_DEFAULT_CLIENT_TIMEOUT_CONFIG)
+        config: Dict[str, Any] = {"url": settings.url.rstrip("/")}
+        config.update(_DEFAULT_CLIENT_CONFIG)
+
         numeric_overrides = _parse_numeric_client_properties(client_properties)
         if numeric_overrides:
             config.update(numeric_overrides)
 
-        timeout_config: Dict[str, int] = dict(_DEFAULT_HTTP_TIMEOUT_CONFIG)
-        timeout_overrides = _parse_http_timeout_properties(client_properties)
-        if timeout_overrides:
-            timeout_config.update(timeout_overrides)
-        timeout_value = _build_http_timeout(timeout_config)
-        if timeout_value is not None:
-            config["timeout"] = timeout_value
+        boolean_overrides = _parse_boolean_client_properties(client_properties)
+        if boolean_overrides:
+            config.update(boolean_overrides)
 
-        for key in _CLIENT_PROPERTY_PASSTHROUGH_KEYS:
-            if key in client_properties:
-                value = client_properties[key]
-                if value is not None:
-                    config[key] = value
-        config["url"] = settings.url.rstrip("/")
         if settings.auth:
             username, password = settings.auth
-            config.setdefault("basic.auth.user.info", f"{username}:{password}")
-        if settings.client_id:
-            config.setdefault("client.id", settings.client_id)
+            config["basic.auth.user.info"] = f"{username}:{password}"
         return config
 
     def _registered_schema_to_payload(self, registered: Any) -> Mapping[str, Any]:
