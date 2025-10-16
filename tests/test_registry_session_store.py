@@ -55,7 +55,7 @@ class DummyClient:
 @pytest.fixture
 def store(tmp_path: Path) -> SchemaRegistrySessionStore:
     store = SchemaRegistrySessionStore(schema_cache_dir=tmp_path / "tmpSchemas")
-    store.tmp_schemas_dir.mkdir(parents=True, exist_ok=True)
+    store.schema_cache_dir.mkdir(parents=True, exist_ok=True)
     return store
 
 
@@ -64,7 +64,7 @@ def test_schema_cache_creation_and_update(store: SchemaRegistrySessionStore) -> 
     cache = store.get_schema_cache(identifier)
     assert cache.subjects is None
 
-    schema_file = store.tmp_schemas_dir / "subject-1.json"
+    schema_file = store.schema_cache_dir / "subject-1.json"
     schema_file.write_text(json.dumps({"type": "string"}))
 
     def updater(registry_cache):
@@ -115,7 +115,7 @@ def test_shutdown_closes_clients_and_clears_cache(store: SchemaRegistrySessionSt
 
     store.acquire_registry_client(identifier, lambda: client)
 
-    schema_file = store.tmp_schemas_dir / "subject-1.json"
+    schema_file = store.schema_cache_dir / "subject-1.json"
     schema_file.write_text("{}")
 
     def updater(registry_cache):
@@ -127,7 +127,7 @@ def test_shutdown_closes_clients_and_clears_cache(store: SchemaRegistrySessionSt
     store.shutdown()
 
     assert client.closed
-    assert not store.tmp_schemas_dir.exists()
+    assert not store.schema_cache_dir.exists()
     assert not schema_file.exists()
 
 
@@ -183,17 +183,11 @@ def test_session_numeric_client_properties_are_integers(
     finally:
         session.close()
 
-    for key in (
-        "http.connect.timeout.ms",
-        "http.read.timeout.ms",
-        "max.retries",
-        "retries.wait.ms",
-        "retries.max.wait.ms",
-    ):
+    for key in ("max.retries", "retries.wait.ms", "retries.max.wait.ms"):
         assert isinstance(effective_config[key], int)
 
-    assert effective_config["http.connect.timeout.ms"] == 1500
-    assert effective_config["http.read.timeout.ms"] == 2500
+    assert "http.connect.timeout.ms" not in effective_config
+    assert "http.read.timeout.ms" not in effective_config
     assert effective_config["max.retries"] == 4
     assert effective_config["retries.wait.ms"] == 2000
     assert effective_config["retries.max.wait.ms"] == 3000
@@ -294,7 +288,7 @@ def test_session_filters_unrecognized_client_properties(
 
     assert "schema.registry.url" not in confluent_config
     assert "bootstrap.servers" not in confluent_config
-    assert "basic.auth.credentials.source" not in confluent_config
+    assert confluent_config["basic.auth.credentials.source"] == "USER_INFO"
     assert "client.id" not in confluent_config
     assert "http.connect.timeout.ms" not in confluent_config
     assert confluent_config["url"] == "https://registry"
