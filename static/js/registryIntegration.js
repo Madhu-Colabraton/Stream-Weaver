@@ -737,9 +737,9 @@
           return safeRegistryState.selectedVersion;
         }
         if (defaultToLatest && latestVersion !== null && latestVersion !== undefined) {
+        if (defaultToLatest && latestVersion !== null) {
           return String(latestVersion);
         }
-        return '';
       })();
 
       const normalizedDesired =
