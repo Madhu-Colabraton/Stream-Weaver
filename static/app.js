@@ -3012,8 +3012,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
           (typeof meta.kind === 'string' ? meta.kind : null));
       const hasId = rawId !== undefined && rawId !== null && rawId !== '';
       const hasVersion = rawVersion !== undefined && rawVersion !== null && rawVersion !== '';
-      const normalizedType =
-        typeof rawType === 'string' && rawType.trim() ? rawType.trim() : '';
+      const normalizedType = typeof rawType === 'string' && rawType.trim() ? rawType.trim() : '';
       const hasType = Boolean(normalizedType);
       const idLabel = hasId ? rawId : 'Not available';
       const versionLabel = hasVersion ? rawVersion : 'Not available';
@@ -5150,9 +5149,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
             ? safeRegistryState.availableVersions[safeRegistryState.availableVersions.length - 1]
             : null;
         const normalizedDesired =
-          desired === 'latest' && latestVersion !== null
-            ? String(latestVersion)
-            : desired;
+          desired === 'latest' && latestVersion !== null ? String(latestVersion) : desired;
         if (detailFromMetadata) {
           populateRegistrySchemaSelectWithVersions(safeRegistryState.availableVersions.slice(), {
             selected: normalizedDesired,
@@ -5335,9 +5332,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
 
           let selectedVersion = registrySchemaSelect.value || '';
           const latestVersion =
-            result.versions.length > 0
-              ? result.versions[result.versions.length - 1]
-              : undefined;
+            result.versions.length > 0 ? result.versions[result.versions.length - 1] : undefined;
           if (!selectedVersion && latestVersion !== undefined) {
             selectedVersion = String(latestVersion);
           }
