@@ -122,18 +122,40 @@
       const normalizedText = typeof text === 'string' ? text.trim().toLowerCase() : '';
       safeRegistryState.subjectFilterText = normalizedText;
       const options = Array.from(registrySubjectSelect.options || []);
+      const showOption = (option) => {
+        if (!option) return;
+        option.hidden = false;
+        option.setAttribute('aria-hidden', 'false');
+        if (option.dataset && option.dataset.filteredOut) {
+          delete option.dataset.filteredOut;
+        }
+        if (option.style && typeof option.style.display === 'string') {
+          option.style.display = '';
+        }
+      };
+      const hideOption = (option) => {
+        if (!option) return;
+        option.hidden = true;
+        option.setAttribute('aria-hidden', 'true');
+        if (option.dataset) {
+          option.dataset.filteredOut = 'true';
+        }
+        if (option.style && typeof option.style.display === 'string') {
+          option.style.display = 'none';
+        }
+      };
       options.forEach((option, index) => {
         if (!option) return;
         if (index === 0) {
-          option.hidden = false;
+          showOption(option);
           return;
         }
         const label = option.textContent || option.value || '';
         const matches = !normalizedText || label.toLowerCase().includes(normalizedText);
-        if (!matches && option.selected) {
-          option.hidden = false;
+        if (matches || option.selected) {
+          showOption(option);
         } else {
-          option.hidden = !matches;
+          hideOption(option);
         }
       });
     }
@@ -615,18 +637,35 @@
       { selected, defaultToLatest = false, details } = {}
     ) {
       if (!registrySchemaSelect) return;
-      const normalized = normalizeRegistryVersions(versions);
+      const normalizedFromVersions = normalizeRegistryVersions(versions);
+      const normalizedDetailEntries = normalizeRegistryVersionDetails(details, []);
+      const detailVersionNumbers = normalizeRegistryVersions(
+        normalizedDetailEntries
+          .map((entry) => (entry && typeof entry.version === 'number' ? entry.version : null))
+          .filter((value) => typeof value === 'number' && Number.isFinite(value))
+      );
+      let normalized = normalizedFromVersions;
+      if (!normalized.length && detailVersionNumbers.length) {
+        normalized = detailVersionNumbers;
+      }
       safeRegistryState.availableVersions = normalized.slice();
 
-      const incomingDetails = normalizeRegistryVersionDetails(details, normalized);
-      const merged = mergeRegistryVersionDetails(safeRegistryState.versionDetails, incomingDetails);
-      const fallbackDetails = normalized.map((versionNumber) => ({
-        version: versionNumber,
-      }));
-      const finalDetails = mergeRegistryVersionDetails(merged, fallbackDetails).filter((detail) =>
-        normalized.includes(detail.version)
-      );
-      safeRegistryState.versionDetails = finalDetails;
+      const incomingDetails = normalizeRegistryVersionDetails(normalizedDetailEntries, normalized);
+      if (normalized.length === 0) {
+        safeRegistryState.versionDetails = incomingDetails.length ? incomingDetails : [];
+      } else {
+        const merged = mergeRegistryVersionDetails(
+          safeRegistryState.versionDetails,
+          incomingDetails
+        );
+        const fallbackDetails = normalized.map((versionNumber) => ({
+          version: versionNumber,
+        }));
+        const finalDetails = mergeRegistryVersionDetails(merged, fallbackDetails).filter((detail) =>
+          normalized.includes(detail.version)
+        );
+        safeRegistryState.versionDetails = finalDetails;
+      }
 
       registrySchemaSelect.innerHTML = '';
       const placeholder = document.createElement('option');
@@ -643,7 +682,7 @@
       }
 
       const detailMap = new Map();
-      finalDetails.forEach((detail) => {
+      safeRegistryState.versionDetails.forEach((detail) => {
         detailMap.set(String(detail.version), detail);
       });
 
@@ -785,7 +824,7 @@
           return { ok: false, versions: [], details: [], error: message };
         }
 
-        const versions = normalizeRegistryVersions(data?.versions);
+        let versions = normalizeRegistryVersions(data?.versions);
         const detailSource =
           data &&
           (data.version_details ??
@@ -793,8 +832,17 @@
             data.version_metadata ??
             data.versionMetadata ??
             data.schemas);
-        const details = normalizeRegistryVersionDetails(detailSource, versions);
-        if (versions.length === 0) {
+        let details = normalizeRegistryVersionDetails(detailSource, versions);
+        if (!versions.length && details.length) {
+          const derivedVersions = normalizeRegistryVersions(
+            details.map((entry) => (entry ? entry.version : null))
+          );
+          if (derivedVersions.length) {
+            versions = derivedVersions;
+            details = normalizeRegistryVersionDetails(details, versions);
+          }
+        }
+        if (versions.length === 0 && details.length === 0) {
           setStatus(`No schemas available for “${subject}”.`, 'info');
         }
         return { ok: true, versions, details };

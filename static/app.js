@@ -2879,18 +2879,44 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       const normalizedText = typeof text === 'string' ? text.trim().toLowerCase() : '';
       safeRegistryState.subjectFilterText = normalizedText;
       const options = Array.from(registrySubjectSelect.options || []);
+      const showOption = (option) => {
+        if (!option) return;
+        option.hidden = false;
+        option.setAttribute('aria-hidden', 'false');
+        if (option.dataset && option.dataset.filteredOut) {
+          delete option.dataset.filteredOut;
+        }
+        if (option.style && typeof option.style.display === 'string') {
+          option.style.display = '';
+        }
+      };
+      const hideOption = (option) => {
+        if (!option) return;
+        option.hidden = true;
+        option.setAttribute('aria-hidden', 'true');
+        if (option.dataset) {
+          option.dataset.filteredOut = 'true';
+        }
+        if (option.style && typeof option.style.display === 'string') {
+          option.style.display = 'none';
+        }
+      };
       options.forEach((option, index) => {
         if (!option) return;
         if (index === 0) {
-          option.hidden = false;
+          showOption(option);
           return;
         }
         const label = option.textContent || option.value || '';
         const matches = !normalizedText || label.toLowerCase().includes(normalizedText);
         if (!matches && option.selected) {
-          option.hidden = false;
+          showOption(option);
         } else {
-          option.hidden = !matches;
+          if (matches) {
+            showOption(option);
+          } else {
+            hideOption(option);
+          }
         }
       });
     }
@@ -3325,16 +3351,26 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       { selected, defaultToLatest = false, details } = {}
     ) {
       if (!registrySchemaSelect) return;
-      const normalized = normalizeRegistryVersions(versions);
+      const normalizedFromVersions = normalizeRegistryVersions(versions);
+      const normalizedDetailEntries = normalizeRegistryVersionDetails(details, []);
+      const detailVersionNumbers = normalizeRegistryVersions(
+        normalizedDetailEntries
+          .map((entry) => (entry && typeof entry.version === 'number' ? entry.version : null))
+          .filter((value) => typeof value === 'number' && Number.isFinite(value))
+      );
+      let normalized = normalizedFromVersions;
+      if (!normalized.length && detailVersionNumbers.length) {
+        normalized = detailVersionNumbers;
+      }
       safeRegistryState.availableVersions = normalized.slice();
 
-      const incomingDetails = normalizeRegistryVersionDetails(details, normalized);
+      const incomingDetails = normalizeRegistryVersionDetails(normalizedDetailEntries, normalized);
       const merged = mergeRegistryVersionDetails(safeRegistryState.versionDetails, incomingDetails);
       const fallbackDetails = normalized.map((versionNumber) => ({
         version: versionNumber,
       }));
       const finalDetails = mergeRegistryVersionDetails(merged, fallbackDetails).filter((detail) =>
-        normalized.includes(detail.version)
+        normalized.length === 0 ? true : normalized.includes(detail.version)
       );
       safeRegistryState.versionDetails = finalDetails;
 
@@ -3489,7 +3525,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
           return { ok: false, versions: [], details: [], error: message };
         }
 
-        const versions = normalizeRegistryVersions(data?.versions);
+        let versions = normalizeRegistryVersions(data?.versions);
         const detailSource =
           data &&
           (data.version_details ??
@@ -3497,8 +3533,17 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
             data.version_metadata ??
             data.versionMetadata ??
             data.schemas);
-        const details = normalizeRegistryVersionDetails(detailSource, versions);
-        if (versions.length === 0) {
+        let details = normalizeRegistryVersionDetails(detailSource, versions);
+        if (!versions.length && details.length) {
+          const derivedVersions = normalizeRegistryVersions(
+            details.map((entry) => (entry ? entry.version : null))
+          );
+          if (derivedVersions.length) {
+            versions = derivedVersions;
+            details = normalizeRegistryVersionDetails(details, versions);
+          }
+        }
+        if (versions.length === 0 && details.length === 0) {
           setStatus(`No schemas available for “${subject}”.`, 'info');
         }
         return { ok: true, versions, details };
@@ -9642,8 +9687,21 @@ function normalizeConsumerRequestDetail(rawDetail) {
   return normalized;
 }
 
+function getSchemaMetadataNormalizer() {
+  if (typeof normalizeSchemaMetadata === 'function') {
+    return normalizeSchemaMetadata;
+  }
+  return (metadata) => {
+    if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
+      return metadata ?? null;
+    }
+    return { ...metadata };
+  };
+}
+
 function resolveConsumerRequestDetail(rawDetail) {
   const normalized = normalizeConsumerRequestDetail(rawDetail);
+  const schemaNormalizer = getSchemaMetadataNormalizer();
 
   if (!normalized.topic) {
     const activeTopic =
@@ -9714,7 +9772,7 @@ function resolveConsumerRequestDetail(rawDetail) {
     typeof CURRENT.metadata === 'object' &&
     !Array.isArray(CURRENT.metadata)
   ) {
-    normalized.schemaMetadata = normalizeSchemaMetadata(CURRENT.metadata);
+    normalized.schemaMetadata = schemaNormalizer(CURRENT.metadata);
   }
 
   if (!normalized.schemaText) {
@@ -9887,6 +9945,7 @@ function formatPartitionStatusText(baseText, topic, partition, options = {}) {
 
 function buildConsumerRequestPayload(detail) {
   const payload = {};
+  const schemaNormalizer = getSchemaMetadataNormalizer();
   if (detail && typeof detail === 'object') {
     const resolveConsumerVersion = (...values) => {
       for (const value of values) {
@@ -9990,7 +10049,7 @@ function buildConsumerRequestPayload(detail) {
         detail.schemaMetadata !== null &&
         !Array.isArray(detail.schemaMetadata)
       ) {
-        return normalizeSchemaMetadata(detail.schemaMetadata);
+        return schemaNormalizer(detail.schemaMetadata);
       }
       if (
         detail.schema_metadata &&
@@ -9998,14 +10057,14 @@ function buildConsumerRequestPayload(detail) {
         detail.schema_metadata !== null &&
         !Array.isArray(detail.schema_metadata)
       ) {
-        return normalizeSchemaMetadata(detail.schema_metadata);
+        return schemaNormalizer(detail.schema_metadata);
       }
       if (
         CURRENT.metadata &&
         typeof CURRENT.metadata === 'object' &&
         !Array.isArray(CURRENT.metadata)
       ) {
-        return normalizeSchemaMetadata(CURRENT.metadata);
+        return schemaNormalizer(CURRENT.metadata);
       }
       return null;
     })();
