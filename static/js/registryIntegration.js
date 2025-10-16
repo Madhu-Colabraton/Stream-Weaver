@@ -380,6 +380,42 @@
       return results;
     }
 
+    function getLatestVersion(versions) {
+      if (!Array.isArray(versions) || versions.length === 0) {
+        return null;
+      }
+      return versions[versions.length - 1];
+    }
+
+    function normalizeDesiredVersion(desired, availableVersions) {
+      if (desired === 'latest') {
+        const latest = getLatestVersion(availableVersions);
+        return latest !== null ? String(latest) : desired;
+      }
+      return desired;
+    }
+
+    function resolveDesiredVersion({
+      selected,
+      persisted,
+      defaultToLatest = false,
+      availableVersions = [],
+    } = {}) {
+      if (selected !== undefined && selected !== null && selected !== '') {
+        return String(selected);
+      }
+      if (persisted !== undefined && persisted !== null && persisted !== '') {
+        return String(persisted);
+      }
+      if (defaultToLatest) {
+        const latest = getLatestVersion(availableVersions);
+        if (latest !== null) {
+          return String(latest);
+        }
+      }
+      return '';
+    }
+
     function normalizeVersionDetailEntry(detail) {
       if (!detail || typeof detail !== 'object') return null;
       const rawVersion =
@@ -702,7 +738,7 @@
         detailMap.set(String(detail.version), detail);
       });
 
-      const latestVersion = normalized.length > 0 ? normalized[normalized.length - 1] : null;
+      const latestVersion = getLatestVersion(normalized);
 
       normalized.forEach((versionNumber) => {
         const key = String(versionNumber);
@@ -729,21 +765,14 @@
         removeAttributeIfPossible(registrySchemaSelect, 'aria-disabled');
       }
 
-      const desired = (() => {
-        if (selected !== undefined && selected !== null) {
-          return String(selected);
-        }
-        if (safeRegistryState.selectedVersion) {
-          return safeRegistryState.selectedVersion;
-        }
-        if (defaultToLatest && latestVersion !== null && latestVersion !== undefined) {
-        if (defaultToLatest && latestVersion !== null) {
-          return String(latestVersion);
-        }
-      })();
+      const desired = resolveDesiredVersion({
+        selected,
+        persisted: safeRegistryState.selectedVersion,
+        defaultToLatest,
+        availableVersions: normalized,
+      });
 
-      const normalizedDesired =
-        desired === 'latest' && latestVersion !== null ? String(latestVersion) : desired;
+      const normalizedDesired = normalizeDesiredVersion(desired, normalized);
       const options = Array.from(registrySchemaSelect.options);
       if (normalizedDesired && options.some((opt) => opt.value === normalizedDesired)) {
         placeholder.selected = false;
@@ -757,12 +786,10 @@
     function setRegistrySchemaSelectValue(value) {
       if (!registrySchemaSelect) return;
       const desired = value === undefined || value === null ? '' : String(value);
-      const latestVersion =
-        safeRegistryState.availableVersions.length > 0
-          ? safeRegistryState.availableVersions[safeRegistryState.availableVersions.length - 1]
-          : null;
-      const normalizedDesired =
-        desired === 'latest' && latestVersion !== null ? String(latestVersion) : desired;
+      const normalizedDesired = normalizeDesiredVersion(
+        desired,
+        safeRegistryState.availableVersions
+      );
       const options = Array.from(registrySchemaSelect.options || []);
       if (normalizedDesired && options.some((opt) => opt.value === normalizedDesired)) {
         options.forEach((opt) => {
@@ -2037,12 +2064,7 @@
       const available = Array.isArray(safeRegistryState.availableVersions)
         ? safeRegistryState.availableVersions.slice()
         : [];
-      if (targetVersion === 'latest') {
-        const latest = available[available.length - 1];
-        if (latest !== undefined) {
-          targetVersion = String(latest);
-        }
-      }
+      targetVersion = normalizeDesiredVersion(targetVersion, available);
 
       const numericVersion = Number.parseInt(String(targetVersion), 10);
       if (!Number.isFinite(numericVersion)) {
@@ -2551,12 +2573,10 @@
 
       if (requestedVersion) {
         const desired = String(requestedVersion);
-        const latestVersion =
-          safeRegistryState.availableVersions.length > 0
-            ? safeRegistryState.availableVersions[safeRegistryState.availableVersions.length - 1]
-            : null;
-        const normalizedDesired =
-          desired === 'latest' && latestVersion !== null ? String(latestVersion) : desired;
+        const normalizedDesired = normalizeDesiredVersion(
+          desired,
+          safeRegistryState.availableVersions
+        );
         if (detailFromMetadata) {
           populateRegistrySchemaSelectWithVersions(safeRegistryState.availableVersions.slice(), {
             selected: normalizedDesired,
@@ -2742,14 +2762,11 @@
           }
 
           let selectedVersion = registrySchemaSelect.value || '';
-          const latestVersion =
-            result.versions.length > 0 ? result.versions[result.versions.length - 1] : undefined;
-          if (!selectedVersion && latestVersion !== undefined) {
+          const latestVersion = getLatestVersion(result.versions);
+          if (!selectedVersion && latestVersion !== null) {
             selectedVersion = String(latestVersion);
           }
-          if (selectedVersion === 'latest' && latestVersion !== undefined) {
-            selectedVersion = String(latestVersion);
-          }
+          selectedVersion = normalizeDesiredVersion(selectedVersion, result.versions);
           if (!selectedVersion) {
             return;
           }
