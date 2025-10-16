@@ -1015,16 +1015,26 @@ class RegistrySchemaCache:
 class SchemaRegistrySessionStore:
     """Thread-safe store for active Schema Registry sessions."""
 
-    def __init__(self, *, tmp_schemas_dir: Path | None = None) -> None:
-        self._tmp_schemas_dir = (
-            Path(tmp_schemas_dir) if tmp_schemas_dir else Path.cwd() / "tmpSchemas"
-        )
-        self._tmp_schemas_dir.mkdir(parents=True, exist_ok=True)
+    def __init__(self, *, schema_cache_dir: Path | None = None) -> None:
         self._sessions: Dict[str, _StoredSession] = {}
         self._registry_clients: Dict[RegistryIdentifier, _RegistryClientHandle] = {}
         self._registry_locks: Dict[RegistryIdentifier, threading.RLock] = {}
         self._metadata_caches: Dict[str, RegistryMetadataCache] = {}
         self._lock = threading.RLock()
+        base_dir = Path(__file__).resolve().parent.parent
+        self._schema_cache_dir = (schema_cache_dir or base_dir / "tmpSchemas").resolve()
+
+    @property
+    def schema_cache_dir(self) -> Path:
+        """Return the directory shared by registry-aware runtime helpers."""
+
+        return self._schema_cache_dir
+
+    def prepare_runtime(self) -> None:
+        """Initialise the cache directory used by registry-aware helpers."""
+
+        shutil.rmtree(self._schema_cache_dir, ignore_errors=True)
+        self._schema_cache_dir.mkdir(parents=True, exist_ok=True)
 
     @property
     def tmp_schemas_dir(self) -> Path:
@@ -1206,9 +1216,7 @@ class SchemaRegistrySessionStore:
                 pass
         for handle in clients:
             self._close_registry_client(handle.client)
-        for cache in caches:
-            self._cleanup_cache_files(cache)
-        shutil.rmtree(self._tmp_schemas_dir, ignore_errors=True)
+        shutil.rmtree(self._schema_cache_dir, ignore_errors=True)
 
     def _get_or_create_registry_lock(
         self, identifier: RegistryIdentifier

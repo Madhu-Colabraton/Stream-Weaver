@@ -8,7 +8,11 @@ from typing import Iterable, Optional
 from flask import Flask, current_app
 
 from .apps import BLUEPRINT_NAMES, load_blueprint
-from .apps.registry import SESSION_STORE
+from .apps.registry import (
+    _CONFLUENT_MISSING_MESSAGE,
+    _SCHEMA_REGISTRY_CLIENT_CLS,
+    SESSION_STORE,
+)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -28,10 +32,9 @@ def create_app(
         app.config.update(config)
     app.config["HTTP_DEBUG_ENABLED"] = bool(app.config.get("HTTP_DEBUG_ENABLED"))
 
-    @app.teardown_appcontext
-    def _teardown_registry_clients(_exc: Optional[BaseException]) -> None:
-        if not SESSION_STORE.items():
-            SESSION_STORE.shutdown()
+    if _SCHEMA_REGISTRY_CLIENT_CLS is None:
+        raise RuntimeError(_CONFLUENT_MISSING_MESSAGE)
+    SESSION_STORE.prepare_runtime()
 
     @app.context_processor
     def inject_http_debug_flag():

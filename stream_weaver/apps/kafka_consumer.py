@@ -1,4 +1,9 @@
-"""Stream-Weaver Kafka-Consumer (App D)."""
+"""Stream-Weaver Kafka-Consumer (App D).
+
+The consumer relies on the shared :mod:`tmpSchemas` directory prepared by
+``SESSION_STORE`` so schema payloads stay coherent with the viewer and
+producer modules in concurrent workflows.
+"""
 
 from __future__ import annotations
 
