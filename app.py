@@ -4,10 +4,8 @@ from __future__ import annotations
 
 from stream_weaver import create_app
 
-app = create_app()
 
-
-if __name__ == "__main__":
+def main() -> None:
     import argparse
 
     parser = argparse.ArgumentParser(description="Run the Stream-Weaver server.")
@@ -34,6 +32,12 @@ if __name__ == "__main__":
     if options.schema_cache_dir:
         config["SCHEMA_CACHE_DIR"] = options.schema_cache_dir
 
-    cli_app = create_app(config=config or None)
-    cli_app.config["HTTP_DEBUG_ENABLED"] = bool(options.http_debug)
-    cli_app.run(debug=True, use_reloader=False, port=options.port)
+    app = create_app(config=config or None)
+    app.config["HTTP_DEBUG_ENABLED"] = bool(options.http_debug)
+    app.run(debug=True, use_reloader=False, port=options.port)
+
+
+if __name__ != "__main__":
+    app = create_app()
+else:
+    main()

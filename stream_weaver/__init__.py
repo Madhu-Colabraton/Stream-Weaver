@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import sys
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -45,6 +46,8 @@ def create_app(
 
     store.prepare_runtime()
 
+    _rebind_session_store(store)
+
     @app.context_processor
     def inject_http_debug_flag():
         return {
@@ -70,3 +73,21 @@ def create_app(
 
 
 __all__ = ["create_app"]
+
+
+def _rebind_session_store(
+    store: registry_module.SchemaRegistrySessionProtocol,
+) -> None:
+    module_names = (
+        "stream_weaver.apps.kafka_producer",
+        "stream_weaver.apps.kafka_consumer",
+        "stream_weaver.apps.kafka_registry_schema_viewer",
+    )
+
+    for module_name in module_names:
+        module = sys.modules.get(module_name)
+        if module is None:
+            continue
+        rebind = getattr(module, "bind_session_store", None)
+        if callable(rebind):
+            rebind(store)
