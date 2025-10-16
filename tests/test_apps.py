@@ -64,6 +64,9 @@ if str(ROOT) not in sys.path:
 kafka_consumer_module = importlib.import_module("stream_weaver.apps.kafka_consumer")
 kafka_producer_module = importlib.import_module("stream_weaver.apps.kafka_producer")
 topic_mapping_module = importlib.import_module("stream_weaver.apps.topic_mapping")
+kafka_registry_module = importlib.import_module(
+    "stream_weaver.apps.kafka_registry_schema_viewer"
+)
 
 CUSTOMER_AVRO_SCHEMA = {
     "type": "record",

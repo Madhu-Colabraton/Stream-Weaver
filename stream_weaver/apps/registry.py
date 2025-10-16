@@ -1139,8 +1139,8 @@ class SchemaRegistrySessionStore:
         self._metadata_caches: Dict[str, RegistryMetadataCache] = {}
         self._schema_caches: Dict[RegistryIdentifier, RegistrySchemaCache] = {}
         self._lock = threading.RLock()
-        base_dir = Path(__file__).resolve().parent.parent
-        self._schema_cache_dir = (schema_cache_dir or base_dir / "tmpSchemas").resolve()
+        default_cache_dir = Path.cwd() / "tmpSchemas"
+        self._schema_cache_dir = (schema_cache_dir or default_cache_dir).resolve()
 
     @property
     def schema_cache_dir(self) -> Path:

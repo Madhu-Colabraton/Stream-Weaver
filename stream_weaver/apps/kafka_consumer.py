@@ -51,6 +51,7 @@ from .registry import (
     SESSION_STORE,
     SchemaRegistryConnectionError,
     SchemaRegistryError,
+    SchemaRegistrySessionProtocol,
     extract_schema_display_name,
 )
 from .session_helpers import extract_session_id
@@ -406,6 +407,16 @@ class _InMemoryKafkaConsumer:
 
 kafka_consumer = Blueprint("kafka_consumer", __name__, url_prefix="/kafka-consumer")
 workflow = ConsumerWorkflow(session_store=SESSION_STORE)
+
+
+def bind_session_store(store: SchemaRegistrySessionProtocol) -> None:
+    """Rebind module-level references to the provided session store."""
+
+    global SESSION_STORE
+
+    SESSION_STORE = store
+    workflow.session_store = store
+
 
 _ALLOW_SUBSCRIPTION_TEARDOWN = False
 

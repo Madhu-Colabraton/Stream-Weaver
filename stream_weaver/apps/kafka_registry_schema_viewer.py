@@ -34,6 +34,7 @@ from .registry import (
     parse_properties,
 )
 from .topic_mapping import build_topic_subject_mapping
+from .transports import KafkaTransport
 from .utils import send_delivery
 from .workflows import RegistryWorkflow
 
@@ -42,6 +43,15 @@ kafka_registry_schema_viewer = Blueprint(
 )
 workflow = RegistryWorkflow(session_store=SESSION_STORE)
 logger = logging.getLogger(__name__)
+
+
+def bind_session_store(store: SchemaRegistrySessionProtocol) -> None:
+    """Rebind module-level references to the provided session store."""
+
+    global SESSION_STORE
+
+    SESSION_STORE = store
+    workflow.session_store = store
 
 
 def _resolve_session_from_request(
@@ -163,6 +173,35 @@ def create_session():
         ),
         201,
     )
+
+
+@kafka_registry_schema_viewer.post("/api/topics")
+def list_topics_catalogue():
+    try:
+        raw_properties = _load_properties_payload()
+        properties = parse_properties(raw_properties)
+    except SchemaRegistryConfigError as exc:
+        return jsonify(error=str(exc)), 400
+
+    transport = KafkaTransport()
+    try:
+        partition_map = transport.fetch_topic_partitions(
+            None, client_properties=properties
+        )
+    except FetchError as exc:
+        return jsonify(error=str(exc)), 502
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.debug("Kafka topics lookup failed", exc_info=exc)
+        return jsonify(error="Failed to fetch Kafka topics."), 502
+
+    topics = sorted(partition_map)
+    payload = {
+        "topics": topics,
+        "topic_partitions": partition_map,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    return jsonify(payload)
 
 
 @kafka_registry_schema_viewer.get("/api/subjects")
