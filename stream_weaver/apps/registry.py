@@ -124,8 +124,6 @@ _DEFAULT_CLIENT_TIMEOUT_CONFIG: Dict[str, int] = {
     # Match the default behaviour in confluent_kafka's Schema Registry client
     # so Stream-Weaver keeps the same retry cadence when no overrides are
     # supplied.
-    "http.connect.timeout.ms": 2000,
-    "http.read.timeout.ms": 10000,
     "max.retries": 3,
     "retries.wait.ms": 1000,
     "retries.max.wait.ms": 20000,
@@ -169,6 +167,7 @@ _CONFLUENT_NUMERIC_CLIENT_KEYS: Tuple[str, ...] = (
 _CONFLUENT_CLIENT_ALLOWED_KEYS = {
     "url",
     "basic.auth.user.info",
+    "basic.auth.credentials.source",
     "proxy",
     "timeout",
     "cache.capacity",
@@ -209,11 +208,11 @@ def _parse_numeric_client_properties(properties: Mapping[str, Any]) -> Dict[str,
 def _filter_confluent_client_config(config: Mapping[str, Any]) -> Dict[str, Any]:
     """Return a mapping containing only keys accepted by the client library."""
 
-    filtered: Dict[str, Any] = {}
-    for key, value in config.items():
-        if key in _CONFLUENT_CLIENT_ALLOWED_KEYS and value is not None:
-            filtered[key] = value
-    return filtered
+    return {
+        key: value
+        for key, value in config.items()
+        if key in _CONFLUENT_CLIENT_ALLOWED_KEYS and value is not None
+    }
 
 
 @dataclass(frozen=True)
@@ -845,8 +844,6 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
         if numeric_overrides:
             config.update(numeric_overrides)
         for key in _CLIENT_PROPERTY_PASSTHROUGH_KEYS:
-            if key in _NUMERIC_CLIENT_PROPERTY_KEYS:
-                continue
             if key in client_properties:
                 value = client_properties[key]
                 if value is not None:
@@ -1131,7 +1128,6 @@ class SchemaRegistrySessionStore:
         self._lock = threading.RLock()
         base_dir = Path(__file__).resolve().parent.parent
         self._schema_cache_dir = (schema_cache_dir or base_dir / "tmpSchemas").resolve()
-        self._tmp_schemas_dir = self._schema_cache_dir
 
     @property
     def schema_cache_dir(self) -> Path:
@@ -1144,12 +1140,6 @@ class SchemaRegistrySessionStore:
 
         shutil.rmtree(self._schema_cache_dir, ignore_errors=True)
         self._schema_cache_dir.mkdir(parents=True, exist_ok=True)
-
-    @property
-    def tmp_schemas_dir(self) -> Path:
-        """Location where temporary schema files are stored."""
-
-        return self._tmp_schemas_dir
 
     # -------- Schema cache management --------
     def get_schema_cache(self, identifier: RegistryIdentifier) -> RegistrySchemaCache:
