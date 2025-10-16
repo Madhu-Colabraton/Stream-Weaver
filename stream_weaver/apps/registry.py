@@ -785,7 +785,7 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
         config.update(client_properties)
         numeric_overrides = _parse_numeric_client_properties(config)
         if numeric_overrides:
-            config.update(numeric_overrides)
+        numeric_overrides = _parse_numeric_client_properties(client_properties)
         config["url"] = settings.url.rstrip("/")
         if settings.auth:
             username, password = settings.auth
