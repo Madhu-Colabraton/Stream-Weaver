@@ -120,6 +120,44 @@ class SchemaRegistryConfigError(ValueError):
     """Raised when the uploaded client properties cannot be parsed."""
 
 
+_DEFAULT_CLIENT_TIMEOUT_CONFIG: Dict[str, int] = {
+    # Match the default behaviour in confluent_kafka's Schema Registry client
+    # so Stream-Weaver keeps the same retry cadence when no overrides are
+    # supplied.
+    "http.connect.timeout.ms": 2000,
+    "http.read.timeout.ms": 10000,
+    "max.retries": 3,
+    "retries.wait.ms": 1000,
+    "retries.max.wait.ms": 20000,
+}
+
+_NUMERIC_CLIENT_PROPERTY_KEYS = tuple(_DEFAULT_CLIENT_TIMEOUT_CONFIG.keys())
+
+
+def _parse_numeric_client_properties(properties: Mapping[str, Any]) -> Dict[str, int]:
+    """Return parsed integer overrides for recognised numeric client keys."""
+
+    parsed: Dict[str, int] = {}
+    for key in _NUMERIC_CLIENT_PROPERTY_KEYS:
+        if key not in properties:
+            continue
+
+        raw_value = properties[key]
+        if isinstance(raw_value, str):
+            candidate: Any = raw_value.strip()
+        else:
+            candidate = raw_value
+
+        try:
+            parsed[key] = int(candidate)
+        except (TypeError, ValueError) as exc:
+            raise SchemaRegistryConfigError(
+                f"Schema Registry property '{key}' must be an integer value."
+            ) from exc
+
+    return parsed
+
+
 @dataclass(frozen=True)
 class RegistrySettings:
     """Minimal connection settings extracted from a properties file."""
@@ -742,8 +780,12 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
         self,
         settings: RegistrySettings,
         client_properties: Mapping[str, str],
-    ) -> Dict[str, str]:
-        config = dict(client_properties)
+    ) -> Dict[str, Any]:
+        config: Dict[str, Any] = dict(_DEFAULT_CLIENT_TIMEOUT_CONFIG)
+        config.update(client_properties)
+        numeric_overrides = _parse_numeric_client_properties(config)
+        if numeric_overrides:
+        numeric_overrides = _parse_numeric_client_properties(client_properties)
         config["url"] = settings.url.rstrip("/")
         if settings.auth:
             username, password = settings.auth
@@ -1020,9 +1062,11 @@ class SchemaRegistrySessionStore:
         self._registry_clients: Dict[RegistryIdentifier, _RegistryClientHandle] = {}
         self._registry_locks: Dict[RegistryIdentifier, threading.RLock] = {}
         self._metadata_caches: Dict[str, RegistryMetadataCache] = {}
+        self._schema_caches: Dict[RegistryIdentifier, RegistrySchemaCache] = {}
         self._lock = threading.RLock()
         base_dir = Path(__file__).resolve().parent.parent
         self._schema_cache_dir = (schema_cache_dir or base_dir / "tmpSchemas").resolve()
+        self._tmp_schemas_dir = self._schema_cache_dir
 
     @property
     def schema_cache_dir(self) -> Path:
