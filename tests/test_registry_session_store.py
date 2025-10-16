@@ -33,9 +33,13 @@ if "confluent_kafka" not in sys.modules:
     sys.modules["confluent_kafka.schema_registry"] = schema_registry_stub
     sys.modules["confluent_kafka.schema_registry.error"] = error_stub
 
+import stream_weaver.apps.registry as registry_module
 from stream_weaver.apps.registry import (
     CachedSchemaVersion,
     RegistryIdentifier,
+    RegistrySettings,
+    SchemaRegistryClientSession,
+    SchemaRegistryConfigError,
     SchemaRegistrySessionStore,
 )
 
@@ -50,7 +54,9 @@ class DummyClient:
 
 @pytest.fixture
 def store(tmp_path: Path) -> SchemaRegistrySessionStore:
-    return SchemaRegistrySessionStore(tmp_schemas_dir=tmp_path / "tmpSchemas")
+    store = SchemaRegistrySessionStore(schema_cache_dir=tmp_path / "tmpSchemas")
+    store.tmp_schemas_dir.mkdir(parents=True, exist_ok=True)
+    return store
 
 
 def test_schema_cache_creation_and_update(store: SchemaRegistrySessionStore) -> None:
@@ -123,3 +129,107 @@ def test_shutdown_closes_clients_and_clears_cache(store: SchemaRegistrySessionSt
     assert client.closed
     assert not store.tmp_schemas_dir.exists()
     assert not schema_file.exists()
+
+
+def test_session_numeric_client_properties_are_integers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = RegistrySettings(
+        url="https://registry",
+        auth=("alice", "secret"),
+        credentials_source="USER_INFO",
+    )
+
+    class RecordingClient:
+        def __init__(self, config):
+            self.config = dict(config)
+
+    class DummyStore:
+        def __init__(self) -> None:
+            self.metadata_cache = registry_module.RegistryMetadataCache()
+            self.client = None
+
+        def get_metadata_cache(self, identifier):
+            return self.metadata_cache
+
+        def acquire_registry_client(self, identifier, factory):
+            self.client = factory()
+            return self.client
+
+        def release_registry_client(self, identifier, client) -> None:
+            pass
+
+    monkeypatch.setattr(
+        registry_module,
+        "_SCHEMA_REGISTRY_CLIENT_CLS",
+        RecordingClient,
+        raising=False,
+    )
+
+    session = SchemaRegistryClientSession(
+        settings,
+        client_properties={
+            "http.connect.timeout.ms": "1500",
+            "http.read.timeout.ms": "2500",
+            "max.retries": "4",
+            "retries.wait.ms": "2000",
+            "retries.max.wait.ms": "3000",
+        },
+        session_store=DummyStore(),
+    )
+    try:
+        config = session.registry_client.config
+    finally:
+        session.close()
+
+    for key in (
+        "http.connect.timeout.ms",
+        "http.read.timeout.ms",
+        "max.retries",
+        "retries.wait.ms",
+        "retries.max.wait.ms",
+    ):
+        assert isinstance(config[key], int)
+
+    assert config["http.connect.timeout.ms"] == 1500
+    assert config["http.read.timeout.ms"] == 2500
+    assert config["max.retries"] == 4
+    assert config["retries.wait.ms"] == 2000
+    assert config["retries.max.wait.ms"] == 3000
+
+
+def test_session_numeric_client_property_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = RegistrySettings(
+        url="https://registry",
+        auth=("alice", "secret"),
+        credentials_source="USER_INFO",
+    )
+
+    class DummyStore:
+        def __init__(self) -> None:
+            self.metadata_cache = registry_module.RegistryMetadataCache()
+
+        def get_metadata_cache(self, identifier):
+            return self.metadata_cache
+
+        def acquire_registry_client(self, identifier, factory):
+            return factory()
+
+        def release_registry_client(self, identifier, client) -> None:
+            pass
+
+    monkeypatch.setattr(
+        registry_module,
+        "_SCHEMA_REGISTRY_CLIENT_CLS",
+        object,
+        raising=False,
+    )
+
+    with pytest.raises(SchemaRegistryConfigError):
+        SchemaRegistryClientSession(
+            settings,
+            client_properties={"max.retries": "not-a-number"},
+            session_store=DummyStore(),
+        )
