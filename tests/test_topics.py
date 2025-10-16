@@ -51,8 +51,10 @@ class DummyTransport:
         self._env: Mapping[str, Any] = {}
 
     def fetch_topic_partitions(
-        self, topics: List[str], *, client_properties: Any = None
+        self, topics: Optional[Iterable[str]] = None, *, client_properties: Any = None
     ) -> Mapping[str, int]:  # pragma: no cover - trivial
+        if topics is None:
+            return {}
         return {topic: 1 for topic in topics}
 
 def test_topic_mapping_respects_record_name_strategy() -> None:

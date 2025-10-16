@@ -66,7 +66,7 @@ def _resolve_session_from_request(
     return session_id, session
 
 
-def _load_properties_payload() -> str:
+def load_client_properties_payload() -> str:
     file_storage = request.files.get("file")
     if file_storage:
         raw_bytes = file_storage.read()
@@ -103,7 +103,7 @@ def index():
 @kafka_registry_schema_viewer.post("/api/session")
 def create_session():
     try:
-        raw_properties = _load_properties_payload()
+        raw_properties = load_client_properties_payload()
         properties = parse_properties(raw_properties)
         settings = build_registry_settings(properties)
     except SchemaRegistryConfigError as exc:

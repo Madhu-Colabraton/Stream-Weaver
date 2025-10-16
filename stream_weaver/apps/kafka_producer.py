@@ -10,17 +10,25 @@ from __future__ import annotations
 import json
 import logging
 from copy import deepcopy
+from datetime import datetime, timezone
 from typing import Any, Dict, Mapping, Optional, Sequence
 
 from flask import Blueprint, jsonify, render_template, request, url_for
 from server.validate_export import _normalize_avro_preview_types
 
-from stream_weaver.core import FieldValidationError, SchemaProcessingError
+from stream_weaver.core import FetchError, FieldValidationError, SchemaProcessingError
 
 from .json_utils import json_safe_data
-from .registry import SESSION_STORE, SchemaRegistryError
+from .kafka_registry_schema_viewer import load_client_properties_payload
+from .registry import (
+    SESSION_STORE,
+    SchemaRegistryConfigError,
+    SchemaRegistryError,
+    parse_properties,
+)
 from .session_helpers import extract_session_id
 from .utils import convert_app_properties_payload
+from .transports import KafkaTransport
 from .workflows import ProducerWorkflow
 
 kafka_producer = Blueprint("kafka_producer", __name__, url_prefix="/kafka-producer")
@@ -156,6 +164,7 @@ def index():
             "kafka_registry_schema_viewer.list_subject_versions",
             subject="__SUBJECT__",
         ),
+        "topics": url_for("kafka_producer.list_topics_catalogue"),
         "send": url_for("kafka_producer.api_send"),
     }
 
@@ -165,6 +174,35 @@ def index():
         subjects=[],
         endpoints=endpoints,
     )
+
+
+@kafka_producer.post("/api/topics")
+def list_topics_catalogue():
+    try:
+        raw_properties = load_client_properties_payload()
+        properties = parse_properties(raw_properties)
+    except SchemaRegistryConfigError as exc:
+        return jsonify(error=str(exc)), 400
+
+    transport = KafkaTransport()
+    try:
+        partition_map = transport.fetch_topic_partitions(
+            None, client_properties=properties
+        )
+    except FetchError as exc:
+        return jsonify(error=str(exc)), 502
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.debug("Kafka topics lookup failed", exc_info=exc)
+        return jsonify(error="Failed to fetch Kafka topics."), 502
+
+    topics = sorted(partition_map)
+    payload = {
+        "topics": topics,
+        "topic_partitions": partition_map,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    return jsonify(payload)
 
 
 @kafka_producer.post("/api/app-properties")
