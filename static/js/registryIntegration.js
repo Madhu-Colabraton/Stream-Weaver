@@ -243,10 +243,19 @@
       const meta = metadata && typeof metadata === 'object' ? metadata : null;
       const rawId = meta && (meta.schema_id ?? meta.schemaId ?? meta.id);
       const rawVersion = meta && (meta.version ?? meta.schema_version ?? meta.schemaVersion);
+      const rawType =
+        meta &&
+        (meta.schema_type ??
+          meta.schemaType ??
+          meta.type ??
+          (typeof meta.kind === 'string' ? meta.kind : null));
       const hasId = rawId !== undefined && rawId !== null && rawId !== '';
       const hasVersion = rawVersion !== undefined && rawVersion !== null && rawVersion !== '';
+      const normalizedType = typeof rawType === 'string' && rawType.trim() ? rawType.trim() : '';
+      const hasType = Boolean(normalizedType);
       const idLabel = hasId ? rawId : 'Not available';
       const versionLabel = hasVersion ? rawVersion : 'Not available';
+      const typeLabel = hasType ? normalizedType : 'Not available';
       const supportsClassList = Boolean(
         registrySchemaMeta.classList &&
           typeof registrySchemaMeta.classList.add === 'function' &&
@@ -255,7 +264,8 @@
 
       const idHtml = `<span class="schema-meta-id">ID: ${escapeHtml(String(idLabel))}</span>`;
       const versionHtml = `<span class="schema-meta-version">Version: ${escapeHtml(String(versionLabel))}</span>`;
-      registrySchemaMeta.innerHTML = `${idHtml}${versionHtml}`;
+      const typeHtml = `<span class="schema-meta-type">Type: ${escapeHtml(String(typeLabel))}</span>`;
+      registrySchemaMeta.innerHTML = `${idHtml}${versionHtml}${typeHtml}`;
 
       if (meta) {
         try {
@@ -282,7 +292,11 @@
         if (supportsClassList) {
           registrySchemaMeta.classList.remove('missing-metadata');
         }
-        registrySchemaMeta.title = `Schema ID ${idLabel}, version ${versionLabel}`;
+        const titleParts = [`Schema ID ${idLabel}`, `version ${versionLabel}`];
+        if (hasType) {
+          titleParts.push(`type ${normalizedType}`);
+        }
+        registrySchemaMeta.title = titleParts.join(', ');
       }
     }
 
@@ -364,6 +378,42 @@
       });
       results.sort((a, b) => a - b);
       return results;
+    }
+
+    function getLatestVersion(versions) {
+      if (!Array.isArray(versions) || versions.length === 0) {
+        return null;
+      }
+      return versions[versions.length - 1];
+    }
+
+    function normalizeDesiredVersion(desired, availableVersions) {
+      if (desired === 'latest') {
+        const latest = getLatestVersion(availableVersions);
+        return latest !== null ? String(latest) : desired;
+      }
+      return desired;
+    }
+
+    function resolveDesiredVersion({
+      selected,
+      persisted,
+      defaultToLatest = false,
+      availableVersions = [],
+    } = {}) {
+      if (selected !== undefined && selected !== null && selected !== '') {
+        return String(selected);
+      }
+      if (persisted !== undefined && persisted !== null && persisted !== '') {
+        return String(persisted);
+      }
+      if (defaultToLatest) {
+        const latest = getLatestVersion(availableVersions);
+        if (latest !== null) {
+          return String(latest);
+        }
+      }
+      return '';
     }
 
     function normalizeVersionDetailEntry(detail) {
@@ -688,26 +738,7 @@
         detailMap.set(String(detail.version), detail);
       });
 
-      const latestVersion = normalized[normalized.length - 1];
-      const latestDetail = detailMap.get(String(latestVersion));
-      const latestLabel = latestDetail?.name
-        ? `Latest – ${latestDetail.name} (v${latestVersion})`
-        : `Latest (v${latestVersion})`;
-      const latestOption = document.createElement('option');
-      latestOption.value = 'latest';
-      latestOption.textContent = latestLabel;
-      if (latestDetail) {
-        if (latestDetail.name) {
-          latestOption.dataset.schemaName = latestDetail.name;
-        }
-        if (latestDetail.schemaId !== undefined && latestDetail.schemaId !== null) {
-          latestOption.dataset.schemaId = String(latestDetail.schemaId);
-        }
-        if (latestDetail.schemaType) {
-          latestOption.dataset.schemaType = String(latestDetail.schemaType);
-        }
-      }
-      registrySchemaSelect.appendChild(latestOption);
+      const latestVersion = getLatestVersion(normalized);
 
       normalized.forEach((versionNumber) => {
         const key = String(versionNumber);
@@ -734,23 +765,19 @@
         removeAttributeIfPossible(registrySchemaSelect, 'aria-disabled');
       }
 
-      const desired = (() => {
-        if (selected !== undefined && selected !== null) {
-          return String(selected);
-        }
-        if (safeRegistryState.selectedVersion) {
-          return safeRegistryState.selectedVersion;
-        }
-        return defaultToLatest ? 'latest' : '';
-      })();
+      const desired = resolveDesiredVersion({
+        selected,
+        persisted: safeRegistryState.selectedVersion,
+        defaultToLatest,
+        availableVersions: normalized,
+      });
 
-      if (
-        desired &&
-        Array.from(registrySchemaSelect.options).some((opt) => opt.value === desired)
-      ) {
+      const normalizedDesired = normalizeDesiredVersion(desired, normalized);
+      const options = Array.from(registrySchemaSelect.options);
+      if (normalizedDesired && options.some((opt) => opt.value === normalizedDesired)) {
         placeholder.selected = false;
-        registrySchemaSelect.value = desired;
-        safeRegistryState.selectedVersion = desired;
+        registrySchemaSelect.value = normalizedDesired;
+        safeRegistryState.selectedVersion = normalizedDesired;
       } else {
         safeRegistryState.selectedVersion = '';
       }
@@ -759,13 +786,17 @@
     function setRegistrySchemaSelectValue(value) {
       if (!registrySchemaSelect) return;
       const desired = value === undefined || value === null ? '' : String(value);
+      const normalizedDesired = normalizeDesiredVersion(
+        desired,
+        safeRegistryState.availableVersions
+      );
       const options = Array.from(registrySchemaSelect.options || []);
-      if (desired && options.some((opt) => opt.value === desired)) {
+      if (normalizedDesired && options.some((opt) => opt.value === normalizedDesired)) {
         options.forEach((opt) => {
-          opt.selected = opt.value === desired;
+          opt.selected = opt.value === normalizedDesired;
         });
-        registrySchemaSelect.value = desired;
-        safeRegistryState.selectedVersion = desired;
+        registrySchemaSelect.value = normalizedDesired;
+        safeRegistryState.selectedVersion = normalizedDesired;
       }
     }
 
@@ -2033,12 +2064,7 @@
       const available = Array.isArray(safeRegistryState.availableVersions)
         ? safeRegistryState.availableVersions.slice()
         : [];
-      if (targetVersion === 'latest') {
-        const latest = available[available.length - 1];
-        if (latest !== undefined) {
-          targetVersion = String(latest);
-        }
-      }
+      targetVersion = normalizeDesiredVersion(targetVersion, available);
 
       const numericVersion = Number.parseInt(String(targetVersion), 10);
       if (!Number.isFinite(numericVersion)) {
@@ -2207,26 +2233,46 @@
           body: JSON.stringify({ properties: propertiesText }),
         });
 
-        let payload = null;
+        let responseText = '';
         try {
-          payload = await response.json();
+          responseText = await response.text();
         } catch (err) {
-          console.error('Failed to parse session response JSON:', err);
-          setStatus('Invalid response from Schema Registry session endpoint.', 'err');
+          console.error('Failed to read session response body:', err);
+          setStatus('Unable to read Schema Registry session response.', 'err');
           return;
         }
 
+        let payload = null;
+        if (responseText.trim()) {
+          try {
+            payload = JSON.parse(responseText);
+          } catch (err) {
+            console.error('Failed to parse session response JSON:', err);
+            console.error('Session response text:', responseText);
+            setStatus('Invalid response from Schema Registry session endpoint.', 'err');
+            return;
+          }
+        }
+
         if (!response.ok) {
-          const message =
-            payload && typeof payload === 'object' && payload.error
-              ? payload.error
-              : 'Failed to create Schema Registry session.';
+          const message = (() => {
+            if (payload && typeof payload === 'object' && payload.error) {
+              return payload.error;
+            }
+            const trimmed = responseText.trim();
+            return trimmed || 'Failed to create Schema Registry session.';
+          })();
           setStatus(message, 'err');
           return;
         }
 
-        const session = payload && typeof payload === 'object' ? payload.session : null;
-        const subjects = payload && Array.isArray(payload.subjects) ? payload.subjects : [];
+        if (!payload || typeof payload !== 'object') {
+          setStatus('Invalid response from Schema Registry session endpoint.', 'err');
+          return;
+        }
+
+        const session = payload && typeof payload.session === 'object' ? payload.session : null;
+        const subjects = Array.isArray(payload.subjects) ? payload.subjects : [];
         const bundlePayload = (() => {
           if (!payload || typeof payload !== 'object') return null;
           const direct = payload.topic_bundle ?? payload.topicBundle;
@@ -2527,22 +2573,23 @@
 
       if (requestedVersion) {
         const desired = String(requestedVersion);
+        const normalizedDesired = normalizeDesiredVersion(
+          desired,
+          safeRegistryState.availableVersions
+        );
         if (detailFromMetadata) {
           populateRegistrySchemaSelectWithVersions(safeRegistryState.availableVersions.slice(), {
-            selected: desired,
+            selected: normalizedDesired,
             details: [detailFromMetadata],
           });
           return;
         }
         if (
-          desired &&
-          Array.from(registrySchemaSelect.options).some((opt) => opt.value === desired)
+          normalizedDesired &&
+          Array.from(registrySchemaSelect.options).some((opt) => opt.value === normalizedDesired)
         ) {
-          setRegistrySchemaSelectValue(desired);
+          setRegistrySchemaSelectValue(normalizedDesired);
           return;
-        }
-        if (desired === 'latest' && safeRegistryState.availableVersions.length > 0) {
-          setRegistrySchemaSelectValue('latest');
         }
         return;
       }
@@ -2714,8 +2761,12 @@
             return;
           }
 
-          const selectedVersion =
-            registrySchemaSelect.value || (result.versions.length > 0 ? 'latest' : '');
+          let selectedVersion = registrySchemaSelect.value || '';
+          const latestVersion = getLatestVersion(result.versions);
+          if (!selectedVersion && latestVersion !== null) {
+            selectedVersion = String(latestVersion);
+          }
+          selectedVersion = normalizeDesiredVersion(selectedVersion, result.versions);
           if (!selectedVersion) {
             return;
           }
