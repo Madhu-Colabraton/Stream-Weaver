@@ -697,11 +697,14 @@ class RegistrySchemaCache:
     versions: Dict[str, Dict[int, CachedSchemaVersion]] = field(default_factory=dict)
     schema_files: Dict[int, Path] = field(default_factory=dict)
 
+
 class SchemaRegistrySessionStore:
     """Thread-safe store for active Schema Registry sessions."""
 
     def __init__(self, *, tmp_schemas_dir: Path | None = None) -> None:
-        self._tmp_schemas_dir = Path(tmp_schemas_dir) if tmp_schemas_dir else Path.cwd() / "tmpSchemas"
+        self._tmp_schemas_dir = (
+            Path(tmp_schemas_dir) if tmp_schemas_dir else Path.cwd() / "tmpSchemas"
+        )
         self._tmp_schemas_dir.mkdir(parents=True, exist_ok=True)
         self._sessions: Dict[str, _StoredSession] = {}
         self._registry_clients: Dict[RegistryIdentifier, _RegistryClientHandle] = {}
