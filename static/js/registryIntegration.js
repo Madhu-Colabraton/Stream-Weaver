@@ -684,7 +684,7 @@
       }
 
       const detailMap = new Map();
-      finalDetails.forEach((detail) => {
+      safeRegistryState.versionDetails.forEach((detail) => {
         detailMap.set(String(detail.version), detail);
       });
 
