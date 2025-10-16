@@ -1394,9 +1394,7 @@
       if (!usesKafkaWorkflow) return;
 
       const { cache = true } = options || {};
-      const previousBundleLoadedAt = Number.isFinite(
-        safeRegistryState.topicBundleLoadedAt,
-      )
+      const previousBundleLoadedAt = Number.isFinite(safeRegistryState.topicBundleLoadedAt)
         ? safeRegistryState.topicBundleLoadedAt
         : 0;
 
