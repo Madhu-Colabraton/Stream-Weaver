@@ -654,7 +654,10 @@
       if (normalized.length === 0) {
         safeRegistryState.versionDetails = incomingDetails.length ? incomingDetails : [];
       } else {
-        const merged = mergeRegistryVersionDetails(safeRegistryState.versionDetails, incomingDetails);
+        const merged = mergeRegistryVersionDetails(
+          safeRegistryState.versionDetails,
+          incomingDetails
+        );
         const fallbackDetails = normalized.map((versionNumber) => ({
           version: versionNumber,
         }));
