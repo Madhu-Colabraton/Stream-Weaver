@@ -11,6 +11,7 @@ import shutil
 import threading
 from contextlib import suppress
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -22,8 +23,6 @@ from typing import (
     Sequence,
     Tuple,
 )
-
-from pathlib import Path
 
 __all__ = [
     "SchemaRegistryError",
