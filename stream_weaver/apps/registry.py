@@ -133,6 +133,54 @@ _DEFAULT_CLIENT_TIMEOUT_CONFIG: Dict[str, int] = {
 
 _NUMERIC_CLIENT_PROPERTY_KEYS = tuple(_DEFAULT_CLIENT_TIMEOUT_CONFIG.keys())
 
+_BEARER_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = (
+    "bearer.auth.credentials.source",
+    "bearer.auth.logical.cluster",
+    "bearer.auth.identity.pool.id",
+    "bearer.auth.client.id",
+    "bearer.auth.client.secret",
+    "bearer.auth.scope",
+    "bearer.auth.issuer.endpoint.url",
+    "bearer.auth.token",
+    "bearer.auth.custom.provider.function",
+    "bearer.auth.custom.provider.config",
+)
+
+_CLIENT_PROPERTY_PASSTHROUGH_KEYS: Tuple[str, ...] = (
+    "basic.auth.user.info",
+    "basic.auth.credentials.source",
+    "client.id",
+    "proxy",
+    "timeout",
+    "cache.capacity",
+    "cache.latest.ttl.sec",
+    "ssl.ca.location",
+    "ssl.certificate.location",
+    "ssl.key.location",
+    "ssl.key.password",
+) + _BEARER_CLIENT_PROPERTY_KEYS
+
+_CONFLUENT_NUMERIC_CLIENT_KEYS: Tuple[str, ...] = (
+    "max.retries",
+    "retries.wait.ms",
+    "retries.max.wait.ms",
+)
+
+_CONFLUENT_CLIENT_ALLOWED_KEYS = {
+    "url",
+    "basic.auth.user.info",
+    "proxy",
+    "timeout",
+    "cache.capacity",
+    "cache.latest.ttl.sec",
+    "ssl.ca.location",
+    "ssl.certificate.location",
+    "ssl.key.location",
+    "ssl.key.password",
+    *_CONFLUENT_NUMERIC_CLIENT_KEYS,
+    *_BEARER_CLIENT_PROPERTY_KEYS,
+}
+
 
 def _parse_numeric_client_properties(properties: Mapping[str, Any]) -> Dict[str, int]:
     """Return parsed integer overrides for recognised numeric client keys."""
@@ -156,6 +204,16 @@ def _parse_numeric_client_properties(properties: Mapping[str, Any]) -> Dict[str,
             ) from exc
 
     return parsed
+
+
+def _filter_confluent_client_config(config: Mapping[str, Any]) -> Dict[str, Any]:
+    """Return a mapping containing only keys accepted by the client library."""
+
+    filtered: Dict[str, Any] = {}
+    for key, value in config.items():
+        if key in _CONFLUENT_CLIENT_ALLOWED_KEYS and value is not None:
+            filtered[key] = value
+    return filtered
 
 
 @dataclass(frozen=True)
@@ -774,7 +832,8 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
             raise SchemaRegistryError(
                 "confluent-kafka SchemaRegistryClient is unavailable."
             )
-        return client_cls(self._client_config)
+        filtered_config = _filter_confluent_client_config(self._client_config)
+        return client_cls(filtered_config)
 
     def _build_client_config(
         self,
@@ -782,10 +841,16 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
         client_properties: Mapping[str, str],
     ) -> Dict[str, Any]:
         config: Dict[str, Any] = dict(_DEFAULT_CLIENT_TIMEOUT_CONFIG)
-        config.update(client_properties)
-        numeric_overrides = _parse_numeric_client_properties(config)
-        if numeric_overrides:
         numeric_overrides = _parse_numeric_client_properties(client_properties)
+        if numeric_overrides:
+            config.update(numeric_overrides)
+        for key in _CLIENT_PROPERTY_PASSTHROUGH_KEYS:
+            if key in _NUMERIC_CLIENT_PROPERTY_KEYS:
+                continue
+            if key in client_properties:
+                value = client_properties[key]
+                if value is not None:
+                    config[key] = value
         config["url"] = settings.url.rstrip("/")
         if settings.auth:
             username, password = settings.auth

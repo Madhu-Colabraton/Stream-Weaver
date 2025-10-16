@@ -178,7 +178,8 @@ def test_session_numeric_client_properties_are_integers(
         session_store=DummyStore(),
     )
     try:
-        config = session.registry_client.config
+        client_config = session.registry_client.config
+        effective_config = session._client_config
     finally:
         session.close()
 
@@ -189,13 +190,19 @@ def test_session_numeric_client_properties_are_integers(
         "retries.wait.ms",
         "retries.max.wait.ms",
     ):
-        assert isinstance(config[key], int)
+        assert isinstance(effective_config[key], int)
 
-    assert config["http.connect.timeout.ms"] == 1500
-    assert config["http.read.timeout.ms"] == 2500
-    assert config["max.retries"] == 4
-    assert config["retries.wait.ms"] == 2000
-    assert config["retries.max.wait.ms"] == 3000
+    assert effective_config["http.connect.timeout.ms"] == 1500
+    assert effective_config["http.read.timeout.ms"] == 2500
+    assert effective_config["max.retries"] == 4
+    assert effective_config["retries.wait.ms"] == 2000
+    assert effective_config["retries.max.wait.ms"] == 3000
+
+    assert "http.connect.timeout.ms" not in client_config
+    assert "http.read.timeout.ms" not in client_config
+    assert client_config["max.retries"] == 4
+    assert client_config["retries.wait.ms"] == 2000
+    assert client_config["retries.max.wait.ms"] == 3000
 
 
 def test_session_numeric_client_property_validation(
@@ -233,3 +240,63 @@ def test_session_numeric_client_property_validation(
             client_properties={"max.retries": "not-a-number"},
             session_store=DummyStore(),
         )
+
+
+def test_session_filters_unrecognized_client_properties(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = RegistrySettings(
+        url="https://registry",
+        auth=("alice", "secret"),
+        credentials_source="USER_INFO",
+    )
+
+    class RecordingClient:
+        def __init__(self, config):
+            self.config = dict(config)
+
+    class DummyStore:
+        def __init__(self) -> None:
+            self.metadata_cache = registry_module.RegistryMetadataCache()
+
+        def get_metadata_cache(self, identifier):
+            return self.metadata_cache
+
+        def acquire_registry_client(self, identifier, factory):
+            return factory()
+
+        def release_registry_client(self, identifier, client) -> None:
+            pass
+
+    monkeypatch.setattr(
+        registry_module,
+        "_SCHEMA_REGISTRY_CLIENT_CLS",
+        RecordingClient,
+        raising=False,
+    )
+
+    session = SchemaRegistryClientSession(
+        settings,
+        client_properties={
+            "schema.registry.url": "https://other-registry",
+            "bootstrap.servers": "kafka:9092",
+            "basic.auth.credentials.source": "USER_INFO",
+            "client.id": "example-client",
+            "http.connect.timeout.ms": "1800",
+            "max.retries": "7",
+        },
+        session_store=DummyStore(),
+    )
+    try:
+        confluent_config = session.registry_client.config
+    finally:
+        session.close()
+
+    assert "schema.registry.url" not in confluent_config
+    assert "bootstrap.servers" not in confluent_config
+    assert "basic.auth.credentials.source" not in confluent_config
+    assert "client.id" not in confluent_config
+    assert "http.connect.timeout.ms" not in confluent_config
+    assert confluent_config["url"] == "https://registry"
+    assert confluent_config["basic.auth.user.info"] == "alice:secret"
+    assert confluent_config["max.retries"] == 7
