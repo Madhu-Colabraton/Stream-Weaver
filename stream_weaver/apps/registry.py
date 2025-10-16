@@ -8,11 +8,11 @@ import importlib.util
 import json
 import secrets
 import threading
+from contextlib import suppress
 from copy import deepcopy
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from contextlib import suppress
-from dataclasses import dataclass, field
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -185,7 +185,9 @@ class RegistryMetadataCache:
         self._subjects: Optional[list[str]] = None
         self._subject_versions: Dict[str, list[int]] = {}
         self._schemas_by_id: Dict[int, CachedSchemaMetadata] = {}
-        self._schemas_by_subject_version: Dict[tuple[str, int], CachedSchemaMetadata] = {}
+        self._schemas_by_subject_version: Dict[
+            tuple[str, int], CachedSchemaMetadata
+        ] = {}
 
     def get_subjects(self) -> Optional[list[str]]:
         with self._lock:
@@ -909,7 +911,9 @@ class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
             )
             if cached_payload is not None:
                 return cached_payload
-            version_number, schema_text = self._resolve_schema(subject, resolved_version)
+            version_number, schema_text = self._resolve_schema(
+                subject, resolved_version
+            )
 
         payload = {
             "subject": subject,
@@ -960,9 +964,7 @@ class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
         except (TypeError, ValueError) as exc:
             raise SchemaRegistryError(f"Invalid schema id '{schema_id}'.") from exc
 
-        cached = _load_cached_schema_payload(
-            self._metadata_cache, schema_id=key
-        )
+        cached = _load_cached_schema_payload(self._metadata_cache, schema_id=key)
         if cached is not None:
             return cached
 
