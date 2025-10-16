@@ -4002,9 +4002,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       if (!usesKafkaWorkflow) return;
 
       const { cache = true } = options || {};
-      const previousBundleLoadedAt = Number.isFinite(
-        safeRegistryState.topicBundleLoadedAt,
-      )
+      const previousBundleLoadedAt = Number.isFinite(safeRegistryState.topicBundleLoadedAt)
         ? safeRegistryState.topicBundleLoadedAt
         : 0;
 
@@ -4995,9 +4993,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       if (!usesKafkaWorkflow) return;
 
       const { cache = true } = options || {};
-      const previousBundleLoadedAt = Number.isFinite(
-        safeRegistryState.topicBundleLoadedAt,
-      )
+      const previousBundleLoadedAt = Number.isFinite(safeRegistryState.topicBundleLoadedAt)
         ? safeRegistryState.topicBundleLoadedAt
         : 0;
 
