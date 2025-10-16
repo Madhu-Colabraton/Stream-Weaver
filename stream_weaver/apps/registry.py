@@ -7,6 +7,7 @@ import importlib
 import importlib.util
 import json
 import secrets
+import shutil
 import threading
 from contextlib import suppress
 from copy import deepcopy
@@ -38,6 +39,8 @@ __all__ = [
     "SchemaRegistrySessionProtocol",
     "SchemaRegistryClientSession",
     "InMemorySchemaRegistrySession",
+    "CachedSchemaVersion",
+    "RegistrySchemaCache",
     "SchemaRegistrySessionStore",
     "SESSION_STORE",
     "create_schema_registry_session",
@@ -990,15 +993,78 @@ class _RegistryClientHandle:
     refcount: int = 0
 
 
+@dataclass
+class CachedSchemaVersion:
+    """Metadata describing a cached schema version."""
+
+    schema_id: int
+    schema_type: Optional[str] = None
+    display_name: Optional[str] = None
+    filename: Optional[Path] = None
+
+
+@dataclass
+class RegistrySchemaCache:
+    """Container for cached registry responses for a specific identifier."""
+
+    subjects: Optional[Sequence[str]] = None
+    versions: Dict[str, Dict[int, CachedSchemaVersion]] = field(default_factory=dict)
+    schema_files: Dict[int, Path] = field(default_factory=dict)
+
+
 class SchemaRegistrySessionStore:
     """Thread-safe store for active Schema Registry sessions."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, tmp_schemas_dir: Path | None = None) -> None:
+        self._tmp_schemas_dir = (
+            Path(tmp_schemas_dir) if tmp_schemas_dir else Path.cwd() / "tmpSchemas"
+        )
+        self._tmp_schemas_dir.mkdir(parents=True, exist_ok=True)
         self._sessions: Dict[str, _StoredSession] = {}
         self._registry_clients: Dict[RegistryIdentifier, _RegistryClientHandle] = {}
         self._registry_locks: Dict[RegistryIdentifier, threading.RLock] = {}
         self._metadata_caches: Dict[str, RegistryMetadataCache] = {}
         self._lock = threading.RLock()
+
+    @property
+    def tmp_schemas_dir(self) -> Path:
+        """Location where temporary schema files are stored."""
+
+        return self._tmp_schemas_dir
+
+    # -------- Schema cache management --------
+    def get_schema_cache(self, identifier: RegistryIdentifier) -> RegistrySchemaCache:
+        """Return (and lazily create) the cache for ``identifier``."""
+
+        with self._lock:
+            cache = self._schema_caches.get(identifier)
+            if cache is None:
+                cache = RegistrySchemaCache()
+                self._schema_caches[identifier] = cache
+            return cache
+
+    def update_schema_cache(
+        self,
+        identifier: RegistryIdentifier,
+        updater: Callable[[RegistrySchemaCache], None],
+    ) -> RegistrySchemaCache:
+        """Apply ``updater`` to the cache for ``identifier`` under lock."""
+
+        with self._lock:
+            cache = self._schema_caches.get(identifier)
+            if cache is None:
+                cache = RegistrySchemaCache()
+                self._schema_caches[identifier] = cache
+            updater(cache)
+            return cache
+
+    def clear_schema_cache(self, identifier: RegistryIdentifier) -> None:
+        """Remove cached data (and any files) for ``identifier``."""
+
+        with self._lock:
+            cache = self._schema_caches.pop(identifier, None)
+        if cache is not None:
+            self._cleanup_cache_files(cache)
 
     def create(
         self,
@@ -1097,12 +1163,7 @@ class SchemaRegistrySessionStore:
             handle = self._registry_clients.get(identifier)
             if handle is None:
                 return
-            handle.refcount -= 1
-            if handle.refcount > 0:
-                return
-            self._registry_clients.pop(identifier, None)
-            self._registry_locks.pop(identifier, None)
-        self._close_registry_client(handle.client)
+            handle.refcount = max(0, handle.refcount - 1)
 
     def acquire_registry_lock(
         self,
@@ -1132,6 +1193,7 @@ class SchemaRegistrySessionStore:
         with self._lock:
             sessions = list(self._sessions.values())
             clients = list(self._registry_clients.values())
+            caches = list(self._schema_caches.values())
             self._sessions.clear()
             self._registry_clients.clear()
             self._registry_locks.clear()
@@ -1144,6 +1206,9 @@ class SchemaRegistrySessionStore:
                 pass
         for handle in clients:
             self._close_registry_client(handle.client)
+        for cache in caches:
+            self._cleanup_cache_files(cache)
+        shutil.rmtree(self._tmp_schemas_dir, ignore_errors=True)
 
     def _get_or_create_registry_lock(
         self, identifier: RegistryIdentifier
@@ -1181,6 +1246,12 @@ class SchemaRegistrySessionStore:
                 session.close()
             except Exception:  # pragma: no cover - defensive cleanup
                 pass
+
+    def _cleanup_cache_files(self, cache: RegistrySchemaCache) -> None:
+        for filename in list(cache.schema_files.values()):
+            path = Path(filename)
+            with suppress(FileNotFoundError, OSError):
+                path.unlink()
 
 
 def create_schema_registry_session(
