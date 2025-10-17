@@ -136,8 +136,6 @@ _CLIENT_CONFIG_ALLOWED_KEYS: Tuple[str, ...] = (
     "max.retries",
     "retries.wait.ms",
     "retries.max.wait.ms",
-    "http.connect.timeout.ms",
-    "http.read.timeout.ms",
     "schema.registry.url.randomize",
 )
 
@@ -695,6 +693,13 @@ class SchemaRegistrySessionProtocol:
     ) -> Sequence[int]:  # pragma: no cover - structural typing
         raise NotImplementedError
 
+    def list_versions_via_schema(
+        self, subject: str
+    ) -> Sequence[int]:  # pragma: no cover - structural typing
+        """Return version numbers discovered via schema metadata."""
+
+        raise NotImplementedError
+
     def get_schema(
         self, subject: str, version: Optional[str | int] = None
     ) -> Mapping[str, Any]:  # pragma: no cover - structural typing
@@ -772,6 +777,48 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
         normalized = [int(version) for version in versions]
         self._metadata_cache.set_versions(subject, normalized)
         return normalized
+
+    def list_versions_via_schema(self, subject: str) -> Sequence[int]:
+        try:
+            latest = self.get_schema(subject, version="latest")
+        except SchemaRegistryNotFound:
+            return []
+        except SchemaRegistryError:
+            return []
+
+        schema_id_value = latest.get("id")
+        try:
+            schema_id = int(schema_id_value) if schema_id_value is not None else None
+        except (TypeError, ValueError):
+            schema_id = None
+        if schema_id is None:
+            return []
+
+        try:
+            schema_versions = self.registry_client.get_schema_versions(
+                schema_id, subject_name=subject
+            )
+        except Exception:  # pragma: no cover - dependency surface area
+            return []
+
+        discovered: list[int] = []
+        seen: set[int] = set()
+        for item in schema_versions or []:
+            version_candidate = getattr(item, "version", None)
+            if version_candidate is None and isinstance(item, Mapping):
+                version_candidate = item.get("version")
+            if version_candidate is None:
+                continue
+            try:
+                number = int(version_candidate)
+            except (TypeError, ValueError):
+                continue
+            if number not in seen:
+                seen.add(number)
+                discovered.append(number)
+
+        discovered.sort()
+        return discovered
 
     def get_schema(
         self, subject: str, version: Optional[str | int] = None
@@ -970,6 +1017,9 @@ class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
         versions = list(range(1, len(schemas) + 1))
         self._metadata_cache.set_versions(subject, versions)
         return versions
+
+    def list_versions_via_schema(self, subject: str) -> Sequence[int]:
+        return self.list_versions(subject)
 
     def _resolve_schema(
         self, subject: str, version: Optional[str | int]
