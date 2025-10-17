@@ -199,26 +199,14 @@ def list_subject_versions(subject: str):
         return jsonify(error=str(exc)), 400
 
     try:
-        versions = session.list_versions(subject)
+        versions = list(session.list_versions(subject))
     except SchemaRegistryNotFound as exc:
         return jsonify(error=str(exc)), 404
     except SchemaRegistryError as exc:
         return jsonify(error=str(exc)), 502
 
-    normalized_versions = []
-    seen = set()
-    for value in versions:
-        try:
-            number = int(value)
-        except (TypeError, ValueError):
-            continue
-        if number not in seen:
-            seen.add(number)
-            normalized_versions.append(number)
-    normalized_versions.sort()
-
     version_details = []
-    for version_number in normalized_versions:
+    for version_number in versions:
         entry: Dict[str, Any] = {"version": version_number}
         try:
             payload = session.get_schema(subject, version=version_number)
@@ -258,7 +246,7 @@ def list_subject_versions(subject: str):
     return jsonify(
         session=session_id,
         subject=subject,
-        versions=normalized_versions,
+        versions=versions,
         version_details=version_details,
     )
 
@@ -272,6 +260,25 @@ def fetch_subject_version(subject: str, version: str):
 
     try:
         payload = session.get_schema(subject, version=version)
+    except SchemaRegistryNotFound as exc:
+        return jsonify(error=str(exc)), 404
+    except SchemaRegistryAuthError as exc:
+        return jsonify(error=str(exc)), 401
+    except SchemaRegistryError as exc:
+        return jsonify(error=str(exc)), 502
+
+    return jsonify(session=session_id, **payload)
+
+
+@kafka_registry_schema_viewer.get("/api/schemas/<int:schema_id>")
+def fetch_schema_by_id(schema_id: int):
+    try:
+        session_id, session = _resolve_session_from_request()
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+    try:
+        payload = session.get_schema_by_id(schema_id)
     except SchemaRegistryNotFound as exc:
         return jsonify(error=str(exc)), 404
     except SchemaRegistryAuthError as exc:

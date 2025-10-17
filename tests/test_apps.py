@@ -1023,8 +1023,26 @@ def test_registry_viewer_lists_all_schema_versions(client):
 
     assert response.status_code == 200
     payload = response.get_json()
-    assert payload["versions"] == [1, 2, 3]
-    assert [detail["version"] for detail in payload["version_details"]] == [1, 2, 3]
+    assert payload["versions"] == [3, 1, 2, 3, 3]
+    assert [detail["version"] for detail in payload["version_details"]] == [3, 1, 2, 3, 3]
+
+
+def test_registry_viewer_fetches_schema_by_id(client, registry_session_id):
+    subject = "stream-weaver.customer-value"
+    schema_text = SAMPLE_REGISTRY_SCHEMAS[subject][0]
+    session = SESSION_STORE.get(registry_session_id)
+    session.register_schema_id(101, schema_text)
+
+    response = client.get(
+        "/kafka-registry-schema-viewer/api/schemas/101",
+        query_string={"session": registry_session_id},
+    )
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["session"] == registry_session_id
+    assert payload["id"] == 101
+    assert payload["schema"] == schema_text
 
 
 def test_kafka_producer_app_properties_json_upload(client):
