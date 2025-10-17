@@ -878,10 +878,12 @@ class KafkaTransport:
                 for topic in topics
                 if isinstance(topic, str) and topic.strip()
             ]
+            if not topic_list:
+                topic_list = None
 
-        if callable(describe_topics_fn) and topic_list is not None:
+        if callable(describe_topics_fn) and (topics is None or topic_list is not None):
             describe_metadata = self._invoke_describe_topics(
-                describe_topics_fn, topic_list
+                describe_topics_fn, topic_list if topics is not None else None
             )
             if describe_metadata is not None:
                 extracted = self._extract_partition_counts_from_metadata(
@@ -1109,15 +1111,18 @@ class KafkaTransport:
         result: Dict[str, Any] = {}
         try:
             for entry in topics_value:
-                topic_meta: Any = self._resolve_metadata_entry(entry)
+                resolved_entry = self._resolve_metadata_entry(entry)
+                topic_meta: Any = resolved_entry
                 if (
-                    isinstance(entry, tuple)
-                    and len(entry) == 2
-                    and isinstance(entry[0], str)
+                    isinstance(resolved_entry, tuple)
+                    and len(resolved_entry) == 2
+                    and isinstance(resolved_entry[0], str)
                 ):
-                    name = entry[0]
-                    topic_meta = entry[1]
+                    name = resolved_entry[0]
+                    topic_meta = self._resolve_metadata_entry(resolved_entry[1])
                 else:
+                    name = KafkaTransport._extract_topic_name(resolved_entry)
+                if not name:
                     name = KafkaTransport._extract_topic_name(entry)
                 if isinstance(name, str) and name:
                     result[name] = self._resolve_metadata_entry(topic_meta)
