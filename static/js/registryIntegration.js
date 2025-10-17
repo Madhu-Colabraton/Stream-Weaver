@@ -30,7 +30,6 @@
       registrySubjectSelect = null,
       registrySchemaSelect = null,
       registrySchemaMeta = null,
-      registrySubjectSummary = null,
       clientPropsInput = null,
       btnClientLoad = null,
       btnConnect = null,
@@ -102,10 +101,6 @@
 
     if (!Array.isArray(safeRegistryState.droppedSubjectList)) {
       safeRegistryState.droppedSubjectList = [];
-    }
-
-    if (!(safeRegistryState.subjectSummaryLog instanceof Map)) {
-      safeRegistryState.subjectSummaryLog = new Map();
     }
 
     const initialRegistrySubjects = (() => {
@@ -238,203 +233,6 @@
         applySubjectFilter(safeRegistryState.subjectFilterText);
       }
       return input;
-    }
-
-    function renderSubjectSchemaSummary({
-      subject,
-      status = 'idle',
-      versions,
-      details,
-      message,
-      error,
-    } = {}) {
-      if (!registrySubjectSummary) return;
-
-      const trimmedSubject =
-        subject !== undefined && subject !== null
-          ? String(subject).trim()
-          : typeof safeRegistryState.selectedSubject === 'string'
-            ? safeRegistryState.selectedSubject.trim()
-            : '';
-
-      const container = registrySubjectSummary;
-      const hasSession = hasRegistrySession();
-      const normalizedStatus = typeof status === 'string' ? status : 'idle';
-
-      container.innerHTML = '';
-      if (container.classList && typeof container.classList.remove === 'function') {
-        container.classList.remove('loading', 'error', 'empty');
-      }
-
-      if (!hasSession) {
-        container.textContent = 'Connect to load schema versions.';
-        if (container.classList && typeof container.classList.add === 'function') {
-          container.classList.add('empty');
-        }
-        container.dataset.subject = '';
-        return;
-      }
-
-      if (!trimmedSubject) {
-        container.textContent = 'Select a subject to view schema versions.';
-        if (container.classList && typeof container.classList.add === 'function') {
-          container.classList.add('empty');
-        }
-        container.dataset.subject = '';
-        return;
-      }
-
-      container.dataset.subject = trimmedSubject;
-
-      if (normalizedStatus === 'loading') {
-        container.textContent = `Loading schemas for “${trimmedSubject}”…`;
-        if (container.classList && typeof container.classList.add === 'function') {
-          container.classList.add('loading');
-        }
-        return;
-      }
-
-      if (normalizedStatus === 'error') {
-        const fallback = (() => {
-          if (typeof message === 'string' && message.trim()) {
-            return message.trim();
-          }
-          if (typeof error === 'string' && error.trim()) {
-            return error.trim();
-          }
-          if (error && typeof error.message === 'string' && error.message.trim()) {
-            return error.message.trim();
-          }
-          return `Unable to load schemas for “${trimmedSubject}”.`;
-        })();
-        container.textContent = fallback;
-        if (container.classList && typeof container.classList.add === 'function') {
-          container.classList.add('error');
-        }
-        return;
-      }
-
-      const normalizedVersions = normalizeRegistryVersions(
-        versions !== undefined ? versions : safeRegistryState.availableVersions
-      );
-      const normalizedDetails = normalizeRegistryVersionDetails(
-        details !== undefined ? details : safeRegistryState.versionDetails,
-        normalizedVersions
-      );
-
-      if (!normalizedVersions.length) {
-        container.textContent = `No schemas available for “${trimmedSubject}”.`;
-        if (container.classList && typeof container.classList.add === 'function') {
-          container.classList.add('empty');
-        }
-        logSubjectSchemaSummary(trimmedSubject, normalizedVersions, normalizedDetails);
-        return;
-      }
-
-      const heading = document.createElement('div');
-      heading.className = 'subject-schema-summary-heading';
-      heading.textContent = `Schemas for “${trimmedSubject}” (${normalizedVersions.length})`;
-      container.appendChild(heading);
-
-      const list = document.createElement('ul');
-      list.className = 'subject-schema-summary-list';
-
-      const detailMap = new Map();
-      normalizedDetails.forEach((detail) => {
-        if (!detail || typeof detail.version !== 'number') return;
-        detailMap.set(detail.version, detail);
-      });
-
-      normalizedVersions.forEach((versionNumber) => {
-        const detail = detailMap.get(versionNumber) || null;
-        const item = document.createElement('li');
-        const parts = [`v${versionNumber}`];
-        const schemaName = detail && typeof detail.name === 'string' ? detail.name.trim() : '';
-        const schemaId =
-          detail && detail.schemaId !== undefined && detail.schemaId !== null
-            ? String(detail.schemaId)
-            : '';
-        const schemaType =
-          detail && typeof detail.schemaType === 'string' ? detail.schemaType.trim() : '';
-        if (schemaName) {
-          parts.push(schemaName);
-        }
-        if (schemaId) {
-          parts.push(`ID ${schemaId}`);
-        }
-        if (schemaType) {
-          parts.push(schemaType);
-        }
-        item.textContent = parts.join(' · ');
-        list.appendChild(item);
-      });
-
-      container.appendChild(list);
-      logSubjectSchemaSummary(trimmedSubject, normalizedVersions, normalizedDetails);
-    }
-
-    function logSubjectSchemaSummary(subject, versions, details) {
-      if (typeof recordHttpDebugEntry !== 'function') {
-        return;
-      }
-      const trimmedSubject = typeof subject === 'string' ? subject.trim() : '';
-      if (!trimmedSubject) {
-        return;
-      }
-
-      const safeVersions = Array.isArray(versions) ? versions.slice() : [];
-      const safeDetails = Array.isArray(details) ? details.slice() : [];
-
-      const schemaEntries = safeVersions.map((versionNumber) => {
-        const detail = safeDetails.find((entry) => entry && entry.version === versionNumber) || {};
-        const summary = { version: versionNumber };
-        if (detail && detail.schemaId !== undefined && detail.schemaId !== null) {
-          summary.schema_id = detail.schemaId;
-        }
-        if (detail && detail.schemaType) {
-          summary.schema_type = detail.schemaType;
-        }
-        if (detail && detail.name) {
-          summary.schema_name = detail.name;
-        }
-        return summary;
-      });
-
-      const payload = {
-        subject: trimmedSubject,
-        schemas: schemaEntries,
-      };
-
-      const signature = JSON.stringify(payload);
-      if (!(safeRegistryState.subjectSummaryLog instanceof Map)) {
-        safeRegistryState.subjectSummaryLog = new Map();
-      }
-      const previousSignature = safeRegistryState.subjectSummaryLog.get(trimmedSubject);
-      if (previousSignature === signature) {
-        return;
-      }
-      safeRegistryState.subjectSummaryLog.set(trimmedSubject, signature);
-      if (safeRegistryState.subjectSummaryLog.size > 50) {
-        const iterator = safeRegistryState.subjectSummaryLog.keys();
-        const first = iterator.next();
-        if (!first.done) {
-          safeRegistryState.subjectSummaryLog.delete(first.value);
-        }
-      }
-
-      const statusText =
-        schemaEntries.length === 1 ? '1 schema' : `${schemaEntries.length} schemas`;
-
-      recordHttpDebugEntry({
-        method: 'INFO',
-        url: `subject-schemas://${encodeURIComponent(trimmedSubject)}`,
-        responseBody: JSON.stringify(payload, null, 2),
-        responseContentType: 'application/json',
-        ok: true,
-        status: 200,
-        statusText,
-        timestamp: new Date(),
-      });
     }
 
     function updateSchemaMetadataDisplay(metadata) {
@@ -977,12 +775,6 @@
       } else {
         removeAttributeIfPossible(registrySchemaSelect, 'aria-disabled');
       }
-
-      renderSubjectSchemaSummary({
-        status: 'ready',
-        versions: normalized,
-        details: safeRegistryState.versionDetails,
-      });
 
       const desired = (() => {
         if (selected !== undefined && selected !== null) {
@@ -2770,13 +2562,6 @@
 
       applySubjectFilter(safeRegistryState.subjectFilterText || '');
 
-      if (!sessionActive || !safeRegistryState.selectedSubject) {
-        renderSubjectSchemaSummary({
-          subject: safeRegistryState.selectedSubject || '',
-          status: 'idle',
-        });
-      }
-
       if (usesKafkaWorkflow) {
         if (!sessionActive || unique.length === 0) {
           resetKafkaTopicSuggestions({ clearInput: true });
@@ -3036,7 +2821,6 @@
         });
       }
       ensureRegistrySubjectFilter();
-      renderSubjectSchemaSummary({ status: 'idle' });
       updateClientLoadButtonState();
 
       if (clientPropsInput) {
@@ -3085,14 +2869,12 @@
             if (!CURRENT?.kind && hasRegistrySession()) {
               setStatus('Select a subject to load its schema.', 'info');
             }
-            renderSubjectSchemaSummary({ subject: '', status: 'idle' });
             return;
           }
 
           clearUI();
           resetRegistrySchemaSelect('Loading schema versions…');
           setStatus(`Loading schema versions for “${subject}”…`, 'info');
-          renderSubjectSchemaSummary({ subject, status: 'loading' });
 
           const result = await fetchRegistrySubjectVersions(subject);
           if (!result || !result.ok) {
@@ -3100,7 +2882,6 @@
               (result && typeof result.error === 'string' && result.error.trim()
                 ? result.error.trim()
                 : '') || `Failed to load schemas for “${subject}”.`;
-            renderSubjectSchemaSummary({ subject, status: 'error', message: errorMessage });
             resetRegistrySchemaSelect();
             return;
           }
