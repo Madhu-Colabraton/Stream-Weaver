@@ -281,7 +281,20 @@ test('producer auto-selects the first partition for multi-partition topics', () 
   kafkaTopicInput.value = 'orders';
 
   storeRegistryTopicsFromResponse({
-    subject_topics: { 'orders-value': 'orders' },
+    topic_subjects: {
+      orders: [
+        {
+          subject: 'orders-value',
+          qualifier: 'topic-found',
+          type: 'value',
+          strategy: '',
+          candidates: [{ topic: 'orders', strategy: '' }],
+        },
+      ],
+    },
+    subject_topic_candidates: {
+      'orders-value': [{ topic: 'orders', strategy: '' }],
+    },
     topic_partitions: { orders: 3 },
   });
 
@@ -350,7 +363,20 @@ test('producer auto-selects partition zero for single-partition topics', () => {
   kafkaTopicInput.value = 'users';
 
   storeRegistryTopicsFromResponse({
-    subject_topics: { 'users-value': 'users' },
+    topic_subjects: {
+      users: [
+        {
+          subject: 'users-value',
+          qualifier: 'topic-found',
+          type: 'value',
+          strategy: '',
+          candidates: [{ topic: 'users', strategy: '' }],
+        },
+      ],
+    },
+    subject_topic_candidates: {
+      'users-value': [{ topic: 'users', strategy: '' }],
+    },
     topic_partitions: { users: 1 },
   });
 
