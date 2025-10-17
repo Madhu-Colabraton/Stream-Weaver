@@ -873,9 +873,7 @@ class KafkaTransport:
         describe_topics_fn = getattr(admin_client, "describe_topics", None)
         remaining_topics: Iterable[str] | None = topics
         if callable(describe_topics_fn):
-            describe_metadata = self._invoke_describe_topics(
-                describe_topics_fn, topics
-            )
+            describe_metadata = self._invoke_describe_topics(describe_topics_fn, topics)
             if describe_metadata is not None:
                 extracted = self._extract_partition_counts_from_metadata(
                     describe_metadata, topics
