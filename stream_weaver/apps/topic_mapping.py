@@ -1085,7 +1085,7 @@ def build_topic_subject_mapping(
 
     topic_partitions = transport_instance.fetch_topic_partitions(
         list(candidate_topics),
-        client_properties=client_properties,
+        client_properties=client_property_map,
     )
 
     _debug_dump(

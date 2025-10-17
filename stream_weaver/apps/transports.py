@@ -632,64 +632,85 @@ class KafkaTransport:
         if not config:
             return {}
 
-        try:
-            producer = self._get_producer(config)
-        except SyntaxError as exc:  # pragma: no cover - defensive against buggy deps
-            self._load_error = _KAFKA_PYTHON_UNAVAILABLE_MESSAGE
-            LOGGER.info(
-                "Kafka transport disabled: no producer backend available (%s)",
-                exc.__class__.__name__,
-            )
-            return {}
-        if producer is None:
-            return {}
-
         partition_counts: Dict[str, int] = {}
 
         # Fetch metadata using the admin client first so we have visibility of
         # all topics, including those without Schema Registry subjects.
-        admin_counts = self._fetch_partitions_with_admin_client(config, None)
+        admin_seed_topics: Iterable[str] | None
+        if fetch_all:
+            admin_seed_topics = None
+        else:
+            admin_seed_topics = list(cleaned)
+
+        admin_counts = self._fetch_partitions_with_admin_client(
+            config, admin_seed_topics
+        )
         if admin_counts:
             partition_counts.update(admin_counts)
 
         remaining = [topic for topic in cleaned if topic not in partition_counts]
 
-        partitions_for = getattr(producer, "partitions_for", None)
-        if callable(partitions_for) and remaining:
-            for topic in list(remaining):
-                try:
-                    partitions = partitions_for(topic)
-                except Exception:  # pragma: no cover - backend quirks
-                    LOGGER.debug("Kafka partitions_for failed", exc_info=True)
-                    continue
-                count = self._count_partitions(partitions)
-                if count is not None:
-                    partition_counts[topic] = count
-            remaining = [topic for topic in remaining if topic not in partition_counts]
-
-        list_topics_fn = getattr(producer, "list_topics", None)
-        if callable(list_topics_fn) and (remaining or fetch_all):
-            metadata = self._invoke_list_topics(list_topics_fn)
-            if metadata is not None:
-                extracted = self._extract_partition_counts_from_metadata(
-                    metadata, None if fetch_all else remaining
+        producer: Any | None = None
+        if fetch_all or remaining:
+            try:
+                producer = self._get_producer(config)
+            except (
+                SyntaxError
+            ) as exc:  # pragma: no cover - defensive against buggy deps
+                self._load_error = _KAFKA_PYTHON_UNAVAILABLE_MESSAGE
+                LOGGER.info(
+                    "Kafka transport disabled: no producer backend available (%s)",
+                    exc.__class__.__name__,
                 )
-                partition_counts.update(extracted)
+                producer = None
 
-            if not fetch_all:
-                missing = [
+        if producer is None and not (fetch_all or remaining):
+            return {
+                topic: count
+                for topic, count in partition_counts.items()
+                if isinstance(count, int) and count >= 0
+            }
+
+        if producer is not None:
+            partitions_for = getattr(producer, "partitions_for", None)
+            if callable(partitions_for) and remaining:
+                for topic in list(remaining):
+                    try:
+                        partitions = partitions_for(topic)
+                    except Exception:  # pragma: no cover - backend quirks
+                        LOGGER.debug("Kafka partitions_for failed", exc_info=True)
+                        continue
+                    count = self._count_partitions(partitions)
+                    if count is not None:
+                        partition_counts[topic] = count
+                remaining = [
                     topic for topic in remaining if topic not in partition_counts
                 ]
-                for topic in missing:
-                    topic_metadata = self._invoke_list_topics(
-                        list_topics_fn, topic=topic
-                    )
-                    if topic_metadata is None:
-                        continue
+
+        if producer is not None:
+            list_topics_fn = getattr(producer, "list_topics", None)
+            if callable(list_topics_fn) and (remaining or fetch_all):
+                metadata = self._invoke_list_topics(list_topics_fn)
+                if metadata is not None:
                     extracted = self._extract_partition_counts_from_metadata(
-                        topic_metadata, [topic]
+                        metadata, None if fetch_all else remaining
                     )
                     partition_counts.update(extracted)
+
+                if not fetch_all:
+                    missing = [
+                        topic for topic in remaining if topic not in partition_counts
+                    ]
+                    for topic in missing:
+                        topic_metadata = self._invoke_list_topics(
+                            list_topics_fn, topic=topic
+                        )
+                        if topic_metadata is None:
+                            continue
+                        extracted = self._extract_partition_counts_from_metadata(
+                            topic_metadata, [topic]
+                        )
+                        partition_counts.update(extracted)
 
         remaining = [topic for topic in cleaned if topic not in partition_counts]
 
