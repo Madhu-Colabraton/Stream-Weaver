@@ -1009,13 +1009,9 @@ def test_registry_viewer_lists_all_schema_versions(client):
 
     class PartialSession(InMemorySchemaRegistrySession):
         def list_versions(self, subject: str) -> Sequence[int]:  # type: ignore[override]
-            versions = super().list_versions(subject)
-            return versions[-1:]
-
-        def list_versions_via_schema(
-            self, subject: str
-        ) -> Sequence[int]:  # type: ignore[override]
-            return super().list_versions(subject)
+            versions = list(super().list_versions(subject))
+            # Return duplicates and out-of-order values to ensure normalization.
+            return [versions[-1], *versions, versions[-1]]
 
     session = PartialSession(schema_versions)
     session_id = SESSION_STORE.create(session, session_id="test-multi")

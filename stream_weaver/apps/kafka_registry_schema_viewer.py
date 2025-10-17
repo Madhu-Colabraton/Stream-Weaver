@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, Sequence, Tuple
+from typing import Any, Dict, Tuple
 
 from flask import Blueprint, jsonify, render_template, request
 
@@ -205,21 +205,9 @@ def list_subject_versions(subject: str):
     except SchemaRegistryError as exc:
         return jsonify(error=str(exc)), 502
 
-    fallback_versions: Sequence[int] = []
-    try:
-        fallback_versions = session.list_versions_via_schema(subject)
-    except AttributeError:
-        fallback_versions = []
-    except SchemaRegistryError:
-        fallback_versions = []
-    except SchemaRegistryNotFound:
-        fallback_versions = []
-
-    combined_versions = list(versions) + list(fallback_versions)
-
     normalized_versions = []
     seen = set()
-    for value in combined_versions:
+    for value in versions:
         try:
             number = int(value)
         except (TypeError, ValueError):
