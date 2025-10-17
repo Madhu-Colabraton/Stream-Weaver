@@ -2860,6 +2860,10 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       safeRegistryState.droppedSubjectList = [];
     }
 
+    if (!Array.isArray(safeRegistryState.availableSubjects)) {
+      safeRegistryState.availableSubjects = [];
+    }
+
     const initialRegistrySubjects = (() => {
       if (!registrySubjectSelect) return [];
       const options = Array.from(registrySubjectSelect.options || []);
@@ -3101,6 +3105,14 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       return result;
     }
 
+    function buildSchemaByIdEndpoint(schemaId) {
+      if (schemaId === undefined || schemaId === null || !apiEndpoints.schema) return '';
+      const base = apiEndpoints.schema.endsWith('/')
+        ? apiEndpoints.schema.slice(0, -1)
+        : apiEndpoints.schema;
+      return `${base}/${encodeURIComponent(String(schemaId))}`;
+    }
+
     function buildTopicDetailsEndpoint(topic) {
       if (!topic || !apiEndpoints.topicDetails) return '';
       const template = apiEndpoints.topicDetails;
@@ -3235,7 +3247,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       return merged;
     }
 
-    function normalizeRegistryVersionDetails(raw, fallbackVersions = []) {
+    function normalizeRegistryVersionDetails(raw) {
       let entries = [];
       if (Array.isArray(raw)) {
         entries = raw.slice();
@@ -3243,11 +3255,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         entries = Object.values(raw);
       }
 
-      const merged = mergeRegistryVersionDetails([], entries);
-      const fallback = Array.isArray(fallbackVersions)
-        ? fallbackVersions.map((version) => ({ version }))
-        : [];
-      return mergeRegistryVersionDetails(merged, fallback);
+      return mergeRegistryVersionDetails([], entries);
     }
 
     function normalizeSchemaIdValue(candidate) {
@@ -3326,116 +3334,6 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       return null;
     }
 
-    async function resolveSubjectVersionForSchemaId(schemaId, options = {}) {
-      const normalizedId = normalizeSchemaIdValue(schemaId);
-      if (!normalizedId) {
-        return { ok: false, reason: 'missing-schema-id' };
-      }
-
-      const subjectsToCheck = [];
-      const seen = new Set();
-
-      const enqueueSubject = (subject) => {
-        if (typeof subject !== 'string') return;
-        const trimmed = subject.trim();
-        if (!trimmed || seen.has(trimmed)) return;
-        seen.add(trimmed);
-        subjectsToCheck.push(trimmed);
-      };
-
-      const hint =
-        typeof options.subjectHint === 'string' && options.subjectHint.trim()
-          ? options.subjectHint.trim()
-          : '';
-      if (hint) {
-        enqueueSubject(hint);
-      }
-
-      const selectedSubject =
-        typeof safeRegistryState.selectedSubject === 'string' &&
-        safeRegistryState.selectedSubject.trim()
-          ? safeRegistryState.selectedSubject.trim()
-          : '';
-      if (selectedSubject) {
-        enqueueSubject(selectedSubject);
-      }
-
-      if (registrySubjectSelect) {
-        Array.from(registrySubjectSelect.options || []).forEach((opt) => {
-          if (!opt || typeof opt.value !== 'string') return;
-          const value = opt.value.trim();
-          if (!value) return;
-          if (opt.disabled && value !== hint && value !== selectedSubject) {
-            return;
-          }
-          enqueueSubject(value);
-        });
-      }
-
-      if (
-        safeRegistryState.topicSubjectsByTopic instanceof Map &&
-        safeRegistryState.topicSubjectsByTopic.size > 0
-      ) {
-        safeRegistryState.topicSubjectsByTopic.forEach((records) => {
-          const entries = Array.isArray(records) ? records : [];
-          entries.forEach((entry) => {
-            if (entry && typeof entry.subject === 'string') {
-              enqueueSubject(entry.subject);
-            }
-          });
-        });
-      }
-
-      if (
-        safeRegistryState.topicCandidatesBySubject instanceof Map &&
-        safeRegistryState.topicCandidatesBySubject.size > 0
-      ) {
-        safeRegistryState.topicCandidatesBySubject.forEach((_, subject) => {
-          enqueueSubject(subject);
-        });
-      }
-
-      if (subjectsToCheck.length === 0) {
-        return { ok: false, reason: 'no-subjects-available' };
-      }
-
-      for (const subject of subjectsToCheck) {
-        let details = null;
-        let versions = [];
-
-        if (subject === selectedSubject) {
-          const cachedDetails = safeRegistryState.versionDetails;
-          if (Array.isArray(cachedDetails) && cachedDetails.length > 0) {
-            details = cachedDetails.slice();
-            versions = Array.isArray(safeRegistryState.availableVersions)
-              ? safeRegistryState.availableVersions.slice()
-              : [];
-          }
-        }
-
-        if (!details) {
-          const metadata = await fetchRegistrySubjectVersions(subject);
-          if (!metadata || !metadata.ok) {
-            continue;
-          }
-          details = Array.isArray(metadata.details) ? metadata.details.slice() : [];
-          versions = Array.isArray(metadata.versions) ? metadata.versions.slice() : [];
-        }
-
-        const match = findVersionDetailBySchemaId(details, normalizedId);
-        if (match) {
-          return {
-            ok: true,
-            subject,
-            detail: { ...match },
-            versions,
-          };
-        }
-      }
-
-      return { ok: false, reason: 'schema-id-not-found' };
-    }
-
     function ensureSelectHasOption(selectEl, value) {
       if (!selectEl || !value) {
         return;
@@ -3456,7 +3354,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
     ) {
       if (!registrySchemaSelect) return;
       const normalizedFromVersions = normalizeRegistryVersions(versions);
-      const normalizedDetailEntries = normalizeRegistryVersionDetails(details, []);
+      const normalizedDetailEntries = normalizeRegistryVersionDetails(details);
       const detailVersionNumbers = normalizeRegistryVersions(
         normalizedDetailEntries
           .map((entry) => (entry && typeof entry.version === 'number' ? entry.version : null))
@@ -3470,20 +3368,12 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
 
       let finalDetails = [];
       if (normalized.length > 0) {
-        const incomingDetails = normalizeRegistryVersionDetails(
-          normalizedDetailEntries,
-          normalized
-        );
+        const fallbackDetails = normalized.map((versionNumber) => ({ version: versionNumber }));
         const merged = mergeRegistryVersionDetails(
           safeRegistryState.versionDetails,
-          incomingDetails
+          mergeRegistryVersionDetails(normalizedDetailEntries, fallbackDetails)
         );
-        const fallbackDetails = normalized.map((versionNumber) => ({
-          version: versionNumber,
-        }));
-        finalDetails = mergeRegistryVersionDetails(merged, fallbackDetails).filter((detail) =>
-          normalized.includes(detail.version)
-        );
+        finalDetails = merged.filter((detail) => normalized.includes(detail.version));
       }
       safeRegistryState.versionDetails = finalDetails;
 
@@ -3642,15 +3532,18 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
             data.version_metadata ??
             data.versionMetadata ??
             data.schemas);
-        let details = normalizeRegistryVersionDetails(detailSource, versions);
+        let details = normalizeRegistryVersionDetails(detailSource);
         if (!versions.length && details.length) {
           const derivedVersions = normalizeRegistryVersions(
             details.map((entry) => (entry ? entry.version : null))
           );
           if (derivedVersions.length) {
             versions = derivedVersions;
-            details = normalizeRegistryVersionDetails(details, versions);
           }
+        }
+        if (versions.length) {
+          const fallbackDetails = versions.map((versionNumber) => ({ version: versionNumber }));
+          details = mergeRegistryVersionDetails(details, fallbackDetails);
         }
         if (versions.length === 0 && details.length === 0) {
           setStatus(`No schemas available for “${subject}”.`, 'info');
@@ -3660,6 +3553,89 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         console.error('Failed to fetch schema versions:', err);
         setStatus(`Network error while fetching schema metadata for “${subject}”.`, 'err');
         return { ok: false, versions: [], details: [], error: err };
+      }
+    }
+
+    async function fetchSchemaById(schemaId) {
+      const normalizedId = normalizeSchemaIdValue(schemaId);
+      if (!normalizedId) {
+        return { ok: false, reason: 'missing-schema-id' };
+      }
+      if (!hasRegistrySession()) {
+        return { ok: false, reason: 'missing-session' };
+      }
+      const endpointBase = buildSchemaByIdEndpoint(normalizedId);
+      if (!endpointBase) {
+        return { ok: false, reason: 'missing-endpoint' };
+      }
+      const endpoint = buildUrlWithParams(endpointBase, {
+        session: safeRegistryState.sessionId,
+      });
+      if (!endpoint) {
+        return { ok: false, reason: 'missing-session' };
+      }
+      try {
+        const res = await fetch(endpoint, {
+          headers: { Accept: 'application/json' },
+        });
+        let payload = null;
+        try {
+          payload = await res.json();
+        } catch (err) {
+          console.error('Failed to parse schema lookup response JSON:', err);
+          return { ok: false, reason: 'invalid-response', error: err };
+        }
+
+        if (!res.ok) {
+          const message =
+            payload && typeof payload === 'object' && payload.error
+              ? payload.error
+              : `Failed to fetch schema metadata for ID ${normalizedId}.`;
+          setStatus(message, 'err');
+          return { ok: false, reason: 'http-error', error: message };
+        }
+
+        const subject =
+          payload && typeof payload.subject === 'string' && payload.subject.trim()
+            ? payload.subject.trim()
+            : '';
+        const detail = buildVersionDetailFromMetadata(payload);
+        const versionNumber = detail?.version ?? null;
+
+        if (subject && versionNumber !== null) {
+          const numericVersion = Number.parseInt(String(versionNumber), 10);
+          if (Number.isFinite(numericVersion) && subject === safeRegistryState.selectedSubject) {
+            const available = Array.isArray(safeRegistryState.availableVersions)
+              ? safeRegistryState.availableVersions.slice()
+              : [];
+            if (!available.includes(numericVersion)) {
+              available.push(numericVersion);
+              available.sort((a, b) => a - b);
+              safeRegistryState.availableVersions = available;
+            }
+            if (detail) {
+              const fallbackDetails = safeRegistryState.availableVersions.map((version) => ({
+                version,
+              }));
+              safeRegistryState.versionDetails = mergeRegistryVersionDetails(
+                mergeRegistryVersionDetails(safeRegistryState.versionDetails, [detail]),
+                fallbackDetails
+              );
+            }
+          }
+        }
+
+        return {
+          ok: true,
+          subject,
+          version: versionNumber,
+          detail: detail || null,
+          payload,
+        };
+      } catch (err) {
+        console.error('Failed to fetch schema by ID:', err);
+        setStatus(`Network error while fetching schema ID ${normalizedId}.`, 'err');
+        return { ok: false, reason: 'network-error', error: err };
       }
     }
 
@@ -3712,9 +3688,9 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         });
       } else {
         const normalizedVersions = normalizeRegistryVersions(result.versions);
-        const normalizedDetails = normalizeRegistryVersionDetails(
-          result.details,
-          normalizedVersions
+        const normalizedDetails = mergeRegistryVersionDetails(
+          normalizeRegistryVersionDetails(result.details),
+          normalizedVersions.map((versionNumber) => ({ version: versionNumber }))
         );
         safeRegistryState.availableVersions = normalizedVersions;
         safeRegistryState.versionDetails = mergeRegistryVersionDetails([], normalizedDetails);
@@ -4872,16 +4848,20 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
 
       if (!topicKey) {
         if (!options.preserveList) {
-          const fallbackSubjects = initialRegistrySubjects.length
-            ? initialRegistrySubjects.slice()
-            : [];
-          safeRegistryState.subjectFilterText = '';
-          if (registrySubjectFilterInput) {
-            registrySubjectFilterInput.value = '';
+          if (hasRegistrySession()) {
+            await refreshRegistrySubjects();
+          } else {
+            const fallbackSubjects = initialRegistrySubjects.length
+              ? initialRegistrySubjects.slice()
+              : [];
+            safeRegistryState.subjectFilterText = '';
+            if (registrySubjectFilterInput) {
+              registrySubjectFilterInput.value = '';
+            }
+            populateRegistrySubjects(fallbackSubjects, {
+              allowWhenInactive: true,
+            });
           }
-          populateRegistrySubjects(fallbackSubjects, {
-            allowWhenInactive: true,
-          });
         }
         return null;
       }
@@ -4907,40 +4887,33 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
 
       let subjectList = Array.isArray(detail?.subjects) ? detail.subjects.slice() : [];
 
-      if (subjectList.length === 0) {
-        const inverse =
-          safeRegistryState.subjectByTopic instanceof Map ? safeRegistryState.subjectByTopic : null;
-        if (inverse && inverse.has(topicKey)) {
-          const entry = inverse.get(topicKey);
-          if (entry instanceof Set) {
-            subjectList = Array.from(entry);
-          } else if (Array.isArray(entry)) {
-            subjectList = entry.slice();
-          } else if (typeof entry === 'string') {
-            subjectList = [entry];
-          }
-        }
-      }
-
       subjectList = subjectList
         .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
         .filter((entry) => entry.length > 0);
 
-      const genericTopicSet =
-        safeRegistryState.genericTopics instanceof Set
-          ? safeRegistryState.genericTopics
-          : new Set();
-      const isGenericTopic = Boolean(detail?.isGeneric || genericTopicSet.has(topicKey));
+      let availableSubjectsSet = new Set(
+        Array.isArray(safeRegistryState.availableSubjects)
+          ? safeRegistryState.availableSubjects.map((subject) => subject)
+          : []
+      );
 
-      if (
-        (isGenericTopic || subjectList.length === 0) &&
-        Array.isArray(safeRegistryState.valueSubjects) &&
-        safeRegistryState.valueSubjects.length > 0
-      ) {
-        subjectList = safeRegistryState.valueSubjects.slice();
+      if (!availableSubjectsSet.size && hasRegistrySession()) {
+        await refreshRegistrySubjects();
+        availableSubjectsSet = new Set(
+          Array.isArray(safeRegistryState.availableSubjects)
+            ? safeRegistryState.availableSubjects
+            : []
+        );
       }
 
-      if (subjectList.length === 0 && initialRegistrySubjects.length > 0) {
+      if (availableSubjectsSet.size) {
+        if (subjectList.length > 0) {
+          subjectList = subjectList.filter((subject) => availableSubjectsSet.has(subject));
+        }
+        if (subjectList.length === 0) {
+          subjectList = Array.from(availableSubjectsSet.values());
+        }
+      } else if (subjectList.length === 0 && initialRegistrySubjects.length > 0) {
         subjectList = initialRegistrySubjects.slice();
       }
 
@@ -5360,6 +5333,8 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       const sessionActive = hasRegistrySession();
       const allowWhenInactive = Boolean(options && options.allowWhenInactive);
       const showInactiveSubjects = !sessionActive && allowWhenInactive && unique.length > 0;
+
+      safeRegistryState.availableSubjects = unique.slice();
 
       registrySubjectSelect.innerHTML = '';
       const placeholder = document.createElement('option');
@@ -5816,9 +5791,9 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       setRegistrySchemaSelectValue,
       loadRegistrySubject,
       fetchRegistrySubjectVersions,
+      fetchSchemaById,
       ensureSubjectSchemaMetadata,
       findVersionForSchemaId,
-      resolveSubjectVersionForSchemaId,
       normalizeCandidateList,
       normalizeTopicSubjectRecords,
       selectPrimarySubjectFromRecords,
@@ -6991,13 +6966,13 @@ const registryIntegrationFallback = {
       versions: [],
       details: [],
     }),
+    fetchSchemaById: async () => ({ ok: false, reason: 'unsupported' }),
     ensureSubjectSchemaMetadata: async () => ({
       ok: false,
       versions: [],
       details: [],
     }),
     findVersionForSchemaId: () => null,
-    resolveSubjectVersionForSchemaId: () => null,
     normalizeCandidateList: () => [],
     normalizeTopicSubjectRecords: () => [],
     selectPrimarySubjectFromRecords: () => '',
@@ -8529,47 +8504,27 @@ async function ensureConsumerSchemaForMessage(options = {}) {
       ? registryState.selectedSubject.trim()
       : '';
 
-  let subjectCandidate = subjectHint || activeSubject;
-  let resolutionDetail = null;
-  let lastResolution = null;
-
-  const applyResolution = (resolution) => {
-    if (resolution) {
-      lastResolution = resolution;
-    }
-    if (resolution && resolution.ok && resolution.subject) {
-      subjectCandidate = resolution.subject;
-      if (resolution.detail) {
-        resolutionDetail = resolution.detail;
+  const schemaLookup = await fetchSchemaById(schemaIdText);
+  if (!schemaLookup || !schemaLookup.ok) {
+    return (
+      schemaLookup || {
+        ok: false,
+        reason: 'schema-lookup-failed',
       }
-      return true;
-    }
-    return false;
-  };
-
-  if (subjectCandidate) {
-    await applyResolution(
-      await resolveSubjectVersionForSchemaId(schemaIdText, {
-        subjectHint: subjectCandidate,
-      })
     );
   }
 
-  if (!subjectCandidate) {
-    if (!applyResolution(await resolveSubjectVersionForSchemaId(schemaIdText, {}))) {
-      return (
-        lastResolution || {
-          ok: false,
-          reason: 'schema-subject-unresolved',
-        }
-      );
-    }
-  } else if (!resolutionDetail) {
-    applyResolution(await resolveSubjectVersionForSchemaId(schemaIdText, {}));
+  let subjectCandidate = '';
+  if (schemaLookup.subject) {
+    subjectCandidate = schemaLookup.subject;
+  } else if (subjectHint) {
+    subjectCandidate = subjectHint;
+  } else if (activeSubject) {
+    subjectCandidate = activeSubject;
   }
 
   if (!subjectCandidate) {
-    return lastResolution || { ok: false, reason: 'schema-subject-unresolved' };
+    return { ok: false, reason: 'schema-subject-unresolved' };
   }
 
   const metadataResult = await ensureSubjectSchemaMetadata(subjectCandidate);
@@ -8585,8 +8540,8 @@ async function ensureConsumerSchemaForMessage(options = {}) {
   let versionDetail = findVersionForSchemaId(schemaIdText, {
     subject: subjectCandidate,
   });
-  if (!versionDetail && resolutionDetail) {
-    versionDetail = resolutionDetail;
+  if (!versionDetail && schemaLookup.detail) {
+    versionDetail = schemaLookup.detail;
   }
 
   let versionToLoad = null;
@@ -8606,6 +8561,15 @@ async function ensureConsumerSchemaForMessage(options = {}) {
     options.versionHint !== ''
   ) {
     versionToLoad = options.versionHint;
+  }
+
+  if (
+    (versionToLoad === null || versionToLoad === undefined || versionToLoad === '') &&
+    schemaLookup.version !== undefined &&
+    schemaLookup.version !== null &&
+    schemaLookup.version !== ''
+  ) {
+    versionToLoad = schemaLookup.version;
   }
 
   if (versionToLoad === null || versionToLoad === undefined || versionToLoad === '') {
@@ -11339,6 +11303,7 @@ const API_ENDPOINTS = {
   subjectSchemas: dataset.endpointSubjectSchemas || '',
   subjectSchemaVersion: dataset.endpointSubjectSchemaVersion || '',
   subjectVersions: dataset.endpointVersions || '',
+  schema: dataset.endpointSchema || '',
   consume: dataset.endpointConsume || '',
   subscribe: dataset.endpointSubscribe || '',
   unsubscribe: dataset.endpointUnsubscribe || '',
@@ -13661,9 +13626,9 @@ const {
   setRegistrySchemaSelectValue,
   loadRegistrySubject,
   fetchRegistrySubjectVersions,
+  fetchSchemaById,
   ensureSubjectSchemaMetadata,
   findVersionForSchemaId,
-  resolveSubjectVersionForSchemaId,
   normalizeCandidateList,
   normalizeTopicSubjectRecords,
   selectPrimarySubjectFromRecords,

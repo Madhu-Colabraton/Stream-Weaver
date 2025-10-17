@@ -73,13 +73,13 @@ const registryIntegrationFallback = {
       versions: [],
       details: [],
     }),
+    fetchSchemaById: async () => ({ ok: false, reason: 'unsupported' }),
     ensureSubjectSchemaMetadata: async () => ({
       ok: false,
       versions: [],
       details: [],
     }),
     findVersionForSchemaId: () => null,
-    resolveSubjectVersionForSchemaId: () => null,
     normalizeCandidateList: () => [],
     normalizeTopicSubjectRecords: () => [],
     selectPrimarySubjectFromRecords: () => '',
@@ -1611,47 +1611,27 @@ async function ensureConsumerSchemaForMessage(options = {}) {
       ? registryState.selectedSubject.trim()
       : '';
 
-  let subjectCandidate = subjectHint || activeSubject;
-  let resolutionDetail = null;
-  let lastResolution = null;
-
-  const applyResolution = (resolution) => {
-    if (resolution) {
-      lastResolution = resolution;
-    }
-    if (resolution && resolution.ok && resolution.subject) {
-      subjectCandidate = resolution.subject;
-      if (resolution.detail) {
-        resolutionDetail = resolution.detail;
+  const schemaLookup = await fetchSchemaById(schemaIdText);
+  if (!schemaLookup || !schemaLookup.ok) {
+    return (
+      schemaLookup || {
+        ok: false,
+        reason: 'schema-lookup-failed',
       }
-      return true;
-    }
-    return false;
-  };
-
-  if (subjectCandidate) {
-    await applyResolution(
-      await resolveSubjectVersionForSchemaId(schemaIdText, {
-        subjectHint: subjectCandidate,
-      })
     );
   }
 
-  if (!subjectCandidate) {
-    if (!applyResolution(await resolveSubjectVersionForSchemaId(schemaIdText, {}))) {
-      return (
-        lastResolution || {
-          ok: false,
-          reason: 'schema-subject-unresolved',
-        }
-      );
-    }
-  } else if (!resolutionDetail) {
-    applyResolution(await resolveSubjectVersionForSchemaId(schemaIdText, {}));
+  let subjectCandidate = '';
+  if (schemaLookup.subject) {
+    subjectCandidate = schemaLookup.subject;
+  } else if (subjectHint) {
+    subjectCandidate = subjectHint;
+  } else if (activeSubject) {
+    subjectCandidate = activeSubject;
   }
 
   if (!subjectCandidate) {
-    return lastResolution || { ok: false, reason: 'schema-subject-unresolved' };
+    return { ok: false, reason: 'schema-subject-unresolved' };
   }
 
   const metadataResult = await ensureSubjectSchemaMetadata(subjectCandidate);
@@ -1667,8 +1647,8 @@ async function ensureConsumerSchemaForMessage(options = {}) {
   let versionDetail = findVersionForSchemaId(schemaIdText, {
     subject: subjectCandidate,
   });
-  if (!versionDetail && resolutionDetail) {
-    versionDetail = resolutionDetail;
+  if (!versionDetail && schemaLookup.detail) {
+    versionDetail = schemaLookup.detail;
   }
 
   let versionToLoad = null;
@@ -1688,6 +1668,15 @@ async function ensureConsumerSchemaForMessage(options = {}) {
     options.versionHint !== ''
   ) {
     versionToLoad = options.versionHint;
+  }
+
+  if (
+    (versionToLoad === null || versionToLoad === undefined || versionToLoad === '') &&
+    schemaLookup.version !== undefined &&
+    schemaLookup.version !== null &&
+    schemaLookup.version !== ''
+  ) {
+    versionToLoad = schemaLookup.version;
   }
 
   if (versionToLoad === null || versionToLoad === undefined || versionToLoad === '') {
@@ -4421,6 +4410,7 @@ const API_ENDPOINTS = {
   subjectSchemas: dataset.endpointSubjectSchemas || '',
   subjectSchemaVersion: dataset.endpointSubjectSchemaVersion || '',
   subjectVersions: dataset.endpointVersions || '',
+  schema: dataset.endpointSchema || '',
   consume: dataset.endpointConsume || '',
   subscribe: dataset.endpointSubscribe || '',
   unsubscribe: dataset.endpointUnsubscribe || '',
@@ -6743,9 +6733,9 @@ const {
   setRegistrySchemaSelectValue,
   loadRegistrySubject,
   fetchRegistrySubjectVersions,
+  fetchSchemaById,
   ensureSubjectSchemaMetadata,
   findVersionForSchemaId,
-  resolveSubjectVersionForSchemaId,
   normalizeCandidateList,
   normalizeTopicSubjectRecords,
   selectPrimarySubjectFromRecords,
