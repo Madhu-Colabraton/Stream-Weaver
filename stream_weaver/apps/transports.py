@@ -976,35 +976,88 @@ class KafkaTransport:
         topics: Iterable[str] | None,
     ) -> Any:
         timeout = self._delivery_timeout
-        args: Tuple[Any, ...]
-        kwargs: Dict[str, Any]
+        attempts: List[Tuple[Tuple[Any, ...], Dict[str, Any]]]
+        attempts = []
 
+        topic_list: Optional[List[str]] = None
         if topics is None:
-            args = ()
+            attempts.extend(
+                [
+                    ((), {"request_timeout": timeout}),
+                    ((), {}),
+                ]
+            )
         else:
             topic_list = [
                 topic for topic in topics if isinstance(topic, str) and topic.strip()
             ]
-            args = (topic_list,) if topic_list else ([],)
-
-        kwargs = {"request_timeout": timeout}
-
-        try:
-            return describe_topics_fn(*args, **kwargs)
-        except TypeError:
-            LOGGER.debug(
-                "Kafka describe_topics rejected request_timeout argument; retrying"
+            base_args = (topic_list,) if topic_list else ([],)
+            attempts.extend(
+                [
+                    (base_args, {"request_timeout": timeout}),
+                    (base_args, {}),
+                ]
             )
-            kwargs = {}
-        except Exception:
-            LOGGER.warning("Kafka describe_topics invocation failed", exc_info=True)
+
+            topic_collection = self._build_topic_collection(topic_list)
+            if topic_collection is not None:
+                collection_args = (topic_collection,)
+                attempts.extend(
+                    [
+                        (collection_args, {"request_timeout": timeout}),
+                        (collection_args, {}),
+                    ]
+                )
+
+        last_error: Optional[BaseException] = None
+        for args, kwargs in attempts:
+            try:
+                return describe_topics_fn(*args, **kwargs)
+            except TypeError as exc:
+                last_error = exc
+                if "request_timeout" in kwargs:
+                    LOGGER.debug(
+                        "Kafka describe_topics rejected request_timeout argument; retrying"
+                    )
+                continue
+            except Exception:
+                LOGGER.warning("Kafka describe_topics invocation failed", exc_info=True)
+                return None
+
+        if last_error is not None:
+            LOGGER.debug("Kafka describe_topics invocation failed", exc_info=last_error)
+        return None
+
+    def _build_topic_collection(self, topics: Sequence[str]) -> Any | None:
+        if not topics:
             return None
 
-        try:
-            return describe_topics_fn(*args, **kwargs)
-        except Exception:
-            LOGGER.warning("Kafka describe_topics invocation failed", exc_info=True)
-            return None
+        collection_classes: List[type] = []
+        try:  # pragma: no cover - optional dependency
+            from confluent_kafka.admin import (
+                TopicCollection as PublicTopicCollection,  # type: ignore
+            )
+
+            collection_classes.append(PublicTopicCollection)
+        except ImportError:  # pragma: no cover - optional dependency
+            pass
+
+        try:  # pragma: no cover - optional dependency
+            from confluent_kafka import admin as ck_admin  # type: ignore
+
+            private_collection = getattr(ck_admin, "_TopicCollection", None)
+            if private_collection is not None:
+                collection_classes.append(private_collection)
+        except ImportError:  # pragma: no cover - optional dependency
+            pass
+
+        for collection_cls in collection_classes:
+            try:
+                return collection_cls(list(topics))
+            except Exception:  # pragma: no cover - backend quirks
+                continue
+
+        return None
 
     def _invoke_list_topics(
         self,
