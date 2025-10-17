@@ -27,12 +27,12 @@ from .registry import (
     SchemaRegistryConfigError,
     SchemaRegistryError,
     SchemaRegistryNotFound,
-    SchemaRegistrySessionProtocol,
     build_registry_settings,
     create_schema_registry_session,
     extract_schema_display_name,
     parse_properties,
 )
+from .session_store import create_session_store_binder
 from .topic_mapping import build_topic_subject_mapping
 from .transports import KafkaTransport
 from .utils import send_delivery
@@ -45,13 +45,7 @@ workflow = RegistryWorkflow(session_store=SESSION_STORE)
 logger = logging.getLogger(__name__)
 
 
-def bind_session_store(store: SchemaRegistrySessionProtocol) -> None:
-    """Rebind module-level references to the provided session store."""
-
-    global SESSION_STORE
-
-    SESSION_STORE = store
-    workflow.session_store = store
+bind_session_store = create_session_store_binder(globals())
 
 
 def _resolve_session_from_request(
