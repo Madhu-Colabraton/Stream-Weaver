@@ -672,9 +672,7 @@ def _coerce_client_properties_payload(
         cleaned: Dict[str, str] = {}
         for key, value in raw.items():
             if not isinstance(key, str):
-                raise SchemaRegistryConfigError(
-                    "Client property keys must be strings."
-                )
+                raise SchemaRegistryConfigError("Client property keys must be strings.")
             name = key.strip()
             if not name:
                 raise SchemaRegistryConfigError(
@@ -2016,8 +2014,8 @@ def api_subscribe():
 
     session_client_properties = getattr(session, "client_properties", None)
     if client_properties_override is not None:
-        active_client_properties: Optional[Mapping[str, str]] = (
-            dict(client_properties_override)
+        active_client_properties: Optional[Mapping[str, str]] = dict(
+            client_properties_override
         )
     elif isinstance(session_client_properties, Mapping):
         active_client_properties = session_client_properties
