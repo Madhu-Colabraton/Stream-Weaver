@@ -64,6 +64,9 @@ if str(ROOT) not in sys.path:
 kafka_consumer_module = importlib.import_module("stream_weaver.apps.kafka_consumer")
 kafka_producer_module = importlib.import_module("stream_weaver.apps.kafka_producer")
 topic_mapping_module = importlib.import_module("stream_weaver.apps.topic_mapping")
+kafka_registry_module = importlib.import_module(
+    "stream_weaver.apps.kafka_registry_schema_viewer"
+)
 
 CUSTOMER_AVRO_SCHEMA = {
     "type": "record",
@@ -309,8 +312,10 @@ def test_topic_mapping_uses_structured_identifier_for_cache_keys(monkeypatch):
             self._env = {}
 
         def fetch_topic_partitions(
-            self, topics, *, client_properties=None
+            self, topics=None, *, client_properties=None
         ) -> dict[str, int]:
+            if topics is None:
+                return {}
             return {topic: 1 for topic in topics}
 
     captured_names: list[str | None] = []
@@ -934,6 +939,41 @@ def test_registry_session_upload(client, monkeypatch):
     assert bundle["generic_subjects"] == ["stream-weaver.order-json"]
 
 
+def test_topics_endpoint_returns_catalogue(client, monkeypatch):
+    properties = "bootstrap.servers=broker:9092\nsecurity.protocol=PLAINTEXT\n"
+
+    captured: Dict[str, Any] = {}
+
+    class StubTransport:
+        def __init__(self) -> None:
+            captured["created"] = True
+
+        def fetch_topic_partitions(
+            self, topics=None, *, client_properties=None
+        ) -> Dict[str, int]:
+            captured["client_properties"] = dict(client_properties or {})
+            return {"orders": 3, "payments": 1}
+
+    monkeypatch.setattr(
+        kafka_producer_module,
+        "KafkaTransport",
+        lambda: StubTransport(),
+    )
+
+    response = client.post(
+        "/kafka-producer/api/topics",
+        json={"properties": properties},
+    )
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["topics"] == ["orders", "payments"]
+    assert payload["topic_partitions"] == {"orders": 3, "payments": 1}
+    assert "generated_at" in payload
+    assert captured.get("created")
+    assert captured["client_properties"]["bootstrap.servers"] == "broker:9092"
+
+
 def test_registry_viewer_load(client, registry_session_id):
     subject = "stream-weaver.customer-value"
 
@@ -1213,6 +1253,31 @@ def test_kafka_consumer_config_preserves_session_tuning_properties():
     assert config["enable.auto.offset.store"] is False
 
 
+def test_kafka_consumer_config_prefers_override_client_properties():
+    session_properties = {
+        "bootstrap.servers": "session:9092",
+        "group.id": "session-group",
+    }
+    session = InMemorySchemaRegistrySession(
+        SAMPLE_REGISTRY_SCHEMAS, client_properties=session_properties
+    )
+
+    override = {
+        "bootstrap.servers": "override:9092",
+        "group.id": "override-group",
+    }
+
+    config = _build_consumer_config(
+        session,
+        "session-override",
+        offset_mode="latest",
+        client_properties_override=override,
+    )
+
+    assert config["bootstrap.servers"] == "override:9092"
+    assert config["group.id"] == "override-group"
+
+
 def test_kafka_consumer_subscribe_returns_schema_metadata(client, registry_session_id):
     subject = "stream-weaver.customer-value"
     topic = "stream-weaver.customer"
@@ -1316,6 +1381,92 @@ def test_kafka_consumer_subscribe_respects_request_group_id(
     schema_payload = payload["schema"]
     assert schema_payload["metadata"]["group_id"] == custom_group
     assert schema_payload["metadata"]["schema"] == SAMPLE_REGISTRY_SCHEMAS[subject][0]
+
+
+def test_kafka_consumer_subscribe_rejects_invalid_client_properties(
+    client, registry_session_id
+):
+    subject = "stream-weaver.customer-value"
+    topic = "stream-weaver.customer"
+
+    response = client.post(
+        "/kafka-consumer/api/subscribe",
+        json={
+            "session": registry_session_id,
+            "topic": topic,
+            "subject": subject,
+            "version": 1,
+            "schema_metadata": build_schema_metadata(
+                subject, registry_session_id, version=1
+            ),
+            "client_properties": "invalid-line",
+        },
+    )
+
+    assert response.status_code == 400
+    payload = response.get_json()
+    assert "Invalid properties line" in payload["error"]
+
+
+def test_kafka_consumer_subscribe_uses_client_properties_override(
+    client, registry_session_id, monkeypatch
+):
+    subject = "stream-weaver.customer-value"
+    topic = "stream-weaver.customer"
+
+    captured: Dict[str, Any] = {}
+
+    def fake_fetch_topic_partitions(topics=None, *, client_properties=None):
+        captured["client_properties"] = dict(client_properties or {})
+        return {topic: 2}
+
+    monkeypatch.setattr(
+        kafka_consumer_module.KAFKA_TRANSPORT,
+        "fetch_topic_partitions",
+        fake_fetch_topic_partitions,
+    )
+
+    def fake_create_consumer_instance(config):
+        captured["consumer_config"] = dict(config)
+
+        class DummyConsumer:
+            def close(self):  # pragma: no cover - test stub
+                pass
+
+        return DummyConsumer()
+
+    monkeypatch.setattr(
+        kafka_consumer_module, "_create_consumer_instance", fake_create_consumer_instance
+    )
+    monkeypatch.setattr(
+        kafka_consumer_module, "_initialise_consumer_assignment", lambda *_, **__: {}
+    )
+
+    override = {
+        "bootstrap.servers": "override:9092",
+        "group.id": "override-group",
+    }
+
+    response = client.post(
+        "/kafka-consumer/api/subscribe",
+        json={
+            "session": registry_session_id,
+            "topic": topic,
+            "subject": subject,
+            "version": 1,
+            "schema_metadata": build_schema_metadata(
+                subject, registry_session_id, version=1
+            ),
+            "client_properties": override,
+        },
+    )
+
+    try:
+        assert response.status_code == 200
+        assert captured["client_properties"]["bootstrap.servers"] == "override:9092"
+        assert captured["consumer_config"]["group.id"] == "override-group"
+    finally:
+        SUBSCRIPTIONS.remove(registry_session_id)
 
 
 def test_kafka_consumer_next_consumes_transport_message(client, registry_session_id):

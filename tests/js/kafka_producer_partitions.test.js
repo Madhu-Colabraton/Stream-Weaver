@@ -1,15 +1,11 @@
-import { test } from 'node:test';
-import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import vm from 'node:vm';
-import { fileURLToPath } from 'node:url';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-
-const PROJECT_ROOT = resolve(__dirname, '..', '..');
-const APP_SOURCE = readFileSync(join(PROJECT_ROOT, 'static', 'app.js'), 'utf8');
+const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
+const APP_SOURCE = readFileSync(path.join(PROJECT_ROOT, 'static', 'app.js'), 'utf8');
 
 const BlobCtor = typeof Blob === 'undefined'
   ? class MockBlob {
@@ -285,7 +281,20 @@ test('producer auto-selects the first partition for multi-partition topics', () 
   kafkaTopicInput.value = 'orders';
 
   storeRegistryTopicsFromResponse({
-    subject_topics: { 'orders-value': 'orders' },
+    topic_subjects: {
+      orders: [
+        {
+          subject: 'orders-value',
+          qualifier: 'topic-found',
+          type: 'value',
+          strategy: '',
+          candidates: [{ topic: 'orders', strategy: '' }],
+        },
+      ],
+    },
+    subject_topic_candidates: {
+      'orders-value': [{ topic: 'orders', strategy: '' }],
+    },
     topic_partitions: { orders: 3 },
   });
 
@@ -354,7 +363,20 @@ test('producer auto-selects partition zero for single-partition topics', () => {
   kafkaTopicInput.value = 'users';
 
   storeRegistryTopicsFromResponse({
-    subject_topics: { 'users-value': 'users' },
+    topic_subjects: {
+      users: [
+        {
+          subject: 'users-value',
+          qualifier: 'topic-found',
+          type: 'value',
+          strategy: '',
+          candidates: [{ topic: 'users', strategy: '' }],
+        },
+      ],
+    },
+    subject_topic_candidates: {
+      'users-value': [{ topic: 'users', strategy: '' }],
+    },
     topic_partitions: { users: 1 },
   });
 

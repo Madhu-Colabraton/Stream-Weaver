@@ -59,6 +59,18 @@ def store(tmp_path: Path) -> SchemaRegistrySessionStore:
     return store
 
 
+def test_default_schema_cache_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    store = SchemaRegistrySessionStore()
+    expected = (tmp_path / "tmpSchemas").resolve()
+    assert store.schema_cache_dir == expected
+
+    store.prepare_runtime()
+    assert store.schema_cache_dir.is_dir()
+
+    store.shutdown()
+
+
 def test_schema_cache_creation_and_update(store: SchemaRegistrySessionStore) -> None:
     identifier = RegistryIdentifier(url="https://registry", username="alice")
     cache = store.get_schema_cache(identifier)
@@ -88,6 +100,24 @@ def test_schema_cache_creation_and_update(store: SchemaRegistrySessionStore) -> 
     assert metadata.display_name == "subject"
     assert metadata.filename == schema_file
     assert refreshed.schema_files[10] == schema_file
+
+
+def test_create_app_honors_schema_cache_dir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from stream_weaver import create_app
+
+    initial_store = SchemaRegistrySessionStore(schema_cache_dir=tmp_path / "initial")
+    monkeypatch.setattr(registry_module, "SESSION_STORE", initial_store)
+
+    target_dir = tmp_path / "custom-cache"
+    app = create_app(config={"SCHEMA_CACHE_DIR": str(target_dir)})
+    try:
+        assert registry_module.SESSION_STORE.schema_cache_dir == target_dir.resolve()
+        assert registry_module.SESSION_STORE.schema_cache_dir.is_dir()
+        assert app.config["SCHEMA_CACHE_DIR"] == str(target_dir)
+    finally:
+        registry_module.SESSION_STORE.shutdown()
 
 
 def test_registry_client_reused_across_sessions(store: SchemaRegistrySessionStore) -> None:
@@ -195,11 +225,15 @@ def test_session_numeric_client_properties_are_integers(
     assert effective_config["retries.wait.ms"] == 2000
     assert effective_config["retries.max.wait.ms"] == 3000
     assert effective_config["schema.registry.url.randomize"] is True
+    assert "http.connect.timeout.ms" not in effective_config
+    assert "http.read.timeout.ms" not in effective_config
 
     assert client_config["max.retries"] == 4
     assert client_config["retries.wait.ms"] == 2000
     assert client_config["retries.max.wait.ms"] == 3000
     assert client_config["schema.registry.url.randomize"] is True
+    assert "http.connect.timeout.ms" not in client_config
+    assert "http.read.timeout.ms" not in client_config
 
     expected_keys = {
         "url",
