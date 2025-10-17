@@ -578,6 +578,170 @@ def test_fetch_topic_partitions_enumerates_all_topics(
     assert result == {"alpha": 2, "beta": 1}
 
 
+def test_admin_client_prefers_describe_topics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transport = KafkaTransport(env={})
+
+    class StubAdminClient:
+        def __init__(self) -> None:
+            self.describe_calls: List[Any] = []
+            self.list_calls: List[Any] = []
+
+        def describe_topics(self, *args: Any, **kwargs: Any) -> Mapping[str, Any]:
+            self.describe_calls.append((args, kwargs))
+            topics: Iterable[str]
+            if args:
+                topics = args[0]
+            else:
+                topics = kwargs.get("topics", [])
+            if not topics:
+                topics = ["alpha"]
+            return {
+                topic: {"partitions": [object(), object()]}
+                for topic in topics
+            }
+
+        def list_topics(self, *args: Any, **kwargs: Any) -> Mapping[str, Any]:
+            self.list_calls.append((args, kwargs))
+            topic = kwargs.get("topic")
+            if topic:
+                return {"topics": {topic: {"partitions": [object()]}}}
+            return {"topics": {"alpha": {"partitions": [object()]}}}
+
+    admin_client = StubAdminClient()
+
+    monkeypatch.setattr(
+        KafkaTransport,
+        "_get_admin_client",
+        lambda self, config: admin_client,
+        raising=False,
+    )
+
+    result = transport._fetch_partitions_with_admin_client(
+        {"bootstrap.servers": "localhost:9092"}, ["orders"]
+    )
+
+    assert result == {"orders": 2}
+    assert admin_client.describe_calls
+    assert not admin_client.list_calls
+
+
+def test_admin_client_describe_topics_future_results(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transport = KafkaTransport(env={}, delivery_timeout=1.25)
+
+    class StubFuture:
+        def __init__(self, value: Any) -> None:
+            self.value = value
+            self.calls: List[Any] = []
+
+        def result(self, timeout: Optional[float] = None) -> Any:
+            self.calls.append(timeout)
+            return self.value
+
+    future = StubFuture({"partitions": [object(), object(), object()]})
+
+    class StubAdminClient:
+        def __init__(self) -> None:
+            self.describe_calls: List[Any] = []
+
+        def describe_topics(self, topics: Iterable[str], **_: Any) -> Mapping[str, Any]:
+            self.describe_calls.append(topics)
+            return {"orders": future}
+
+    admin_client = StubAdminClient()
+
+    monkeypatch.setattr(
+        KafkaTransport,
+        "_get_admin_client",
+        lambda self, config: admin_client,
+        raising=False,
+    )
+
+    result = transport._fetch_partitions_with_admin_client(
+        {"bootstrap.servers": "localhost:9092"}, ["orders"]
+    )
+
+    assert result == {"orders": 3}
+    assert admin_client.describe_calls == [["orders"]]
+    assert future.calls == [pytest.approx(1.25)]
+
+
+def test_admin_client_list_topics_when_describe_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transport = KafkaTransport(env={})
+
+    class StubAdminClient:
+        def __init__(self) -> None:
+            self.list_calls: List[Any] = []
+
+        def list_topics(self, *args: Any, **kwargs: Any) -> Mapping[str, Any]:
+            self.list_calls.append((args, kwargs))
+            topic = kwargs.get("topic")
+            partitions = [object(), object(), object()]
+            if topic:
+                return {"topics": {topic: {"partitions": partitions}}}
+            return {"topics": {"orders": {"partitions": partitions}}}
+
+    admin_client = StubAdminClient()
+
+    monkeypatch.setattr(
+        KafkaTransport,
+        "_get_admin_client",
+        lambda self, config: admin_client,
+        raising=False,
+    )
+
+    result = transport._fetch_partitions_with_admin_client(
+        {"bootstrap.servers": "localhost:9092"}, ["orders"]
+    )
+
+    assert result == {"orders": 3}
+    assert admin_client.list_calls
+
+
+def test_admin_client_list_topics_when_describe_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transport = KafkaTransport(env={})
+
+    class StubAdminClient:
+        def __init__(self) -> None:
+            self.describe_calls: List[Any] = []
+            self.list_calls: List[Any] = []
+
+        def describe_topics(self, *args: Any, **kwargs: Any) -> Mapping[str, Any]:
+            self.describe_calls.append((args, kwargs))
+            raise RuntimeError("boom")
+
+        def list_topics(self, *args: Any, **kwargs: Any) -> Mapping[str, Any]:
+            self.list_calls.append((args, kwargs))
+            topic = kwargs.get("topic")
+            if topic:
+                return {"topics": {topic: {"partitions": [object(), object()]}}}
+            return {"topics": {"orders": {"partitions": [object(), object()]}}}
+
+    admin_client = StubAdminClient()
+
+    monkeypatch.setattr(
+        KafkaTransport,
+        "_get_admin_client",
+        lambda self, config: admin_client,
+        raising=False,
+    )
+
+    result = transport._fetch_partitions_with_admin_client(
+        {"bootstrap.servers": "localhost:9092"}, ["orders"]
+    )
+
+    assert result == {"orders": 2}
+    assert admin_client.describe_calls
+    assert admin_client.list_calls
+
+
 def test_send_reports_client_property_errors(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

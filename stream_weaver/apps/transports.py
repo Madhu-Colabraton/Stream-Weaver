@@ -868,19 +868,74 @@ class KafkaTransport:
         if admin_client is None:
             return {}
 
-        list_topics_fn = getattr(admin_client, "list_topics", None)
-        if not callable(list_topics_fn):
-            return {}
-
         partition_counts: Dict[str, int] = {}
 
-        metadata = self._invoke_list_topics(list_topics_fn)
-        if metadata is not None:
-            extracted = self._extract_partition_counts_from_metadata(metadata, topics)
-            partition_counts.update(extracted)
-
+        describe_topics_fn = getattr(admin_client, "describe_topics", None)
+        topic_list: Iterable[str] | None = None
         if topics is not None:
-            remaining = [topic for topic in topics if topic not in partition_counts]
+            topic_list = [
+                topic.strip()
+                for topic in topics
+                if isinstance(topic, str) and topic.strip()
+            ]
+
+        if callable(describe_topics_fn) and topic_list is not None:
+            describe_metadata = self._invoke_describe_topics(
+                describe_topics_fn, topic_list
+            )
+            if describe_metadata is not None:
+                extracted = self._extract_partition_counts_from_metadata(
+                    describe_metadata, topic_list
+                )
+                if extracted:
+                    LOGGER.debug(
+                        "Kafka describe_topics returned partition counts: %s",
+                        extracted,
+                    )
+                    partition_counts.update(extracted)
+                else:
+                    LOGGER.debug(
+                        "Kafka describe_topics returned no partition metadata for %s",
+                        topic_list if topic_list is not None else "all topics",
+                    )
+            else:
+                LOGGER.debug("Kafka describe_topics returned no metadata")
+
+        remaining_topics: Iterable[str] | None = topics
+        if remaining_topics is not None:
+            remaining_topics = [
+                topic
+                for topic in remaining_topics
+                if isinstance(topic, str) and topic not in partition_counts
+            ]
+
+        list_topics_fn = getattr(admin_client, "list_topics", None)
+        if not callable(list_topics_fn):
+            return partition_counts
+
+        fetch_all = topics is None
+        pending_topics: Optional[List[str]] = None
+        if not fetch_all and remaining_topics is not None:
+            pending_topics = [
+                topic
+                for topic in remaining_topics
+                if isinstance(topic, str) and topic not in partition_counts
+            ]
+            if not pending_topics:
+                pending_topics = []
+
+        if fetch_all or (pending_topics and len(pending_topics) > 0):
+            metadata = self._invoke_list_topics(list_topics_fn)
+            if metadata is not None:
+                extracted = self._extract_partition_counts_from_metadata(
+                    metadata, None if fetch_all else pending_topics
+                )
+                partition_counts.update(extracted)
+
+        if not fetch_all and pending_topics:
+            remaining = [
+                topic for topic in pending_topics if topic not in partition_counts
+            ]
             for topic in remaining:
                 topic_metadata = self._invoke_list_topics(list_topics_fn, topic=topic)
                 if topic_metadata is None:
@@ -891,6 +946,42 @@ class KafkaTransport:
                 partition_counts.update(extracted)
 
         return partition_counts
+
+    def _invoke_describe_topics(
+        self,
+        describe_topics_fn: Callable[..., Any],
+        topics: Iterable[str] | None,
+    ) -> Any:
+        timeout = self._delivery_timeout
+        args: Tuple[Any, ...]
+        kwargs: Dict[str, Any]
+
+        if topics is None:
+            args = ()
+        else:
+            topic_list = [
+                topic for topic in topics if isinstance(topic, str) and topic.strip()
+            ]
+            args = (topic_list,) if topic_list else ([],)
+
+        kwargs = {"request_timeout": timeout}
+
+        try:
+            return describe_topics_fn(*args, **kwargs)
+        except TypeError:
+            LOGGER.debug(
+                "Kafka describe_topics rejected request_timeout argument; retrying"
+            )
+            kwargs = {}
+        except Exception:
+            LOGGER.warning("Kafka describe_topics invocation failed", exc_info=True)
+            return None
+
+        try:
+            return describe_topics_fn(*args, **kwargs)
+        except Exception:
+            LOGGER.warning("Kafka describe_topics invocation failed", exc_info=True)
+            return None
 
     def _invoke_list_topics(
         self,
@@ -928,6 +1019,7 @@ class KafkaTransport:
         metadata: Any,
         topics: Iterable[str] | None,
     ) -> Dict[str, int]:
+        metadata = self._resolve_metadata_entry(metadata)
         result: Dict[str, int] = {}
         topic_set: Optional[Set[str]]
         if topics is None:
@@ -953,36 +1045,49 @@ class KafkaTransport:
                     result[topic] = count
             return result
 
-        if topic_set is None:
-            return result
-
-        for topic in topic_set:
-            topic_name = getattr(metadata, "topic", None)
-            if callable(topic_name):
-                try:
-                    topic_name = topic_name()
-                except Exception:  # pragma: no cover - backend quirks
-                    topic_name = None
-            if topic_name != topic:
-                continue
-            partitions = self._extract_partitions(metadata)
-            count = self._count_partitions(partitions)
-            if count is not None:
-                result[topic] = count
+        topic_name = self._extract_topic_name(metadata)
+        if isinstance(topic_name, str) and topic_name:
+            if topic_set is None or topic_name in topic_set:
+                partitions = self._extract_partitions(metadata)
+                count = self._count_partitions(partitions)
+                if count is not None:
+                    result[topic_name] = count
 
         return result
 
-    @staticmethod
-    def _normalise_metadata_topics(metadata: Any) -> Optional[Dict[str, Any]]:
+    def _resolve_metadata_entry(self, metadata: Any) -> Any:
+        if metadata is None:
+            return None
+
+        result_method = getattr(metadata, "result", None)
+        if callable(result_method):
+            try:
+                try:
+                    return result_method(self._delivery_timeout)
+                except TypeError:
+                    return result_method()
+            except Exception:
+                LOGGER.warning(
+                    "Kafka metadata future resolution failed", exc_info=True
+                )
+                return None
+
+        return metadata
+
+    def _normalise_metadata_topics(self, metadata: Any) -> Optional[Dict[str, Any]]:
+        metadata = self._resolve_metadata_entry(metadata)
         if metadata is None:
             return None
 
         if isinstance(metadata, dict):
-            if all(isinstance(key, str) for key in metadata.keys()):
-                return metadata  # type: ignore[return-value]
             topics_value = metadata.get("topics")
             if topics_value is not None:
-                return KafkaTransport._normalise_metadata_topics(topics_value)
+                return self._normalise_metadata_topics(topics_value)
+            if all(isinstance(key, str) for key in metadata.keys()):
+                return {
+                    key: self._resolve_metadata_entry(value)
+                    for key, value in metadata.items()
+                }
             return None
 
         topics_attr = getattr(metadata, "topics", None)
@@ -998,13 +1103,15 @@ class KafkaTransport:
             return None
 
         if isinstance(topics_value, dict):
-            return topics_value
+            return {
+                key: self._resolve_metadata_entry(value)
+                for key, value in topics_value.items()
+            }
 
         result: Dict[str, Any] = {}
         try:
             for entry in topics_value:
-                name: Optional[str] = None
-                topic_meta: Any = entry
+                topic_meta: Any = self._resolve_metadata_entry(entry)
                 if (
                     isinstance(entry, tuple)
                     and len(entry) == 2
@@ -1013,35 +1120,65 @@ class KafkaTransport:
                     name = entry[0]
                     topic_meta = entry[1]
                 else:
-                    candidate = getattr(entry, "topic", None)
-                    if callable(candidate):
-                        try:
-                            candidate = candidate()
-                        except Exception:  # pragma: no cover - backend quirks
-                            candidate = None
-                    if isinstance(candidate, str) and candidate:
-                        name = candidate
-                    elif isinstance(getattr(entry, "topic", None), str):
-                        name = getattr(entry, "topic")
+                    name = KafkaTransport._extract_topic_name(entry)
                 if isinstance(name, str) and name:
-                    result[name] = topic_meta
+                    result[name] = self._resolve_metadata_entry(topic_meta)
         except TypeError:
             return None
         return result or None
 
     @staticmethod
-    def _extract_partitions(metadata: Any) -> Any:
+    def _extract_topic_name(metadata: Any) -> Optional[str]:
+        if metadata is None:
+            return None
+
+        if isinstance(metadata, dict):
+            for key in ("topic", "name"):
+                value = metadata.get(key)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+
+        candidate = getattr(metadata, "topic", None)
+        if callable(candidate):
+            try:
+                candidate = candidate()
+            except Exception:  # pragma: no cover - backend quirks
+                candidate = None
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate.strip()
+        if isinstance(getattr(metadata, "topic", None), str):
+            literal_topic = getattr(metadata, "topic")
+            if isinstance(literal_topic, str) and literal_topic.strip():
+                return literal_topic.strip()
+
+        name_candidate = getattr(metadata, "name", None)
+        if callable(name_candidate):
+            try:
+                name_candidate = name_candidate()
+            except Exception:  # pragma: no cover - backend quirks
+                name_candidate = None
+        if isinstance(name_candidate, str) and name_candidate.strip():
+            return name_candidate.strip()
+        if isinstance(getattr(metadata, "name", None), str):
+            literal_name = getattr(metadata, "name")
+            if isinstance(literal_name, str) and literal_name.strip():
+                return literal_name.strip()
+
+        return None
+
+    def _extract_partitions(self, metadata: Any) -> Any:
+        metadata = self._resolve_metadata_entry(metadata)
         if metadata is None:
             return None
         if isinstance(metadata, dict) and "partitions" in metadata:
-            return metadata["partitions"]
+            return self._resolve_metadata_entry(metadata["partitions"])
         partitions = getattr(metadata, "partitions", None)
         if callable(partitions):
             try:
                 partitions = partitions()
             except Exception:  # pragma: no cover - backend quirks
                 return None
-        return partitions
+        return self._resolve_metadata_entry(partitions)
 
     @staticmethod
     def _count_partitions(partitions: Any) -> Optional[int]:
