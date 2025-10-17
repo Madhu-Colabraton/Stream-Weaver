@@ -981,10 +981,12 @@ class KafkaTransport:
 
         topic_list: Optional[List[str]] = None
         if topics is None:
-            attempts.extend([
-                ((), {"request_timeout": timeout}),
-                ((), {}),
-            ])
+            attempts.extend(
+                [
+                    ((), {"request_timeout": timeout}),
+                    ((), {}),
+                ]
+            )
         else:
             topic_list = [
                 topic for topic in topics if isinstance(topic, str) and topic.strip()
@@ -1032,7 +1034,9 @@ class KafkaTransport:
 
         collection_classes: List[type] = []
         try:  # pragma: no cover - optional dependency
-            from confluent_kafka.admin import TopicCollection as PublicTopicCollection  # type: ignore
+            from confluent_kafka.admin import (
+                TopicCollection as PublicTopicCollection,  # type: ignore
+            )
 
             collection_classes.append(PublicTopicCollection)
         except ImportError:  # pragma: no cover - optional dependency
