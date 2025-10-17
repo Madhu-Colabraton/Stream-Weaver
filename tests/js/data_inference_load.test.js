@@ -57,7 +57,9 @@ test("handleLoadResponse applies inferred populated values", async () => {
 
   assert.equal(result.ok, true);
   const currentKind = vm.runInContext("CURRENT.kind", sandbox);
-  const currentSchema = vm.runInContext("CURRENT.flattened_schema", sandbox);
+  const currentSchema = JSON.parse(
+    vm.runInContext("JSON.stringify(CURRENT.flattened_schema)", sandbox),
+  );
   const currentFields = vm.runInContext("CURRENT.fields", sandbox);
   assert.equal(currentKind, "json");
   assert.deepEqual(currentSchema, payload.flattened_schema);

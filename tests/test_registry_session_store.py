@@ -220,24 +220,22 @@ def test_session_numeric_client_properties_are_integers(
         "max.retries",
         "retries.wait.ms",
         "retries.max.wait.ms",
-        "http.connect.timeout.ms",
-        "http.read.timeout.ms",
     ):
         assert isinstance(effective_config[key], int)
 
     assert effective_config["max.retries"] == 4
     assert effective_config["retries.wait.ms"] == 2000
     assert effective_config["retries.max.wait.ms"] == 3000
-    assert effective_config["http.connect.timeout.ms"] == 150000
-    assert effective_config["http.read.timeout.ms"] == 210000
     assert effective_config["schema.registry.url.randomize"] is True
+    assert "http.connect.timeout.ms" not in effective_config
+    assert "http.read.timeout.ms" not in effective_config
 
     assert client_config["max.retries"] == 4
     assert client_config["retries.wait.ms"] == 2000
     assert client_config["retries.max.wait.ms"] == 3000
-    assert client_config["http.connect.timeout.ms"] == 150000
-    assert client_config["http.read.timeout.ms"] == 210000
     assert client_config["schema.registry.url.randomize"] is True
+    assert "http.connect.timeout.ms" not in client_config
+    assert "http.read.timeout.ms" not in client_config
 
     expected_keys = {
         "url",
@@ -245,8 +243,6 @@ def test_session_numeric_client_properties_are_integers(
         "max.retries",
         "retries.wait.ms",
         "retries.max.wait.ms",
-        "http.connect.timeout.ms",
-        "http.read.timeout.ms",
         "schema.registry.url.randomize",
     }
     assert set(effective_config.keys()) == expected_keys
@@ -344,8 +340,8 @@ def test_session_filters_unrecognized_client_properties(
     assert "bootstrap.servers" not in confluent_config
     assert "basic.auth.credentials.source" not in confluent_config
     assert "client.id" not in confluent_config
-    assert confluent_config["http.connect.timeout.ms"] == 1800
-    assert confluent_config["http.read.timeout.ms"] == 180_000
+    assert "http.connect.timeout.ms" not in confluent_config
+    assert "http.read.timeout.ms" not in confluent_config
     assert confluent_config["url"] == "https://registry"
     assert confluent_config["basic.auth.user.info"] == "alice:secret"
     assert confluent_config["max.retries"] == 7
