@@ -8,7 +8,6 @@ sync when running together.
 from __future__ import annotations
 
 import logging
-from dataclasses import asdict
 from datetime import datetime, timezone
 from typing import Any, Dict, Sequence, Tuple
 
@@ -33,7 +32,6 @@ from .registry import (
     parse_properties,
 )
 from .session_store import create_session_store_binder
-from .topic_mapping import build_topic_subject_mapping
 from .transports import KafkaTransport
 from .utils import send_delivery
 from .workflows import RegistryWorkflow
@@ -139,31 +137,11 @@ def create_session():
         session.close()
         return jsonify(error=str(exc)), 502
 
-    topic_bundle_payload: Dict[str, Any] | None = None
-    try:
-        mapping_bundle = build_topic_subject_mapping(session)
-    except Exception as exc:  # pragma: no cover - defensive guard
-        logger.warning("Failed to build topic-subject bundle: %s", exc)
-    else:
-        if mapping_bundle is not None:
-            try:
-                topic_bundle_payload = asdict(mapping_bundle)
-                registry_identifier = topic_bundle_payload.pop("registry_id", None)
-                if registry_identifier is not None:
-                    topic_bundle_payload["registry_identifier"] = registry_identifier
-                topic_bundle_payload.setdefault(
-                    "generated_at",
-                    datetime.now(timezone.utc).isoformat(),
-                )
-            except Exception as asdict_exc:  # pragma: no cover - defensive
-                logger.warning("Unable to serialise topic bundle: %s", asdict_exc)
-
     session_id = SESSION_STORE.create(session)
     return (
         jsonify(
             session={"id": session_id, **settings.describe()},
             subjects=subjects,
-            topic_bundle=topic_bundle_payload,
         ),
         201,
     )

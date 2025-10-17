@@ -4564,6 +4564,93 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       return { ok: true, data: payload };
     }
 
+    async function fetchProducerTopicBundle({ force = false } = {}) {
+      if (!usesKafkaWorkflow || !isKafkaProducer) {
+        return { ok: false, reason: 'unsupported' };
+      }
+
+      if (!apiEndpoints.topicBundle) {
+        return { ok: false, reason: 'missing-endpoint' };
+      }
+
+      if (!hasRegistrySession()) {
+        return { ok: false, reason: 'missing-session' };
+      }
+
+      if (!force) {
+        const cachedBundle =
+          safeRegistryState.cachedTopicBundle &&
+          typeof safeRegistryState.cachedTopicBundle === 'object'
+            ? safeRegistryState.cachedTopicBundle
+            : null;
+        if (cachedBundle) {
+          return { ok: true, data: cachedBundle, cached: true };
+        }
+      }
+
+      try {
+        const res = await fetch(apiEndpoints.topicBundle, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({ session: safeRegistryState.sessionId }),
+        });
+
+        let payload = null;
+        try {
+          payload = await res.json();
+        } catch (err) {
+          console.error('Failed to parse topic bundle response JSON:', err);
+          return {
+            ok: false,
+            reason: 'invalid-json',
+            error: err,
+            message: 'Invalid topic bundle response.',
+          };
+        }
+
+        if (!res.ok) {
+          const message =
+            payload && typeof payload === 'object' && payload.error
+              ? payload.error
+              : 'Failed to build topic mapping.';
+          console.error(message);
+          return { ok: false, reason: 'http', status: res.status, message };
+        }
+
+        const bundle = (() => {
+          if (!payload || typeof payload !== 'object') {
+            return null;
+          }
+          const direct = payload.topic_bundle ?? payload.topicBundle;
+          if (direct && typeof direct === 'object') {
+            return direct;
+          }
+          return typeof payload === 'object' ? payload : null;
+        })();
+
+        if (!bundle || typeof bundle !== 'object') {
+          return {
+            ok: false,
+            reason: 'missing-bundle',
+            message: 'Topic bundle payload was missing.',
+          };
+        }
+
+        return { ok: true, data: bundle };
+      } catch (err) {
+        console.error('Failed to fetch topic bundle:', err);
+        return {
+          ok: false,
+          reason: 'network',
+          error: err,
+          message: 'Network error while fetching topic bundle.',
+        };
+      }
+    }
+
     async function fetchKafkaTopicCatalogue({ propertiesText: overrideProperties } = {}) {
       if (!usesKafkaWorkflow) {
         return { ok: false, reason: 'unsupported' };
@@ -5163,6 +5250,14 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         safeRegistryState.sessionId = session && typeof session.id === 'string' ? session.id : null;
         safeRegistryState.sessionMeta = session || null;
 
+        let topicBundleResult = null;
+        if (usesKafkaWorkflow && !bundlePayload && isKafkaProducer && apiEndpoints.topicBundle) {
+          topicBundleResult = await fetchProducerTopicBundle({ force: true });
+          if (topicBundleResult?.ok && topicBundleResult.data) {
+            bundlePayload = topicBundleResult.data;
+          }
+        }
+
         if (usesKafkaWorkflow) {
           if (bundlePayload) {
             resetKafkaTopicSuggestions({ clearInput: false });
@@ -5178,6 +5273,13 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
               resetKafkaTopicSuggestions({ clearInput: true });
             } else if (isKafkaConsumer) {
               syncConsumerControls();
+            }
+            if (
+              topicBundleResult &&
+              !topicBundleResult.ok &&
+              typeof topicBundleResult.message === 'string'
+            ) {
+              console.error(topicBundleResult.message);
             }
           }
         }
@@ -11232,6 +11334,7 @@ const API_ENDPOINTS = {
   subjects: dataset.endpointSubjects || '',
   session: dataset.endpointSession || '',
   topics: dataset.endpointTopics || '',
+  topicBundle: dataset.endpointTopicBundle || '',
   topicDetails: dataset.endpointTopicDetails || '',
   subjectSchemas: dataset.endpointSubjectSchemas || '',
   subjectSchemaVersion: dataset.endpointSubjectSchemaVersion || '',

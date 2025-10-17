@@ -14,6 +14,7 @@ test('handleRegistryConnectClick preloads Kafka topics before session mapping', 
       endpointLoad: '/load',
       endpointExport: '/export',
       endpointSend: '/send',
+      endpointTopicBundle: '/topic-bundle',
     },
     initialElements: {
       kafkaTopic: { tagName: 'SELECT' },
@@ -32,7 +33,26 @@ test('handleRegistryConnectClick preloads Kafka topics before session mapping', 
   const sessionResponseBody = JSON.stringify({
     session: { id: 'session-1', url: 'https://schemas.example.com' },
     subjects: [],
-    topic_bundle: null,
+  });
+  const topicBundleResponseBody = JSON.stringify({
+    topic_bundle: {
+      generated_at: '2024-01-01T00:00:00Z',
+      topics: ['accounts', 'orders'],
+      mapped_topics: ['accounts'],
+      generic_topics: [],
+      topic_subjects: {
+        accounts: ['stream-weaver.accounts-value'],
+        orders: ['stream-weaver.orders-value'],
+      },
+      topic_partitions: { accounts: 2, orders: 3 },
+      value_subjects: ['stream-weaver.accounts-value', 'stream-weaver.orders-value'],
+      key_subjects: [],
+      generic_subjects: [],
+      dropped_subjects: [],
+      subject_strategies: {},
+      subject_candidates: {},
+      schema_scaffold: {},
+    },
   });
 
   const fetchStub = async (url, options = {}) => {
@@ -68,6 +88,13 @@ test('handleRegistryConnectClick preloads Kafka topics before session mapping', 
         json: async () => JSON.parse(sessionResponseBody),
       };
     }
+    if (url === '/topic-bundle') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => JSON.parse(topicBundleResponseBody),
+      };
+    }
     throw new Error(`Unexpected fetch request to ${url}`);
   };
 
@@ -87,9 +114,10 @@ test('handleRegistryConnectClick preloads Kafka topics before session mapping', 
   assert.ok(Array.isArray(clickHandlers) && clickHandlers.length > 0);
   await clickHandlers[0].call(btnConnect, { preventDefault() {} });
 
-  assert.equal(fetchCalls.length, 2, 'expected topics and session requests');
+  assert.equal(fetchCalls.length, 3, 'expected topics, session, and topic bundle requests');
   assert.equal(fetchCalls[0].url, '/topics');
   assert.equal(fetchCalls[1].url, '/session');
+  assert.equal(fetchCalls[2].url, '/topic-bundle');
   assert.ok(sessionSnapshot, 'session snapshot should capture topic catalogue');
   assert.deepEqual(sessionSnapshot.availableTopics, ['accounts', 'orders']);
   assert.deepEqual(sessionSnapshot.topicPartitions, [
@@ -102,7 +130,12 @@ test('handleRegistryConnectClick preloads Kafka topics before session mapping', 
   assert.deepEqual(optionLabels, ['accounts', 'orders']);
 
   const cachedBundle = vm.runInContext('registryState.cachedTopicBundle', sandbox);
-  assert.equal(cachedBundle, null);
+  assert.ok(cachedBundle, 'expected topic bundle to be cached');
+  assert.deepEqual(
+    cachedBundle.topic_partitions,
+    { accounts: 2, orders: 3 },
+    'cached bundle should include topic partitions',
+  );
 
   const kafkaTopicOptions = sandbox.document
     .getElementById('kafkaTopic')

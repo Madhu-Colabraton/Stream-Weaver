@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 from copy import deepcopy
+from dataclasses import asdict
 from datetime import datetime, timezone
 from typing import Any, Dict, Mapping, Optional, Sequence
 
@@ -28,6 +29,7 @@ from .registry import (
 )
 from .session_helpers import extract_session_id
 from .session_store import create_session_store_binder
+from .topic_mapping import build_topic_subject_mapping
 from .transports import KafkaTransport
 from .utils import convert_app_properties_payload
 from .workflows import ProducerWorkflow
@@ -168,6 +170,7 @@ def index():
             subject="__SUBJECT__",
         ),
         "topics": url_for("kafka_producer.list_topics_catalogue"),
+        "topic_bundle": url_for("kafka_producer.api_topic_bundle"),
         "send": url_for("kafka_producer.api_send"),
     }
 
@@ -206,6 +209,48 @@ def list_topics_catalogue():
     }
 
     return jsonify(payload)
+
+
+@kafka_producer.post("/api/topic-bundle")
+def api_topic_bundle():
+    try:
+        payload = request.get_json(force=True, silent=False)
+    except Exception:
+        payload = None
+
+    try:
+        session_id = extract_session_id(
+            payload if isinstance(payload, Mapping) else None
+        )
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+    try:
+        session = SESSION_STORE.get(session_id)
+    except KeyError:
+        return jsonify(error="Unknown Schema Registry session identifier."), 404
+
+    try:
+        mapping_bundle = build_topic_subject_mapping(session)
+    except Exception as exc:  # pragma: no cover - defensive guard
+        logger.warning("Failed to build topic-subject bundle: %s", exc)
+        return jsonify(error="Failed to build topic-subject mapping."), 502
+
+    try:
+        topic_bundle_payload = asdict(mapping_bundle)
+    except Exception as exc:  # pragma: no cover - defensive guard
+        logger.warning("Unable to serialise topic bundle: %s", exc)
+        return jsonify(error="Failed to serialise topic-subject mapping."), 500
+
+    registry_identifier = topic_bundle_payload.pop("registry_id", None)
+    if registry_identifier is not None:
+        topic_bundle_payload["registry_identifier"] = registry_identifier
+
+    topic_bundle_payload.setdefault(
+        "generated_at", datetime.now(timezone.utc).isoformat()
+    )
+
+    return jsonify(topic_bundle=topic_bundle_payload)
 
 
 @kafka_producer.post("/api/app-properties")
