@@ -49,9 +49,11 @@ from stream_weaver.core import (
 from .json_utils import json_safe_data
 from .registry import (
     SESSION_STORE,
+    SchemaRegistryConfigError,
     SchemaRegistryConnectionError,
     SchemaRegistryError,
     extract_schema_display_name,
+    parse_properties,
 )
 from .session_helpers import extract_session_id
 from .session_store import create_session_store_binder
@@ -650,16 +652,70 @@ def _normalise_offset_mode(value: Any) -> str:
     return normalised
 
 
+def _coerce_client_properties_payload(
+    raw: Any,
+) -> Optional[Dict[str, str]]:
+    """Normalise optional client properties provided via the subscription API."""
+
+    if raw is None:
+        return None
+
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            raise SchemaRegistryConfigError(
+                "Client properties payload must not be empty."
+            )
+        return parse_properties(text)
+
+    if isinstance(raw, Mapping):
+        cleaned: Dict[str, str] = {}
+        for key, value in raw.items():
+            if not isinstance(key, str):
+                raise SchemaRegistryConfigError(
+                    "Client property keys must be strings."
+                )
+            name = key.strip()
+            if not name:
+                raise SchemaRegistryConfigError(
+                    "Client property keys must not be empty."
+                )
+            value_text = "" if value is None else str(value).strip()
+            cleaned[name] = value_text
+
+        if not cleaned:
+            raise SchemaRegistryConfigError(
+                "Client properties payload must include at least one entry."
+            )
+
+        return cleaned
+
+    raise SchemaRegistryConfigError(
+        "client_properties must be provided as a string or JSON object."
+    )
+
+
 def _build_consumer_config(
     session: Any,
     session_id: str,
     *,
     offset_mode: str,
     group_id: Optional[str] = None,
+    client_properties_override: Optional[Mapping[str, str]] = None,
 ) -> Dict[str, Any]:
     """Build Kafka consumer configuration for the provided session."""
 
-    client_properties = getattr(session, "client_properties", None)
+    client_properties_source: Any
+    if client_properties_override is not None:
+        client_properties_source = dict(client_properties_override)
+    else:
+        client_properties_source = getattr(session, "client_properties", None)
+
+    client_properties = (
+        dict(client_properties_source)
+        if isinstance(client_properties_source, Mapping)
+        else client_properties_source
+    )
     transport = KAFKA_TRANSPORT
     builder = getattr(transport, "_build_producer_config", None)
     base_config = None
@@ -1914,6 +1970,13 @@ def api_subscribe():
     payload = request.get_json(force=True, silent=False)
 
     try:
+        client_properties_override = _coerce_client_properties_payload(
+            payload.get("client_properties")
+        )
+    except SchemaRegistryConfigError as exc:
+        return jsonify(error=str(exc)), 400
+
+    try:
         session_id = extract_session_id(payload)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
@@ -1951,6 +2014,16 @@ def api_subscribe():
     except KeyError:
         return jsonify(error="Unknown Schema Registry session identifier."), 400
 
+    session_client_properties = getattr(session, "client_properties", None)
+    if client_properties_override is not None:
+        active_client_properties: Optional[Mapping[str, str]] = (
+            dict(client_properties_override)
+        )
+    elif isinstance(session_client_properties, Mapping):
+        active_client_properties = session_client_properties
+    else:
+        active_client_properties = None
+
     subject = (payload.get("subject") or "").strip()
     if not subject:
         return jsonify(error="Provide a Schema Registry subject to subscribe to."), 400
@@ -1968,7 +2041,7 @@ def api_subscribe():
         try:
             partitions = fetch_partitions(
                 [topic],
-                client_properties=getattr(session, "client_properties", None),
+                client_properties=active_client_properties,
             )
         except Exception as exc:  # pragma: no cover - defensive guard
             _log_consumer_warning(
@@ -2082,7 +2155,11 @@ def api_subscribe():
 
     try:
         consumer_config = _build_consumer_config(
-            session, session_id, offset_mode=offset_mode, group_id=group_id_text
+            session,
+            session_id,
+            offset_mode=offset_mode,
+            group_id=group_id_text,
+            client_properties_override=client_properties_override,
         )
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
