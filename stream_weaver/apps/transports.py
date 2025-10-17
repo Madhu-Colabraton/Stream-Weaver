@@ -690,27 +690,21 @@ class KafkaTransport:
         if producer is not None:
             list_topics_fn = getattr(producer, "list_topics", None)
             if callable(list_topics_fn) and (remaining or fetch_all):
-                metadata = self._invoke_list_topics(list_topics_fn)
+                metadata = None
+                try:
+                    metadata = list_topics_fn(timeout=self._delivery_timeout)
+                except TypeError:  # pragma: no cover - backend quirks
+                    LOGGER.debug(
+                        "Kafka producer list_topics rejected timeout argument",
+                        exc_info=True,
+                    )
+                except Exception:  # pragma: no cover - backend quirks
+                    LOGGER.debug("Kafka producer list_topics failed", exc_info=True)
                 if metadata is not None:
                     extracted = self._extract_partition_counts_from_metadata(
                         metadata, None if fetch_all else remaining
                     )
                     partition_counts.update(extracted)
-
-                if not fetch_all:
-                    missing = [
-                        topic for topic in remaining if topic not in partition_counts
-                    ]
-                    for topic in missing:
-                        topic_metadata = self._invoke_list_topics(
-                            list_topics_fn, topic=topic
-                        )
-                        if topic_metadata is None:
-                            continue
-                        extracted = self._extract_partition_counts_from_metadata(
-                            topic_metadata, [topic]
-                        )
-                        partition_counts.update(extracted)
 
         remaining = [topic for topic in cleaned if topic not in partition_counts]
 
@@ -890,25 +884,42 @@ class KafkaTransport:
             return {}
 
         partition_counts: Dict[str, int] = {}
+        timeout = self._delivery_timeout
+
+        cleaned_topics: Optional[List[str]] = None
+        expected_topics: Optional[Set[str]] = None
+        if topics is not None:
+            cleaned_topics = []
+            expected_topics = set()
+            for topic in topics:
+                if not isinstance(topic, str):
+                    continue
+                stripped = topic.strip()
+                if not stripped or stripped in expected_topics:
+                    continue
+                cleaned_topics.append(stripped)
+                expected_topics.add(stripped)
+
+            if not cleaned_topics:
+                return partition_counts
 
         describe_topics_fn = getattr(admin_client, "describe_topics", None)
-        topic_list: Iterable[str] | None = None
-        if topics is not None:
-            topic_list = [
-                topic.strip()
-                for topic in topics
-                if isinstance(topic, str) and topic.strip()
-            ]
-            if not topic_list:
-                topic_list = None
-
-        if callable(describe_topics_fn) and (topics is None or topic_list is not None):
-            describe_metadata = self._invoke_describe_topics(
-                describe_topics_fn, topic_list if topics is not None else None
-            )
-            if describe_metadata is not None:
+        if cleaned_topics is not None and callable(describe_topics_fn):
+            try:
+                metadata = describe_topics_fn(
+                    cleaned_topics, request_timeout=timeout
+                )
+            except TypeError:  # pragma: no cover - backend quirks
+                LOGGER.debug(
+                    "Kafka describe_topics rejected official signature", exc_info=True
+                )
+            except Exception:  # pragma: no cover - backend quirks
+                LOGGER.warning(
+                    "Kafka describe_topics invocation failed", exc_info=True
+                )
+            else:
                 extracted = self._extract_partition_counts_from_metadata(
-                    describe_metadata, topic_list
+                    metadata, cleaned_topics
                 )
                 if extracted:
                     LOGGER.debug(
@@ -916,179 +927,34 @@ class KafkaTransport:
                         extracted,
                     )
                     partition_counts.update(extracted)
-                else:
-                    LOGGER.debug(
-                        "Kafka describe_topics returned no partition metadata for %s",
-                        topic_list if topic_list is not None else "all topics",
-                    )
-            else:
-                LOGGER.debug("Kafka describe_topics returned no metadata")
 
-        remaining_topics: Iterable[str] | None = topics
-        if remaining_topics is not None:
-            remaining_topics = [
-                topic
-                for topic in remaining_topics
-                if isinstance(topic, str) and topic not in partition_counts
-            ]
+                if expected_topics is not None and expected_topics.issubset(
+                    partition_counts
+                ):
+                    return partition_counts
 
         list_topics_fn = getattr(admin_client, "list_topics", None)
-        if not callable(list_topics_fn):
-            return partition_counts
+        should_list_topics = expected_topics is None or (
+            expected_topics is not None
+            and not expected_topics.issubset(partition_counts)
+        )
 
-        fetch_all = topics is None
-        pending_topics: Optional[List[str]] = None
-        if not fetch_all and remaining_topics is not None:
-            pending_topics = [
-                topic
-                for topic in remaining_topics
-                if isinstance(topic, str) and topic not in partition_counts
-            ]
-            if not pending_topics:
-                pending_topics = []
-
-        if fetch_all or (pending_topics and len(pending_topics) > 0):
-            metadata = self._invoke_list_topics(list_topics_fn)
-            if metadata is not None:
-                extracted = self._extract_partition_counts_from_metadata(
-                    metadata, None if fetch_all else pending_topics
+        if should_list_topics and callable(list_topics_fn):
+            try:
+                metadata = list_topics_fn(timeout=timeout)
+            except TypeError:  # pragma: no cover - backend quirks
+                LOGGER.debug(
+                    "Kafka list_topics rejected timeout argument", exc_info=True
                 )
-                partition_counts.update(extracted)
-
-        if not fetch_all and pending_topics:
-            remaining = [
-                topic for topic in pending_topics if topic not in partition_counts
-            ]
-            for topic in remaining:
-                topic_metadata = self._invoke_list_topics(list_topics_fn, topic=topic)
-                if topic_metadata is None:
-                    continue
+            except Exception:  # pragma: no cover - backend quirks
+                LOGGER.debug("Kafka list_topics invocation failed", exc_info=True)
+            else:
                 extracted = self._extract_partition_counts_from_metadata(
-                    topic_metadata, [topic]
+                    metadata, cleaned_topics
                 )
                 partition_counts.update(extracted)
 
         return partition_counts
-
-    def _invoke_describe_topics(
-        self,
-        describe_topics_fn: Callable[..., Any],
-        topics: Iterable[str] | None,
-    ) -> Any:
-        timeout = self._delivery_timeout
-        attempts: List[Tuple[Tuple[Any, ...], Dict[str, Any]]]
-        attempts = []
-
-        topic_list: Optional[List[str]] = None
-        if topics is None:
-            attempts.extend(
-                [
-                    ((), {"request_timeout": timeout}),
-                    ((), {}),
-                ]
-            )
-        else:
-            topic_list = [
-                topic for topic in topics if isinstance(topic, str) and topic.strip()
-            ]
-            base_args = (topic_list,) if topic_list else ([],)
-            attempts.extend(
-                [
-                    (base_args, {"request_timeout": timeout}),
-                    (base_args, {}),
-                ]
-            )
-
-            topic_collection = self._build_topic_collection(topic_list)
-            if topic_collection is not None:
-                collection_args = (topic_collection,)
-                attempts.extend(
-                    [
-                        (collection_args, {"request_timeout": timeout}),
-                        (collection_args, {}),
-                    ]
-                )
-
-        last_error: Optional[BaseException] = None
-        for args, kwargs in attempts:
-            try:
-                return describe_topics_fn(*args, **kwargs)
-            except TypeError as exc:
-                last_error = exc
-                if "request_timeout" in kwargs:
-                    LOGGER.debug(
-                        "Kafka describe_topics rejected request_timeout argument; retrying"
-                    )
-                continue
-            except Exception:
-                LOGGER.warning("Kafka describe_topics invocation failed", exc_info=True)
-                return None
-
-        if last_error is not None:
-            LOGGER.debug("Kafka describe_topics invocation failed", exc_info=last_error)
-        return None
-
-    def _build_topic_collection(self, topics: Sequence[str]) -> Any | None:
-        if not topics:
-            return None
-
-        collection_classes: List[type] = []
-        try:  # pragma: no cover - optional dependency
-            from confluent_kafka.admin import (
-                TopicCollection as PublicTopicCollection,  # type: ignore
-            )
-
-            collection_classes.append(PublicTopicCollection)
-        except ImportError:  # pragma: no cover - optional dependency
-            pass
-
-        try:  # pragma: no cover - optional dependency
-            from confluent_kafka import admin as ck_admin  # type: ignore
-
-            private_collection = getattr(ck_admin, "_TopicCollection", None)
-            if private_collection is not None:
-                collection_classes.append(private_collection)
-        except ImportError:  # pragma: no cover - optional dependency
-            pass
-
-        for collection_cls in collection_classes:
-            try:
-                return collection_cls(list(topics))
-            except Exception:  # pragma: no cover - backend quirks
-                continue
-
-        return None
-
-    def _invoke_list_topics(
-        self,
-        list_topics_fn: Callable[..., Any],
-        *,
-        topic: Optional[str] = None,
-    ) -> Any:
-        attempts = []
-        timeout = self._delivery_timeout
-        if topic is None:
-            attempts = [
-                ([], {"timeout": timeout}),
-                ([], {}),
-            ]
-        else:
-            attempts = [
-                ([], {"topic": topic, "timeout": timeout}),
-                ([], {"topic": topic}),
-                ([topic], {"timeout": timeout}),
-                ([topic], {}),
-            ]
-
-        for args, kwargs in attempts:
-            try:
-                return list_topics_fn(*args, **kwargs)
-            except TypeError:
-                continue
-            except Exception:  # pragma: no cover - backend quirks
-                LOGGER.debug("Kafka list_topics invocation failed", exc_info=True)
-                return None
-        return None
 
     def _extract_partition_counts_from_metadata(
         self,

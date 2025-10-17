@@ -588,13 +588,10 @@ def test_admin_client_prefers_describe_topics(
             self.describe_calls: List[Any] = []
             self.list_calls: List[Any] = []
 
-        def describe_topics(self, *args: Any, **kwargs: Any) -> Mapping[str, Any]:
-            self.describe_calls.append((args, kwargs))
-            topics: Iterable[str]
-            if args:
-                topics = args[0]
-            else:
-                topics = kwargs.get("topics", [])
+        def describe_topics(
+            self, topics: Iterable[str], *, request_timeout: float
+        ) -> Mapping[str, Any]:
+            self.describe_calls.append((list(topics), request_timeout))
             if not topics:
                 topics = ["alpha"]
             return {
@@ -602,11 +599,8 @@ def test_admin_client_prefers_describe_topics(
                 for topic in topics
             }
 
-        def list_topics(self, *args: Any, **kwargs: Any) -> Mapping[str, Any]:
-            self.list_calls.append((args, kwargs))
-            topic = kwargs.get("topic")
-            if topic:
-                return {"topics": {topic: {"partitions": [object()]}}}
+        def list_topics(self, *, timeout: float) -> Mapping[str, Any]:
+            self.list_calls.append(timeout)
             return {"topics": {"alpha": {"partitions": [object()]}}}
 
     admin_client = StubAdminClient()
@@ -623,21 +617,21 @@ def test_admin_client_prefers_describe_topics(
     )
 
     assert result == {"orders": 2}
-    assert admin_client.describe_calls
+    assert admin_client.describe_calls == [(["orders"], transport._delivery_timeout)]
     assert not admin_client.list_calls
 
 
-def test_admin_client_describe_topics_without_explicit_topics(
+def test_admin_client_list_topics_without_explicit_topics(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     transport = KafkaTransport(env={})
 
     class StubAdminClient:
         def __init__(self) -> None:
-            self.describe_calls: List[Any] = []
+            self.list_calls: List[Any] = []
 
-        def describe_topics(self, *args: Any, **kwargs: Any) -> Mapping[str, Any]:
-            self.describe_calls.append((args, kwargs))
+        def list_topics(self, *, timeout: float) -> Mapping[str, Any]:
+            self.list_calls.append(timeout)
             return {
                 "alpha": {"partitions": [object()]},
                 "beta": {"partitions": [object(), object()]},
@@ -657,9 +651,7 @@ def test_admin_client_describe_topics_without_explicit_topics(
     )
 
     assert result == {"alpha": 1, "beta": 2}
-    assert admin_client.describe_calls == [
-        ((), {"request_timeout": transport._delivery_timeout})
-    ]
+    assert admin_client.list_calls == [transport._delivery_timeout]
 
 
 def test_admin_client_describe_topics_future_results(
@@ -682,8 +674,10 @@ def test_admin_client_describe_topics_future_results(
         def __init__(self) -> None:
             self.describe_calls: List[Any] = []
 
-        def describe_topics(self, topics: Iterable[str], **_: Any) -> Mapping[str, Any]:
-            self.describe_calls.append(topics)
+        def describe_topics(
+            self, topics: Iterable[str], *, request_timeout: float
+        ) -> Mapping[str, Any]:
+            self.describe_calls.append((list(topics), request_timeout))
             return {"orders": future}
 
     admin_client = StubAdminClient()
@@ -700,7 +694,7 @@ def test_admin_client_describe_topics_future_results(
     )
 
     assert result == {"orders": 3}
-    assert admin_client.describe_calls == [["orders"]]
+    assert admin_client.describe_calls == [(["orders"], 1.25)]
     assert future.calls == [pytest.approx(1.25)]
 
 
@@ -735,8 +729,10 @@ def test_admin_client_describe_topics_future_topic_entries(
         def __init__(self) -> None:
             self.calls: List[Any] = []
 
-        def describe_topics(self, topics: Iterable[str], **_: Any) -> Any:
-            self.calls.append(topics)
+        def describe_topics(
+            self, topics: Iterable[str], *, request_timeout: float
+        ) -> Any:
+            self.calls.append((list(topics), request_timeout))
             return StubMetadata(futures)
 
     admin_client = StubAdminClient()
@@ -753,7 +749,7 @@ def test_admin_client_describe_topics_future_topic_entries(
     )
 
     assert result == {"orders": 4, "payments": 2}
-    assert admin_client.calls == [["orders", "payments"]]
+    assert admin_client.calls == [(["orders", "payments"], 2.0)]
     assert futures[0].calls == [pytest.approx(2.0)]
     assert futures[1].calls == [pytest.approx(2.0)]
 
@@ -767,12 +763,9 @@ def test_admin_client_list_topics_when_describe_unavailable(
         def __init__(self) -> None:
             self.list_calls: List[Any] = []
 
-        def list_topics(self, *args: Any, **kwargs: Any) -> Mapping[str, Any]:
-            self.list_calls.append((args, kwargs))
-            topic = kwargs.get("topic")
+        def list_topics(self, *, timeout: float) -> Mapping[str, Any]:
+            self.list_calls.append(timeout)
             partitions = [object(), object(), object()]
-            if topic:
-                return {"topics": {topic: {"partitions": partitions}}}
             return {"topics": {"orders": {"partitions": partitions}}}
 
     admin_client = StubAdminClient()
@@ -789,7 +782,7 @@ def test_admin_client_list_topics_when_describe_unavailable(
     )
 
     assert result == {"orders": 3}
-    assert admin_client.list_calls
+    assert admin_client.list_calls == [transport._delivery_timeout]
 
 
 def test_admin_client_list_topics_when_describe_raises(
@@ -802,15 +795,14 @@ def test_admin_client_list_topics_when_describe_raises(
             self.describe_calls: List[Any] = []
             self.list_calls: List[Any] = []
 
-        def describe_topics(self, *args: Any, **kwargs: Any) -> Mapping[str, Any]:
-            self.describe_calls.append((args, kwargs))
+        def describe_topics(
+            self, topics: Iterable[str], *, request_timeout: float
+        ) -> Mapping[str, Any]:
+            self.describe_calls.append((list(topics), request_timeout))
             raise RuntimeError("boom")
 
-        def list_topics(self, *args: Any, **kwargs: Any) -> Mapping[str, Any]:
-            self.list_calls.append((args, kwargs))
-            topic = kwargs.get("topic")
-            if topic:
-                return {"topics": {topic: {"partitions": [object(), object()]}}}
+        def list_topics(self, *, timeout: float) -> Mapping[str, Any]:
+            self.list_calls.append(timeout)
             return {"topics": {"orders": {"partitions": [object(), object()]}}}
 
     admin_client = StubAdminClient()
@@ -827,8 +819,8 @@ def test_admin_client_list_topics_when_describe_raises(
     )
 
     assert result == {"orders": 2}
-    assert admin_client.describe_calls
-    assert admin_client.list_calls
+    assert admin_client.describe_calls == [(["orders"], transport._delivery_timeout)]
+    assert admin_client.list_calls == [transport._delivery_timeout]
 
 
 def test_send_reports_client_property_errors(
