@@ -627,6 +627,48 @@ def test_admin_client_prefers_describe_topics(
     assert not admin_client.list_calls
 
 
+def test_admin_client_describe_topics_future_results(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transport = KafkaTransport(env={}, delivery_timeout=1.25)
+
+    class StubFuture:
+        def __init__(self, value: Any) -> None:
+            self.value = value
+            self.calls: List[Any] = []
+
+        def result(self, timeout: Optional[float] = None) -> Any:
+            self.calls.append(timeout)
+            return self.value
+
+    future = StubFuture({"partitions": [object(), object(), object()]})
+
+    class StubAdminClient:
+        def __init__(self) -> None:
+            self.describe_calls: List[Any] = []
+
+        def describe_topics(self, topics: Iterable[str], **_: Any) -> Mapping[str, Any]:
+            self.describe_calls.append(topics)
+            return {"orders": future}
+
+    admin_client = StubAdminClient()
+
+    monkeypatch.setattr(
+        KafkaTransport,
+        "_get_admin_client",
+        lambda self, config: admin_client,
+        raising=False,
+    )
+
+    result = transport._fetch_partitions_with_admin_client(
+        {"bootstrap.servers": "localhost:9092"}, ["orders"]
+    )
+
+    assert result == {"orders": 3}
+    assert admin_client.describe_calls == [["orders"]]
+    assert future.calls == [pytest.approx(1.25)]
+
+
 def test_admin_client_list_topics_when_describe_unavailable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
