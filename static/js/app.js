@@ -4622,8 +4622,7 @@ function registrySubjectMatchesTopic(subject, topic) {
     if (Array.isArray(records)) {
       const match = records.some((record) => {
         if (!record || typeof record !== 'object') return false;
-        const recordSubject =
-          typeof record.subject === 'string' ? record.subject.trim() : '';
+        const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
         return recordSubject === subjectKey;
       });
       if (match) {
@@ -4656,9 +4655,7 @@ function inferRegistrySubjectForTopic(topic) {
       return qualifier === 'topic-found';
     });
     const preferredSubject =
-      preferred && typeof preferred.subject === 'string'
-        ? preferred.subject.trim()
-        : '';
+      preferred && typeof preferred.subject === 'string' ? preferred.subject.trim() : '';
     if (preferredSubject) {
       return preferredSubject;
     }
@@ -4988,8 +4985,7 @@ function applyKafkaTopicSuggestionForSubject(subject) {
         const entries = Array.isArray(records) ? records : [];
         const match = entries.find((record) => {
           if (!record || typeof record !== 'object') return false;
-          const recordSubject =
-            typeof record.subject === 'string' ? record.subject.trim() : '';
+          const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
           if (recordSubject !== subjectKey) return false;
           const qualifier =
             typeof record.qualifier === 'string' ? record.qualifier.trim().toLowerCase() : '';
@@ -5005,8 +5001,7 @@ function applyKafkaTopicSuggestionForSubject(subject) {
           const entries = Array.isArray(records) ? records : [];
           const match = entries.find((record) => {
             if (!record || typeof record !== 'object') return false;
-            const recordSubject =
-              typeof record.subject === 'string' ? record.subject.trim() : '';
+            const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
             return recordSubject === subjectKey;
           });
           if (match) {
@@ -6616,8 +6611,7 @@ async function handleLoadResponse(res) {
         const entries = Array.isArray(records) ? records : [];
         const match = entries.some((record) => {
           if (!record || typeof record !== 'object') return false;
-          const recordSubject =
-            typeof record.subject === 'string' ? record.subject.trim() : '';
+          const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
           return recordSubject === subjectKey;
         });
         if (match) {
