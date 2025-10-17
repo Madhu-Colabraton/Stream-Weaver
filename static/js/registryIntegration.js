@@ -69,9 +69,6 @@
     const safeRegistryState =
       registryState && typeof registryState === 'object' ? registryState : {};
 
-    if (!(safeRegistryState.topicBySubject instanceof Map)) {
-      safeRegistryState.topicBySubject = new Map();
-    }
     if (!(safeRegistryState.subjectByTopic instanceof Map)) {
       safeRegistryState.subjectByTopic = new Map();
     }
@@ -619,10 +616,24 @@
       }
 
       if (
-        safeRegistryState.topicBySubject instanceof Map &&
-        safeRegistryState.topicBySubject.size > 0
+        safeRegistryState.topicSubjectsByTopic instanceof Map &&
+        safeRegistryState.topicSubjectsByTopic.size > 0
       ) {
-        safeRegistryState.topicBySubject.forEach((_, subject) => {
+        safeRegistryState.topicSubjectsByTopic.forEach((records) => {
+          const entries = Array.isArray(records) ? records : [];
+          entries.forEach((entry) => {
+            if (entry && typeof entry.subject === 'string') {
+              enqueueSubject(entry.subject);
+            }
+          });
+        });
+      }
+
+      if (
+        safeRegistryState.topicCandidatesBySubject instanceof Map &&
+        safeRegistryState.topicCandidatesBySubject.size > 0
+      ) {
+        safeRegistryState.topicCandidatesBySubject.forEach((_, subject) => {
           enqueueSubject(subject);
         });
       }
@@ -1058,7 +1069,6 @@
       safeRegistryState.selectedVersion = '';
       safeRegistryState.availableVersions = [];
       safeRegistryState.versionDetails = [];
-      safeRegistryState.topicBySubject = new Map();
       safeRegistryState.subjectByTopic = new Map();
       safeRegistryState.topicCandidatesBySubject = new Map();
       safeRegistryState.topicStrategies = new Map();
@@ -1248,29 +1258,25 @@
         })
         .filter(Boolean);
 
-      const topicBySubject =
-        safeRegistryState.topicBySubject instanceof Map
-          ? safeRegistryState.topicBySubject
-          : new Map();
-      safeRegistryState.topicBySubject = topicBySubject;
-      normalisedRecords.forEach((record) => {
-        topicBySubject.set(record.subject, topic);
-      });
-
       const subjectByTopic =
         safeRegistryState.subjectByTopic instanceof Map
           ? safeRegistryState.subjectByTopic
           : new Map();
       safeRegistryState.subjectByTopic = subjectByTopic;
       if (topic) {
-        let subjectSet = subjectByTopic.get(topic);
-        if (!(subjectSet instanceof Set)) {
-          subjectSet = new Set();
-          subjectByTopic.set(topic, subjectSet);
-        }
+        const subjectSet = new Set();
         normalisedRecords.forEach((record) => {
-          subjectSet.add(record.subject);
+          const subjectKey =
+            record && typeof record.subject === 'string' ? record.subject.trim() : '';
+          if (subjectKey) {
+            subjectSet.add(subjectKey);
+          }
         });
+        if (subjectSet.size > 0) {
+          subjectByTopic.set(topic, subjectSet);
+        } else {
+          subjectByTopic.delete(topic);
+        }
       }
 
       const candidateMap =
@@ -1398,11 +1404,6 @@
         ? safeRegistryState.topicBundleLoadedAt
         : 0;
 
-      const mappingSource =
-        payload && typeof payload === 'object'
-          ? payload.subject_topics || payload.subjectTopics
-          : null;
-      const topicMap = new Map();
       const subjectSetByTopic = new Map();
       const previousDetails =
         safeRegistryState.topicDetailsByTopic instanceof Map
@@ -1424,18 +1425,6 @@
         ensureTopicSubjectSet(topicKey).add(subjectKey);
       };
 
-      if (mappingSource && typeof mappingSource === 'object') {
-        Object.entries(mappingSource).forEach(([subject, topic]) => {
-          if (typeof subject !== 'string') return;
-          const subjectKey = subject.trim();
-          if (!subjectKey) return;
-          const topicValue = typeof topic === 'string' ? topic.trim() : String(topic || '').trim();
-          if (!topicValue) return;
-          topicMap.set(subjectKey, topicValue);
-          addSubjectToTopic(topicValue, subjectKey);
-        });
-      }
-
       const topicSubjectsSource =
         payload && typeof payload === 'object'
           ? payload.topic_subjects || payload.topicSubjects
@@ -1450,9 +1439,6 @@
           const addSubjectMapping = (subjectKey) => {
             if (!subjectKey) return;
             addSubjectToTopic(topicKey, subjectKey);
-            if (!topicMap.has(subjectKey)) {
-              topicMap.set(subjectKey, topicKey);
-            }
           };
 
           const subjectList = Array.isArray(entries) ? entries : [entries];
@@ -1475,7 +1461,6 @@
         });
       }
 
-      safeRegistryState.topicBySubject = topicMap;
       safeRegistryState.subjectByTopic = subjectSetByTopic;
 
       const topicStrategiesSource =
@@ -1501,9 +1486,6 @@
                     ? String(strategy).trim()
                     : '';
               subjectStrategyMap.set(subjectKey, strategyValue);
-              if (!topicMap.has(subjectKey)) {
-                topicMap.set(subjectKey, topicKey);
-              }
               addSubjectToTopic(topicKey, subjectKey);
             });
           }
@@ -1582,9 +1564,15 @@
       safeRegistryState.topicPartitions = partitionsMap;
 
       const partitionBySubject = new Map();
-      topicMap.forEach((topic, subject) => {
-        if (partitionsMap.has(topic)) {
-          partitionBySubject.set(subject, partitionsMap.get(topic));
+      subjectSetByTopic.forEach((subjectSet, topicKey) => {
+        const partitionCount = partitionsMap.get(topicKey);
+        if (partitionCount === undefined) {
+          return;
+        }
+        if (subjectSet instanceof Set) {
+          subjectSet.forEach((subject) => {
+            partitionBySubject.set(subject, partitionCount);
+          });
         }
       });
       safeRegistryState.partitionBySubject = partitionBySubject;
@@ -1696,7 +1684,6 @@
         topicsList.forEach((entry) => addTopicCandidate(entry));
       }
 
-      topicMap.forEach((topic) => addTopicCandidate(topic));
       subjectSetByTopic.forEach((_, topicKey) => addTopicCandidate(topicKey));
       topicCandidateMap.forEach((entries) => {
         entries.forEach((entry) => addTopicCandidate(entry.topic));

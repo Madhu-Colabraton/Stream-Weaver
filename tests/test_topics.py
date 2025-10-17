@@ -87,7 +87,14 @@ def test_topic_mapping_prefers_contract_topic() -> None:
         reset_topic_mapping_state()
 
     assert session.get_schema_calls == [(subject, "latest")]
-    assert bundle.subject_topics[subject] == "contract-topic"
+    contract_topic_records = bundle.topic_subjects.get("contract-topic", [])
+    assert contract_topic_records
+    primary_record = next(
+        (record for record in contract_topic_records if record["subject"] == subject),
+        None,
+    )
+    assert primary_record is not None
+    assert primary_record["qualifier"] == "topic-found"
     candidates = bundle.subject_candidates[subject]
     assert candidates[0] == ("contract-topic", TSM_STRATEGY_CONTRACT)
     assert any(strategy == TSM_STRATEGY_TNS for _, strategy in candidates)
@@ -114,7 +121,9 @@ def test_topic_mapping_respects_record_name_strategy() -> None:
         reset_topic_mapping_state()
 
     assert bundle.topics == ["Customer"]
-    assert bundle.subject_topics == {subject: "Customer"}
+    customer_records = bundle.topic_subjects.get("Customer", [])
+    subjects_for_customer = {record["subject"] for record in customer_records}
+    assert subjects_for_customer == {subject}
     assert bundle.topic_partitions == {"Customer": 1}
     candidates = bundle.subject_candidates[subject]
     assert candidates
