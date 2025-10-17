@@ -377,8 +377,7 @@
       const safeDetails = Array.isArray(details) ? details.slice() : [];
 
       const schemaEntries = safeVersions.map((versionNumber) => {
-        const detail =
-          safeDetails.find((entry) => entry && entry.version === versionNumber) || {};
+        const detail = safeDetails.find((entry) => entry && entry.version === versionNumber) || {};
         const summary = { version: versionNumber };
         if (detail && detail.schemaId !== undefined && detail.schemaId !== null) {
           summary.schema_id = detail.schemaId;
@@ -414,7 +413,8 @@
         }
       }
 
-      const statusText = schemaEntries.length === 1 ? '1 schema' : `${schemaEntries.length} schemas`;
+      const statusText =
+        schemaEntries.length === 1 ? '1 schema' : `${schemaEntries.length} schemas`;
 
       recordHttpDebugEntry({
         method: 'INFO',
@@ -441,8 +441,7 @@
           (typeof meta.kind === 'string' ? meta.kind : null));
       const hasId = rawId !== undefined && rawId !== null && rawId !== '';
       const hasVersion = rawVersion !== undefined && rawVersion !== null && rawVersion !== '';
-      const normalizedType =
-        typeof rawType === 'string' && rawType.trim() ? rawType.trim() : '';
+      const normalizedType = typeof rawType === 'string' && rawType.trim() ? rawType.trim() : '';
       const hasType = Boolean(normalizedType);
       const idLabel = hasId ? rawId : 'Not available';
       const versionLabel = hasVersion ? rawVersion : 'Not available';
@@ -2760,9 +2759,7 @@
             ? safeRegistryState.availableVersions[safeRegistryState.availableVersions.length - 1]
             : null;
         const normalizedDesired =
-          desired === 'latest' && latestVersion !== null
-            ? String(latestVersion)
-            : desired;
+          desired === 'latest' && latestVersion !== null ? String(latestVersion) : desired;
         if (detailFromMetadata) {
           populateRegistrySchemaSelectWithVersions(safeRegistryState.availableVersions.slice(), {
             selected: normalizedDesired,
@@ -2957,9 +2954,7 @@
 
           let selectedVersion = registrySchemaSelect.value || '';
           const latestVersion =
-            result.versions.length > 0
-              ? result.versions[result.versions.length - 1]
-              : undefined;
+            result.versions.length > 0 ? result.versions[result.versions.length - 1] : undefined;
           if (!selectedVersion && latestVersion !== undefined) {
             selectedVersion = String(latestVersion);
           }
