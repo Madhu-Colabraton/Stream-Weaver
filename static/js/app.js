@@ -4563,6 +4563,7 @@ function syncTreeDependentActionAvailability(treeReady) {
 const registrySubjectSelect = document.getElementById('registrySubject');
 const registrySchemaSelect = document.getElementById('registrySchema');
 const registrySchemaMeta = document.getElementById('registrySchemaMeta');
+const registrySubjectSummary = document.getElementById('registrySubjectSummary');
 const registryState = {
   sessionId: null,
   sessionMeta: null,
@@ -4596,6 +4597,7 @@ const registryState = {
   keySubjectList: [],
   genericSubjects: [],
   droppedSubjectList: [],
+  subjectSummaryLog: new Map(),
 };
 
 // ---------- Kafka topic & partition helpers ----------
@@ -6699,6 +6701,7 @@ const {
     registrySubjectSelect,
     registrySchemaSelect,
     registrySchemaMeta,
+    registrySubjectSummary,
     clientPropsInput,
     btnClientLoad,
     btnConnect,
