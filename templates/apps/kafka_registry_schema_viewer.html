@@ -38,7 +38,7 @@
     </section>
 
     <section class="topbar">
-      <div class="leftcluster">
+      <div class="leftcluster subject-pane">
         <span class="bar-label">Schema Registry ==> Subjects:</span>
         <label for="registrySubject" class="visually-hidden">Subject</label>
         <select id="registrySubject" disabled>
@@ -57,6 +57,12 @@
           <span class="schema-meta-version">Version: Not available</span>
           <span class="schema-meta-type">Type: Not available</span>
         </span>
+        <div
+          id="registrySubjectSummary"
+          class="subject-schema-summary"
+          aria-live="polite"
+          aria-atomic="true"
+        ></div>
       </div>
     </section>
 
