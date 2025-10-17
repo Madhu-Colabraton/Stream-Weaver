@@ -73,13 +73,13 @@ const registryIntegrationFallback = {
       versions: [],
       details: [],
     }),
+    fetchSchemaById: async () => ({ ok: false, reason: 'unsupported' }),
     ensureSubjectSchemaMetadata: async () => ({
       ok: false,
       versions: [],
       details: [],
     }),
     findVersionForSchemaId: () => null,
-    resolveSubjectVersionForSchemaId: () => null,
     normalizeCandidateList: () => [],
     normalizeTopicSubjectRecords: () => [],
     selectPrimarySubjectFromRecords: () => '',
@@ -1604,54 +1604,42 @@ async function ensureConsumerSchemaForMessage(options = {}) {
     registryState.sessionId = options.sessionId;
   }
 
-  const subjectHint =
-    typeof options.subject === 'string' && options.subject.trim() ? options.subject.trim() : '';
-  const activeSubject =
-    typeof registryState.selectedSubject === 'string' && registryState.selectedSubject.trim()
-      ? registryState.selectedSubject.trim()
-      : '';
-
-  let subjectCandidate = subjectHint || activeSubject;
-  let resolutionDetail = null;
-  let lastResolution = null;
-
-  const applyResolution = (resolution) => {
-    if (resolution) {
-      lastResolution = resolution;
-    }
-    if (resolution && resolution.ok && resolution.subject) {
-      subjectCandidate = resolution.subject;
-      if (resolution.detail) {
-        resolutionDetail = resolution.detail;
+  const schemaLookup = await fetchSchemaById(schemaIdText);
+  if (!schemaLookup || !schemaLookup.ok) {
+    return (
+      schemaLookup || {
+        ok: false,
+        reason: 'schema-lookup-failed',
       }
-      return true;
-    }
-    return false;
-  };
-
-  if (subjectCandidate) {
-    await applyResolution(
-      await resolveSubjectVersionForSchemaId(schemaIdText, {
-        subjectHint: subjectCandidate,
-      })
     );
   }
 
-  if (!subjectCandidate) {
-    if (!applyResolution(await resolveSubjectVersionForSchemaId(schemaIdText, {}))) {
-      return (
-        lastResolution || {
-          ok: false,
-          reason: 'schema-subject-unresolved',
-        }
-      );
+  const lookupPayload =
+    schemaLookup.payload && typeof schemaLookup.payload === 'object'
+      ? schemaLookup.payload
+      : null;
+  const lookupMetadata =
+    lookupPayload && typeof lookupPayload.metadata === 'object'
+      ? lookupPayload.metadata
+      : null;
+
+  let subjectCandidate = '';
+  const subjectSources = [
+    schemaLookup.subject,
+    lookupMetadata?.subject,
+    lookupPayload?.subject,
+    options.subject,
+    registryState.selectedSubject,
+  ];
+  for (const candidate of subjectSources) {
+    if (typeof candidate === 'string' && candidate.trim()) {
+      subjectCandidate = candidate.trim();
+      break;
     }
-  } else if (!resolutionDetail) {
-    applyResolution(await resolveSubjectVersionForSchemaId(schemaIdText, {}));
   }
 
   if (!subjectCandidate) {
-    return lastResolution || { ok: false, reason: 'schema-subject-unresolved' };
+    return { ok: false, reason: 'schema-subject-unresolved' };
   }
 
   const metadataResult = await ensureSubjectSchemaMetadata(subjectCandidate);
@@ -1667,27 +1655,32 @@ async function ensureConsumerSchemaForMessage(options = {}) {
   let versionDetail = findVersionForSchemaId(schemaIdText, {
     subject: subjectCandidate,
   });
-  if (!versionDetail && resolutionDetail) {
-    versionDetail = resolutionDetail;
+  if (!versionDetail && schemaLookup.detail) {
+    versionDetail = schemaLookup.detail;
   }
 
   let versionToLoad = null;
+  const versionCandidates = [];
   if (
     versionDetail &&
     versionDetail.version !== undefined &&
     versionDetail.version !== null &&
     versionDetail.version !== ''
   ) {
-    versionToLoad = versionDetail.version;
+    versionCandidates.push(versionDetail.version);
   }
-
-  if (
-    (versionToLoad === null || versionToLoad === undefined || versionToLoad === '') &&
-    options.versionHint !== undefined &&
-    options.versionHint !== null &&
-    options.versionHint !== ''
-  ) {
-    versionToLoad = options.versionHint;
+  versionCandidates.push(
+    schemaLookup.version,
+    lookupPayload?.version,
+    lookupPayload?.schema_version,
+    lookupPayload?.schemaVersion,
+    options.versionHint
+  );
+  for (const candidate of versionCandidates) {
+    if (candidate !== undefined && candidate !== null && candidate !== '') {
+      versionToLoad = candidate;
+      break;
+    }
   }
 
   if (versionToLoad === null || versionToLoad === undefined || versionToLoad === '') {
@@ -4421,6 +4414,7 @@ const API_ENDPOINTS = {
   subjectSchemas: dataset.endpointSubjectSchemas || '',
   subjectSchemaVersion: dataset.endpointSubjectSchemaVersion || '',
   subjectVersions: dataset.endpointVersions || '',
+  schema: dataset.endpointSchema || '',
   consume: dataset.endpointConsume || '',
   subscribe: dataset.endpointSubscribe || '',
   unsubscribe: dataset.endpointUnsubscribe || '',
@@ -6743,9 +6737,9 @@ const {
   setRegistrySchemaSelectValue,
   loadRegistrySubject,
   fetchRegistrySubjectVersions,
+  fetchSchemaById,
   ensureSubjectSchemaMetadata,
   findVersionForSchemaId,
-  resolveSubjectVersionForSchemaId,
   normalizeCandidateList,
   normalizeTopicSubjectRecords,
   selectPrimarySubjectFromRecords,

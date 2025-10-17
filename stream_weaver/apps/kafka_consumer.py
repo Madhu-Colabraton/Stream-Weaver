@@ -1939,6 +1939,12 @@ def index():
         except BuildError:
             return ""
 
+    schema_endpoint = safe_url(
+        "kafka_registry_schema_viewer.fetch_schema_by_id", schema_id=0
+    )
+    if schema_endpoint.endswith("/0"):
+        schema_endpoint = schema_endpoint[:-2]
+
     endpoints = {
         "load": safe_url("kafka_registry_schema_viewer.api_load"),
         "export": safe_url("kafka_registry_schema_viewer.api_export"),
@@ -1953,6 +1959,7 @@ def index():
         "subscribe": safe_url("kafka_consumer.api_subscribe"),
         "unsubscribe": safe_url("kafka_consumer.api_unsubscribe"),
         "next": safe_url("kafka_consumer.api_next"),
+        "schema": schema_endpoint,
     }
 
     return render_template(

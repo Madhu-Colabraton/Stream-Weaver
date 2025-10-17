@@ -160,6 +160,9 @@ def _normalise_app_properties_payload(
 
 @kafka_producer.get("/")
 def index():
+    schema_endpoint = url_for("kafka_registry_schema_viewer.fetch_schema_by_id", schema_id=0)
+    if schema_endpoint.endswith("/0"):
+        schema_endpoint = schema_endpoint[:-2]
     endpoints = {
         "load": url_for("kafka_registry_schema_viewer.api_load"),
         "export": url_for("kafka_registry_schema_viewer.api_export"),
@@ -172,6 +175,7 @@ def index():
         "topics": url_for("kafka_producer.list_topics_catalogue"),
         "topic_bundle": url_for("kafka_producer.api_topic_bundle"),
         "send": url_for("kafka_producer.api_send"),
+        "schema": schema_endpoint,
     }
 
     return render_template(
