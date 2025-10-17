@@ -1615,13 +1615,9 @@ async function ensureConsumerSchemaForMessage(options = {}) {
   }
 
   const lookupPayload =
-    schemaLookup.payload && typeof schemaLookup.payload === 'object'
-      ? schemaLookup.payload
-      : null;
+    schemaLookup.payload && typeof schemaLookup.payload === 'object' ? schemaLookup.payload : null;
   const lookupMetadata =
-    lookupPayload && typeof lookupPayload.metadata === 'object'
-      ? lookupPayload.metadata
-      : null;
+    lookupPayload && typeof lookupPayload.metadata === 'object' ? lookupPayload.metadata : null;
 
   let subjectCandidate = '';
   const subjectSources = [
