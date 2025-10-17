@@ -51,10 +51,10 @@ from .registry import (
     SESSION_STORE,
     SchemaRegistryConnectionError,
     SchemaRegistryError,
-    SchemaRegistrySessionProtocol,
     extract_schema_display_name,
 )
 from .session_helpers import extract_session_id
+from .session_store import create_session_store_binder
 
 if TYPE_CHECKING:  # pragma: no cover - typing helper
     from .topic_mapping import TopicMappingBundle
@@ -409,13 +409,7 @@ kafka_consumer = Blueprint("kafka_consumer", __name__, url_prefix="/kafka-consum
 workflow = ConsumerWorkflow(session_store=SESSION_STORE)
 
 
-def bind_session_store(store: SchemaRegistrySessionProtocol) -> None:
-    """Rebind module-level references to the provided session store."""
-
-    global SESSION_STORE
-
-    SESSION_STORE = store
-    workflow.session_store = store
+bind_session_store = create_session_store_binder(globals())
 
 
 _ALLOW_SUBSCRIPTION_TEARDOWN = False

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import atexit
-import sys
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -11,6 +10,7 @@ from flask import Flask, current_app
 
 from .apps import BLUEPRINT_NAMES, load_blueprint
 from .apps import registry as registry_module
+from .apps.session_store import rebind_registered_session_stores
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -46,7 +46,7 @@ def create_app(
 
     store.prepare_runtime()
 
-    _rebind_session_store(store)
+    rebind_registered_session_stores(store)
 
     @app.context_processor
     def inject_http_debug_flag():
@@ -73,21 +73,3 @@ def create_app(
 
 
 __all__ = ["create_app"]
-
-
-def _rebind_session_store(
-    store: registry_module.SchemaRegistrySessionProtocol,
-) -> None:
-    module_names = (
-        "stream_weaver.apps.kafka_producer",
-        "stream_weaver.apps.kafka_consumer",
-        "stream_weaver.apps.kafka_registry_schema_viewer",
-    )
-
-    for module_name in module_names:
-        module = sys.modules.get(module_name)
-        if module is None:
-            continue
-        rebind = getattr(module, "bind_session_store", None)
-        if callable(rebind):
-            rebind(store)
