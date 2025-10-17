@@ -542,7 +542,6 @@ class TopicMappingBundle:
     topics: List[str]
     mapped_topics: List[str]
     generic_topics: List[str]
-    subject_topics: Dict[str, str]
     subject_strategies: Dict[str, str]
     topic_subjects: Dict[str, List[Dict[str, Any]]]
     topic_partitions: Dict[str, int]
@@ -1071,7 +1070,7 @@ def build_topic_subject_mapping(
         "03-candidates",
         {
             "registry": registry_id,
-            "subject_topics": preliminary_subject_topics,
+            "subject_topic_choices": preliminary_subject_topics,
             "subject_strategies": subject_strategies,
             "subject_candidates": subject_candidates,
             "topics": sorted(
@@ -1187,7 +1186,7 @@ def build_topic_subject_mapping(
         "06-final-candidates",
         {
             "registry": registry_id,
-            "subject_topics": subject_topics,
+            "subject_topic_choices": subject_topics,
             "subject_strategies": subject_strategies,
         },
     )
@@ -1313,7 +1312,6 @@ def build_topic_subject_mapping(
         topics=sorted_topics,
         mapped_topics=mapped_topics,
         generic_topics=generic_topics,
-        subject_topics=dict(sorted(subject_topics.items())),
         subject_strategies=dict(sorted(subject_strategies.items())),
         topic_subjects={
             topic: [dict(entry) for entry in entries]

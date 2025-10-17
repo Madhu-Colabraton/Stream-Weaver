@@ -27,13 +27,14 @@ from .registry import (
     SchemaRegistryConfigError,
     SchemaRegistryError,
     SchemaRegistryNotFound,
-    SchemaRegistrySessionProtocol,
     build_registry_settings,
     create_schema_registry_session,
     extract_schema_display_name,
     parse_properties,
 )
+from .session_store import create_session_store_binder
 from .topic_mapping import build_topic_subject_mapping
+from .transports import KafkaTransport
 from .utils import send_delivery
 from .workflows import RegistryWorkflow
 
@@ -42,6 +43,9 @@ kafka_registry_schema_viewer = Blueprint(
 )
 workflow = RegistryWorkflow(session_store=SESSION_STORE)
 logger = logging.getLogger(__name__)
+
+
+bind_session_store = create_session_store_binder(globals())
 
 
 def _resolve_session_from_request(
@@ -66,7 +70,7 @@ def _resolve_session_from_request(
     return session_id, session
 
 
-def _load_properties_payload() -> str:
+def load_client_properties_payload() -> str:
     file_storage = request.files.get("file")
     if file_storage:
         raw_bytes = file_storage.read()
@@ -103,7 +107,7 @@ def index():
 @kafka_registry_schema_viewer.post("/api/session")
 def create_session():
     try:
-        raw_properties = _load_properties_payload()
+        raw_properties = load_client_properties_payload()
         properties = parse_properties(raw_properties)
         settings = build_registry_settings(properties)
     except SchemaRegistryConfigError as exc:
@@ -163,6 +167,35 @@ def create_session():
         ),
         201,
     )
+
+
+@kafka_registry_schema_viewer.post("/api/topics")
+def list_topics_catalogue():
+    try:
+        raw_properties = _load_properties_payload()
+        properties = parse_properties(raw_properties)
+    except SchemaRegistryConfigError as exc:
+        return jsonify(error=str(exc)), 400
+
+    transport = KafkaTransport()
+    try:
+        partition_map = transport.fetch_topic_partitions(
+            None, client_properties=properties
+        )
+    except FetchError as exc:
+        return jsonify(error=str(exc)), 502
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.debug("Kafka topics lookup failed", exc_info=exc)
+        return jsonify(error="Failed to fetch Kafka topics."), 502
+
+    topics = sorted(partition_map)
+    payload = {
+        "topics": topics,
+        "topic_partitions": partition_map,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    return jsonify(payload)
 
 
 @kafka_registry_schema_viewer.get("/api/subjects")

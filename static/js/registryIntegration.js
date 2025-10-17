@@ -70,9 +70,6 @@
     const safeRegistryState =
       registryState && typeof registryState === 'object' ? registryState : {};
 
-    if (!(safeRegistryState.topicBySubject instanceof Map)) {
-      safeRegistryState.topicBySubject = new Map();
-    }
     if (!(safeRegistryState.subjectByTopic instanceof Map)) {
       safeRegistryState.subjectByTopic = new Map();
     }
@@ -570,6 +567,42 @@
       return results;
     }
 
+    function getLatestVersion(versions) {
+      if (!Array.isArray(versions) || versions.length === 0) {
+        return null;
+      }
+      return versions[versions.length - 1];
+    }
+
+    function normalizeDesiredVersion(desired, availableVersions) {
+      if (desired === 'latest') {
+        const latest = getLatestVersion(availableVersions);
+        return latest !== null ? String(latest) : desired;
+      }
+      return desired;
+    }
+
+    function resolveDesiredVersion({
+      selected,
+      persisted,
+      defaultToLatest = false,
+      availableVersions = [],
+    } = {}) {
+      if (selected !== undefined && selected !== null && selected !== '') {
+        return String(selected);
+      }
+      if (persisted !== undefined && persisted !== null && persisted !== '') {
+        return String(persisted);
+      }
+      if (defaultToLatest) {
+        const latest = getLatestVersion(availableVersions);
+        if (latest !== null) {
+          return String(latest);
+        }
+      }
+      return '';
+    }
+
     function normalizeVersionDetailEntry(detail) {
       if (!detail || typeof detail !== 'object') return null;
       const rawVersion =
@@ -773,10 +806,24 @@
       }
 
       if (
-        safeRegistryState.topicBySubject instanceof Map &&
-        safeRegistryState.topicBySubject.size > 0
+        safeRegistryState.topicSubjectsByTopic instanceof Map &&
+        safeRegistryState.topicSubjectsByTopic.size > 0
       ) {
-        safeRegistryState.topicBySubject.forEach((_, subject) => {
+        safeRegistryState.topicSubjectsByTopic.forEach((records) => {
+          const entries = Array.isArray(records) ? records : [];
+          entries.forEach((entry) => {
+            if (entry && typeof entry.subject === 'string') {
+              enqueueSubject(entry.subject);
+            }
+          });
+        });
+      }
+
+      if (
+        safeRegistryState.topicCandidatesBySubject instanceof Map &&
+        safeRegistryState.topicCandidatesBySubject.size > 0
+      ) {
+        safeRegistryState.topicCandidatesBySubject.forEach((_, subject) => {
           enqueueSubject(subject);
         });
       }
@@ -1227,7 +1274,6 @@
       safeRegistryState.selectedVersion = '';
       safeRegistryState.availableVersions = [];
       safeRegistryState.versionDetails = [];
-      safeRegistryState.topicBySubject = new Map();
       safeRegistryState.subjectByTopic = new Map();
       safeRegistryState.topicCandidatesBySubject = new Map();
       safeRegistryState.topicStrategies = new Map();
@@ -1417,29 +1463,25 @@
         })
         .filter(Boolean);
 
-      const topicBySubject =
-        safeRegistryState.topicBySubject instanceof Map
-          ? safeRegistryState.topicBySubject
-          : new Map();
-      safeRegistryState.topicBySubject = topicBySubject;
-      normalisedRecords.forEach((record) => {
-        topicBySubject.set(record.subject, topic);
-      });
-
       const subjectByTopic =
         safeRegistryState.subjectByTopic instanceof Map
           ? safeRegistryState.subjectByTopic
           : new Map();
       safeRegistryState.subjectByTopic = subjectByTopic;
       if (topic) {
-        let subjectSet = subjectByTopic.get(topic);
-        if (!(subjectSet instanceof Set)) {
-          subjectSet = new Set();
-          subjectByTopic.set(topic, subjectSet);
-        }
+        const subjectSet = new Set();
         normalisedRecords.forEach((record) => {
-          subjectSet.add(record.subject);
+          const subjectKey =
+            record && typeof record.subject === 'string' ? record.subject.trim() : '';
+          if (subjectKey) {
+            subjectSet.add(subjectKey);
+          }
         });
+        if (subjectSet.size > 0) {
+          subjectByTopic.set(topic, subjectSet);
+        } else {
+          subjectByTopic.delete(topic);
+        }
       }
 
       const candidateMap =
@@ -1559,14 +1601,14 @@
       }
     }
 
-    function storeRegistryTopicsFromResponse(payload) {
+    function storeRegistryTopicsFromResponse(payload, options = {}) {
       if (!usesKafkaWorkflow) return;
 
-      const mappingSource =
-        payload && typeof payload === 'object'
-          ? payload.subject_topics || payload.subjectTopics
-          : null;
-      const topicMap = new Map();
+      const { cache = true } = options || {};
+      const previousBundleLoadedAt = Number.isFinite(safeRegistryState.topicBundleLoadedAt)
+        ? safeRegistryState.topicBundleLoadedAt
+        : 0;
+
       const subjectSetByTopic = new Map();
       const previousDetails =
         safeRegistryState.topicDetailsByTopic instanceof Map
@@ -1588,18 +1630,6 @@
         ensureTopicSubjectSet(topicKey).add(subjectKey);
       };
 
-      if (mappingSource && typeof mappingSource === 'object') {
-        Object.entries(mappingSource).forEach(([subject, topic]) => {
-          if (typeof subject !== 'string') return;
-          const subjectKey = subject.trim();
-          if (!subjectKey) return;
-          const topicValue = typeof topic === 'string' ? topic.trim() : String(topic || '').trim();
-          if (!topicValue) return;
-          topicMap.set(subjectKey, topicValue);
-          addSubjectToTopic(topicValue, subjectKey);
-        });
-      }
-
       const topicSubjectsSource =
         payload && typeof payload === 'object'
           ? payload.topic_subjects || payload.topicSubjects
@@ -1614,9 +1644,6 @@
           const addSubjectMapping = (subjectKey) => {
             if (!subjectKey) return;
             addSubjectToTopic(topicKey, subjectKey);
-            if (!topicMap.has(subjectKey)) {
-              topicMap.set(subjectKey, topicKey);
-            }
           };
 
           const subjectList = Array.isArray(entries) ? entries : [entries];
@@ -1639,7 +1666,6 @@
         });
       }
 
-      safeRegistryState.topicBySubject = topicMap;
       safeRegistryState.subjectByTopic = subjectSetByTopic;
 
       const topicStrategiesSource =
@@ -1665,9 +1691,6 @@
                     ? String(strategy).trim()
                     : '';
               subjectStrategyMap.set(subjectKey, strategyValue);
-              if (!topicMap.has(subjectKey)) {
-                topicMap.set(subjectKey, topicKey);
-              }
               addSubjectToTopic(topicKey, subjectKey);
             });
           }
@@ -1746,9 +1769,15 @@
       safeRegistryState.topicPartitions = partitionsMap;
 
       const partitionBySubject = new Map();
-      topicMap.forEach((topic, subject) => {
-        if (partitionsMap.has(topic)) {
-          partitionBySubject.set(subject, partitionsMap.get(topic));
+      subjectSetByTopic.forEach((subjectSet, topicKey) => {
+        const partitionCount = partitionsMap.get(topicKey);
+        if (partitionCount === undefined) {
+          return;
+        }
+        if (subjectSet instanceof Set) {
+          subjectSet.forEach((subject) => {
+            partitionBySubject.set(subject, partitionCount);
+          });
         }
       });
       safeRegistryState.partitionBySubject = partitionBySubject;
@@ -1860,7 +1889,6 @@
         topicsList.forEach((entry) => addTopicCandidate(entry));
       }
 
-      topicMap.forEach((topic) => addTopicCandidate(topic));
       subjectSetByTopic.forEach((_, topicKey) => addTopicCandidate(topicKey));
       topicCandidateMap.forEach((entries) => {
         entries.forEach((entry) => addTopicCandidate(entry.topic));
@@ -1955,8 +1983,94 @@
         }
       }
 
-      safeRegistryState.topicBundleLoadedAt = Date.now();
-      safeRegistryState.cachedTopicBundle = payload && typeof payload === 'object' ? payload : null;
+      if (cache) {
+        safeRegistryState.topicBundleLoadedAt = Date.now();
+        safeRegistryState.cachedTopicBundle =
+          payload && typeof payload === 'object' ? payload : null;
+      } else {
+        safeRegistryState.topicBundleLoadedAt = previousBundleLoadedAt || 0;
+        safeRegistryState.cachedTopicBundle = null;
+      }
+    }
+
+    function applyKafkaTopics(payload, options = {}) {
+      if (!usesKafkaWorkflow) {
+        return { ok: false, reason: 'unsupported' };
+      }
+
+      const { cache = false } = options || {};
+      storeRegistryTopicsFromResponse(payload, { cache });
+      return { ok: true, data: payload };
+    }
+
+    async function fetchKafkaTopicCatalogue({ propertiesText: overrideProperties } = {}) {
+      if (!usesKafkaWorkflow) {
+        return { ok: false, reason: 'unsupported' };
+      }
+
+      if (!apiEndpoints.topics) {
+        return { ok: false, reason: 'missing-endpoint' };
+      }
+
+      const candidateText = (() => {
+        if (typeof overrideProperties === 'string' && overrideProperties.trim()) {
+          return overrideProperties;
+        }
+        if (typeof safeRegistryState.propertiesText === 'string') {
+          return safeRegistryState.propertiesText;
+        }
+        return '';
+      })();
+
+      if (!candidateText || !candidateText.trim()) {
+        return { ok: false, reason: 'missing-properties' };
+      }
+
+      try {
+        const res = await fetch(apiEndpoints.topics, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ properties: candidateText }),
+        });
+
+        let responseText = '';
+        try {
+          responseText = await res.text();
+        } catch (err) {
+          console.error('Failed to read Kafka topics response body:', err);
+          return { ok: false, reason: 'read-error', error: err };
+        }
+
+        let payload = {};
+        const trimmed = typeof responseText === 'string' ? responseText.trim() : '';
+        if (trimmed) {
+          try {
+            payload = JSON.parse(trimmed);
+          } catch (err) {
+            console.error('Failed to parse Kafka topics response JSON:', err);
+            console.error('Kafka topics response text:', responseText);
+            return { ok: false, reason: 'invalid-json', error: err };
+          }
+        }
+
+        if (!res.ok) {
+          const message =
+            payload && typeof payload === 'object' && payload.error
+              ? payload.error
+              : 'Failed to load Kafka topics.';
+          console.error(message);
+          return { ok: false, reason: 'http', status: res.status, message };
+        }
+
+        if (!payload || typeof payload !== 'object') {
+          return { ok: false, reason: 'invalid-payload' };
+        }
+
+        return { ok: true, data: payload };
+      } catch (err) {
+        console.error('Failed to fetch Kafka topics:', err);
+        return { ok: false, reason: 'network', error: err };
+      }
     }
 
     async function refreshKafkaTopics({ resetTopics = false } = {}) {
@@ -1982,6 +2096,16 @@
       if (bundle) {
         storeRegistryTopicsFromResponse(bundle);
         return { ok: true, data: bundle };
+      }
+
+      const catalogue = await fetchKafkaTopicCatalogue();
+      if (catalogue?.ok) {
+        storeRegistryTopicsFromResponse(catalogue.data, { cache: false });
+        return { ok: true, data: catalogue.data };
+      }
+
+      if (catalogue) {
+        return catalogue;
       }
 
       return { ok: false, reason: 'no-bundle' };
@@ -2233,12 +2357,7 @@
       const available = Array.isArray(safeRegistryState.availableVersions)
         ? safeRegistryState.availableVersions.slice()
         : [];
-      if (targetVersion === 'latest') {
-        const latest = available[available.length - 1];
-        if (latest !== undefined) {
-          targetVersion = String(latest);
-        }
-      }
+      targetVersion = normalizeDesiredVersion(targetVersion, available);
 
       const numericVersion = Number.parseInt(String(targetVersion), 10);
       if (!Number.isFinite(numericVersion)) {
@@ -2398,6 +2517,33 @@
       clearUI();
       resetRegistrySchemaSelect();
       safeRegistryState.selectedSubject = '';
+      if (usesKafkaWorkflow) {
+        resetKafkaTopicSuggestions({ clearInput: true });
+      }
+
+      let topicCatalogueLoaded = false;
+
+      if (usesKafkaWorkflow && apiEndpoints.topics) {
+        setStatus('Fetching Kafka topics…', 'info');
+        const topicCatalogue = await fetchKafkaTopicCatalogue({ propertiesText });
+        if (topicCatalogue?.ok) {
+          applyKafkaTopics(topicCatalogue.data, { cache: false });
+          if (
+            Array.isArray(safeRegistryState.availableTopics) &&
+            safeRegistryState.availableTopics.length > 0
+          ) {
+            topicCatalogueLoaded = true;
+          }
+        } else if (
+          topicCatalogue &&
+          topicCatalogue.reason !== 'unsupported' &&
+          topicCatalogue.reason !== 'missing-endpoint' &&
+          topicCatalogue.reason !== 'missing-properties'
+        ) {
+          console.warn('Kafka topics catalogue request did not succeed.', topicCatalogue);
+        }
+      }
+
       setStatus('Connecting to Schema Registry…', 'info');
 
       try {
@@ -2459,13 +2605,17 @@
         if (usesKafkaWorkflow) {
           if (bundlePayload) {
             resetKafkaTopicSuggestions({ clearInput: false });
-            safeRegistryState.topicBundleLoadedAt = 0;
-            safeRegistryState.cachedTopicBundle = bundlePayload;
+            storeRegistryTopicsFromResponse(bundlePayload, { cache: true });
           } else {
-            safeRegistryState.topicBundleLoadedAt = null;
+            safeRegistryState.topicBundleLoadedAt = 0;
             safeRegistryState.cachedTopicBundle = null;
-            resetKafkaTopicSuggestions({ clearInput: true });
-            if (isKafkaConsumer) {
+            if (
+              (!Array.isArray(safeRegistryState.availableTopics) ||
+                safeRegistryState.availableTopics.length === 0) &&
+              !topicCatalogueLoaded
+            ) {
+              resetKafkaTopicSuggestions({ clearInput: true });
+            } else if (isKafkaConsumer) {
               syncConsumerControls();
             }
           }
@@ -3005,6 +3155,8 @@
       updateSchemaMetadataDisplay,
       resetRegistryWorkflow,
       refreshKafkaTopics,
+      fetchKafkaTopicCatalogue,
+      applyKafkaTopics,
       fetchTopicDetails,
       updateSubjectsForTopic,
       updateClientLoadButtonState,

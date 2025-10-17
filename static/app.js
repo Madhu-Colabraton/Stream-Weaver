@@ -2827,9 +2827,6 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
     const safeRegistryState =
       registryState && typeof registryState === 'object' ? registryState : {};
 
-    if (!(safeRegistryState.topicBySubject instanceof Map)) {
-      safeRegistryState.topicBySubject = new Map();
-    }
     if (!(safeRegistryState.subjectByTopic instanceof Map)) {
       safeRegistryState.subjectByTopic = new Map();
     }
@@ -2914,14 +2911,10 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         }
         const label = option.textContent || option.value || '';
         const matches = !normalizedText || label.toLowerCase().includes(normalizedText);
-        if (!matches && option.selected) {
+        if (matches || option.selected) {
           showOption(option);
         } else {
-          if (matches) {
-            showOption(option);
-          } else {
-            hideOption(option);
-          }
+          hideOption(option);
         }
       });
     }
@@ -3265,6 +3258,53 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       return `${trimmed}/${encoded}/versions`;
     }
 
+    function buildSubjectSchemasEndpoint(subject) {
+      if (!subject || !apiEndpoints.subjectSchemas) return '';
+      const template = apiEndpoints.subjectSchemas;
+      const encoded = encodeURIComponent(subject);
+      if (template.includes('__SUBJECT__')) {
+        return template.replace('__SUBJECT__', encoded);
+      }
+      if (template.includes('{subject}')) {
+        return template.replace('{subject}', encoded);
+      }
+      const trimmed = template.endsWith('/') ? template.slice(0, -1) : template;
+      return `${trimmed}/${encoded}/schemas`;
+    }
+
+    function buildSubjectSchemaVersionEndpoint(subject, version) {
+      if (!subject || !version || !apiEndpoints.subjectSchemaVersion) return '';
+      const template = apiEndpoints.subjectSchemaVersion;
+      const encodedSubject = encodeURIComponent(subject);
+      const encodedVersion = encodeURIComponent(String(version));
+      let result = template;
+      if (result.includes('__SUBJECT__')) {
+        result = result.replace('__SUBJECT__', encodedSubject);
+      } else if (result.includes('{subject}')) {
+        result = result.replace('{subject}', encodedSubject);
+      }
+      if (result.includes('__VERSION__')) {
+        result = result.replace('__VERSION__', encodedVersion);
+      } else if (result.includes('{version}')) {
+        result = result.replace('{version}', encodedVersion);
+      }
+      return result;
+    }
+
+    function buildTopicDetailsEndpoint(topic) {
+      if (!topic || !apiEndpoints.topicDetails) return '';
+      const template = apiEndpoints.topicDetails;
+      const encoded = encodeURIComponent(topic);
+      if (template.includes('__TOPIC__')) {
+        return template.replace('__TOPIC__', encoded);
+      }
+      if (template.includes('{topic}')) {
+        return template.replace('{topic}', encoded);
+      }
+      const trimmed = template.endsWith('/') ? template.slice(0, -1) : template;
+      return `${trimmed}/${encoded}`;
+    }
+
     function normalizeRegistryVersions(raw) {
       if (!Array.isArray(raw)) return [];
       const results = [];
@@ -3282,6 +3322,42 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       });
       results.sort((a, b) => a - b);
       return results;
+    }
+
+    function getLatestVersion(versions) {
+      if (!Array.isArray(versions) || versions.length === 0) {
+        return null;
+      }
+      return versions[versions.length - 1];
+    }
+
+    function normalizeDesiredVersion(desired, availableVersions) {
+      if (desired === 'latest') {
+        const latest = getLatestVersion(availableVersions);
+        return latest !== null ? String(latest) : desired;
+      }
+      return desired;
+    }
+
+    function resolveDesiredVersion({
+      selected,
+      persisted,
+      defaultToLatest = false,
+      availableVersions = [],
+    } = {}) {
+      if (selected !== undefined && selected !== null && selected !== '') {
+        return String(selected);
+      }
+      if (persisted !== undefined && persisted !== null && persisted !== '') {
+        return String(persisted);
+      }
+      if (defaultToLatest) {
+        const latest = getLatestVersion(availableVersions);
+        if (latest !== null) {
+          return String(latest);
+        }
+      }
+      return '';
     }
 
     function normalizeVersionDetailEntry(detail) {
@@ -3487,10 +3563,24 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       }
 
       if (
-        safeRegistryState.topicBySubject instanceof Map &&
-        safeRegistryState.topicBySubject.size > 0
+        safeRegistryState.topicSubjectsByTopic instanceof Map &&
+        safeRegistryState.topicSubjectsByTopic.size > 0
       ) {
-        safeRegistryState.topicBySubject.forEach((_, subject) => {
+        safeRegistryState.topicSubjectsByTopic.forEach((records) => {
+          const entries = Array.isArray(records) ? records : [];
+          entries.forEach((entry) => {
+            if (entry && typeof entry.subject === 'string') {
+              enqueueSubject(entry.subject);
+            }
+          });
+        });
+      }
+
+      if (
+        safeRegistryState.topicCandidatesBySubject instanceof Map &&
+        safeRegistryState.topicCandidatesBySubject.size > 0
+      ) {
+        safeRegistryState.topicCandidatesBySubject.forEach((_, subject) => {
           enqueueSubject(subject);
         });
       }
@@ -3568,14 +3658,23 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       }
       safeRegistryState.availableVersions = normalized.slice();
 
-      const incomingDetails = normalizeRegistryVersionDetails(normalizedDetailEntries, normalized);
-      const merged = mergeRegistryVersionDetails(safeRegistryState.versionDetails, incomingDetails);
-      const fallbackDetails = normalized.map((versionNumber) => ({
-        version: versionNumber,
-      }));
-      const finalDetails = mergeRegistryVersionDetails(merged, fallbackDetails).filter((detail) =>
-        normalized.length === 0 ? true : normalized.includes(detail.version)
-      );
+      let finalDetails = [];
+      if (normalized.length > 0) {
+        const incomingDetails = normalizeRegistryVersionDetails(
+          normalizedDetailEntries,
+          normalized
+        );
+        const merged = mergeRegistryVersionDetails(
+          safeRegistryState.versionDetails,
+          incomingDetails
+        );
+        const fallbackDetails = normalized.map((versionNumber) => ({
+          version: versionNumber,
+        }));
+        finalDetails = mergeRegistryVersionDetails(merged, fallbackDetails).filter((detail) =>
+          normalized.includes(detail.version)
+        );
+      }
       safeRegistryState.versionDetails = finalDetails;
 
       registrySchemaSelect.innerHTML = '';
@@ -3691,7 +3790,13 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
           error: 'Connect to the Schema Registry before listing versions.',
         };
       }
-      const endpointBase = buildSubjectVersionsEndpoint(subject);
+      let endpointBase = '';
+      if (isKafkaProducer && apiEndpoints.subjectSchemas) {
+        endpointBase = buildSubjectSchemasEndpoint(subject);
+      }
+      if (!endpointBase) {
+        endpointBase = buildSubjectVersionsEndpoint(subject);
+      }
       if (!endpointBase) {
         return {
           ok: false,
@@ -3754,6 +3859,70 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       }
     }
 
+    async function ensureSubjectSchemaMetadata(subject, options = {}) {
+      const normalizedSubject = typeof subject === 'string' && subject.trim() ? subject.trim() : '';
+      if (!normalizedSubject) {
+        return {
+          ok: false,
+          versions: [],
+          details: [],
+          error: 'Provide a schema subject to load metadata.',
+        };
+      }
+      const selectedSubject =
+        typeof safeRegistryState.selectedSubject === 'string'
+          ? safeRegistryState.selectedSubject.trim()
+          : '';
+      const versionDetails = Array.isArray(safeRegistryState.versionDetails)
+        ? safeRegistryState.versionDetails
+        : [];
+      const hasSchemaMetadata = versionDetails.some((detail) =>
+        Boolean(detail && normalizeSchemaIdValue(detail.schemaId ?? detail.schema_id ?? detail.id))
+      );
+      if (normalizedSubject === selectedSubject && versionDetails.length > 0 && hasSchemaMetadata) {
+        return {
+          ok: true,
+          versions: safeRegistryState.availableVersions.slice(),
+          details: versionDetails.slice(),
+        };
+      }
+
+      const result = await fetchRegistrySubjectVersions(normalizedSubject);
+      if (!result || !result.ok) {
+        return (
+          result || {
+            ok: false,
+            versions: [],
+            details: [],
+            error: 'Failed to fetch schema metadata.',
+          }
+        );
+      }
+
+      const updateSelect = options && options.updateSelect !== false;
+      safeRegistryState.selectedSubject = normalizedSubject;
+      if (updateSelect && registrySubjectSelect) {
+        ensureSelectHasOption(registrySubjectSelect, normalizedSubject);
+        populateRegistrySchemaSelectWithVersions(result.versions, {
+          details: result.details,
+        });
+      } else {
+        const normalizedVersions = normalizeRegistryVersions(result.versions);
+        const normalizedDetails = normalizeRegistryVersionDetails(
+          result.details,
+          normalizedVersions
+        );
+        safeRegistryState.availableVersions = normalizedVersions;
+        safeRegistryState.versionDetails = mergeRegistryVersionDetails([], normalizedDetails);
+      }
+
+      return {
+        ok: true,
+        versions: safeRegistryState.availableVersions.slice(),
+        details: safeRegistryState.versionDetails.slice(),
+      };
+    }
+
     function resetRegistrySchemaSelect(placeholderText) {
       if (!registrySchemaSelect) return;
       safeRegistryState.availableVersions = [];
@@ -3862,7 +4031,6 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       safeRegistryState.selectedVersion = '';
       safeRegistryState.availableVersions = [];
       safeRegistryState.versionDetails = [];
-      safeRegistryState.topicBySubject = new Map();
       safeRegistryState.subjectByTopic = new Map();
       safeRegistryState.topicCandidatesBySubject = new Map();
       safeRegistryState.topicStrategies = new Map();
@@ -4052,29 +4220,25 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         })
         .filter(Boolean);
 
-      const topicBySubject =
-        safeRegistryState.topicBySubject instanceof Map
-          ? safeRegistryState.topicBySubject
-          : new Map();
-      safeRegistryState.topicBySubject = topicBySubject;
-      normalisedRecords.forEach((record) => {
-        topicBySubject.set(record.subject, topic);
-      });
-
       const subjectByTopic =
         safeRegistryState.subjectByTopic instanceof Map
           ? safeRegistryState.subjectByTopic
           : new Map();
       safeRegistryState.subjectByTopic = subjectByTopic;
       if (topic) {
-        let subjectSet = subjectByTopic.get(topic);
-        if (!(subjectSet instanceof Set)) {
-          subjectSet = new Set();
-          subjectByTopic.set(topic, subjectSet);
-        }
+        const subjectSet = new Set();
         normalisedRecords.forEach((record) => {
-          subjectSet.add(record.subject);
+          const subjectKey =
+            record && typeof record.subject === 'string' ? record.subject.trim() : '';
+          if (subjectKey) {
+            subjectSet.add(subjectKey);
+          }
         });
+        if (subjectSet.size > 0) {
+          subjectByTopic.set(topic, subjectSet);
+        } else {
+          subjectByTopic.delete(topic);
+        }
       }
 
       const candidateMap =
@@ -4194,494 +4358,618 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       }
     }
 
-    function storeRegistryTopicsFromResponse() {
-      safeRegistryState.topicBundleLoadedAt = Date.now();
-      safeRegistryState.cachedTopicBundle = null;
-    }
+    function storeRegistryTopicsFromResponse(payload, options = {}) {
+      if (!usesKafkaWorkflow) return;
 
-    async function refreshKafkaTopics({ resetTopics = false } = {}) {
-      if (resetTopics) {
-        resetKafkaTopicSuggestions({ clearInput: true });
+      const { cache = true } = options || {};
+      const previousBundleLoadedAt = Number.isFinite(safeRegistryState.topicBundleLoadedAt)
+        ? safeRegistryState.topicBundleLoadedAt
+        : 0;
+
+      const subjectSetByTopic = new Map();
+      const previousDetails =
+        safeRegistryState.topicDetailsByTopic instanceof Map
+          ? safeRegistryState.topicDetailsByTopic
+          : null;
+      const topicCandidateMap = new Map();
+
+      const ensureTopicSubjectSet = (topicKey) => {
+        let subjectSet = subjectSetByTopic.get(topicKey);
+        if (!(subjectSet instanceof Set)) {
+          subjectSet = new Set();
+          subjectSetByTopic.set(topicKey, subjectSet);
+        }
+        return subjectSet;
+      };
+
+      const addSubjectToTopic = (topicKey, subjectKey) => {
+        if (!topicKey || !subjectKey) return;
+        ensureTopicSubjectSet(topicKey).add(subjectKey);
+      };
+
+      const topicSubjectsSource =
+        payload && typeof payload === 'object'
+          ? payload.topic_subjects || payload.topicSubjects
+          : null;
+      const topicSubjectsByTopic = new Map();
+      if (topicSubjectsSource && typeof topicSubjectsSource === 'object') {
+        Object.entries(topicSubjectsSource).forEach(([topic, entries]) => {
+          if (typeof topic !== 'string') return;
+          const topicKey = topic.trim();
+          if (!topicKey) return;
+
+          const addSubjectMapping = (subjectKey) => {
+            if (!subjectKey) return;
+            addSubjectToTopic(topicKey, subjectKey);
+          };
+
+          const subjectList = Array.isArray(entries) ? entries : [entries];
+          subjectList.forEach((entry) => {
+            if (typeof entry !== 'string') return;
+            const subjectKey = entry.trim();
+            addSubjectMapping(subjectKey);
+          });
+
+          const normalisedEntries = normalizeTopicSubjectRecords(entries);
+          if (normalisedEntries.length > 0) {
+            normalisedEntries.forEach((record) => {
+              const subjectKey =
+                record && typeof record.subject === 'string' ? record.subject.trim() : '';
+              addSubjectMapping(subjectKey);
+            });
+          }
+
+          topicSubjectsByTopic.set(topicKey, normalisedEntries);
+        });
       }
-      return { ok: false, reason: 'topic-mapping-disabled' };
-    }
 
-    async function fetchTopicDetails() {
-      return { ok: false, reason: 'topic-details-disabled' };
-    }
+      safeRegistryState.subjectByTopic = subjectSetByTopic;
 
-    async function updateSubjectsForTopic(topic, options = {}) {
-      if (!registrySubjectSelect) {
-        return null;
+      const topicStrategiesSource =
+        payload && typeof payload === 'object'
+          ? payload.topic_strategies || payload.topicStrategies
+          : null;
+      const topicStrategyMap = new Map();
+      if (topicStrategiesSource && typeof topicStrategiesSource === 'object') {
+        Object.entries(topicStrategiesSource).forEach(([topic, strategies]) => {
+          if (typeof topic !== 'string') return;
+          const topicKey = topic.trim();
+          if (!topicKey) return;
+          const subjectStrategyMap = new Map();
+          if (strategies && typeof strategies === 'object') {
+            Object.entries(strategies).forEach(([subject, strategy]) => {
+              if (typeof subject !== 'string') return;
+              const subjectKey = subject.trim();
+              if (!subjectKey) return;
+              const strategyValue =
+                typeof strategy === 'string'
+                  ? strategy.trim()
+                  : strategy != null
+                    ? String(strategy).trim()
+                    : '';
+              subjectStrategyMap.set(subjectKey, strategyValue);
+              addSubjectToTopic(topicKey, subjectKey);
+            });
+          }
+          if (subjectStrategyMap.size > 0) {
+            topicStrategyMap.set(topicKey, subjectStrategyMap);
+          }
+        });
       }
-      const topicKey = typeof topic === 'string' ? topic.trim() : '';
-      if (!topicKey && !options.preserveList) {
-        const fallbackSubjects = initialRegistrySubjects.length
-          ? initialRegistrySubjects.slice()
+      safeRegistryState.topicStrategies = topicStrategyMap;
+
+      const candidateSource =
+        payload && typeof payload === 'object'
+          ? payload.subject_topic_candidates ||
+            payload.subjectTopicCandidates ||
+            payload.topic_candidates ||
+            payload.topicCandidates
+          : null;
+
+      if (candidateSource && typeof candidateSource === 'object') {
+        Object.entries(candidateSource).forEach(([subject, entries]) => {
+          if (typeof subject !== 'string') return;
+          const subjectKey = subject.trim();
+          if (!subjectKey) return;
+          const normalized = Array.isArray(entries)
+            ? entries
+                .map((entry) => {
+                  if (!entry || typeof entry !== 'object') return null;
+                  const topicValue =
+                    typeof entry.topic === 'string'
+                      ? entry.topic.trim()
+                      : typeof entry.topic === 'number'
+                        ? String(entry.topic)
+                        : '';
+                  if (!topicValue) return null;
+                  const strategyValue =
+                    typeof entry.strategy === 'string' ? entry.strategy.trim() : '';
+                  addSubjectToTopic(topicValue, subjectKey);
+                  return { topic: topicValue, strategy: strategyValue };
+                })
+                .filter((entry) => entry?.topic)
+            : [];
+          if (normalized.length > 0) {
+            topicCandidateMap.set(subjectKey, normalized);
+          }
+        });
+      }
+
+      safeRegistryState.topicCandidatesBySubject = topicCandidateMap;
+      safeRegistryState.topicSubjectsByTopic = topicSubjectsByTopic;
+      if (!(safeRegistryState.topicMetadataByTopic instanceof Map)) {
+        safeRegistryState.topicMetadataByTopic = new Map();
+      }
+      topicSubjectsByTopic.forEach((records, topicKey) => {
+        safeRegistryState.topicMetadataByTopic.set(topicKey, {
+          subjects: records,
+          payload,
+        });
+      });
+
+      const partitionsSource =
+        payload && typeof payload === 'object'
+          ? payload.topic_partitions || payload.topicPartitions
+          : null;
+      const partitionsMap = new Map();
+      if (partitionsSource && typeof partitionsSource === 'object') {
+        Object.entries(partitionsSource).forEach(([topic, count]) => {
+          if (typeof topic !== 'string') return;
+          const topicKey = topic.trim();
+          if (!topicKey) return;
+          const normalisedCount = normalisePartitionCount(count);
+          if (normalisedCount === null) return;
+          partitionsMap.set(topicKey, normalisedCount);
+        });
+      }
+
+      safeRegistryState.topicPartitions = partitionsMap;
+
+      const partitionBySubject = new Map();
+      subjectSetByTopic.forEach((subjectSet, topicKey) => {
+        const partitionCount = partitionsMap.get(topicKey);
+        if (partitionCount === undefined) {
+          return;
+        }
+        if (subjectSet instanceof Set) {
+          subjectSet.forEach((subject) => {
+            partitionBySubject.set(subject, partitionCount);
+          });
+        }
+      });
+      safeRegistryState.partitionBySubject = partitionBySubject;
+
+      const keySubjectsSource =
+        payload && typeof payload === 'object' ? payload.key_subjects || payload.keySubjects : null;
+      const keySubjectSet = new Set();
+      if (Array.isArray(keySubjectsSource)) {
+        keySubjectsSource.forEach((entry) => {
+          if (typeof entry !== 'string') return;
+          const subjectKey = entry.trim();
+          if (subjectKey) keySubjectSet.add(subjectKey);
+        });
+      }
+      safeRegistryState.keySubjects = keySubjectSet;
+
+      const valueSubjectsSource =
+        payload && typeof payload === 'object'
+          ? payload.value_subjects || payload.valueSubjects
+          : null;
+      if (Array.isArray(valueSubjectsSource)) {
+        safeRegistryState.valueSubjects = valueSubjectsSource
+          .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
+          .filter((entry) => entry.length > 0);
+      } else {
+        safeRegistryState.valueSubjects = [];
+      }
+
+      const genericTopicsSource =
+        payload && typeof payload === 'object'
+          ? payload.generic_topics || payload.genericTopics
+          : null;
+      const genericTopicSet = new Set();
+      if (Array.isArray(genericTopicsSource)) {
+        genericTopicsSource.forEach((entry) => {
+          if (typeof entry !== 'string') return;
+          const topicKey = entry.trim();
+          if (topicKey) genericTopicSet.add(topicKey);
+        });
+      }
+      safeRegistryState.genericTopics = genericTopicSet;
+
+      const topicDetailsMap = new Map();
+      subjectSetByTopic.forEach((subjectSet, topic) => {
+        const entries = subjectSet instanceof Set ? Array.from(subjectSet) : [];
+        const normalized = entries
+          .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
+          .filter((entry) => entry.length > 0)
+          .sort((a, b) => a.localeCompare(b));
+        if (normalized.length === 0) {
+          return;
+        }
+        const previousDetail = previousDetails?.get(topic);
+        const topicKeySubjects = normalized.filter((subject) => keySubjectSet.has(subject));
+        const detail = {
+          subjects: normalized,
+          keySubjects: topicKeySubjects,
+          isGeneric: genericTopicSet.has(topic),
+          hydrated: Boolean(previousDetail && previousDetail.hydrated),
+        };
+        topicDetailsMap.set(topic, detail);
+      });
+      safeRegistryState.topicDetailsByTopic = topicDetailsMap;
+
+      const registryIdentifier =
+        payload && typeof payload === 'object'
+          ? payload.registry_identifier || payload.registryIdentifier || ''
+          : '';
+      safeRegistryState.registryIdentifier =
+        typeof registryIdentifier === 'string' ? registryIdentifier.trim() : '';
+
+      const droppedSource =
+        payload && typeof payload === 'object'
+          ? payload.dropped_subjects || payload.droppedSubjects
+          : null;
+      const droppedEntries = [];
+      if (droppedSource && typeof droppedSource === 'object') {
+        Object.entries(droppedSource).forEach(([subject, reason]) => {
+          if (typeof subject !== 'string') return;
+          const subjectKey = subject.trim();
+          if (!subjectKey) return;
+          const reasonText =
+            typeof reason === 'string'
+              ? reason.trim()
+              : reason != null
+                ? String(reason).trim()
+                : '';
+          droppedEntries.push([subjectKey, reasonText]);
+        });
+      }
+      safeRegistryState.droppedSubjects = new Map(droppedEntries);
+
+      const uniqueTopics = [];
+      const seenTopics = new Set();
+      const addTopicCandidate = (candidate) => {
+        if (typeof candidate !== 'string') return;
+        const topicValue = candidate.trim();
+        if (!topicValue || seenTopics.has(topicValue)) return;
+        seenTopics.add(topicValue);
+        uniqueTopics.push(topicValue);
+      };
+
+      const topicsList =
+        payload && typeof payload === 'object'
+          ? payload.topics || payload.topic_list || payload.topicList
+          : null;
+
+      if (Array.isArray(topicsList)) {
+        topicsList.forEach((entry) => addTopicCandidate(entry));
+      }
+
+      subjectSetByTopic.forEach((_, topicKey) => addTopicCandidate(topicKey));
+      topicCandidateMap.forEach((entries) => {
+        entries.forEach((entry) => addTopicCandidate(entry.topic));
+      });
+      partitionsMap.forEach((_count, topic) => addTopicCandidate(topic));
+      genericTopicSet.forEach((topic) => addTopicCandidate(topic));
+
+      uniqueTopics.sort((a, b) => a.localeCompare(b));
+
+      const normaliseStringArray = (candidate) =>
+        Array.isArray(candidate)
+          ? candidate
+              .map((entry) =>
+                typeof entry === 'string' ? entry.trim() : String(entry || '').trim()
+              )
+              .filter((entry) => entry.length > 0)
           : [];
-        safeRegistryState.subjectFilterText = '';
-        if (registrySubjectFilterInput) {
-          registrySubjectFilterInput.value = '';
-        }
-        populateRegistrySubjects(fallbackSubjects, { allowWhenInactive: true });
-      }
-      return null;
-    }
 
-    function resetRegistrySchemaSelect(placeholderText) {
-      if (!registrySchemaSelect) return;
-      safeRegistryState.availableVersions = [];
-      safeRegistryState.selectedVersion = '';
-      safeRegistryState.versionDetails = [];
-      const resolvedPlaceholder =
-        placeholderText || (hasRegistrySession() ? 'Select schema…' : 'Connect to load schema…');
-      registrySchemaSelect.innerHTML = '';
-      const option = document.createElement('option');
-      option.value = '';
-      option.textContent = resolvedPlaceholder;
-      option.disabled = true;
-      option.selected = true;
-      registrySchemaSelect.appendChild(option);
-      registrySchemaSelect.disabled = true;
-      registrySchemaSelect.setAttribute('aria-disabled', 'true');
-      updateSchemaMetadataDisplay(null);
-    }
+      safeRegistryState.valueSubjects = normaliseStringArray(
+        payload && typeof payload === 'object'
+          ? payload.value_subjects || payload.valueSubjects
+          : []
+      );
+      safeRegistryState.keySubjectList = normaliseStringArray(
+        payload && typeof payload === 'object' ? payload.key_subjects || payload.keySubjects : []
+      );
+      safeRegistryState.genericSubjects = normaliseStringArray(
+        payload && typeof payload === 'object'
+          ? payload.generic_subjects || payload.genericSubjects
+          : []
+      );
+      safeRegistryState.droppedSubjectList = normaliseStringArray(
+        payload && typeof payload === 'object'
+          ? payload.dropped_subjects || payload.droppedSubjects
+          : []
+      );
 
-    function updateClientLoadButtonState() {
-      if (!btnClientLoad) return;
-      const hasFile = !!(clientPropsInput?.files && clientPropsInput.files.length > 0);
-      btnClientLoad.disabled = !hasFile;
-    }
-
-    async function readClientPropertiesFile(file) {
-      return new Promise((resolve, reject) => {
-        if (!file) {
-          reject(new Error('No client properties file selected.'));
-          return;
-        }
-        const reader = new FileReader();
-        reader.onload = () => {
-          const result = reader.result;
-          if (typeof result === 'string') {
-            resolve(result);
-          } else if (result instanceof ArrayBuffer) {
-            try {
-              if (typeof TextDecoder === 'function') {
-                const decoder = new TextDecoder('utf-8');
-                resolve(decoder.decode(result));
-              } else {
-                const bytes = new Uint8Array(result);
-                let text = '';
-                for (let i = 0; i < bytes.length; i += 1) {
-                  text += String.fromCharCode(bytes[i]);
-                }
-                resolve(text);
-              }
-            } catch (err) {
-              reject(err);
-            }
-          } else {
-            resolve(String(result || ''));
-          }
-        };
-        reader.onerror = () => {
-          reject(reader.error || new Error('Failed to read client properties file.'));
-        };
-        reader.readAsText(file);
-      });
-    }
-
-    function parseClientPropertiesText(text) {
-      if (typeof text !== 'string') {
-        return {};
-      }
-      const result = {};
-      const lines = text.split(/\r?\n/);
-      lines.forEach((line) => {
-        if (typeof line !== 'string') return;
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('//')) {
-          return;
-        }
-        const delimiterIndex = (() => {
-          const eqIndex = trimmed.indexOf('=');
-          if (eqIndex >= 0) return eqIndex;
-          const colonIndex = trimmed.indexOf(':');
-          if (colonIndex >= 0) return colonIndex;
-          return -1;
-        })();
-        if (delimiterIndex === -1) {
-          return;
-        }
-        const key = trimmed.slice(0, delimiterIndex).trim();
-        const value = trimmed.slice(delimiterIndex + 1).trim();
-        if (!key) {
-          return;
-        }
-        result[key] = value;
-      });
-      return result;
-    }
-
-    function resetRegistryWorkflow({ keepProperties = false } = {}) {
-      safeRegistryState.sessionId = null;
-      safeRegistryState.sessionMeta = null;
-      if (!keepProperties) {
-        safeRegistryState.propertiesText = null;
-        safeRegistryState.lastLoadedFileName = '';
-      }
-      safeRegistryState.clientProperties = {};
-      safeRegistryState.subjectManuallySelected = false;
-      safeRegistryState.selectedSubject = '';
-      safeRegistryState.selectedVersion = '';
-      safeRegistryState.availableVersions = [];
-      safeRegistryState.versionDetails = [];
-      safeRegistryState.topicBySubject = new Map();
-      safeRegistryState.subjectByTopic = new Map();
-      safeRegistryState.topicCandidatesBySubject = new Map();
-      safeRegistryState.topicStrategies = new Map();
-      safeRegistryState.availableTopics = [];
-      safeRegistryState.topicPartitions = new Map();
-      safeRegistryState.partitionBySubject = new Map();
-      safeRegistryState.keySubjects = new Set();
-      safeRegistryState.genericTopics = new Set();
-      safeRegistryState.valueSubjects = [];
-      safeRegistryState.keySubjectList = [];
-      safeRegistryState.droppedSubjectList = [];
-      safeRegistryState.topicDetailsByTopic = new Map();
-      safeRegistryState.subjectFilterText = '';
-      safeRegistryState.topicBundleLoadedAt = 0;
-      safeRegistryState.registryIdentifier = '';
-      safeRegistryState.droppedSubjects = new Map();
-      if (registrySubjectFilterInput) {
-        registrySubjectFilterInput.value = '';
-      }
-      populateRegistrySubjects([]);
-      resetRegistrySchemaSelect();
-      clearUI();
-      resetKafkaTopicSuggestions({ clearInput: true });
-      if (isKafkaConsumer && consumerState) {
-        clearConsumerNextAutoPollTimer();
-        consumerState.subscribed = false;
-        consumerState.subscribedTopic = '';
-        consumerState.selectedTopic = '';
-        consumerState.selectedPartition = '';
-        consumerState.partitionManuallySelected = false;
-        consumerState.fetchingTopics = false;
-        consumerState.isAdvancing = false;
-        consumerState.topicMetadataPending = false;
-        consumerState.canRequestNext = false;
-        consumerState.awaitingNextRecord = false;
-        consumerState.awaitingNextTimerId = null;
-        consumerState.awaitingNextPollMs = CONSUMER_NEXT_AUTO_POLL_DELAY_MS;
+      safeRegistryState.availableTopics = uniqueTopics;
+      populateKafkaTopicDatalist(uniqueTopics);
+      if (isKafkaProducer) {
+        applyKafkaTopicSuggestionForSubject(safeRegistryState.selectedSubject);
+      } else if (isKafkaConsumer) {
         syncConsumerControls();
       }
-    }
 
-    function normalizeCandidateList(entries) {
-      const result = [];
-      if (!Array.isArray(entries)) return result;
-      entries.forEach((item) => {
-        if (item == null) return;
-        let topicRaw;
-        let strategyRaw;
-        if (Array.isArray(item)) {
-          [topicRaw, strategyRaw] = item;
-        } else if (typeof item === 'object') {
-          topicRaw = Object.prototype.hasOwnProperty.call(item, 'topic') ? item.topic : item[0];
-          strategyRaw = Object.prototype.hasOwnProperty.call(item, 'strategy')
-            ? item.strategy
-            : item[1];
-        } else {
-          topicRaw = item;
-          strategyRaw = '';
+      if (droppedEntries.length > 0) {
+        const reasonLabels = {
+          'no-candidates': 'no topic candidates',
+          'no-partitions': 'topic has no partitions',
+          'unavailable-topic': 'topic unavailable',
+        };
+        const describeReason = (code) => {
+          if (!code) return 'reason unknown';
+          const normalized = String(code).toLowerCase();
+          if (reasonLabels[normalized]) {
+            return reasonLabels[normalized];
+          }
+          return code;
+        };
+
+        const previewEntries = droppedEntries.slice(0, 3).map(([subjectKey, reason]) => {
+          const reasonLabel = describeReason(reason);
+          return reasonLabel ? `“${subjectKey}” (${reasonLabel})` : `“${subjectKey}”`;
+        });
+        const previewSuffix = droppedEntries.length > 3 ? ', …' : '';
+        const summaryMessage =
+          droppedEntries.length === 1
+            ? `Topic mapping skipped ${previewEntries[0]}.`
+            : `Topic mapping skipped ${droppedEntries.length} subjects (${previewEntries.join(', ')}${previewSuffix}).`;
+
+        if (typeof setStatus === 'function') {
+          setStatus(summaryMessage, 'info');
         }
-        const topic =
-          typeof topicRaw === 'string'
-            ? topicRaw.trim()
-            : typeof topicRaw === 'number' && Number.isFinite(topicRaw)
-              ? String(topicRaw)
-              : '';
-        if (!topic) return;
-        const strategy =
-          typeof strategyRaw === 'string'
-            ? strategyRaw.trim()
-            : typeof strategyRaw === 'number' && Number.isFinite(strategyRaw)
-              ? String(strategyRaw)
-              : '';
-        result.push({ topic, strategy });
-      });
-      return result;
-    }
 
-    function normalizeSchemaMetadata(metadata) {
-      if (!metadata || typeof metadata !== 'object') {
-        return {};
-      }
-      try {
-        return JSON.parse(JSON.stringify(metadata));
-      } catch (err) {
-        const clone = {};
-        Object.entries(metadata).forEach(([key, value]) => {
-          clone[key] = value;
-        });
-        return clone;
-      }
-    }
-
-    function normalizeTopicSubjectRecords(entries) {
-      const records = Array.isArray(entries) ? entries : [];
-      const normalised = [];
-      records.forEach((entry) => {
-        if (!entry || typeof entry !== 'object') return;
-        const subject =
-          typeof entry.subject === 'string'
-            ? entry.subject.trim()
-            : Array.isArray(entry) && entry.length > 0
-              ? String(entry[0] || '').trim()
-              : '';
-        if (!subject) return;
-        const subjectType = typeof entry.type === 'string' ? entry.type.trim() : '';
-        const qualifier = typeof entry.qualifier === 'string' ? entry.qualifier.trim() : '';
-        const strategy = typeof entry.strategy === 'string' ? entry.strategy.trim() : '';
-        const candidates = normalizeCandidateList(entry.candidates);
-        const schemaMetadata = normalizeSchemaMetadata(entry.schema_metadata);
-        normalised.push({
-          subject,
-          type: subjectType,
-          qualifier,
-          strategy,
-          candidates,
-          schema_metadata: schemaMetadata,
-        });
-      });
-      return normalised;
-    }
-
-    function selectPrimarySubjectFromRecords(records) {
-      if (!Array.isArray(records) || records.length === 0) {
-        return '';
-      }
-      let bestSubject = '';
-      let bestRank = null;
-      records.forEach((record) => {
-        const subject = record && typeof record.subject === 'string' ? record.subject.trim() : '';
-        if (!subject) return;
-        const qualifier =
-          record && typeof record.qualifier === 'string'
-            ? record.qualifier.trim().toLowerCase()
-            : '';
-        const qualifierRank = qualifier === 'topic-found' ? 0 : qualifier === 'candidate' ? 1 : 2;
-        const subjectType =
-          record && typeof record.type === 'string' ? record.type.trim().toLowerCase() : '';
-        const typeRank =
-          subjectType === 'value'
-            ? 0
-            : subjectType === 'key'
-              ? 1
-              : subjectType === 'generic'
-                ? 2
-                : 3;
-        const rankKey = [qualifierRank, typeRank, subject];
-        if (
-          !bestRank ||
-          rankKey[0] < bestRank[0] ||
-          (rankKey[0] === bestRank[0] &&
-            (rankKey[1] < bestRank[1] || (rankKey[1] === bestRank[1] && subject < bestRank[2])))
-        ) {
-          bestSubject = subject;
-          bestRank = rankKey;
-        }
-      });
-      return bestSubject;
-    }
-
-    function applyConsumerTopicMetadata(payload) {
-      if (!payload || typeof payload !== 'object') {
-        return { topic: '', primarySubject: '', records: [] };
-      }
-
-      const topicRaw = payload.topic;
-      const topic =
-        typeof topicRaw === 'string'
-          ? topicRaw.trim()
-          : typeof topicRaw === 'number' && Number.isFinite(topicRaw)
-            ? String(topicRaw)
-            : '';
-
-      const subjectEntries = Array.isArray(payload.subjects) ? payload.subjects : [];
-      const normalisedRecords = subjectEntries
-        .map((entry) => {
-          if (!entry || typeof entry !== 'object') return null;
-          const subject = typeof entry.subject === 'string' ? entry.subject.trim() : '';
-          if (!subject) return null;
-          return {
-            subject,
-            type: typeof entry.type === 'string' ? entry.type.trim() : '',
-            qualifier: typeof entry.qualifier === 'string' ? entry.qualifier.trim() : '',
-            strategy: typeof entry.strategy === 'string' ? entry.strategy.trim() : '',
-            candidates: normalizeCandidateList(entry.candidates),
-            schema_metadata: normalizeSchemaMetadata(entry.schema_metadata),
-          };
-        })
-        .filter(Boolean);
-
-      const topicBySubject =
-        safeRegistryState.topicBySubject instanceof Map
-          ? safeRegistryState.topicBySubject
-          : new Map();
-      safeRegistryState.topicBySubject = topicBySubject;
-      normalisedRecords.forEach((record) => {
-        topicBySubject.set(record.subject, topic);
-      });
-
-      const subjectByTopic =
-        safeRegistryState.subjectByTopic instanceof Map
-          ? safeRegistryState.subjectByTopic
-          : new Map();
-      safeRegistryState.subjectByTopic = subjectByTopic;
-      if (topic) {
-        let subjectSet = subjectByTopic.get(topic);
-        if (!(subjectSet instanceof Set)) {
-          subjectSet = new Set();
-          subjectByTopic.set(topic, subjectSet);
-        }
-        normalisedRecords.forEach((record) => {
-          subjectSet.add(record.subject);
-        });
-      }
-
-      const candidateMap =
-        safeRegistryState.topicCandidatesBySubject instanceof Map
-          ? safeRegistryState.topicCandidatesBySubject
-          : new Map();
-      normalisedRecords.forEach((record) => {
-        candidateMap.set(record.subject, record.candidates);
-      });
-      safeRegistryState.topicCandidatesBySubject = candidateMap;
-
-      if (safeRegistryState.topicSubjectsByTopic instanceof Map) {
-        safeRegistryState.topicSubjectsByTopic.set(topic, normalisedRecords);
-      } else {
-        safeRegistryState.topicSubjectsByTopic = new Map([[topic, normalisedRecords]]);
-      }
-
-      if (safeRegistryState.topicMetadataByTopic instanceof Map) {
-        safeRegistryState.topicMetadataByTopic.set(topic, {
-          subjects: normalisedRecords,
-          payload,
-        });
-      } else {
-        safeRegistryState.topicMetadataByTopic = new Map([
-          [topic, { subjects: normalisedRecords, payload }],
-        ]);
-      }
-
-      const primarySubject =
-        typeof payload.primary_subject === 'string'
-          ? payload.primary_subject.trim()
-          : selectPrimarySubjectFromRecords(normalisedRecords);
-
-      return {
-        topic,
-        primarySubject: primarySubject || '',
-        records: normalisedRecords,
-      };
-    }
-
-    async function fetchConsumerTopicMetadata(topic) {
-      const topicKey = typeof topic === 'string' ? topic.trim() : '';
-      if (!usesKafkaWorkflow || !isKafkaConsumer) {
-        return { ok: false, reason: 'not-consumer' };
-      }
-      if (!topicKey) {
-        return { ok: false, reason: 'missing-topic' };
-      }
-      if (safeRegistryState.topicMetadataByTopic instanceof Map) {
-        const cached = safeRegistryState.topicMetadataByTopic.get(topicKey);
-        if (cached && typeof cached === 'object') {
-          const cachedSubjects = Array.isArray(cached.subjects) ? cached.subjects : [];
-          const cachedPayloadBase =
-            cached && typeof cached.payload === 'object' && cached.payload !== null
-              ? cached.payload
-              : {};
-          const cachedPayload = {
-            ...cachedPayloadBase,
-            topic: cachedPayloadBase.topic || topicKey,
-            subjects: Array.isArray(cachedPayloadBase.subjects)
-              ? cachedPayloadBase.subjects
-              : cachedSubjects,
-          };
-          const applied = applyConsumerTopicMetadata(cachedPayload);
-          return {
+        if (typeof recordHttpDebugEntry === 'function') {
+          const debugLines = droppedEntries.map(([subjectKey, reason]) => {
+            const reasonLabel = describeReason(reason);
+            return `${subjectKey}: ${reasonLabel || reason || 'unspecified'}`;
+          });
+          recordHttpDebugEntry({
+            method: 'NOTE',
+            url: apiEndpoints.topics || '/kafka-producer/api/topics',
+            requestBody: null,
+            requestContentType: '',
+            responseBody: `TBDMK dropped subjects -> ${debugLines.join('; ')}`,
+            responseContentType: 'text/plain',
             ok: true,
-            subject: applied.primarySubject || '',
-            records: applied.records,
-            topic: applied.topic,
-          };
+            status: null,
+            statusText: '',
+            timestamp: new Date(),
+          });
         }
       }
-      if (!apiEndpoints.topicSubjects) {
+
+      if (cache) {
+        safeRegistryState.topicBundleLoadedAt = Date.now();
+        safeRegistryState.cachedTopicBundle =
+          payload && typeof payload === 'object' ? payload : null;
+      } else {
+        safeRegistryState.topicBundleLoadedAt = previousBundleLoadedAt || 0;
+        safeRegistryState.cachedTopicBundle = null;
+      }
+    }
+
+    function applyKafkaTopics(payload, options = {}) {
+      if (!usesKafkaWorkflow) {
+        return { ok: false, reason: 'unsupported' };
+      }
+
+      const { cache = false } = options || {};
+      storeRegistryTopicsFromResponse(payload, { cache });
+      return { ok: true, data: payload };
+    }
+
+    async function fetchKafkaTopicCatalogue({ propertiesText: overrideProperties } = {}) {
+      if (!usesKafkaWorkflow) {
+        return { ok: false, reason: 'unsupported' };
+      }
+
+      if (!apiEndpoints.topics) {
         return { ok: false, reason: 'missing-endpoint' };
       }
-      if (!hasRegistrySession()) {
-        return { ok: false, reason: 'missing-session' };
-      }
 
-      const params = { session: safeRegistryState.sessionId, topic: topicKey };
-      const endpoint = buildUrlWithParams(apiEndpoints.topicSubjects, params);
-      if (!endpoint) {
-        return { ok: false, reason: 'invalid-endpoint' };
+      const candidateText = (() => {
+        if (typeof overrideProperties === 'string' && overrideProperties.trim()) {
+          return overrideProperties;
+        }
+        if (typeof safeRegistryState.propertiesText === 'string') {
+          return safeRegistryState.propertiesText;
+        }
+        return '';
+      })();
+
+      if (!candidateText || !candidateText.trim()) {
+        return { ok: false, reason: 'missing-properties' };
       }
 
       try {
-        const res = await fetch(endpoint, {
-          headers: { Accept: 'application/json' },
+        const res = await fetch(apiEndpoints.topics, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ properties: candidateText }),
         });
-        let data = null;
+
+        let responseText = '';
         try {
-          data = await res.json();
+          responseText = await res.text();
         } catch (err) {
-          console.error('Failed to parse topic metadata JSON:', err);
-          return { ok: false, reason: 'invalid-json', error: err };
+          console.error('Failed to read Kafka topics response body:', err);
+          return { ok: false, reason: 'read-error', error: err };
+        }
+
+        let payload = {};
+        const trimmed = typeof responseText === 'string' ? responseText.trim() : '';
+        if (trimmed) {
+          try {
+            payload = JSON.parse(trimmed);
+          } catch (err) {
+            console.error('Failed to parse Kafka topics response JSON:', err);
+            console.error('Kafka topics response text:', responseText);
+            return { ok: false, reason: 'invalid-json', error: err };
+          }
         }
 
         if (!res.ok) {
           const message =
-            data && typeof data === 'object' && typeof data.error === 'string'
-              ? data.error
-              : `Failed to fetch topic metadata (status ${res.status}).`;
+            payload && typeof payload === 'object' && payload.error
+              ? payload.error
+              : 'Failed to load Kafka topics.';
           console.error(message);
           return { ok: false, reason: 'http', status: res.status, message };
         }
 
-        const applied = applyConsumerTopicMetadata(data);
-        return {
-          ok: true,
-          subject: applied.primarySubject || '',
-          records: applied.records,
-          topic: applied.topic,
-        };
+        if (!payload || typeof payload !== 'object') {
+          return { ok: false, reason: 'invalid-payload' };
+        }
+
+        return { ok: true, data: payload };
       } catch (err) {
-        console.error('Failed to fetch topic metadata:', err);
+        console.error('Failed to fetch Kafka topics:', err);
         return { ok: false, reason: 'network', error: err };
       }
     }
 
-    function storeRegistryTopicsFromResponse() {
-      safeRegistryState.topicBundleLoadedAt = Date.now();
-      safeRegistryState.cachedTopicBundle = null;
-    }
-
     async function refreshKafkaTopics({ resetTopics = false } = {}) {
-      if (resetTopics) {
-        resetKafkaTopicSuggestions({ clearInput: true });
+      if (!usesKafkaWorkflow) {
+        return { ok: false, reason: 'unsupported' };
       }
-      return { ok: false, reason: 'topic-mapping-disabled' };
+
+      if (!hasRegistrySession()) {
+        resetKafkaTopicSuggestions({ clearInput: true });
+        return { ok: false, reason: 'no-session' };
+      }
+
+      if (resetTopics) {
+        resetKafkaTopicSuggestions({ clearInput: false });
+      }
+
+      const bundle =
+        safeRegistryState.cachedTopicBundle &&
+        typeof safeRegistryState.cachedTopicBundle === 'object'
+          ? safeRegistryState.cachedTopicBundle
+          : null;
+
+      if (bundle) {
+        storeRegistryTopicsFromResponse(bundle);
+        return { ok: true, data: bundle };
+      }
+
+      const catalogue = await fetchKafkaTopicCatalogue();
+      if (catalogue?.ok) {
+        storeRegistryTopicsFromResponse(catalogue.data, { cache: false });
+        return { ok: true, data: catalogue.data };
+      }
+
+      if (catalogue) {
+        return catalogue;
+      }
+
+      return { ok: false, reason: 'no-bundle' };
     }
 
-    async function fetchTopicDetails() {
-      return { ok: false, reason: 'topic-details-disabled' };
+    async function fetchTopicDetails(topic, { force = false } = {}) {
+      if (!usesKafkaWorkflow || !apiEndpoints.topicDetails) {
+        return { ok: false, reason: 'unsupported' };
+      }
+
+      const topicKey = typeof topic === 'string' ? topic.trim() : '';
+      if (!topicKey) {
+        return { ok: false, reason: 'missing-topic' };
+      }
+
+      const detailMap =
+        safeRegistryState.topicDetailsByTopic instanceof Map
+          ? safeRegistryState.topicDetailsByTopic
+          : new Map();
+      const existing = detailMap.get(topicKey);
+      if (existing && existing.hydrated && !force) {
+        return { ok: true, data: existing };
+      }
+
+      if (!hasRegistrySession()) {
+        return { ok: false, reason: 'no-session' };
+      }
+
+      const endpoint = buildTopicDetailsEndpoint(topicKey);
+      if (!endpoint) {
+        return { ok: false, reason: 'missing-endpoint' };
+      }
+
+      const url = buildUrlWithParams(endpoint, {
+        session: safeRegistryState.sessionId,
+      });
+      if (!url) {
+        return { ok: false, reason: 'missing-session' };
+      }
+
+      try {
+        const res = await fetch(url, {
+          headers: { Accept: 'application/json' },
+        });
+        let payload = null;
+        try {
+          payload = await res.json();
+        } catch (err) {
+          console.error('Failed to parse topic details response JSON:', err);
+          return { ok: false, error: err };
+        }
+
+        if (!res.ok) {
+          const message =
+            payload && typeof payload === 'object' && payload.error
+              ? payload.error
+              : 'Failed to load topic details.';
+          console.error(message);
+          return { ok: false, error: message };
+        }
+
+        const subjects = Array.isArray(payload.subjects)
+          ? payload.subjects
+              .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
+              .filter((entry) => entry.length > 0)
+          : [];
+        const keySubjects = Array.isArray(payload.key_subjects || payload.keySubjects)
+          ? (payload.key_subjects || payload.keySubjects)
+              .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
+              .filter((entry) => entry.length > 0)
+          : [];
+        const isGeneric = Boolean(payload.is_generic || payload.isGeneric);
+        const detail = {
+          topic: topicKey,
+          subjects,
+          keySubjects,
+          strategies:
+            payload && typeof payload.strategies === 'object' ? { ...payload.strategies } : {},
+          partitionCount: payload.partition_count || payload.partitionCount || null,
+          isGeneric,
+          hydrated: true,
+        };
+
+        detailMap.set(topicKey, detail);
+        safeRegistryState.topicDetailsByTopic = detailMap;
+
+        if (!(safeRegistryState.keySubjects instanceof Set)) {
+          safeRegistryState.keySubjects = new Set();
+        }
+        keySubjects.forEach((subjectKey) => {
+          if (typeof subjectKey === 'string' && subjectKey.trim()) {
+            safeRegistryState.keySubjects.add(subjectKey.trim());
+          }
+        });
+
+        if (Number.isFinite(detail.partitionCount)) {
+          if (!(safeRegistryState.topicPartitions instanceof Map)) {
+            safeRegistryState.topicPartitions = new Map();
+          }
+          safeRegistryState.topicPartitions.set(topicKey, detail.partitionCount);
+        }
+
+        return { ok: true, data: detail };
+      } catch (err) {
+        console.error('Failed to fetch topic details:', err);
+        return { ok: false, error: err };
+      }
     }
 
     async function updateSubjectsForTopic(topic, options = {}) {
@@ -4826,12 +5114,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       const available = Array.isArray(safeRegistryState.availableVersions)
         ? safeRegistryState.availableVersions.slice()
         : [];
-      if (targetVersion === 'latest') {
-        const latest = available[available.length - 1];
-        if (latest !== undefined) {
-          targetVersion = String(latest);
-        }
-      }
+      targetVersion = normalizeDesiredVersion(targetVersion, available);
 
       const numericVersion = Number.parseInt(String(targetVersion), 10);
       if (!Number.isFinite(numericVersion)) {
@@ -4991,6 +5274,33 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       clearUI();
       resetRegistrySchemaSelect();
       safeRegistryState.selectedSubject = '';
+      if (usesKafkaWorkflow) {
+        resetKafkaTopicSuggestions({ clearInput: true });
+      }
+
+      let topicCatalogueLoaded = false;
+
+      if (usesKafkaWorkflow && apiEndpoints.topics) {
+        setStatus('Fetching Kafka topics…', 'info');
+        const topicCatalogue = await fetchKafkaTopicCatalogue({ propertiesText });
+        if (topicCatalogue?.ok) {
+          applyKafkaTopics(topicCatalogue.data, { cache: false });
+          if (
+            Array.isArray(safeRegistryState.availableTopics) &&
+            safeRegistryState.availableTopics.length > 0
+          ) {
+            topicCatalogueLoaded = true;
+          }
+        } else if (
+          topicCatalogue &&
+          topicCatalogue.reason !== 'unsupported' &&
+          topicCatalogue.reason !== 'missing-endpoint' &&
+          topicCatalogue.reason !== 'missing-properties'
+        ) {
+          console.warn('Kafka topics catalogue request did not succeed.', topicCatalogue);
+        }
+      }
+
       setStatus('Connecting to Schema Registry…', 'info');
 
       try {
@@ -5052,13 +5362,17 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         if (usesKafkaWorkflow) {
           if (bundlePayload) {
             resetKafkaTopicSuggestions({ clearInput: false });
-            safeRegistryState.topicBundleLoadedAt = 0;
-            safeRegistryState.cachedTopicBundle = bundlePayload;
+            storeRegistryTopicsFromResponse(bundlePayload, { cache: true });
           } else {
-            safeRegistryState.topicBundleLoadedAt = null;
+            safeRegistryState.topicBundleLoadedAt = 0;
             safeRegistryState.cachedTopicBundle = null;
-            resetKafkaTopicSuggestions({ clearInput: true });
-            if (isKafkaConsumer) {
+            if (
+              (!Array.isArray(safeRegistryState.availableTopics) ||
+                safeRegistryState.availableTopics.length === 0) &&
+              !topicCatalogueLoaded
+            ) {
+              resetKafkaTopicSuggestions({ clearInput: true });
+            } else if (isKafkaConsumer) {
               syncConsumerControls();
             }
           }
@@ -5402,6 +5716,10 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         safeRegistryState.selectedVersion = requestedVersion;
       }
 
+      if (isKafkaProducer && apiEndpoints.subjectSchemaVersion) {
+        await hydrateSchemaVersionMetadata(subject, requestedVersion);
+      }
+
       clearUI();
       if (registrySchemaSelect) {
         registrySchemaSelect.disabled = true;
@@ -5594,6 +5912,8 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       updateSchemaMetadataDisplay,
       resetRegistryWorkflow,
       refreshKafkaTopics,
+      fetchKafkaTopicCatalogue,
+      applyKafkaTopics,
       fetchTopicDetails,
       updateSubjectsForTopic,
       updateClientLoadButtonState,
@@ -5601,6 +5921,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       setRegistrySchemaSelectValue,
       loadRegistrySubject,
       fetchRegistrySubjectVersions,
+      ensureSubjectSchemaMetadata,
       findVersionForSchemaId,
       resolveSubjectVersionForSchemaId,
       normalizeCandidateList,
@@ -6771,6 +7092,11 @@ const registryIntegrationFallback = {
     setRegistrySchemaSelectValue: () => {},
     loadRegistrySubject: async () => ({ ok: false }),
     fetchRegistrySubjectVersions: async () => ({
+      ok: false,
+      versions: [],
+      details: [],
+    }),
+    ensureSubjectSchemaMetadata: async () => ({
       ok: false,
       versions: [],
       details: [],
@@ -8351,7 +8677,7 @@ async function ensureConsumerSchemaForMessage(options = {}) {
     return lastResolution || { ok: false, reason: 'schema-subject-unresolved' };
   }
 
-  const metadataResult = await fetchRegistrySubjectVersions(subjectCandidate);
+  const metadataResult = await ensureSubjectSchemaMetadata(subjectCandidate);
   if (!metadataResult || !metadataResult.ok) {
     return (
       metadataResult || {
@@ -8359,22 +8685,6 @@ async function ensureConsumerSchemaForMessage(options = {}) {
         reason: 'schema-metadata-unavailable',
       }
     );
-  }
-
-  const normalizedVersions = normalizeRegistryVersions(metadataResult.versions);
-  const normalizedDetails = normalizeRegistryVersionDetails(
-    metadataResult.details,
-    normalizedVersions
-  );
-  safeRegistryState.selectedSubject = subjectCandidate;
-  safeRegistryState.availableVersions = normalizedVersions;
-  safeRegistryState.versionDetails = mergeRegistryVersionDetails([], normalizedDetails);
-
-  if (registrySubjectSelect) {
-    ensureSelectHasOption(registrySubjectSelect, subjectCandidate);
-    populateRegistrySchemaSelectWithVersions(normalizedVersions, {
-      details: normalizedDetails,
-    });
   }
 
   let versionDetail = findVersionForSchemaId(schemaIdText, {
@@ -9855,42 +10165,6 @@ async function deliverNextBufferedConsumerMessage() {
 function normalizeConsumerRequestDetail(rawDetail) {
   const detail = rawDetail && typeof rawDetail === 'object' ? rawDetail : {};
   const partitionExplicit = Boolean(detail && detail.partitionProvided === true);
-
-  const versionSource = (() => {
-    if (Object.prototype.hasOwnProperty.call(detail, 'version')) {
-      return detail.version;
-    }
-    if (Object.prototype.hasOwnProperty.call(detail, 'schema_version')) {
-      return detail.schema_version;
-    }
-    if (Object.prototype.hasOwnProperty.call(detail, 'schemaVersion')) {
-      return detail.schemaVersion;
-    }
-    return undefined;
-  })();
-
-  const schemaMetadataSource = (() => {
-    const direct = detail.schema_metadata;
-    if (direct && typeof direct === 'object' && direct !== null && !Array.isArray(direct)) {
-      return normalizeSchemaMetadata(direct);
-    }
-    const camel = detail.schemaMetadata;
-    if (camel && typeof camel === 'object' && camel !== null && !Array.isArray(camel)) {
-      return normalizeSchemaMetadata(camel);
-    }
-    return null;
-  })();
-
-  const schemaTextSource = (() => {
-    const candidates = [detail.schema_text, detail.schemaText, detail.schema];
-    for (const candidate of candidates) {
-      if (typeof candidate === 'string' && candidate.trim()) {
-        return candidate;
-      }
-    }
-    return '';
-  })();
-
   const normalized = {
     topic: typeof detail.topic === 'string' ? detail.topic.trim() : '',
     session: typeof detail.session === 'string' ? detail.session.trim() : '',
@@ -9901,9 +10175,6 @@ function normalizeConsumerRequestDetail(rawDetail) {
     groupId: typeof detail.groupId === 'string' ? detail.groupId.trim() : '',
     subjectProvided: Boolean(detail && detail.subjectProvided === true),
     partitionProvided: partitionExplicit,
-    version: versionSource,
-    schemaMetadata: schemaMetadataSource,
-    schemaText: schemaTextSource,
   };
 
   if (detail.partition !== undefined && detail.partition !== null) {
@@ -9932,22 +10203,8 @@ function normalizeConsumerRequestDetail(rawDetail) {
   return normalized;
 }
 
-function resolveSchemaNormalizer() {
-  if (typeof normalizeSchemaMetadata === 'function') {
-    return normalizeSchemaMetadata;
-  }
-
-  return (metadata) => {
-    if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
-      return metadata ?? null;
-    }
-    return { ...metadata };
-  };
-}
-
 function resolveConsumerRequestDetail(rawDetail) {
   const normalized = normalizeConsumerRequestDetail(rawDetail);
-  const schemaNormalizer = resolveSchemaNormalizer();
 
   if (!normalized.topic) {
     const activeTopic =
@@ -9985,59 +10242,6 @@ function resolveConsumerRequestDetail(rawDetail) {
     normalized.subject = registrySubject || metadataSubject;
   }
 
-  if (
-    normalized.version === undefined ||
-    normalized.version === null ||
-    normalized.version === ''
-  ) {
-    const versionCandidates = [
-      normalized.schemaMetadata && normalized.schemaMetadata.version,
-      CURRENT.metadata && CURRENT.metadata.version,
-      registryState && registryState.selectedVersion,
-    ];
-    for (const candidate of versionCandidates) {
-      if (candidate === undefined || candidate === null) {
-        continue;
-      }
-      if (typeof candidate === 'string') {
-        const trimmed = candidate.trim();
-        if (!trimmed) {
-          continue;
-        }
-        normalized.version = trimmed;
-        break;
-      }
-      normalized.version = candidate;
-      break;
-    }
-  }
-
-  if (
-    !normalized.schemaMetadata &&
-    CURRENT.metadata &&
-    typeof CURRENT.metadata === 'object' &&
-    !Array.isArray(CURRENT.metadata)
-  ) {
-    normalized.schemaMetadata = schemaNormalizer(CURRENT.metadata);
-  }
-
-  if (!normalized.schemaText) {
-    const schemaCandidates = [
-      normalized.schemaMetadata && normalized.schemaMetadata.schema,
-      normalized.schemaMetadata && normalized.schemaMetadata.schema_text,
-      normalized.schemaMetadata && normalized.schemaMetadata.schemaText,
-      CURRENT.metadata && CURRENT.metadata.schema,
-    ];
-    for (const candidate of schemaCandidates) {
-      if (typeof candidate === 'string' && candidate.trim()) {
-        normalized.schemaText = candidate;
-        break;
-      }
-    }
-  }
-
-  const subjectMapping =
-    registryState.topicBySubject instanceof Map ? registryState.topicBySubject : null;
   if (!normalized.subjectProvided && normalized.topic) {
     if (!registrySubjectMatchesTopic(normalized.subject, normalized.topic)) {
       const inferredSubject = inferRegistrySubjectForTopic(normalized.topic);
@@ -10058,17 +10262,10 @@ function resolveConsumerRequestDetail(rawDetail) {
     }
   }
 
-  if (
-    !normalized.subject &&
-    normalized.topic &&
-    subjectMapping &&
-    !registryState.subjectManuallySelected
-  ) {
-    for (const [subjectKey, topicValue] of subjectMapping.entries()) {
-      if (topicValue === normalized.topic) {
-        normalized.subject = subjectKey;
-        break;
-      }
+  if (!normalized.subject && normalized.topic && !registryState.subjectManuallySelected) {
+    const inferred = inferRegistrySubjectForTopic(normalized.topic);
+    if (inferred) {
+      normalized.subject = inferred;
     }
   }
 
@@ -10191,60 +10388,7 @@ function formatPartitionStatusText(baseText, topic, partition, options = {}) {
 
 function buildConsumerRequestPayload(detail) {
   const payload = {};
-  const schemaNormalizer = resolveSchemaNormalizer();
   if (detail && typeof detail === 'object') {
-    const resolveConsumerVersion = (...values) => {
-      for (const value of values) {
-        if (value === undefined || value === null) {
-          continue;
-        }
-        if (typeof value === 'string') {
-          const trimmed = value.trim();
-          if (!trimmed) {
-            continue;
-          }
-          return trimmed;
-        }
-        return value;
-      }
-      return undefined;
-    };
-
-    const resolveSchemaText = (...values) => {
-      for (const value of values) {
-        if (value === undefined || value === null) {
-          continue;
-        }
-        if (typeof value === 'string') {
-          const trimmed = value.trim();
-          if (trimmed) {
-            return trimmed;
-          }
-          continue;
-        }
-        if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
-          return String(value);
-        }
-        if (typeof value === 'object') {
-          try {
-            return JSON.stringify(value);
-          } catch {
-            continue;
-          }
-        }
-        try {
-          const coerced = String(value);
-          const trimmed = coerced.trim();
-          if (trimmed) {
-            return trimmed;
-          }
-        } catch {
-          /* ignore coercion failure */
-        }
-      }
-      return '';
-    };
-
     if (detail.session) {
       payload.session = detail.session;
     }
@@ -10272,83 +10416,6 @@ function buildConsumerRequestPayload(detail) {
     }
     if (detail.groupId) {
       payload.group_id = detail.groupId;
-    }
-    if (detail.subject) {
-      payload.subject = detail.subject;
-    }
-
-    const versionCandidate = resolveConsumerVersion(
-      detail.version,
-      detail.schemaMetadata && detail.schemaMetadata.version,
-      detail.schema_metadata && detail.schema_metadata.version,
-      CURRENT?.metadata && CURRENT.metadata.version,
-      registryState && registryState.selectedVersion
-    );
-    if (versionCandidate !== undefined) {
-      payload.version = versionCandidate;
-    }
-
-    const schemaMetadataCandidate = (() => {
-      if (
-        detail.schemaMetadata &&
-        typeof detail.schemaMetadata === 'object' &&
-        detail.schemaMetadata !== null &&
-        !Array.isArray(detail.schemaMetadata)
-      ) {
-        return schemaNormalizer(detail.schemaMetadata);
-      }
-      if (
-        detail.schema_metadata &&
-        typeof detail.schema_metadata === 'object' &&
-        detail.schema_metadata !== null &&
-        !Array.isArray(detail.schema_metadata)
-      ) {
-        return schemaNormalizer(detail.schema_metadata);
-      }
-      if (
-        CURRENT.metadata &&
-        typeof CURRENT.metadata === 'object' &&
-        !Array.isArray(CURRENT.metadata)
-      ) {
-        return schemaNormalizer(CURRENT.metadata);
-      }
-      return null;
-    })();
-
-    if (schemaMetadataCandidate) {
-      const schemaText = resolveSchemaText(
-        detail.schemaText,
-        detail.schema_text,
-        detail.schema,
-        schemaMetadataCandidate.schema,
-        schemaMetadataCandidate.schema_text,
-        schemaMetadataCandidate.schemaText,
-        CURRENT?.metadata && CURRENT.metadata.schema,
-        CURRENT?.original_schema,
-        CURRENT?.flattened_schema
-      );
-      if (schemaText) {
-        schemaMetadataCandidate.schema = schemaText;
-        if (payload.subject && !schemaMetadataCandidate.subject) {
-          schemaMetadataCandidate.subject = payload.subject;
-        }
-        if (payload.session && !schemaMetadataCandidate.session) {
-          schemaMetadataCandidate.session = payload.session;
-        }
-        if (
-          payload.version !== undefined &&
-          payload.version !== null &&
-          payload.version !== '' &&
-          schemaMetadataCandidate.version === undefined
-        ) {
-          schemaMetadataCandidate.version = payload.version;
-        }
-        if (payload.group_id && !schemaMetadataCandidate.group_id) {
-          schemaMetadataCandidate.group_id = payload.group_id;
-        }
-        schemaMetadataCandidate.available = true;
-        payload.schema_metadata = schemaMetadataCandidate;
-      }
     }
   }
   return payload;
@@ -11050,20 +11117,6 @@ async function handleConsumerSubscribeEvent(event) {
       'info'
     );
     const payload = buildConsumerRequestPayload(detail);
-    if (!payload.subject) {
-      setStatus('Select a Schema Registry subject before subscribing.', 'err');
-      return;
-    }
-    if (
-      !payload.schema_metadata ||
-      typeof payload.schema_metadata !== 'object' ||
-      !payload.schema_metadata.schema ||
-      typeof payload.schema_metadata.schema !== 'string' ||
-      !payload.schema_metadata.schema.trim()
-    ) {
-      setStatus('Load schema metadata before subscribing.', 'err');
-      return;
-    }
     const result = await postConsumerEndpoint(API_ENDPOINTS.subscribe, payload, 'subscribe');
     if (!result.ok) {
       return;
@@ -11096,24 +11149,7 @@ async function handleConsumerSubscribeEvent(event) {
     })();
 
     if (subscribeSubject) {
-      const metadataResult = await fetchRegistrySubjectVersions(subscribeSubject);
-      if (metadataResult && metadataResult.ok) {
-        const normalizedVersions = normalizeRegistryVersions(metadataResult.versions);
-        const normalizedDetails = normalizeRegistryVersionDetails(
-          metadataResult.details,
-          normalizedVersions
-        );
-        safeRegistryState.selectedSubject = subscribeSubject;
-        if (registrySubjectSelect) {
-          ensureSelectHasOption(registrySubjectSelect, subscribeSubject);
-          populateRegistrySchemaSelectWithVersions(normalizedVersions, {
-            details: normalizedDetails,
-          });
-        } else {
-          safeRegistryState.availableVersions = normalizedVersions;
-          safeRegistryState.versionDetails = mergeRegistryVersionDetails([], normalizedDetails);
-        }
-      }
+      await ensureSubjectSchemaMetadata(subscribeSubject);
     }
 
     if (body && typeof body === 'object') {
@@ -11402,6 +11438,10 @@ const API_ENDPOINTS = {
   appProperties: dataset.endpointAppProperties || '/kafka-producer/api/app-properties',
   subjects: dataset.endpointSubjects || '',
   session: dataset.endpointSession || '',
+  topics: dataset.endpointTopics || '',
+  topicDetails: dataset.endpointTopicDetails || '',
+  subjectSchemas: dataset.endpointSubjectSchemas || '',
+  subjectSchemaVersion: dataset.endpointSubjectSchemaVersion || '',
   subjectVersions: dataset.endpointVersions || '',
   consume: dataset.endpointConsume || '',
   subscribe: dataset.endpointSubscribe || '',
@@ -11547,7 +11587,6 @@ const registryState = {
   selectedVersion: '',
   availableVersions: [],
   versionDetails: [],
-  topicBySubject: new Map(),
   subjectByTopic: new Map(),
   topicCandidatesBySubject: new Map(),
   topicSubjectsByTopic: new Map(),
@@ -11582,20 +11621,12 @@ function registrySubjectMatchesTopic(subject, topic) {
     return false;
   }
 
-  const mapping =
-    registryState && registryState.topicBySubject instanceof Map
-      ? registryState.topicBySubject
-      : null;
-  if (mapping && mapping.get(subjectKey) === topicKey) {
-    return true;
-  }
-
-  const inverse =
+  const subjectByTopic =
     registryState && registryState.subjectByTopic instanceof Map
       ? registryState.subjectByTopic
       : null;
-  if (inverse) {
-    const entry = inverse.get(topicKey);
+  if (subjectByTopic) {
+    const entry = subjectByTopic.get(topicKey);
     if (entry instanceof Set && entry.has(subjectKey)) {
       return true;
     }
@@ -11604,6 +11635,24 @@ function registrySubjectMatchesTopic(subject, topic) {
     }
     if (typeof entry === 'string' && entry.trim() === subjectKey) {
       return true;
+    }
+  }
+
+  if (
+    registryState &&
+    registryState.topicSubjectsByTopic instanceof Map &&
+    registryState.topicSubjectsByTopic.has(topicKey)
+  ) {
+    const records = registryState.topicSubjectsByTopic.get(topicKey);
+    if (Array.isArray(records)) {
+      const match = records.some((record) => {
+        if (!record || typeof record !== 'object') return false;
+        const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
+        return recordSubject === subjectKey;
+      });
+      if (match) {
+        return true;
+      }
     }
   }
 
@@ -11619,12 +11668,39 @@ function inferRegistrySubjectForTopic(topic) {
     return '';
   }
 
-  const inverse =
+  const topicRecords =
+    registryState && registryState.topicSubjectsByTopic instanceof Map
+      ? registryState.topicSubjectsByTopic.get(topicKey)
+      : null;
+  if (Array.isArray(topicRecords)) {
+    const preferred = topicRecords.find((record) => {
+      if (!record || typeof record !== 'object') return false;
+      const qualifier =
+        typeof record.qualifier === 'string' ? record.qualifier.trim().toLowerCase() : '';
+      return qualifier === 'topic-found';
+    });
+    const preferredSubject =
+      preferred && typeof preferred.subject === 'string' ? preferred.subject.trim() : '';
+    if (preferredSubject) {
+      return preferredSubject;
+    }
+    const fallback = topicRecords.find((record) => {
+      if (!record || typeof record !== 'object') return false;
+      return typeof record.subject === 'string' && record.subject.trim();
+    });
+    const fallbackSubject =
+      fallback && typeof fallback.subject === 'string' ? fallback.subject.trim() : '';
+    if (fallbackSubject) {
+      return fallbackSubject;
+    }
+  }
+
+  const subjectByTopic =
     registryState && registryState.subjectByTopic instanceof Map
       ? registryState.subjectByTopic
       : null;
-  if (inverse?.has(topicKey)) {
-    const entry = inverse.get(topicKey);
+  if (subjectByTopic?.has(topicKey)) {
+    const entry = subjectByTopic.get(topicKey);
     if (entry instanceof Set) {
       const iterator = entry.values();
       const first = iterator.next();
@@ -11638,18 +11714,6 @@ function inferRegistrySubjectForTopic(topic) {
       }
     } else if (typeof entry === 'string' && entry.trim()) {
       return entry.trim();
-    }
-  }
-
-  const mapping =
-    registryState && registryState.topicBySubject instanceof Map
-      ? registryState.topicBySubject
-      : null;
-  if (mapping) {
-    for (const [subjectKey, mappedTopic] of mapping.entries()) {
-      if (mappedTopic === topicKey) {
-        return subjectKey;
-      }
     }
   }
 
@@ -11756,11 +11820,6 @@ function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
   if (registryState && typeof registryState === 'object') {
     if (Array.isArray(registryState.availableTopics)) {
       registryState.availableTopics = [];
-    }
-    if (registryState.topicBySubject instanceof Map) {
-      registryState.topicBySubject.clear();
-    } else {
-      registryState.topicBySubject = new Map();
     }
     if (registryState.topicCandidatesBySubject instanceof Map) {
       registryState.topicCandidatesBySubject.clear();
@@ -11941,13 +12000,42 @@ function applyKafkaTopicSuggestionForSubject(subject) {
     }
   }
 
-  if (!suggestion) {
-    const mapping =
-      registryState && registryState.topicBySubject instanceof Map
-        ? registryState.topicBySubject
-        : null;
-    const suggestionRaw = subjectKey && mapping ? mapping.get(subjectKey) : '';
-    suggestion = typeof suggestionRaw === 'string' ? suggestionRaw.trim() : '';
+  if (!suggestion && subjectKey) {
+    if (
+      registryState &&
+      registryState.topicSubjectsByTopic instanceof Map &&
+      registryState.topicSubjectsByTopic.size > 0
+    ) {
+      for (const [topicName, records] of registryState.topicSubjectsByTopic.entries()) {
+        const entries = Array.isArray(records) ? records : [];
+        const match = entries.find((record) => {
+          if (!record || typeof record !== 'object') return false;
+          const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
+          if (recordSubject !== subjectKey) return false;
+          const qualifier =
+            typeof record.qualifier === 'string' ? record.qualifier.trim().toLowerCase() : '';
+          return qualifier === 'topic-found';
+        });
+        if (match) {
+          suggestion = topicName;
+          break;
+        }
+      }
+      if (!suggestion) {
+        for (const [topicName, records] of registryState.topicSubjectsByTopic.entries()) {
+          const entries = Array.isArray(records) ? records : [];
+          const match = entries.find((record) => {
+            if (!record || typeof record !== 'object') return false;
+            const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
+            return recordSubject === subjectKey;
+          });
+          if (match) {
+            suggestion = topicName;
+            break;
+          }
+        }
+      }
+    }
   }
 
   if (kafkaTopicIsSelect) {
@@ -13530,12 +13618,33 @@ async function handleLoadResponse(res) {
       registryState.selectedSubject = metadataSubject;
     }
 
-    const topicMap =
-      registryState.topicBySubject instanceof Map ? registryState.topicBySubject : new Map();
     const knownTopics = Array.isArray(registryState.availableTopics)
       ? registryState.availableTopics
       : [];
-    const hasMappingForSubject = Boolean(metadataSubject && topicMap.has(metadataSubject));
+    const hasMappingForSubject = (() => {
+      if (!metadataSubject) {
+        return false;
+      }
+      if (!(registryState.topicSubjectsByTopic instanceof Map)) {
+        return false;
+      }
+      const subjectKey = metadataSubject.trim();
+      if (!subjectKey) {
+        return false;
+      }
+      for (const records of registryState.topicSubjectsByTopic.values()) {
+        const entries = Array.isArray(records) ? records : [];
+        const match = entries.some((record) => {
+          if (!record || typeof record !== 'object') return false;
+          const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
+          return recordSubject === subjectKey;
+        });
+        if (match) {
+          return true;
+        }
+      }
+      return false;
+    })();
     const shouldRefreshTopics = Boolean(
       metadataSession &&
         (metadataSession !== previousSessionId || !hasMappingForSubject || knownTopics.length === 0)
@@ -13658,6 +13767,7 @@ const {
   setRegistrySchemaSelectValue,
   loadRegistrySubject,
   fetchRegistrySubjectVersions,
+  ensureSubjectSchemaMetadata,
   findVersionForSchemaId,
   resolveSubjectVersionForSchemaId,
   normalizeCandidateList,
