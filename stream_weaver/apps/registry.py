@@ -837,7 +837,7 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
 
     @staticmethod
     def _normalise_subject_versions(
-        payload: Optional[Iterable[Any]]
+        payload: Optional[Iterable[Any]],
     ) -> Tuple[list[int], Dict[int, list[int]]]:
         versions: list[int] = []
         seen_versions: set[int] = set()
@@ -857,9 +857,7 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
                     or item.get("schemaVersion")
                 )
                 schema_id_candidate = (
-                    item.get("id")
-                    or item.get("schema_id")
-                    or item.get("schemaId")
+                    item.get("id") or item.get("schema_id") or item.get("schemaId")
                 )
             else:
                 version_candidate = getattr(item, "version", None)
@@ -893,9 +891,7 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
                 schema_identifier = None
 
             if schema_identifier is not None:
-                schema_versions.setdefault(schema_identifier, set()).add(
-                    version_number
-                )
+                schema_versions.setdefault(schema_identifier, set()).add(version_number)
 
         versions.sort()
         normalized_schema_versions = {
