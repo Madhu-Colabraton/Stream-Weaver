@@ -160,7 +160,9 @@ def _normalise_app_properties_payload(
 
 @kafka_producer.get("/")
 def index():
-    schema_endpoint = url_for("kafka_registry_schema_viewer.fetch_schema_by_id", schema_id=0)
+    schema_endpoint = url_for(
+        "kafka_registry_schema_viewer.fetch_schema_by_id", schema_id=0
+    )
     if schema_endpoint.endswith("/0"):
         schema_endpoint = schema_endpoint[:-2]
     endpoints = {
