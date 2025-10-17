@@ -19,9 +19,12 @@ from server.validate_export import _normalize_avro_preview_types
 from stream_weaver.core import FetchError, FieldValidationError, SchemaProcessingError
 
 from .json_utils import json_safe_data
+from .kafka_registry_schema_viewer import load_client_properties_payload
 from .registry import (
     SESSION_STORE,
+    SchemaRegistryConfigError,
     SchemaRegistryError,
+    parse_properties,
 )
 from .session_helpers import extract_session_id
 from .session_store import create_session_store_binder
