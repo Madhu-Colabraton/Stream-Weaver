@@ -906,17 +906,13 @@ class KafkaTransport:
         describe_topics_fn = getattr(admin_client, "describe_topics", None)
         if cleaned_topics is not None and callable(describe_topics_fn):
             try:
-                metadata = describe_topics_fn(
-                    cleaned_topics, request_timeout=timeout
-                )
+                metadata = describe_topics_fn(cleaned_topics, request_timeout=timeout)
             except TypeError:  # pragma: no cover - backend quirks
                 LOGGER.debug(
                     "Kafka describe_topics rejected official signature", exc_info=True
                 )
             except Exception:  # pragma: no cover - backend quirks
-                LOGGER.warning(
-                    "Kafka describe_topics invocation failed", exc_info=True
-                )
+                LOGGER.warning("Kafka describe_topics invocation failed", exc_info=True)
             else:
                 extracted = self._extract_partition_counts_from_metadata(
                     metadata, cleaned_topics
