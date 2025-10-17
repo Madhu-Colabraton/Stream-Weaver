@@ -535,6 +535,49 @@ def test_fetch_topic_partitions_uses_admin_client(
     assert admin_calls and admin_calls[-1] == ["orders"]
 
 
+def test_fetch_topic_partitions_enumerates_all_topics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transport = KafkaTransport(env={})
+    transport._load_error = None
+
+    def fake_build_config(self, client_properties):
+        return {"bootstrap.servers": "localhost:9092"}
+
+    class DummyProducer:
+        pass
+
+    def fake_get_producer(self, config):
+        return DummyProducer()
+
+    def fake_fetch_with_admin(self, config, topics):
+        assert topics is None or list(topics) == []
+        return {"alpha": 2, "beta": 1}
+
+    monkeypatch.setattr(
+        KafkaTransport,
+        "_build_producer_config",
+        fake_build_config,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        KafkaTransport,
+        "_get_producer",
+        fake_get_producer,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        KafkaTransport,
+        "_fetch_partitions_with_admin_client",
+        fake_fetch_with_admin,
+        raising=False,
+    )
+
+    result = transport.fetch_topic_partitions(None, client_properties={})
+
+    assert result == {"alpha": 2, "beta": 1}
+
+
 def test_send_reports_client_property_errors(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

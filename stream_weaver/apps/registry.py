@@ -120,17 +120,19 @@ class SchemaRegistryConfigError(ValueError):
     """Raised when the uploaded client properties cannot be parsed."""
 
 
-_DEFAULT_CLIENT_CONFIG: Dict[str, int] = {
+_DEFAULT_SCHEMA_REGISTRY_CLIENT_CONFIG: Dict[str, int] = {
     "max.retries": 10,
     "retries.wait.ms": 2000,
     "retries.max.wait.ms": 30000,
 }
 
-_NUMERIC_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = tuple(_DEFAULT_CLIENT_CONFIG.keys())
+_NUMERIC_SCHEMA_REGISTRY_PROPERTY_KEYS: Tuple[str, ...] = tuple(
+    _DEFAULT_SCHEMA_REGISTRY_CLIENT_CONFIG.keys()
+)
 
 _BOOLEAN_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = ("schema.registry.url.randomize",)
 
-_CLIENT_CONFIG_ALLOWED_KEYS: Tuple[str, ...] = (
+_SCHEMA_REGISTRY_CLIENT_ALLOWED_KEYS: Tuple[str, ...] = (
     "url",
     "basic.auth.user.info",
     "max.retries",
@@ -168,7 +170,7 @@ def _parse_numeric_client_properties(properties: Mapping[str, Any]) -> Dict[str,
     """Return parsed integer overrides for recognised numeric client keys."""
 
     parsed: Dict[str, int] = {}
-    for key in _NUMERIC_CLIENT_PROPERTY_KEYS:
+    for key in _NUMERIC_SCHEMA_REGISTRY_PROPERTY_KEYS:
         if key not in properties:
             continue
 
@@ -223,7 +225,7 @@ def _filter_confluent_client_config(config: Mapping[str, Any]) -> Dict[str, Any]
     return {
         key: value
         for key, value in config.items()
-        if key in _CLIENT_CONFIG_ALLOWED_KEYS
+        if key in _SCHEMA_REGISTRY_CLIENT_ALLOWED_KEYS
         and key not in _KAFKA_ONLY_CLIENT_PROPERTIES
         and key not in _REDUNDANT_CLIENT_PROPERTIES
         and value is not None
@@ -904,7 +906,7 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
         client_properties: Mapping[str, str],
     ) -> Dict[str, Any]:
         config: Dict[str, Any] = {"url": settings.url.rstrip("/")}
-        config.update(_DEFAULT_CLIENT_CONFIG)
+        config.update(_DEFAULT_SCHEMA_REGISTRY_CLIENT_CONFIG)
 
         numeric_overrides = _parse_numeric_client_properties(client_properties)
         if numeric_overrides:
@@ -1189,8 +1191,8 @@ class SchemaRegistrySessionStore:
         self._metadata_caches: Dict[str, RegistryMetadataCache] = {}
         self._schema_caches: Dict[RegistryIdentifier, RegistrySchemaCache] = {}
         self._lock = threading.RLock()
-        base_dir = Path(__file__).resolve().parent.parent
-        self._schema_cache_dir = (schema_cache_dir or base_dir / "tmpSchemas").resolve()
+        default_cache_dir = Path.cwd() / "tmpSchemas"
+        self._schema_cache_dir = (schema_cache_dir or default_cache_dir).resolve()
 
     @property
     def schema_cache_dir(self) -> Path:

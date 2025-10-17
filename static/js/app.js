@@ -3219,8 +3219,6 @@ function resolveConsumerRequestDetail(rawDetail) {
     normalized.subject = registrySubject || metadataSubject;
   }
 
-  const subjectMapping =
-    registryState.topicBySubject instanceof Map ? registryState.topicBySubject : null;
   if (!normalized.subjectProvided && normalized.topic) {
     if (!registrySubjectMatchesTopic(normalized.subject, normalized.topic)) {
       const inferredSubject = inferRegistrySubjectForTopic(normalized.topic);
@@ -3241,17 +3239,10 @@ function resolveConsumerRequestDetail(rawDetail) {
     }
   }
 
-  if (
-    !normalized.subject &&
-    normalized.topic &&
-    subjectMapping &&
-    !registryState.subjectManuallySelected
-  ) {
-    for (const [subjectKey, topicValue] of subjectMapping.entries()) {
-      if (topicValue === normalized.topic) {
-        normalized.subject = subjectKey;
-        break;
-      }
+  if (!normalized.subject && normalized.topic && !registryState.subjectManuallySelected) {
+    const inferred = inferRegistrySubjectForTopic(normalized.topic);
+    if (inferred) {
+      normalized.subject = inferred;
     }
   }
 
@@ -4573,7 +4564,6 @@ const registryState = {
   selectedVersion: '',
   availableVersions: [],
   versionDetails: [],
-  topicBySubject: new Map(),
   subjectByTopic: new Map(),
   topicCandidatesBySubject: new Map(),
   topicSubjectsByTopic: new Map(),
@@ -4608,20 +4598,12 @@ function registrySubjectMatchesTopic(subject, topic) {
     return false;
   }
 
-  const mapping =
-    registryState && registryState.topicBySubject instanceof Map
-      ? registryState.topicBySubject
-      : null;
-  if (mapping && mapping.get(subjectKey) === topicKey) {
-    return true;
-  }
-
-  const inverse =
+  const subjectByTopic =
     registryState && registryState.subjectByTopic instanceof Map
       ? registryState.subjectByTopic
       : null;
-  if (inverse) {
-    const entry = inverse.get(topicKey);
+  if (subjectByTopic) {
+    const entry = subjectByTopic.get(topicKey);
     if (entry instanceof Set && entry.has(subjectKey)) {
       return true;
     }
@@ -4630,6 +4612,24 @@ function registrySubjectMatchesTopic(subject, topic) {
     }
     if (typeof entry === 'string' && entry.trim() === subjectKey) {
       return true;
+    }
+  }
+
+  if (
+    registryState &&
+    registryState.topicSubjectsByTopic instanceof Map &&
+    registryState.topicSubjectsByTopic.has(topicKey)
+  ) {
+    const records = registryState.topicSubjectsByTopic.get(topicKey);
+    if (Array.isArray(records)) {
+      const match = records.some((record) => {
+        if (!record || typeof record !== 'object') return false;
+        const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
+        return recordSubject === subjectKey;
+      });
+      if (match) {
+        return true;
+      }
     }
   }
 
@@ -4645,12 +4645,39 @@ function inferRegistrySubjectForTopic(topic) {
     return '';
   }
 
-  const inverse =
+  const topicRecords =
+    registryState && registryState.topicSubjectsByTopic instanceof Map
+      ? registryState.topicSubjectsByTopic.get(topicKey)
+      : null;
+  if (Array.isArray(topicRecords)) {
+    const preferred = topicRecords.find((record) => {
+      if (!record || typeof record !== 'object') return false;
+      const qualifier =
+        typeof record.qualifier === 'string' ? record.qualifier.trim().toLowerCase() : '';
+      return qualifier === 'topic-found';
+    });
+    const preferredSubject =
+      preferred && typeof preferred.subject === 'string' ? preferred.subject.trim() : '';
+    if (preferredSubject) {
+      return preferredSubject;
+    }
+    const fallback = topicRecords.find((record) => {
+      if (!record || typeof record !== 'object') return false;
+      return typeof record.subject === 'string' && record.subject.trim();
+    });
+    const fallbackSubject =
+      fallback && typeof fallback.subject === 'string' ? fallback.subject.trim() : '';
+    if (fallbackSubject) {
+      return fallbackSubject;
+    }
+  }
+
+  const subjectByTopic =
     registryState && registryState.subjectByTopic instanceof Map
       ? registryState.subjectByTopic
       : null;
-  if (inverse?.has(topicKey)) {
-    const entry = inverse.get(topicKey);
+  if (subjectByTopic?.has(topicKey)) {
+    const entry = subjectByTopic.get(topicKey);
     if (entry instanceof Set) {
       const iterator = entry.values();
       const first = iterator.next();
@@ -4664,18 +4691,6 @@ function inferRegistrySubjectForTopic(topic) {
       }
     } else if (typeof entry === 'string' && entry.trim()) {
       return entry.trim();
-    }
-  }
-
-  const mapping =
-    registryState && registryState.topicBySubject instanceof Map
-      ? registryState.topicBySubject
-      : null;
-  if (mapping) {
-    for (const [subjectKey, mappedTopic] of mapping.entries()) {
-      if (mappedTopic === topicKey) {
-        return subjectKey;
-      }
     }
   }
 
@@ -4782,11 +4797,6 @@ function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
   if (registryState && typeof registryState === 'object') {
     if (Array.isArray(registryState.availableTopics)) {
       registryState.availableTopics = [];
-    }
-    if (registryState.topicBySubject instanceof Map) {
-      registryState.topicBySubject.clear();
-    } else {
-      registryState.topicBySubject = new Map();
     }
     if (registryState.topicCandidatesBySubject instanceof Map) {
       registryState.topicCandidatesBySubject.clear();
@@ -4967,13 +4977,42 @@ function applyKafkaTopicSuggestionForSubject(subject) {
     }
   }
 
-  if (!suggestion) {
-    const mapping =
-      registryState && registryState.topicBySubject instanceof Map
-        ? registryState.topicBySubject
-        : null;
-    const suggestionRaw = subjectKey && mapping ? mapping.get(subjectKey) : '';
-    suggestion = typeof suggestionRaw === 'string' ? suggestionRaw.trim() : '';
+  if (!suggestion && subjectKey) {
+    if (
+      registryState &&
+      registryState.topicSubjectsByTopic instanceof Map &&
+      registryState.topicSubjectsByTopic.size > 0
+    ) {
+      for (const [topicName, records] of registryState.topicSubjectsByTopic.entries()) {
+        const entries = Array.isArray(records) ? records : [];
+        const match = entries.find((record) => {
+          if (!record || typeof record !== 'object') return false;
+          const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
+          if (recordSubject !== subjectKey) return false;
+          const qualifier =
+            typeof record.qualifier === 'string' ? record.qualifier.trim().toLowerCase() : '';
+          return qualifier === 'topic-found';
+        });
+        if (match) {
+          suggestion = topicName;
+          break;
+        }
+      }
+      if (!suggestion) {
+        for (const [topicName, records] of registryState.topicSubjectsByTopic.entries()) {
+          const entries = Array.isArray(records) ? records : [];
+          const match = entries.find((record) => {
+            if (!record || typeof record !== 'object') return false;
+            const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
+            return recordSubject === subjectKey;
+          });
+          if (match) {
+            suggestion = topicName;
+            break;
+          }
+        }
+      }
+    }
   }
 
   if (kafkaTopicIsSelect) {
@@ -6556,12 +6595,33 @@ async function handleLoadResponse(res) {
       registryState.selectedSubject = metadataSubject;
     }
 
-    const topicMap =
-      registryState.topicBySubject instanceof Map ? registryState.topicBySubject : new Map();
     const knownTopics = Array.isArray(registryState.availableTopics)
       ? registryState.availableTopics
       : [];
-    const hasMappingForSubject = Boolean(metadataSubject && topicMap.has(metadataSubject));
+    const hasMappingForSubject = (() => {
+      if (!metadataSubject) {
+        return false;
+      }
+      if (!(registryState.topicSubjectsByTopic instanceof Map)) {
+        return false;
+      }
+      const subjectKey = metadataSubject.trim();
+      if (!subjectKey) {
+        return false;
+      }
+      for (const records of registryState.topicSubjectsByTopic.values()) {
+        const entries = Array.isArray(records) ? records : [];
+        const match = entries.some((record) => {
+          if (!record || typeof record !== 'object') return false;
+          const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
+          return recordSubject === subjectKey;
+        });
+        if (match) {
+          return true;
+        }
+      }
+      return false;
+    })();
     const shouldRefreshTopics = Boolean(
       metadataSession &&
         (metadataSession !== previousSessionId || !hasMappingForSubject || knownTopics.length === 0)
