@@ -343,3 +343,63 @@ def test_session_filters_unrecognized_client_properties(
     assert confluent_config["url"] == "https://registry"
     assert confluent_config["basic.auth.user.info"] == "alice:secret"
     assert confluent_config["max.retries"] == 7
+
+
+def test_session_prefers_subject_versions(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = RegistrySettings(
+        url="https://registry",
+        auth=("alice", "secret"),
+        credentials_source="USER_INFO",
+    )
+
+    calls: list[tuple[str, str]] = []
+
+    class RecordingClient:
+        def __init__(self, config):
+            self.config = dict(config)
+
+        def get_subject_versions(self, subject):
+            calls.append(("get_subject_versions", subject))
+            return [
+                {"version": 1, "id": 101},
+                {"version": "2", "schema_id": "101"},
+                {"version": 3, "schemaId": 202},
+            ]
+
+        def get_versions(self, subject):
+            calls.append(("get_versions", subject))
+            return [1, 2, 3]
+
+    class DummyStore:
+        def __init__(self) -> None:
+            self.metadata_cache = registry_module.RegistryMetadataCache()
+
+        def get_metadata_cache(self, identifier):
+            return self.metadata_cache
+
+        def acquire_registry_client(self, identifier, factory):
+            return factory()
+
+        def release_registry_client(self, identifier, client) -> None:
+            pass
+
+    monkeypatch.setattr(
+        registry_module,
+        "_SCHEMA_REGISTRY_CLIENT_CLS",
+        RecordingClient,
+        raising=False,
+    )
+
+    session = SchemaRegistryClientSession(settings, session_store=DummyStore())
+    try:
+        versions = session.list_versions("demo.subject")
+    finally:
+        session.close()
+
+    assert versions == [1, 2, 3]
+    assert calls == [("get_subject_versions", "demo.subject")]
+
+    cache = session._metadata_cache
+    assert cache.get_versions("demo.subject") == [1, 2, 3]
+    assert cache.get_schema_versions(101) == [1, 2]
+    assert cache.get_schema_versions(202) == [3]
