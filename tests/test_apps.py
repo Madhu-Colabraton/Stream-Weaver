@@ -9,7 +9,7 @@ import types
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from io import BytesIO
-from typing import Any, Dict
+from typing import Any, Dict, Sequence
 
 import pytest
 from fastavro import reader as avro_reader
@@ -987,6 +987,39 @@ def test_registry_viewer_load(client, registry_session_id):
     assert payload["metadata"]["subject"] == subject
     assert payload["metadata"]["session"] == registry_session_id
 
+
+def test_registry_viewer_lists_all_schema_versions(client):
+    subject = "com.example.multi-value"
+    schema_versions = {
+        subject: [
+            json.dumps({"type": "record", "name": "VersionOne", "fields": []}),
+            json.dumps({"type": "record", "name": "VersionTwo", "fields": []}),
+            json.dumps({"type": "record", "name": "VersionThree", "fields": []}),
+        ]
+    }
+
+    class PartialSession(InMemorySchemaRegistrySession):
+        def list_versions(self, subject: str) -> Sequence[int]:  # type: ignore[override]
+            versions = super().list_versions(subject)
+            return versions[-1:]
+
+        def list_versions_via_schema(
+            self, subject: str
+        ) -> Sequence[int]:  # type: ignore[override]
+            return super().list_versions(subject)
+
+    session = PartialSession(schema_versions)
+    session_id = SESSION_STORE.create(session, session_id="test-multi")
+
+    response = client.get(
+        f"/kafka-registry-schema-viewer/api/subjects/{subject}/versions",
+        query_string={"session": session_id},
+    )
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["versions"] == [1, 2, 3]
+    assert [detail["version"] for detail in payload["version_details"]] == [1, 2, 3]
 
 
 def test_kafka_producer_app_properties_json_upload(client):

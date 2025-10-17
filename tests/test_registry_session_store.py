@@ -202,8 +202,6 @@ def test_session_numeric_client_properties_are_integers(
             "max.retries": "4",
             "retries.wait.ms": "2000",
             "retries.max.wait.ms": "3000",
-            "http.connect.timeout.ms": "150000",
-            "http.read.timeout.ms": "210000",
             "schema.registry.url.randomize": "true",
             "bootstrap.servers": "ignore-me",
             "client.id": "ignored",

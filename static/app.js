@@ -3019,18 +3019,24 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       const normalizedStatus = typeof status === 'string' ? status : 'idle';
 
       container.innerHTML = '';
-      container.classList.remove('loading', 'error', 'empty');
+      if (container.classList && typeof container.classList.remove === 'function') {
+        container.classList.remove('loading', 'error', 'empty');
+      }
 
       if (!hasSession) {
         container.textContent = 'Connect to load schema versions.';
-        container.classList.add('empty');
+        if (container.classList && typeof container.classList.add === 'function') {
+          container.classList.add('empty');
+        }
         container.dataset.subject = '';
         return;
       }
 
       if (!trimmedSubject) {
         container.textContent = 'Select a subject to view schema versions.';
-        container.classList.add('empty');
+        if (container.classList && typeof container.classList.add === 'function') {
+          container.classList.add('empty');
+        }
         container.dataset.subject = '';
         return;
       }
@@ -3039,7 +3045,9 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
 
       if (normalizedStatus === 'loading') {
         container.textContent = `Loading schemas for “${trimmedSubject}”…`;
-        container.classList.add('loading');
+        if (container.classList && typeof container.classList.add === 'function') {
+          container.classList.add('loading');
+        }
         return;
       }
 
@@ -3057,7 +3065,9 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
           return `Unable to load schemas for “${trimmedSubject}”.`;
         })();
         container.textContent = fallback;
-        container.classList.add('error');
+        if (container.classList && typeof container.classList.add === 'function') {
+          container.classList.add('error');
+        }
         return;
       }
 
@@ -3071,7 +3081,9 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
 
       if (!normalizedVersions.length) {
         container.textContent = `No schemas available for “${trimmedSubject}”.`;
-        container.classList.add('empty');
+        if (container.classList && typeof container.classList.add === 'function') {
+          container.classList.add('empty');
+        }
         logSubjectSchemaSummary(trimmedSubject, normalizedVersions, normalizedDetails);
         return;
       }
