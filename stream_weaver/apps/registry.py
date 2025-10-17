@@ -303,6 +303,7 @@ class RegistryMetadataCache:
         self._schemas_by_subject_version: Dict[
             tuple[str, int], CachedSchemaMetadata
         ] = {}
+        self._schema_versions_by_id: Dict[int, list[int]] = {}
 
     def get_subjects(self) -> Optional[list[str]]:
         with self._lock:
@@ -342,6 +343,23 @@ class RegistryMetadataCache:
             elif normalized_subject not in self._subjects:
                 self._subjects.append(normalized_subject)
                 self._subjects.sort()
+
+    def get_schema_versions(self, schema_id: int) -> Optional[list[int]]:
+        key = int(schema_id)
+        with self._lock:
+            versions = self._schema_versions_by_id.get(key)
+            if versions is None:
+                return None
+            return list(versions)
+
+    def set_schema_versions(self, schema_id: int, versions: Sequence[int]) -> None:
+        key = int(schema_id)
+        normalized_versions = sorted({int(version) for version in versions})
+        with self._lock:
+            if normalized_versions:
+                self._schema_versions_by_id[key] = normalized_versions
+            else:
+                self._schema_versions_by_id.pop(key, None)
 
     def get_latest_version(self, subject: str) -> Optional[int]:
         normalized = str(subject)
@@ -387,6 +405,13 @@ class RegistryMetadataCache:
                     self._subjects.sort()
             if schema_id is not None:
                 self._schemas_by_id[schema_id] = metadata
+                if version is not None:
+                    schema_versions = self._schema_versions_by_id.setdefault(
+                        schema_id, []
+                    )
+                    if version not in schema_versions:
+                        schema_versions.append(version)
+                        schema_versions.sort()
 
     def invalidate(self, metadata: CachedSchemaMetadata) -> None:
         subject = metadata.subject
@@ -402,6 +427,12 @@ class RegistryMetadataCache:
                 existing = self._schemas_by_subject_version.get(key)
                 if existing is metadata:
                     self._schemas_by_subject_version.pop(key, None)
+            if schema_id is not None and version is not None:
+                versions = self._schema_versions_by_id.get(schema_id)
+                if versions and version in versions:
+                    versions.remove(version)
+                    if not versions:
+                        self._schema_versions_by_id.pop(schema_id, None)
 
 
 def _schema_type_to_extension(schema_type: Optional[str]) -> str:
@@ -772,13 +803,104 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
         cached_versions = self._metadata_cache.get_versions(subject)
         if cached_versions is not None:
             return list(cached_versions)
+        normalized: list[int] = []
+        schema_version_map: Dict[int, list[int]] = {}
+        subject_versions_error: Optional[SchemaRegistryError] = None
+
         try:
-            versions = list(self.registry_client.get_versions(subject))
+            subject_versions = self.registry_client.get_subject_versions(subject)
+        except AttributeError:
+            subject_versions = None
         except Exception as exc:  # pragma: no cover - dependency surface area
-            raise self._translate_error(exc) from exc
-        normalized = [int(version) for version in versions]
+            translated = self._translate_error(exc)
+            if isinstance(translated, SchemaRegistryNotFound):
+                raise translated
+            subject_versions_error = translated
+            subject_versions = None
+        else:
+            normalized, schema_version_map = self._normalise_subject_versions(
+                subject_versions
+            )
+
+        if not normalized:
+            try:
+                fallback_versions = list(self.registry_client.get_versions(subject))
+            except Exception as exc:  # pragma: no cover - dependency surface area
+                translated = self._translate_error(exc)
+                if subject_versions_error is not None:
+                    raise subject_versions_error from exc
+                raise translated from exc
+            normalized = [int(version) for version in fallback_versions]
+
         self._metadata_cache.set_versions(subject, normalized)
+        for schema_id, versions in schema_version_map.items():
+            self._metadata_cache.set_schema_versions(schema_id, versions)
         return normalized
+
+    @staticmethod
+    def _normalise_subject_versions(
+        payload: Optional[Iterable[Any]],
+    ) -> Tuple[list[int], Dict[int, list[int]]]:
+        versions: list[int] = []
+        seen_versions: set[int] = set()
+        schema_versions: Dict[int, set[int]] = {}
+
+        if payload is None:
+            return versions, {}
+
+        for item in payload:
+            version_candidate: Any = None
+            schema_id_candidate: Any = None
+
+            if isinstance(item, Mapping):
+                version_candidate = (
+                    item.get("version")
+                    or item.get("schema_version")
+                    or item.get("schemaVersion")
+                )
+                schema_id_candidate = (
+                    item.get("id") or item.get("schema_id") or item.get("schemaId")
+                )
+            else:
+                version_candidate = getattr(item, "version", None)
+                if version_candidate is None:
+                    version_candidate = getattr(item, "schema_version", None)
+                if version_candidate is None:
+                    version_candidate = getattr(item, "schemaVersion", None)
+
+                schema_id_candidate = getattr(item, "id", None)
+                if schema_id_candidate is None:
+                    schema_id_candidate = getattr(item, "schema_id", None)
+                if schema_id_candidate is None:
+                    schema_id_candidate = getattr(item, "schemaId", None)
+
+            try:
+                version_number = int(version_candidate)
+            except (TypeError, ValueError):
+                continue
+
+            if version_number not in seen_versions:
+                seen_versions.add(version_number)
+                versions.append(version_number)
+
+            try:
+                schema_identifier = (
+                    int(schema_id_candidate)
+                    if schema_id_candidate is not None
+                    else None
+                )
+            except (TypeError, ValueError):
+                schema_identifier = None
+
+            if schema_identifier is not None:
+                schema_versions.setdefault(schema_identifier, set()).add(version_number)
+
+        versions.sort()
+        normalized_schema_versions = {
+            schema_id: sorted(version_set)
+            for schema_id, version_set in schema_versions.items()
+        }
+        return versions, normalized_schema_versions
 
     def list_versions_via_schema(self, subject: str) -> Sequence[int]:
         try:
@@ -820,6 +942,8 @@ class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
                 discovered.append(number)
 
         discovered.sort()
+        if schema_id is not None and discovered:
+            self._metadata_cache.set_schema_versions(schema_id, discovered)
         return discovered
 
     def get_schema(
