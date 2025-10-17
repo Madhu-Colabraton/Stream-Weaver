@@ -1604,13 +1604,6 @@ async function ensureConsumerSchemaForMessage(options = {}) {
     registryState.sessionId = options.sessionId;
   }
 
-  const subjectHint =
-    typeof options.subject === 'string' && options.subject.trim() ? options.subject.trim() : '';
-  const activeSubject =
-    typeof registryState.selectedSubject === 'string' && registryState.selectedSubject.trim()
-      ? registryState.selectedSubject.trim()
-      : '';
-
   const schemaLookup = await fetchSchemaById(schemaIdText);
   if (!schemaLookup || !schemaLookup.ok) {
     return (
@@ -1621,13 +1614,24 @@ async function ensureConsumerSchemaForMessage(options = {}) {
     );
   }
 
+  const lookupPayload =
+    schemaLookup.payload && typeof schemaLookup.payload === 'object' ? schemaLookup.payload : null;
+  const lookupMetadata =
+    lookupPayload && typeof lookupPayload.metadata === 'object' ? lookupPayload.metadata : null;
+
   let subjectCandidate = '';
-  if (schemaLookup.subject) {
-    subjectCandidate = schemaLookup.subject;
-  } else if (subjectHint) {
-    subjectCandidate = subjectHint;
-  } else if (activeSubject) {
-    subjectCandidate = activeSubject;
+  const subjectSources = [
+    schemaLookup.subject,
+    lookupMetadata?.subject,
+    lookupPayload?.subject,
+    options.subject,
+    registryState.selectedSubject,
+  ];
+  for (const candidate of subjectSources) {
+    if (typeof candidate === 'string' && candidate.trim()) {
+      subjectCandidate = candidate.trim();
+      break;
+    }
   }
 
   if (!subjectCandidate) {
@@ -1652,22 +1656,27 @@ async function ensureConsumerSchemaForMessage(options = {}) {
   }
 
   let versionToLoad = null;
+  const versionCandidates = [];
   if (
     versionDetail &&
     versionDetail.version !== undefined &&
     versionDetail.version !== null &&
     versionDetail.version !== ''
   ) {
-    versionToLoad = versionDetail.version;
+    versionCandidates.push(versionDetail.version);
   }
-
-  if (
-    (versionToLoad === null || versionToLoad === undefined || versionToLoad === '') &&
-    options.versionHint !== undefined &&
-    options.versionHint !== null &&
-    options.versionHint !== ''
-  ) {
-    versionToLoad = options.versionHint;
+  versionCandidates.push(
+    schemaLookup.version,
+    lookupPayload?.version,
+    lookupPayload?.schema_version,
+    lookupPayload?.schemaVersion,
+    options.versionHint
+  );
+  for (const candidate of versionCandidates) {
+    if (candidate !== undefined && candidate !== null && candidate !== '') {
+      versionToLoad = candidate;
+      break;
+    }
   }
 
   if (
