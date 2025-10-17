@@ -1069,9 +1069,7 @@ class KafkaTransport:
                 except TypeError:
                     return result_method()
             except Exception:
-                LOGGER.warning(
-                    "Kafka metadata future resolution failed", exc_info=True
-                )
+                LOGGER.warning("Kafka metadata future resolution failed", exc_info=True)
                 return None
 
         return metadata
