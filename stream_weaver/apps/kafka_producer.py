@@ -219,7 +219,9 @@ def api_topic_bundle():
         payload = None
 
     try:
-        session_id = extract_session_id(payload if isinstance(payload, Mapping) else None)
+        session_id = extract_session_id(
+            payload if isinstance(payload, Mapping) else None
+        )
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
