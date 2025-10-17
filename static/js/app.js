@@ -1679,6 +1679,15 @@ async function ensureConsumerSchemaForMessage(options = {}) {
     }
   }
 
+  if (
+    (versionToLoad === null || versionToLoad === undefined || versionToLoad === '') &&
+    schemaLookup.version !== undefined &&
+    schemaLookup.version !== null &&
+    schemaLookup.version !== ''
+  ) {
+    versionToLoad = schemaLookup.version;
+  }
+
   if (versionToLoad === null || versionToLoad === undefined || versionToLoad === '') {
     return { ok: false, reason: 'schema-version-unresolved' };
   }
