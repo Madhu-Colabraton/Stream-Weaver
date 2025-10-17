@@ -254,9 +254,9 @@
       const hasVersion = rawVersion !== undefined && rawVersion !== null && rawVersion !== '';
       const normalizedType = typeof rawType === 'string' && rawType.trim() ? rawType.trim() : '';
       const hasType = Boolean(normalizedType);
-      const idLabel = hasId ? rawId : 'Not available';
-      const versionLabel = hasVersion ? rawVersion : 'Not available';
-      const typeLabel = hasType ? normalizedType : 'Not available';
+      const idLabel = hasId ? rawId : '-NA-';
+      const versionLabel = hasVersion ? rawVersion : '-NA-';
+      const typeLabel = hasType ? normalizedType : '-NA-';
       const supportsClassList = Boolean(
         registrySchemaMeta.classList &&
           typeof registrySchemaMeta.classList.add === 'function' &&
