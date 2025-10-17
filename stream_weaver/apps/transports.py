@@ -654,7 +654,9 @@ class KafkaTransport:
         if fetch_all or remaining:
             try:
                 producer = self._get_producer(config)
-            except SyntaxError as exc:  # pragma: no cover - defensive against buggy deps
+            except (
+                SyntaxError
+            ) as exc:  # pragma: no cover - defensive against buggy deps
                 self._load_error = _KAFKA_PYTHON_UNAVAILABLE_MESSAGE
                 LOGGER.info(
                     "Kafka transport disabled: no producer backend available (%s)",
