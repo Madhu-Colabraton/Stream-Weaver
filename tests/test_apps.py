@@ -934,7 +934,16 @@ def test_registry_session_upload(client, monkeypatch):
         "stream-weaver.customer-value",
         "stream-weaver.order-json",
     ]
-    bundle = payload["topic_bundle"]
+    assert "topic_bundle" not in payload
+
+    response_bundle = client.post(
+        "/kafka-producer/api/topic-bundle",
+        json={"session": payload["session"]["id"]},
+    )
+
+    assert response_bundle.status_code == 200
+    bundle_payload = response_bundle.get_json()
+    bundle = bundle_payload["topic_bundle"]
     assert bundle is not None
     assert bundle["generic_subjects"] == ["stream-weaver.order-json"]
 
