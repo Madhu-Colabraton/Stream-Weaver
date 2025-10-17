@@ -212,44 +212,6 @@ select {
   row-gap: 6px;
 }
 
-.subject-schema-summary {
-  flex: 1 1 100%;
-  font-size: 13px;
-  color: #374151;
-  line-height: 1.45;
-  margin-top: 2px;
-}
-
-.subject-schema-summary.loading {
-  color: #1f2937;
-  font-style: italic;
-}
-
-.subject-schema-summary.error {
-  color: #b91c1c;
-  font-weight: 600;
-}
-
-.subject-schema-summary.empty {
-  color: #6b7280;
-  font-style: italic;
-}
-
-.subject-schema-summary-heading {
-  font-weight: 600;
-}
-
-.subject-schema-summary-list {
-  margin: 4px 0 0 0;
-  padding-left: 18px;
-}
-
-.subject-schema-summary-list li {
-  margin: 2px 0;
-  list-style: disc;
-  word-break: break-word;
-}
-
 /* Bigger URL textbox */
 #schemaUrl {
   width: 720px; /* wider per request */
