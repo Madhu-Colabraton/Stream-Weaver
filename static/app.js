@@ -5251,12 +5251,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         safeRegistryState.sessionMeta = session || null;
 
         let topicBundleResult = null;
-        if (
-          usesKafkaWorkflow &&
-          !bundlePayload &&
-          isKafkaProducer &&
-          apiEndpoints.topicBundle
-        ) {
+        if (usesKafkaWorkflow && !bundlePayload && isKafkaProducer && apiEndpoints.topicBundle) {
           topicBundleResult = await fetchProducerTopicBundle({ force: true });
           if (topicBundleResult?.ok && topicBundleResult.data) {
             bundlePayload = topicBundleResult.data;
