@@ -63,4 +63,3 @@ def rebind_registered_session_stores(store: SchemaRegistrySessionProtocol) -> No
 
     for binder in list(_BINDERS):
         binder(store)
-

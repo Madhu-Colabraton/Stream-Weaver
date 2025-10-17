@@ -32,8 +32,8 @@ from .registry import (
     extract_schema_display_name,
     parse_properties,
 )
-from .topic_mapping import build_topic_subject_mapping
 from .session_store import create_session_store_binder
+from .topic_mapping import build_topic_subject_mapping
 from .utils import send_delivery
 from .workflows import RegistryWorkflow
 
