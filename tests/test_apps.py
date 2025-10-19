@@ -329,10 +329,35 @@ def test_topic_mapping_uses_structured_identifier_for_cache_keys():
     assert list(topic_mapping_module._REGISTRY_STATE) == [expected_identifier]
 
     state = topic_mapping_module._REGISTRY_STATE[expected_identifier]
-    assert not hasattr(state, "worker_thread")
     latest_cache_keys = {key for key in state.schema_cache}
     assert ("stream-weaver.customer-value", "latest") in latest_cache_keys
     assert ("stream-weaver.order-json", "latest") in latest_cache_keys
+
+    assert bundle.topics == ["stream-weaver.customer", "stream-weaver.order"]
+    assert bundle.mapped_topics == bundle.topics
+    assert bundle.topic_partitions == {
+        "stream-weaver.customer": 1,
+        "stream-weaver.order": 1,
+    }
+
+    assert bundle.value_subjects == ["stream-weaver.customer-value"]
+    assert bundle.generic_subjects == ["stream-weaver.order-json"]
+    assert bundle.key_subjects == []
+
+    assert state.value_subjects == {"stream-weaver.customer-value"}
+    assert state.key_subjects == set()
+    assert state.generic_subjects == {"stream-weaver.order-json"}
+    assert set(state.topic_subjects) == {
+        "stream-weaver.customer",
+        "stream-weaver.order",
+    }
+
+    assert bundle.topic_subjects["stream-weaver.customer"][0]["subject"] == (
+        "stream-weaver.customer-value"
+    )
+    assert bundle.topic_subjects["stream-weaver.order"][0]["subject"] == (
+        "stream-weaver.order-json"
+    )
 
 def test_homepage_lists_all_apps(client):
     response = client.get("/")
