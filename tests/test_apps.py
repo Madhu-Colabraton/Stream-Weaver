@@ -300,7 +300,7 @@ def test_topic_mapping_combines_session_url_and_username_for_identifier():
     assert resolved == "https://schemas.example.com|dave"
 
 
-def test_topic_mapping_uses_structured_identifier_for_cache_keys(monkeypatch):
+def test_topic_mapping_uses_structured_identifier_for_cache_keys():
     session = InMemorySchemaRegistrySession(SAMPLE_REGISTRY_SCHEMAS)
     session.base_url = "https://schemas.example.com"
     session.registry_identifier = RegistryIdentifier(
@@ -318,25 +318,6 @@ def test_topic_mapping_uses_structured_identifier_for_cache_keys(monkeypatch):
                 return {}
             return {topic: 1 for topic in topics}
 
-    captured_names: list[str | None] = []
-
-    class DummyThread:
-        def __init__(self, *args, **kwargs):
-            self._target = kwargs.get("target")
-            self.name = kwargs.get("name")
-            if self.name is None and len(args) > 1:
-                self.name = args[1]
-            captured_names.append(self.name)
-            self.daemon = kwargs.get("daemon", False)
-
-        def start(self) -> None:
-            return None
-
-        def is_alive(self) -> bool:
-            return False
-
-    monkeypatch.setattr(topic_mapping_module.threading, "Thread", DummyThread)
-
     transport = StubTransport()
     bundle = topic_mapping_module.build_topic_subject_mapping(
         session,
@@ -348,10 +329,10 @@ def test_topic_mapping_uses_structured_identifier_for_cache_keys(monkeypatch):
     assert list(topic_mapping_module._REGISTRY_STATE) == [expected_identifier]
 
     state = topic_mapping_module._REGISTRY_STATE[expected_identifier]
-    topic_mapping_module._start_worker(expected_identifier, state)
-
-    expected_worker_name = f"topic-mapping:{expected_identifier}"
-    assert any(name == expected_worker_name for name in captured_names)
+    assert not hasattr(state, "worker_thread")
+    latest_cache_keys = {key for key in state.schema_cache}
+    assert ("stream-weaver.customer-value", "latest") in latest_cache_keys
+    assert ("stream-weaver.order-json", "latest") in latest_cache_keys
 
 def test_homepage_lists_all_apps(client):
     response = client.get("/")
