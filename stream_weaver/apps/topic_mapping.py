@@ -6,10 +6,6 @@ import copy
 import json
 import re
 import sys
-import threading
-import time
-import weakref
-from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import (
     Any,
@@ -36,9 +32,6 @@ __all__ = [
     "build_topic_subject_mapping",
     "reset_topic_mapping_state",
 ]
-
-
-TWO_MINUTES = 120.0
 
 
 def _http_debug_enabled() -> bool:
@@ -555,7 +548,6 @@ class TopicMappingBundle:
 
 @dataclass
 class _RegistryState:
-    lock: threading.RLock = field(default_factory=threading.RLock)
     value_subjects: set[str] = field(default_factory=set)
     key_subjects: set[str] = field(default_factory=set)
     generic_subjects: set[str] = field(default_factory=set)
@@ -563,31 +555,17 @@ class _RegistryState:
     topic_subjects: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)
     schema_scaffold: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     schema_cache: Dict[Tuple[str, str], Mapping[str, Any]] = field(default_factory=dict)
-    worker_thread: threading.Thread | None = None
-    worker_trigger: threading.Event = field(default_factory=threading.Event)
-    worker_stop: threading.Event = field(default_factory=threading.Event)
-    pending_topics: List[str] = field(default_factory=list)
-    pending_generic_subjects: List[str] = field(default_factory=list)
-    session_ref: weakref.ReferenceType[SchemaRegistrySessionProtocol] | None = None
 
 
 _REGISTRY_STATE: Dict[str, _RegistryState] = {}
-_STATE_LOCK = threading.RLock()
 
 
 def _get_registry_state(registry_key: str) -> _RegistryState:
-    with _STATE_LOCK:
-        state = _REGISTRY_STATE.get(registry_key)
-        if state is None:
-            state = _RegistryState()
-            _REGISTRY_STATE[registry_key] = state
-        return state
-
-
-def _register_session(
-    state: _RegistryState, session: SchemaRegistrySessionProtocol
-) -> None:
-    state.session_ref = weakref.ref(session)
+    state = _REGISTRY_STATE.get(registry_key)
+    if state is None:
+        state = _RegistryState()
+        _REGISTRY_STATE[registry_key] = state
+    return state
 
 
 def _ensure_schema_scaffold(state: _RegistryState, subject: str) -> Dict[str, Any]:
@@ -687,137 +665,6 @@ def _preload_topic_schemas(
     return hydrated
 
 
-def _start_worker(
-    registry_key: str,
-    state: _RegistryState,
-) -> None:
-    if state.worker_thread and state.worker_thread.is_alive():
-        state.worker_trigger.set()
-        return
-
-    def _worker_loop() -> None:
-        while not state.worker_stop.is_set():
-            state.worker_trigger.wait(timeout=TWO_MINUTES)
-            state.worker_trigger.clear()
-            if state.worker_stop.is_set():
-                break
-
-            session = state.session_ref() if state.session_ref else None
-            if session is None:
-                continue
-
-            with state.lock:
-                if (
-                    not state.pending_topics
-                    and state.generic_subjects
-                    and not state.pending_generic_subjects
-                ):
-                    state.pending_generic_subjects = sorted(state.generic_subjects)
-
-            while not state.worker_stop.is_set():
-                with state.lock:
-                    topics_snapshot = list(state.pending_topics)
-                    generic_snapshot = (
-                        [] if topics_snapshot else list(state.pending_generic_subjects)
-                    )
-
-                if not topics_snapshot and not generic_snapshot:
-                    break
-
-                if topics_snapshot:
-                    _debug_dump(
-                        "13-worker-pass",
-                        {
-                            "registry": registry_key,
-                            "topics": topics_snapshot,
-                        },
-                    )
-
-                    processed_topics: List[str] = []
-                    for topic in topics_snapshot:
-                        if state.worker_stop.is_set():
-                            break
-                        entries = state.topic_subjects.get(topic, [])
-                        for record in entries:
-                            subject = record.get("subject")
-                            if not isinstance(subject, str):
-                                continue
-                            _fetch_schema(state, session, subject, version="latest")
-                        processed_topics.append(topic)
-
-                    with state.lock:
-                        if processed_topics:
-                            state.pending_topics = [
-                                topic
-                                for topic in state.pending_topics
-                                if topic not in processed_topics
-                            ]
-                            if (
-                                not state.pending_topics
-                                and state.generic_subjects
-                                and not state.pending_generic_subjects
-                            ):
-                                state.pending_generic_subjects = sorted(
-                                    state.generic_subjects
-                                )
-
-                    if state.worker_stop.is_set():
-                        break
-
-                    continue
-
-                processed_subjects: List[str] = []
-                promoted_keys: List[str] = []
-
-                for subject in generic_snapshot:
-                    if state.worker_stop.is_set():
-                        break
-                    if not isinstance(subject, str):
-                        continue
-                    with state.lock:
-                        was_key = subject in state.key_subjects
-                    _fetch_schema(state, session, subject, version="latest")
-                    processed_subjects.append(subject)
-                    with state.lock:
-                        is_key = subject in state.key_subjects
-                        if is_key:
-                            state.value_subjects.discard(subject)
-                            state.generic_subjects.discard(subject)
-                    if not was_key and is_key:
-                        promoted_keys.append(subject)
-
-                with state.lock:
-                    if processed_subjects:
-                        remaining = [
-                            subject
-                            for subject in state.pending_generic_subjects
-                            if subject not in processed_subjects
-                        ]
-                        state.pending_generic_subjects = remaining
-
-                    _debug_dump(
-                        "14-worker-generic",
-                        {
-                            "registry": registry_key,
-                            "subjects": processed_subjects,
-                            "promoted_keys": promoted_keys,
-                        },
-                    )
-
-                if state.worker_stop.is_set():
-                    break
-
-    worker_name = f"topic-mapping:{registry_key}"
-    worker = threading.Thread(
-        target=_worker_loop,
-        name=worker_name,
-        daemon=True,
-    )
-    state.worker_thread = worker
-    worker.start()
-    state.worker_trigger.set()
-
-
 def build_topic_subject_mapping(
     session: SchemaRegistrySessionProtocol,
     subjects: Optional[Iterable[str]] = None,
@@ -826,7 +673,6 @@ def build_topic_subject_mapping(
 ) -> TopicMappingBundle:
     registry_id = _resolve_registry_identifier(session)
     state = _get_registry_state(registry_id)
-    _register_session(state, session)
 
     transport_instance = transport or KAFKA_TRANSPORT
     transport_env = getattr(transport_instance, "_env", None)
@@ -1269,15 +1115,14 @@ def build_topic_subject_mapping(
         },
     )
 
-    with state.lock:
-        state.value_subjects = set(value_subjects)
-        state.key_subjects = set(key_subjects)
-        state.generic_subjects = set(generic_subjects)
-        state.dropped_subjects = set(dropped_subjects)
-        state.topic_subjects = {
-            topic: [dict(record) for record in records]
-            for topic, records in topic_subjects_payload.items()
-        }
+    state.value_subjects = set(value_subjects)
+    state.key_subjects = set(key_subjects)
+    state.generic_subjects = set(generic_subjects)
+    state.dropped_subjects = set(dropped_subjects)
+    state.topic_subjects = {
+        topic: [dict(record) for record in records]
+        for topic, records in topic_subjects_payload.items()
+    }
 
     preload_topics = sorted_topics[:5]
     hydrated = _preload_topic_schemas(state, session, preload_topics)
@@ -1292,20 +1137,10 @@ def build_topic_subject_mapping(
     )
 
     remaining_topics = sorted_topics[5:]
-    with state.lock:
-        state.pending_topics = list(remaining_topics)
-        state.pending_generic_subjects = []
-    if remaining_topics:
-        _debug_dump(
-            "10-worker-plan",
-            {"registry": registry_id, "topics": remaining_topics},
-        )
-        _start_worker(registry_id, state)
-    else:
-        _debug_dump(
-            "10-worker-plan",
-            {"registry": registry_id, "topics": []},
-        )
+    _debug_dump(
+        "10-worker-plan",
+        {"registry": registry_id, "topics": remaining_topics},
+    )
 
     bundle = TopicMappingBundle(
         registry_id=registry_id,
@@ -1345,25 +1180,14 @@ def build_topic_subject_mapping(
 
 
 def reset_topic_mapping_state() -> None:
-    with _STATE_LOCK:
-        items = list(_REGISTRY_STATE.items())
-        _REGISTRY_STATE.clear()
+    states = list(_REGISTRY_STATE.values())
+    _REGISTRY_STATE.clear()
 
-    for _identifier, state in items:
-        state.worker_stop.set()
-        state.worker_trigger.set()
-        thread = state.worker_thread
-        if thread and thread.is_alive():
-            with suppress(Exception):
-                thread.join(timeout=1.0)
-        with state.lock:
-            state.value_subjects.clear()
-            state.key_subjects.clear()
-            state.generic_subjects.clear()
-            state.dropped_subjects.clear()
-            state.topic_subjects.clear()
-            state.schema_scaffold.clear()
-            state.schema_cache.clear()
-            state.pending_topics.clear()
-            state.pending_generic_subjects.clear()
-            state.session_ref = None
+    for state in states:
+        state.value_subjects.clear()
+        state.key_subjects.clear()
+        state.generic_subjects.clear()
+        state.dropped_subjects.clear()
+        state.topic_subjects.clear()
+        state.schema_scaffold.clear()
+        state.schema_cache.clear()
