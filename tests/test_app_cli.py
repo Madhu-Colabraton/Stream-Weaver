@@ -55,8 +55,11 @@ def test_cli_passes_schema_cache_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: 
         return app
 
     monkeypatch.setattr(stream_weaver, "create_app", fake_create_app)
+    monkeypatch.setattr("time.sleep", lambda *_: None)
 
     script = Path(__file__).resolve().parents[1] / "app.py"
+    client_properties = tmp_path / "client.properties"
+    client_properties.write_text("test=true")
     monkeypatch.setattr(
         sys,
         "argv",
@@ -64,6 +67,8 @@ def test_cli_passes_schema_cache_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: 
             str(script),
             "--schema-cache-dir",
             str(tmp_path),
+            "--client-properties",
+            str(client_properties),
             "--port",
             "4321",
         ],
@@ -103,10 +108,14 @@ def test_cli_rebinds_workflow_session_store(
     )
 
     script = Path(__file__).resolve().parents[1] / "app.py"
+    client_properties = tmp_path / "client.properties"
+    client_properties.write_text("test=true")
     argv = [
         str(script),
         "--schema-cache-dir",
         str(tmp_path / "schemas"),
+        "--client-properties",
+        str(client_properties),
     ]
 
     new_store = None
@@ -116,6 +125,7 @@ def test_cli_rebinds_workflow_session_store(
         return None
 
     monkeypatch.setattr("flask.app.Flask.run", fake_run)
+    monkeypatch.setattr("time.sleep", lambda *_: None)
     monkeypatch.setattr(sys, "argv", argv)
 
     try:
@@ -139,3 +149,13 @@ def test_cli_rebinds_workflow_session_store(
         kafka_registry_schema_viewer.bind_session_store(original_store)
         if new_store is not None and new_store is not original_store:
             new_store.shutdown()
+
+
+def test_cli_requires_client_properties(monkeypatch: pytest.MonkeyPatch) -> None:
+    script = Path(__file__).resolve().parents[1] / "app.py"
+    monkeypatch.setattr(sys, "argv", [str(script)])
+
+    with pytest.raises(SystemExit) as excinfo:
+        runpy.run_path(str(script), run_name="__main__")
+
+    assert excinfo.value.code != 0
