@@ -59,7 +59,8 @@ def build_topic_bundle_payload() -> Dict[str, Any]:
         SubjectsDictionary.get_all(), key=lambda entry: entry.subject_name.lower()
     )
     schemas = sorted(
-        SchemasDictionary.get_all(), key=lambda entry: (entry.schema_name or "", entry.schema_id)
+        SchemasDictionary.get_all(),
+        key=lambda entry: (entry.schema_name or "", entry.schema_id),
     )
 
     catalog: List[Dict[str, Any]] = [serialise_topic_entry(topic) for topic in topics]
@@ -67,7 +68,9 @@ def build_topic_bundle_payload() -> Dict[str, Any]:
     topic_partitions: Dict[str, int] = {}
     for topic in topics:
         try:
-            count = TopicsDictionary.get_topic_partitions_count_by_name(topic.topic_name)
+            count = TopicsDictionary.get_topic_partitions_count_by_name(
+                topic.topic_name
+            )
         except KeyError:
             count = topic.partitions_count
         topic_partitions[topic.topic_name] = count

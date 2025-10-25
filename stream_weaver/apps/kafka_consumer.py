@@ -1974,8 +1974,10 @@ def api_subscribe():
         version_hint = payload.get("version")
         if version_hint in (None, "", "latest"):
             try:
-                schema_entry = SubjectsSchemasMap.get_latest_schema_metadata_for_subject(
-                    subject_id
+                schema_entry = (
+                    SubjectsSchemasMap.get_latest_schema_metadata_for_subject(
+                        subject_id
+                    )
                 )
             except KeyError:
                 return (
@@ -1992,8 +1994,10 @@ def api_subscribe():
             except (TypeError, ValueError):
                 return jsonify(error="Schema version must be a positive integer."), 400
             try:
-                schema_entry = SubjectsSchemasMap.get_schema_metadata_for_subject_version(
-                    subject_id, version_number
+                schema_entry = (
+                    SubjectsSchemasMap.get_schema_metadata_for_subject_version(
+                        subject_id, version_number
+                    )
                 )
             except KeyError:
                 return (
