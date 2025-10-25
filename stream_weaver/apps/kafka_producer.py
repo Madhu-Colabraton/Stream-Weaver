@@ -16,7 +16,6 @@ from stream_weaver.core.sw_server_core import (
     SubjectsDictionary,
     SubjectsSchemasMap,
     TopicsDictionary,
-    TopicSubjectsMap,
     get_kafka_client_properties,
 )
 

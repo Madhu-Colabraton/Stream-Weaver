@@ -1366,6 +1366,31 @@ function collectConsumerDispatchDetail(overrides = {}) {
   if (keyValue) {
     detail.key = keyValue;
   }
+
+  const stateSchemaObj =
+    typeof consumerState?.selectedSchemaId === 'string' && consumerState.selectedSchemaId
+      ? { schema_id: consumerState.selectedSchemaId }
+      : null;
+  const resolvedSchemaId = normalizeSchemaIdValue(
+    overrides.schemaId ??
+      overrides.schema_id ??
+      resolveSchemaIdFromSources(
+        overrides,
+        CURRENT?.metadata,
+        CURRENT?.schema,
+        stateSchemaObj,
+        detail
+      )
+  );
+  if (resolvedSchemaId) {
+    detail.schemaId = resolvedSchemaId;
+    if (
+      Object.prototype.hasOwnProperty.call(overrides, 'schemaId') ||
+      Object.prototype.hasOwnProperty.call(overrides, 'schema_id')
+    ) {
+      detail.schemaIdProvided = true;
+    }
+  }
   return detail;
 }
 
@@ -3140,6 +3165,16 @@ async function deliverNextBufferedConsumerMessage() {
 function normalizeConsumerRequestDetail(rawDetail) {
   const detail = rawDetail && typeof rawDetail === 'object' ? rawDetail : {};
   const partitionExplicit = Boolean(detail && detail.partitionProvided === true);
+  const schemaIdCandidate =
+    detail.schemaId !== undefined && detail.schemaId !== null
+      ? detail.schemaId
+      : detail.schema_id !== undefined && detail.schema_id !== null
+        ? detail.schema_id
+        : undefined;
+  const schemaIdText = normalizeSchemaIdValue(schemaIdCandidate);
+  const schemaIdExplicit =
+    Object.prototype.hasOwnProperty.call(detail, 'schemaId') ||
+    Object.prototype.hasOwnProperty.call(detail, 'schema_id');
   const normalized = {
     topic: typeof detail.topic === 'string' ? detail.topic.trim() : '',
     session: typeof detail.session === 'string' ? detail.session.trim() : '',
@@ -3150,6 +3185,8 @@ function normalizeConsumerRequestDetail(rawDetail) {
     groupId: typeof detail.groupId === 'string' ? detail.groupId.trim() : '',
     subjectProvided: Boolean(detail && detail.subjectProvided === true),
     partitionProvided: partitionExplicit,
+    schemaId: schemaIdText,
+    schemaIdProvided: Boolean(schemaIdExplicit && schemaIdText),
   };
 
   if (detail.partition !== undefined && detail.partition !== null) {
@@ -3312,6 +3349,26 @@ function resolveConsumerRequestDetail(rawDetail) {
     consumerState.groupId = normalized.groupId;
   }
 
+  if (!normalized.schemaId) {
+    const inferredSchemaId = normalizeSchemaIdValue(
+      resolveSchemaIdFromSources(
+        normalized,
+        CURRENT?.metadata,
+        CURRENT?.schema,
+        typeof consumerState.selectedSchemaId === 'string' && consumerState.selectedSchemaId
+          ? { schema_id: consumerState.selectedSchemaId }
+          : null
+      )
+    );
+    if (inferredSchemaId) {
+      normalized.schemaId = inferredSchemaId;
+    }
+  }
+
+  if (normalized.schemaId) {
+    consumerState.selectedSchemaId = normalized.schemaId;
+  }
+
   normalized.subjectProvided = Boolean(normalized.subjectProvided && normalized.subject);
   normalized.partitionProvided = Boolean(
     normalized.partitionProvided &&
@@ -3391,6 +3448,14 @@ function buildConsumerRequestPayload(detail) {
     }
     if (detail.groupId) {
       payload.group_id = detail.groupId;
+    }
+    if (detail.schemaId) {
+      const numericSchema = Number(detail.schemaId);
+      if (!Number.isNaN(numericSchema) && Number.isFinite(numericSchema)) {
+        payload.schema_id = Math.trunc(numericSchema);
+      } else {
+        payload.schema_id = detail.schemaId;
+      }
     }
   }
   return payload;
@@ -4075,10 +4140,6 @@ async function handleConsumerSubscribeEvent(event) {
       setStatus('Select a topic before subscribing.', 'err');
       return;
     }
-    if (!detail.session) {
-      setStatus('Connect to Schema Registry before subscribing.', 'err');
-      return;
-    }
     if (!API_ENDPOINTS.subscribe) {
       setStatus('Subscribe endpoint is unavailable.', 'err');
       return;
@@ -4128,6 +4189,12 @@ async function handleConsumerSubscribeEvent(event) {
     }
 
     if (body && typeof body === 'object') {
+      const schemaIdCandidate = normalizeSchemaIdValue(
+        body.schema_id ?? body.schemaId ?? body.schema?.metadata?.schema_id ?? null
+      );
+      if (schemaIdCandidate) {
+        consumerState.selectedSchemaId = schemaIdCandidate;
+      }
       const messageDetail = { ...body };
       messageDetail.requestSequence = requestSequence;
       if (messageDetail.topic === undefined && detail.topic) {
@@ -4181,10 +4248,6 @@ async function handleConsumerUnsubscribeEvent(event) {
       setStatus('No active subscription to cancel.', 'info');
       return;
     }
-    if (!detail.session) {
-      setStatus('Connect to Schema Registry before unsubscribing.', 'err');
-      return;
-    }
     if (!API_ENDPOINTS.unsubscribe) {
       setStatus('Unsubscribe endpoint is unavailable.', 'err');
       return;
@@ -4209,6 +4272,7 @@ async function handleConsumerUnsubscribeEvent(event) {
     consumerState.isAdvancing = false;
     consumerState.selectedTopic = topic;
     consumerState.selectedPartition = '';
+    consumerState.selectedSchemaId = '';
     consumerState.partitionManuallySelected = false;
     consumerState.canRequestNext = false;
     consumerState.awaitingNextRecord = false;
@@ -4274,10 +4338,6 @@ async function handleConsumerNextEvent(event) {
     }
     if (!topic) {
       setStatus('Select a topic before requesting the next message.', 'err');
-      return;
-    }
-    if (!detail.session) {
-      setStatus('Connect to Schema Registry before requesting the next message.', 'err');
       return;
     }
     if (!API_ENDPOINTS.next) {
@@ -4464,6 +4524,7 @@ consumerState = {
   subscribedTopic: '',
   selectedTopic: '',
   selectedPartition: '',
+  selectedSchemaId: '',
   partitionManuallySelected: false,
   groupId: '',
   canRequestNext: false,

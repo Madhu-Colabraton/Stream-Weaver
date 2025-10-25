@@ -1,9 +1,9 @@
 """Legacy topic helper module retained for import-time compatibility.
 
-The deterministic Topic Subject Mapping (TSM) pipeline now lives in
-``stream_weaver.apps.topic_mapping``. Accessing any of the old helper names
-raises a ``RuntimeError`` to make the deprecation explicit for downstream
-callers that still import this module.
+Topic Subject Mapping support has been removed from the application. Any
+downstream code importing ``stream_weaver.apps.topics`` should rely on the
+cached dictionaries in ``stream_weaver.core.sw_server_core`` instead of
+requesting the old helpers.
 """
 
 from __future__ import annotations
@@ -15,6 +15,6 @@ __all__: list[str] = []
 
 def __getattr__(attr: str) -> Any:  # pragma: no cover - defensive guard
     raise RuntimeError(
-        "stream_weaver.apps.topics has been removed; use "
-        "stream_weaver.apps.topic_mapping instead."
+        "stream_weaver.apps.topic_mapping has been removed; use the cached "
+        "topic and schema dictionaries instead."
     )
