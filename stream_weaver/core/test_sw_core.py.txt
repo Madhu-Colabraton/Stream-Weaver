@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+import os
+import glob
+import signal
+import sys
+import atexit
+import argparse
+import json
+import re
+import time
+import sw_server_core
+
+from sw_server_core import setup_global_shutdown_handler
+from sw_server_core import initialize_backend
+from sw_server_core import TopicsDictionary, SubjectsDictionary, TopicSubjectsMap, SubjectsSchemasMap, SchemasDictionary
+
+from collections import namedtuple
+from dataclasses import dataclass
+from typing import Any, ClassVar, Dict, List, Optional, Tuple, Union
+from confluent_kafka.admin import AdminClient
+from confluent_kafka.schema_registry import SchemaRegistryClient
+
+def parse_args():
+    parser = argparse.ArgumentParser( description="Stream-weaver command line parser utility")
+    # Optional flags
+    parser.add_argument("-d", "--debug", action="store_true", help="Enable debug mode")
+    parser.add_argument("-g", "--http-debug", action="store_true", help="Enable HTTP debug logs")
+    # Options expecting parameters
+    parser.add_argument("-c", "--cache-dirpath", metavar="DIR", help="Path to cache directory")
+    parser.add_argument("-p", "--client-properties", metavar="PROPERTIES", help="Path to client properties file", required=True)
+    args = parser.parse_args()
+    return args
+
+def check_required_modules():
+    required_modules = [
+        'confluent_kafka',
+        'flask', 
+        'json',
+        'dataclasses',
+        'typing',
+        'os',
+        'glob',
+        'signal',
+        'sys',
+        'atexit',
+        'argparse',
+        're',
+        'time',
+        'collections'
+    ]
+    missing_modules = []
+    
+    for module in required_modules:
+        try:
+            __import__(module)
+        except ImportError:
+            missing_modules.append(module)
+    if missing_modules:
+        print(f"❌ Missing required modules: {missing_modules}")
+        print("Please install with: pip install " + " ".join(missing_modules))
+        sys.exit(2) 
+    return 
+
+def main():
+    args = parse_args()
+    check_required_modules()
+    http_debug = args.http_debug
+    debug_mode = args.debug
+    
+    try:
+        print(f"Initializing Backend .......... ")
+        start = time.perf_counter()
+        setup_global_shutdown_handler()
+        initialize_backend(args.client_properties, args.cache_dirpath)
+        end = time.perf_counter()
+        print(f"✅ Backend initialized successfully ... in {end - start:.6f} seconds")
+    except Exception as e:
+        print(f"❌ Backend initialization failed: {e}")
+        sys.exit(2)
+
+    try:
+        # Start Flask or your application ...... here .....
+        print("🚀 Application running. Press CTRL-C to shutdown gracefully.")
+
+        # NOTE: Code Instructions for schema-registry-viewer kafka-producer kafka-consumer apps
+        #       Front-end should only use TopicsDictionary, SubjectsDictionary, TopicSubjectsMap, SubjectsSchemasMap and SchemasDictionary
+        #       All necessary information for proper fucnctioning of front-end is supported by these FIVE dataclasses
+        #       There is no need to maintain separate SchemaRegistryClient() or AdminClient() instances.
+
+        # NOTE: Input parameters in the below code is for reference, they have to be replaced as specified in NOTE sections
+
+        # NOTE: Use TopicsDictionary.get_all() to fill up topics drop-down in Kafka-Producer app and Kafka-Consumer app
+        #       From response - Use "id" field as Identifier and "topic_name" field as Display label in topics drop-down
+        #       IMPORTANT: This activity has to happen onPageLoad(), there will not be any triggers to perform this operation
+        TD = TopicsDictionary.get_all() 
+        print(f"\n### TopicsDictionary.get_all():")
+        print(f"{TD}")
+        print(f"### TopicsDictionary.get_topic({TD[0].id}) ==> {TopicsDictionary.get_topic(TD[0].id)}")
+        print(f"### TopicsDictionary.get_topic_name({TD[0].id}) ==> {TopicsDictionary.get_topic_name(TD[0].id)}")
+        print(f"### TopicsDictionary.get_topic_id({TD[0].topic_name}) ==> {TopicsDictionary.get_topic_id(TD[0].topic_name)}")
+        print(f"### TopicsDictionary.get_topic_partitions_count_({TD[0].id}) ==> {TopicsDictionary.get_topic_partitions_count(TD[0].id)}")
+    
+        # NOTE: Use SubjectsDictionary.get_all() to fill up subjects drop-down in Kafka-Schema-Registry-Viewer app
+        #       From response - Use "id" field as Identifier and "subject_name" field as Display label in subjects drop-down
+        #       IMPORTANT: This activity has to happen onPageLoad(), there will not be any triggers to perform this operation
+        SD = SubjectsDictionary.get_all()
+        print(f"\n### SubjectsDictionary.get_all():")
+        print(f"{SD}")
+        print(f"### SubjectsDictionary.get_subject({SD[0].id}) ==> {SubjectsDictionary.get_subject(SD[0].id)}")
+        print(f"### SubjectsDictionary.get_subject_name({SD[0].id}) ==> {SubjectsDictionary.get_subject_name(SD[0].id)}")
+        print(f"### SubjectsDictionary.get_subject_id({SD[0].subject_name}) ==> {SubjectsDictionary.get_subject_id(SD[0].subject_name)}")
+    
+        # NOTE: Use TopicSubjectsMap.get_subjects_for_topic(id) to fill up subjects drop-down in Kafka-Producer app
+        #       "id" input parameter is the Identifier in the Topics drop-down list
+        #       Invoke this call, once the user selects the topic of interest to get associated subjects
+        #       From response - Use "id" field as Identifier and "subject_name" field as Display label in subjects drop-down
+        print(f"\n### TopicSubjectsMap.get_all() ==> {TopicSubjectsMap.get_all()}")
+        print(f"### TopicSubjectsMap.get_subjects_for_topic({TD[0].id}) ==> {TopicSubjectsMap.get_subjects_for_topic(TD[0].id)}")
+    
+        # NOTE: Use SubjectsSchemasMap.get_schemas_metadata_for_subject(id) to fill up schemas drop-down in Kafka-Producer app and Kafka-Schema-Registry-Viewer app
+        #       "id" input parameter is the Identifier in the subjects drop-down list
+        #       From response - Use "schema_id" (not "id") field as Identifier and 
+        #         "schema_name" field OR "schema_name"+"version" fields as Display label in schemas drop-down
+        #       All parameters for further processing are available in the response - schema meta data, cache_filename
+        print(f"\n### SubjectsSchemasMap.get_schemas_metadata_for_subject({SD[0].id}) ==> {SubjectsSchemasMap.get_schemas_metadata_for_subject(SD[0].id)}")
+
+        # NOTE: In Kafka-Producer app or Kafka-Schema-Registry-Viewer app, to get metadata of schema for a particular version
+        #       Use one of the below approaches
+        #       1. Temporarily cache the response of previously called SubjectsSchemasMap.get_schemas_metadata_for_subject(id)
+        #          From the cache, you have the required information
+        #          Temporary cache can be discard, when user selects a different subject.
+        #       2. Use SchemasDictionary.get_schema_metadata(schema_id) to get the required information
+        #          "schema_id" is the identifier of the selected schema_name in schemas drop-down
+        #          This identifier to tied to a specific version
+        #       3. Not so recommended approach is by using SubjectsSchemasMap.get_schema_metadata_for_subject_version(subject_id, version)
+        print(f"### SubjectsSchemasMap.get_schema_versions_for_subject({SD[0].id}) ==> {SubjectsSchemasMap.get_schema_versions_for_subject(SD[0].id)}") 
+        print(f"### SubjectsSchemasMap.get_schema_metadata_for_subject_version({SD[0].id},1) ==> {SubjectsSchemasMap.get_schema_metadata_for_subject_version(SD[0].id, 1)}")
+        print(f"### SubjectsSchemasMap.get_latest_schema_metadata_for_subject({SD[0].id}) ==> {SubjectsSchemasMap.get_latest_schema_metadata_for_subject(SD[0].id)}")
+
+        # NOTE: Use SubjectsSchemasMap.get_subjects_for_topic_and_schema(topic_id, schema_id) to fill up subjects drop-down in Kafka-Consumer app
+        #       "topic_id" input parameter is the topic selected in the Topics drop-down list for consumption 
+        #       "schema_id" input parameter is picked up from the incoming message
+        #       From response - Use "id" field as Identifier and "subject_name" field as Display label in subjects drop-down
+        #       IMPORTANT: subjects drop-down in this app, is read-only and NO actions are allowed
+        #       IMPORTANT: There is no concrete way to findout message coming on topic, belongs to specific subject.
+        #                  we might get more than one mapped subjects and some time zero mapped subjects
+        print(f"### SubjectsSchemasMap.get_subjects_for_topic_and_schema(15, 100005)==> {SubjectsSchemasMap.get_subjects_for_topic_and_schema(15, 100005)}")
+
+        # NOTE: Use SchemasDictionary.get_schema_metadata(schema_id) to fill up schemas drop-down in Kafka-Consumer app
+        #       "schema_id" input parameter is picked up from the incoming message
+        #       From response - Use "schema_id" (not "id") field as Identifier and 
+        #         "schema_name" field OR "schema_name"+"version" fields as Display label in schemas drop-down
+        #       All parameters for further processing are available in the response - schema meta data, cache_filename
+        #       IMPORTANT: schemas drop-down in this app, is read-only and NO actions are allowed
+        print(f"\n### SchemasDictionary.get_schema_metadata(100005) ==> {SchemasDictionary.get_schema_metadata(100005)}") 
+
+        # NOTE: Use SchemasDictionary.get_schema(schema_id) to get schema to populate tree pane 
+        #       "schema_id" is picked up from the incoming message in kafka-consumer app
+        #       "schema_id" is the identifier of the selected schema_name in schemas drop-down in schema-registry-viewer kafka-producer kafka-consumer apps
+        print(f"### SchemasDictionary.get_schema(100005) ==> {SchemasDictionary.get_schema(100005)}")
+
+    except KeyboardInterrupt:
+        print("\n KeyboardInterrupt received")
+    finally:
+        print("\n Application exiting....")
+
+if __name__ == "__main__":
+    main()
+
+'''
+OUTPUT DUMP OF THE PROGRAM FOR UNDERSTANDING AND USAGE
+
+Initializing Backend .......... 
+✅ Backend initialized successfully ... in 5.223262 seconds
+🚀 Application running. Press CTRL-C to shutdown gracefully.
+
+### TopicsDictionary.get_all():
+[TopicsDictionary(id=1, topic_name='phb.ingb.sora.payment.receipt', partitions_count=2), TopicsDictionary(id=2, topic_name='sn_PHGGRP_PHBNLD_PRIBAN_srv_MORISS_dom_LoanFulfillmentCase_ePFS', partitions_count=1), TopicsDictionary(id=3, topic_name='myVersionSample1', partitions_count=1), TopicsDictionary(id=4, topic_name='phb.de.sora.mortgage.receivable', partitions_count=2), TopicsDictionary(id=5, topic_name='phb.nl.sora.mortgage.receivable', partitions_count=2), TopicsDictionary(id=6, topic_name='com.example.schema.mega_root', partitions_count=1), TopicsDictionary(id=7, topic_name='phb.grp.core.receivable', partitions_count=2), TopicsDictionary(id=8, topic_name='phb.rabo.sora.payment.receipt', partitions_count=2), TopicsDictionary(id=9, topic_name='phb.grp.sensa.subledger.customer', partitions_count=2), TopicsDictionary(id=10, topic_name='phb.grp.sensa.ledger.account', partitions_count=2), TopicsDictionary(id=11, topic_name='phb.grp.sensa.ledger.entry', partitions_count=2), TopicsDictionary(id=12, topic_name='myVersionSample', partitions_count=1), TopicsDictionary(id=13, topic_name='phb.grp.core.receipt', partitions_count=2), TopicsDictionary(id=14, topic_name='phb.priban.savopn.core.partyref.PartyMasterEnvelope', partitions_count=1), TopicsDictionary(id=15, topic_name='phb.abna.sora.payment.receipt', partitions_count=2), TopicsDictionary(id=16, topic_name='TRNS-com.example.schema.mega_root', partitions_count=1), TopicsDictionary(id=17, topic_name='sn_PHGGRP_PHBNLD_PRIBAN_srv_SAVOPN_core_CommunicationManagement_NotificationRecord', partitions_count=1)]
+### TopicsDictionary.get_topic(1) ==> TopicsDictionary(id=1, topic_name='phb.ingb.sora.payment.receipt', partitions_count=2)
+### TopicsDictionary.get_topic_name(1) ==> phb.ingb.sora.payment.receipt
+### TopicsDictionary.get_topic_id(phb.ingb.sora.payment.receipt) ==> 1
+### TopicsDictionary.get_topic_partitions_count_(1) ==> 2
+
+### SubjectsDictionary.get_all():
+[SubjectsDictionary(id=1, subject_name='myVersionSample-value'), SubjectsDictionary(id=2, subject_name='phb.grp.sensa.ledger.entry-value'), SubjectsDictionary(id=3, subject_name='phb.de.sora.mortgage.receivable-value'), SubjectsDictionary(id=4, subject_name='myVersionSample1-value'), SubjectsDictionary(id=5, subject_name='sn_PHGGRP_PHBNLD_PRIBAN_srv_MORISS_dom_LoanFulfillmentCase_ePFS-value'), SubjectsDictionary(id=6, subject_name='phb.priban.savopn.core.partyref.PartyMasterEnvelope-key'), SubjectsDictionary(id=7, subject_name='phb.grp.core.receipt-value'), SubjectsDictionary(id=8, subject_name='phb.grp.sensa.subledger.customer-value'), SubjectsDictionary(id=9, subject_name='sn_PHGGRP_PHBNLD_PRIBAN_srv_SAVOPN_core_CommunicationManagement_NotificationRecord-value'), SubjectsDictionary(id=10, subject_name='phb.nl.sora.mortgage.receivable-value'), SubjectsDictionary(id=11, subject_name='phb.grp.core.receivable-value'), SubjectsDictionary(id=12, subject_name='MySampleVersion2'), SubjectsDictionary(id=13, subject_name='sn_PHGGRP_PHBNLD_PRIBAN_srv_SAVOPN_core_CommunicationManagement_NotificationRecord-key'), SubjectsDictionary(id=14, subject_name='com.example.schema.mega_root'), SubjectsDictionary(id=15, subject_name='phb.grp.sensa.ledger.account-value'), SubjectsDictionary(id=16, subject_name='phb.priban.savopn.core.partyrel.RelationshipRecordEnvelope')]
+### SubjectsDictionary.get_subject(1) ==> SubjectsDictionary(id=1, subject_name='myVersionSample-value')
+### SubjectsDictionary.get_subject_name(1) ==> myVersionSample-value
+### SubjectsDictionary.get_subject_id(myVersionSample-value) ==> 1
+
+### TopicSubjectsMap.get_all() ==> [{'topic_id': 2, 'subject_id': 5, 'strategy': 'TNS'}, {'topic_id': 3, 'subject_id': 4, 'strategy': 'TNS'}, {'topic_id': 4, 'subject_id': 3, 'strategy': 'TNS'}, {'topic_id': 5, 'subject_id': 10, 'strategy': 'TNS'}, {'topic_id': 6, 'subject_id': 14, 'strategy': 'RNS'}, {'topic_id': 7, 'subject_id': 11, 'strategy': 'TNS'}, {'topic_id': 9, 'subject_id': 8, 'strategy': 'TNS'}, {'topic_id': 10, 'subject_id': 15, 'strategy': 'TNS'}, {'topic_id': 11, 'subject_id': 2, 'strategy': 'TNS'}, {'topic_id': 12, 'subject_id': 1, 'strategy': 'TNS'}, {'topic_id': 13, 'subject_id': 7, 'strategy': 'TNS'}, {'topic_id': 16, 'subject_id': 14, 'strategy': 'TRNS'}, {'topic_id': 17, 'subject_id': 9, 'strategy': 'TNS'}, {'topic_id': 1, 'subject_id': 12, 'strategy': 'NNS'}, {'topic_id': 1, 'subject_id': 16, 'strategy': 'NNS'}, {'topic_id': 8, 'subject_id': 12, 'strategy': 'NNS'}, {'topic_id': 8, 'subject_id': 16, 'strategy': 'NNS'}, {'topic_id': 14, 'subject_id': 12, 'strategy': 'NNS'}, {'topic_id': 14, 'subject_id': 16, 'strategy': 'NNS'}, {'topic_id': 15, 'subject_id': 12, 'strategy': 'NNS'}, {'topic_id': 15, 'subject_id': 16, 'strategy': 'NNS'}]
+### TopicSubjectsMap.get_subjects_for_topic(1) ==> [SubjectsDictionary(id=12, subject_name='MySampleVersion2'), SubjectsDictionary(id=16, subject_name='phb.priban.savopn.core.partyrel.RelationshipRecordEnvelope')]
+
+### SubjectsSchemasMap.get_schemas_metadata_for_subject(1) ==> [SchemasDictionary(id=1, schema_id=100004, version=3, schema_name='com.example.schema.myVersionSample', schema_type='AVRO', cache_filename='/tmp/tmpSchCache/100004.AVRO.sch_cache'), SchemasDictionary(id=2, schema_id=100003, version=2, schema_name='com.example.schema.myVersionSample', schema_type='AVRO', cache_filename='/tmp/tmpSchCache/100003.AVRO.sch_cache'), SchemasDictionary(id=3, schema_id=100002, version=1, schema_name='com.example.schema.myVersionSample', schema_type='AVRO', cache_filename='/tmp/tmpSchCache/100002.AVRO.sch_cache')]
+### SubjectsSchemasMap.get_schema_versions_for_subject(1) ==> [3, 2, 1]
+### SubjectsSchemasMap.get_schema_metadata_for_subject_version(1,1) ==> SchemasDictionary(id=3, schema_id=100002, version=1, schema_name='com.example.schema.myVersionSample', schema_type='AVRO', cache_filename='/tmp/tmpSchCache/100002.AVRO.sch_cache')
+### SubjectsSchemasMap.get_latest_schema_metadata_for_subject(1) ==> SchemasDictionary(id=1, schema_id=100004, version=3, schema_name='com.example.schema.myVersionSample', schema_type='AVRO', cache_filename='/tmp/tmpSchCache/100004.AVRO.sch_cache')
+### SubjectsSchemasMap.get_subjects_for_topic_and_schema(15, 100005)==> [SubjectsDictionary(id=16, subject_name='phb.priban.savopn.core.partyrel.RelationshipRecordEnvelope')]
+
+### SchemasDictionary.get_schema_metadata(100005) ==> SchemasDictionary(id=5, schema_id=100005, version=1, schema_name='phb.priban.savopn.core.partyrel.RelationshipRecordEnvelope', schema_type='AVRO', cache_filename='/tmp/tmpSchCache/100005.AVRO.sch_cache')
+### SchemasDictionary.get_schema(100005) ==> {"type":"record","name":"RelationshipRecordEnvelope","namespace":"phb.priban.savopn.core.partyrel","doc":"SENSA RA v5.0 trial-lite canonical event (header + minimal payload).","fields":[{"name":"header","type":{"type":"record","name":"ApplicationHeader","doc":"Trial-friendly SENSA header (lite). ISO 8601 UTC timestamps; ISO 3166-1 alpha-2 for countries; CRUDA action.","fields":[{"name":"eventId","type":"string"},{"name":"action","type":{"type":"enum","name":"CRUDA","symbols":["CREATE","READ","UPDATE","DELETE","ARCHIVE"]}},{"name":"eventTime","type":"string"},{"name":"producer","type":"string"},{"name":"schemaVersion","type":"string"},{"name":"correlationId","type":"string"},{"name":"causationId","type":["null","string"],"default":null},{"name":"dmGeoTag","type":{"type":"record","name":"DMGeoTag","fields":[{"name":"group","type":"string"},{"name":"businessUnit","type":"string"},{"name":"businessLine","type":"string"},{"name":"service","type":"string"},{"name":"catalogItem","type":"string"},{"name":"jurisdictions","type":{"type":"array","items":"string"}}]}}]}},{"name":"payload","type":{"type":"record","name":"RelationshipRecord","doc":"Trial-lite payload for RelationshipRecord (minimum fields for learning).","fields":[{"name":"relationshipId","type":"string"},{"name":"partyId","type":"string"},{"name":"counterpartyId","type":"string"},{"name":"relationshipType","type":"string"}]}}]}
+
+ Application exiting....
+SRClient cleanup completed
+'''
