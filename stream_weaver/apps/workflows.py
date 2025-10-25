@@ -22,6 +22,11 @@ from stream_weaver.core import (
     SchemaSource,
     SchemaWorkflow,
 )
+from stream_weaver.core.sw_server_core import (
+    SchemasDictionary,
+    SubjectsDictionary,
+    SubjectsSchemasMap,
+)
 from stream_weaver.core.types import WorkflowLoadResult
 
 from .registry import (
@@ -227,17 +232,100 @@ def _encode_avro_with_schema_id(
 
 
 class RegistryWorkflow(SchemaWorkflow):
-    """Workflow that fetches schemas from a live Schema Registry."""
+    """Workflow that fetches schemas from the cache or a live Schema Registry."""
 
     def __init__(self, session_store: SchemaRegistrySessionStore | None = None):
         super().__init__()
         self.session_store = session_store or SESSION_STORE
 
+    def _load_from_cache(
+        self, metadata: Dict[str, Any]
+    ) -> tuple[SchemaSource, Dict[str, Any]] | None:
+        schema_entry = None
+        schema_text: str | None = None
+
+        schema_id = _extract_schema_id(metadata)
+        subject_name = metadata.get("subject")
+        version_hint = metadata.get("version")
+
+        version_number: int | None = None
+        if version_hint is not None:
+            try:
+                version_number = int(version_hint)
+            except (TypeError, ValueError) as exc:
+                raise FetchError("Invalid schema version specified.") from exc
+
+        if schema_id is not None:
+            try:
+                schema_entry = SchemasDictionary.get_schema_metadata(schema_id)
+            except KeyError as exc:
+                raise FetchError(f"Schema id {schema_id} is unavailable.") from exc
+        elif subject_name:
+            try:
+                subject_id = SubjectsDictionary.get_subject_id(subject_name)
+            except KeyError as exc:
+                raise FetchError(f"Unknown subject '{subject_name}'.") from exc
+
+            try:
+                if version_number is None:
+                    schema_entry = (
+                        SubjectsSchemasMap.get_latest_schema_metadata_for_subject(
+                            subject_id
+                        )
+                    )
+                else:
+                    schema_entry = (
+                        SubjectsSchemasMap.get_schema_metadata_for_subject_version(
+                            subject_id, version_number
+                        )
+                    )
+            except KeyError as exc:
+                raise FetchError(
+                    f"Schema metadata for subject '{subject_name}' is unavailable."
+                ) from exc
+
+        if schema_entry is None:
+            return None
+
+        try:
+            schema_text = SchemasDictionary.get_schema(schema_entry.schema_id)
+        except KeyError as exc:
+            raise FetchError(
+                f"Cached schema text for id {schema_entry.schema_id} is unavailable."
+            ) from exc
+
+        subjects = SubjectsSchemasMap.get_subjects_for_schema(schema_entry.schema_id)
+        enriched_metadata: Dict[str, Any] = dict(metadata)
+        if subjects:
+            enriched_metadata.setdefault("subjects", [s.subject_name for s in subjects])
+            if not subject_name:
+                enriched_metadata["subject"] = subjects[0].subject_name
+                enriched_metadata["subject_id"] = subjects[0].id
+            else:
+                for entry in subjects:
+                    if entry.subject_name == subject_name:
+                        enriched_metadata.setdefault("subject_id", entry.id)
+                        break
+
+        enriched_metadata["schema_id"] = schema_entry.schema_id
+        enriched_metadata["version"] = schema_entry.version
+        enriched_metadata["schema_type"] = schema_entry.schema_type
+        enriched_metadata["name"] = schema_entry.schema_name
+
+        inline_source = SchemaSource(inline=schema_text, metadata=enriched_metadata)
+        return inline_source, enriched_metadata
+
     def load(self, source: SchemaSource) -> WorkflowLoadResult:
         metadata = dict(source.metadata or {})
-        subject = metadata.get("subject")
         session_id = metadata.get("session")
-        version = metadata.get("version")
+        subject = metadata.get("subject")
+
+        cached = self._load_from_cache(metadata)
+        if cached is not None:
+            inline_source, enriched_metadata = cached
+            result = super().load(inline_source)
+            result.metadata.update(enriched_metadata)
+            return result
 
         if subject and session_id:
             try:
@@ -249,7 +337,7 @@ class RegistryWorkflow(SchemaWorkflow):
 
             try:
                 schema_text, registry_info = session.get_schema_text(
-                    subject, version=version
+                    subject, version=metadata.get("version")
                 )
             except SchemaRegistryNotFound as exc:
                 raise FetchError(str(exc)) from exc
