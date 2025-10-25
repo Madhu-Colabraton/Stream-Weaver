@@ -20,7 +20,6 @@ from server.validate_export import _normalize_avro_preview_types
 from stream_weaver.core import FetchError, FieldValidationError, SchemaProcessingError
 
 from .json_utils import json_safe_data
-from .kafka_registry_schema_viewer import load_client_properties_payload
 from .registry import (
     SESSION_STORE,
     SchemaRegistryConfigError,
@@ -39,6 +38,31 @@ workflow = ProducerWorkflow(session_store=SESSION_STORE)
 logger = logging.getLogger(__name__)
 
 bind_session_store = create_session_store_binder(globals())
+
+
+def load_client_properties_payload() -> str:
+    file_storage = request.files.get("file")
+    if file_storage:
+        raw_bytes = file_storage.read()
+        if not raw_bytes:
+            raise SchemaRegistryConfigError(
+                "Uploaded client properties file was empty."
+            )
+        try:
+            return raw_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise SchemaRegistryConfigError(
+                "Client properties file must be UTF-8 encoded."
+            ) from exc
+
+    json_payload = request.get_json(silent=True) or {}
+    properties_text = json_payload.get("properties")
+    if isinstance(properties_text, str) and properties_text.strip():
+        return properties_text
+
+    raise SchemaRegistryConfigError(
+        "Upload a client properties file using 'file' or provide a 'properties' string."
+    )
 
 
 def _normalise_json_field(value: Any) -> Any:
