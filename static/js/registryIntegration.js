@@ -2288,11 +2288,12 @@
           }
           return null;
         })();
-        const subjects = subjectCatalog && subjectCatalog.length > 0
-          ? subjectCatalog
-          : Array.isArray(payload.subjects)
-            ? payload.subjects
-            : [];
+        const subjects =
+          subjectCatalog && subjectCatalog.length > 0
+            ? subjectCatalog
+            : Array.isArray(payload.subjects)
+              ? payload.subjects
+              : [];
         let bundlePayload = (() => {
           if (!payload || typeof payload !== 'object') return null;
           const direct = payload.topic_bundle ?? payload.topicBundle;
@@ -2432,26 +2433,21 @@
           return;
         }
         if (typeof subject === 'object') {
-          const rawId =
-            Object.prototype.hasOwnProperty.call(subject, 'id')
-              ? subject.id
-              : Object.prototype.hasOwnProperty.call(subject, 'subject_id')
-                ? subject.subject_id
-                : Object.prototype.hasOwnProperty.call(subject, 'subjectId')
-                  ? subject.subjectId
-                  : null;
-          const idValue =
-            rawId !== null && rawId !== undefined
-              ? String(rawId).trim()
-              : '';
-          const rawName =
-            Object.prototype.hasOwnProperty.call(subject, 'name')
-              ? subject.name
-              : Object.prototype.hasOwnProperty.call(subject, 'subject_name')
-                ? subject.subject_name
-                : Object.prototype.hasOwnProperty.call(subject, 'subjectName')
-                  ? subject.subjectName
-                  : '';
+          const rawId = Object.prototype.hasOwnProperty.call(subject, 'id')
+            ? subject.id
+            : Object.prototype.hasOwnProperty.call(subject, 'subject_id')
+              ? subject.subject_id
+              : Object.prototype.hasOwnProperty.call(subject, 'subjectId')
+                ? subject.subjectId
+                : null;
+          const idValue = rawId !== null && rawId !== undefined ? String(rawId).trim() : '';
+          const rawName = Object.prototype.hasOwnProperty.call(subject, 'name')
+            ? subject.name
+            : Object.prototype.hasOwnProperty.call(subject, 'subject_name')
+              ? subject.subject_name
+              : Object.prototype.hasOwnProperty.call(subject, 'subjectName')
+                ? subject.subjectName
+                : '';
           const nameValue = typeof rawName === 'string' ? rawName.trim() : '';
           rememberRecord({ id: idValue, name: nameValue });
         }
@@ -2626,8 +2622,7 @@
           return;
         }
 
-        const catalogSubjects =
-          data && Array.isArray(data.catalog) ? data.catalog : null;
+        const catalogSubjects = data && Array.isArray(data.catalog) ? data.catalog : null;
         if (catalogSubjects && catalogSubjects.length > 0) {
           populateRegistrySubjects(catalogSubjects);
           return;
@@ -2749,14 +2744,14 @@
     async function loadRegistrySubject(subject, version) {
       if (!subject) {
         clearUI();
-      if (!CURRENT?.kind) {
-        setStatus('Select a subject to load its schema.', 'info');
+        if (!CURRENT?.kind) {
+          setStatus('Select a subject to load its schema.', 'info');
+        }
+        resetRegistrySchemaSelect();
+        safeRegistryState.selectedSubject = '';
+        safeRegistryState.selectedSubjectId = '';
+        return { ok: false };
       }
-      resetRegistrySchemaSelect();
-      safeRegistryState.selectedSubject = '';
-      safeRegistryState.selectedSubjectId = '';
-      return { ok: false };
-    }
 
       if (!hasRegistrySession() && !isRegistryViewer) {
         setStatus('Connect to the Schema Registry before selecting a subject.', 'err');
@@ -2893,15 +2888,12 @@
                 : null;
           const subjectName =
             (selectedOption?.dataset &&
-            typeof selectedOption.dataset.name === 'string' &&
-            selectedOption.dataset.name.trim()) ||
-            (selectedOption?.dataset &&
-            typeof selectedOption.dataset.subjectName === 'string'
+              typeof selectedOption.dataset.name === 'string' &&
+              selectedOption.dataset.name.trim()) ||
+            (selectedOption?.dataset && typeof selectedOption.dataset.subjectName === 'string'
               ? selectedOption.dataset.subjectName.trim()
               : '') ||
-            (selectedOption && selectedOption.textContent
-              ? selectedOption.textContent.trim()
-              : '');
+            (selectedOption && selectedOption.textContent ? selectedOption.textContent.trim() : '');
 
           safeRegistryState.selectedSubjectId = subjectId;
           safeRegistryState.selectedSubject = subjectName;
