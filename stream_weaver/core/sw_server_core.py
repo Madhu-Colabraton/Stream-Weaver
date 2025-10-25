@@ -503,7 +503,7 @@ def get_schema_name(schema_str: str) -> Optional[str]:
                 return f"{pkg}.{msg}" if pkg else msg
         except Exception:
             pass
-    return None
+    return "Unknown"
 
 
 def read_schema(filename: str):
@@ -682,10 +682,23 @@ def build_sr_conf_from_props(props):
         or props.get("basic.auth.user.info")
         or props.get("schema.registry.basic.auth")
     )
-    conf["max.retries"] = props.get("max.retries") or 5
-    conf["retries.wait.ms"] = props.get("retries.wait.ms") or 2000
-    conf["retries.max.wait.ms"] = props.get("retries.max.wait.ms") or 30000
-    conf["cache.capacity"] = 2000
+    defaults = {
+        "max.retries": 5,
+        "retries.wait.ms": 2000,
+        "retries.max.wait.ms": 30000,
+        "cache.capacity": 2000,
+    }
+    conf.update(defaults)
+    # Override with props if they exist and are valid
+    for key in defaults.keys():
+        value = props.get(key)
+        if value is not None:
+            try:
+                conf[key] = int(value)
+            except (ValueError, TypeError):
+                print(
+                    f"Warning: Invalid value for {key}: '{value}', using default: {defaults[key]}"
+                )
     return conf
 
 
