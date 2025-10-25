@@ -90,7 +90,9 @@
         <select id="registrySubject" disabled>
           <option value="" selected disabled>Connect to list subjects…</option>
           {% for subject in subjects %}
-          <option value="{{ subject }}">{{ subject }}</option>
+          <option value="{{ subject.id }}" data-name="{{ subject.name }}">
+            {{ subject.name }}
+          </option>
           {% endfor %}
         </select>
         <span class="bar-label">Schemas:</span>

@@ -78,11 +78,11 @@ def index():
     )
     if schema_endpoint.endswith("/0"):
         schema_endpoint = schema_endpoint[:-2]
-    subjects = [subject.subject_name for subject in SubjectsDictionary.get_all()]
+    subject_catalog = _serialise_subjects(SubjectsDictionary.get_all())
     return render_template(
         "apps/kafka_registry_schema_viewer.html",
         app_title="Stream-Weaver Kafka-Schema-Registry-Viewer",
-        subjects=subjects,
+        subjects=subject_catalog,
         schema_endpoint=schema_endpoint,
     )
 
@@ -123,12 +123,14 @@ def create_session():
         "mode": "cache",
     }
 
-    subjects = SubjectsDictionary.get_subject_names()
+    subject_catalog = _serialise_subjects(SubjectsDictionary.get_all())
+    subjects = [entry["name"] for entry in subject_catalog]
     topic_bundle = build_topic_bundle_payload()
 
     response_payload = {
         "session": session_payload,
         "subjects": subjects,
+        "subjects_catalog": subject_catalog,
         "topic_bundle": topic_bundle,
     }
 

@@ -82,15 +82,94 @@
     if (!Array.isArray(safeRegistryState.availableSubjects)) {
       safeRegistryState.availableSubjects = [];
     }
+    if (!Array.isArray(safeRegistryState.availableSubjectIds)) {
+      safeRegistryState.availableSubjectIds = [];
+    }
+    if (!(safeRegistryState.subjectCatalogById instanceof Map)) {
+      safeRegistryState.subjectCatalogById = new Map();
+    }
+    if (!(safeRegistryState.subjectIdByName instanceof Map)) {
+      safeRegistryState.subjectIdByName = new Map();
+    }
+    if (
+      typeof safeRegistryState.selectedSubjectId !== 'string' &&
+      typeof safeRegistryState.selectedSubjectId !== 'number'
+    ) {
+      safeRegistryState.selectedSubjectId = '';
+    }
+    if (typeof safeRegistryState.selectedSubjectId === 'number') {
+      safeRegistryState.selectedSubjectId = String(safeRegistryState.selectedSubjectId);
+    }
 
-    const initialRegistrySubjects = (() => {
+    const initialRegistrySubjectRecords = (() => {
       if (!registrySubjectSelect) return [];
       const options = Array.from(registrySubjectSelect.options || []);
-      const values = options
-        .map((opt) => (opt && typeof opt.value === 'string' ? opt.value.trim() : ''))
-        .filter((value) => value.length > 0);
-      return Array.from(new Set(values));
+      const seen = new Set();
+      const records = [];
+      options.forEach((opt) => {
+        if (!opt || typeof opt.value !== 'string') {
+          return;
+        }
+        const value = opt.value.trim();
+        if (!value) {
+          return;
+        }
+        if (opt.disabled && opt.getAttribute('disabled') !== null) {
+          // Skip placeholder options that are disabled and empty.
+          return;
+        }
+        const labelSource =
+          (opt.dataset && typeof opt.dataset.name === 'string' && opt.dataset.name.trim()) ||
+          (opt.dataset && typeof opt.dataset.subjectName === 'string'
+            ? opt.dataset.subjectName.trim()
+            : '') ||
+          (opt.textContent || '').trim();
+        const record = {
+          id: value,
+          name: labelSource,
+        };
+        const key = value || labelSource;
+        if (!key || seen.has(key)) {
+          return;
+        }
+        seen.add(key);
+        records.push(record);
+      });
+      return records;
     })();
+
+    const initialRegistrySubjects = initialRegistrySubjectRecords
+      .map((record) => {
+        if (!record) return '';
+        if (typeof record.name === 'string' && record.name.trim()) {
+          return record.name.trim();
+        }
+        return typeof record.id === 'string' ? record.id.trim() : '';
+      })
+      .filter((value) => value.length > 0);
+
+    if (initialRegistrySubjectRecords.length > 0) {
+      const idToName =
+        safeRegistryState.subjectCatalogById instanceof Map
+          ? safeRegistryState.subjectCatalogById
+          : new Map();
+      const nameToId =
+        safeRegistryState.subjectIdByName instanceof Map
+          ? safeRegistryState.subjectIdByName
+          : new Map();
+      initialRegistrySubjectRecords.forEach(({ id, name }) => {
+        const idKey = typeof id === 'string' ? id.trim() : '';
+        const nameValue = typeof name === 'string' ? name.trim() : '';
+        if (idKey) {
+          idToName.set(idKey, nameValue || idKey);
+        }
+        if (nameValue) {
+          nameToId.set(nameValue, idKey);
+        }
+      });
+      safeRegistryState.subjectCatalogById = idToName;
+      safeRegistryState.subjectIdByName = nameToId;
+    }
 
     let registrySubjectFilterInput = null;
 
@@ -1036,6 +1115,7 @@
       safeRegistryState.clientProperties = {};
       safeRegistryState.subjectManuallySelected = false;
       safeRegistryState.selectedSubject = '';
+      safeRegistryState.selectedSubjectId = '';
       safeRegistryState.selectedVersion = '';
       safeRegistryState.availableVersions = [];
       safeRegistryState.versionDetails = [];
@@ -1906,6 +1986,10 @@
         typeof safeRegistryState.selectedSubject === 'string'
           ? safeRegistryState.selectedSubject.trim()
           : '';
+      const subjectIdLookup =
+        safeRegistryState.subjectIdByName instanceof Map
+          ? safeRegistryState.subjectIdByName
+          : new Map();
 
       populateRegistrySubjects(subjectList, {
         allowWhenInactive: true,
@@ -1921,10 +2005,13 @@
 
       if (registrySubjectSelect) {
         if (targetSubject) {
+          const targetId = subjectIdLookup.get(targetSubject) || '';
+          const desiredValue = targetId ? String(targetId) : targetSubject;
           const alreadySelected =
-            registrySubjectSelect.value === targetSubject && previousSubject === targetSubject;
-          registrySubjectSelect.value = targetSubject;
+            registrySubjectSelect.value === desiredValue && previousSubject === targetSubject;
+          registrySubjectSelect.value = desiredValue;
           safeRegistryState.selectedSubject = targetSubject;
+          safeRegistryState.selectedSubjectId = targetId ? String(targetId) : desiredValue;
           safeRegistryState.subjectManuallySelected = false;
           if (!alreadySelected) {
             const changeEvent = new Event('change', { bubbles: true });
@@ -1932,6 +2019,7 @@
           }
         } else {
           registrySubjectSelect.value = '';
+          safeRegistryState.selectedSubjectId = '';
         }
       }
 
@@ -2115,6 +2203,7 @@
       clearUI();
       resetRegistrySchemaSelect();
       safeRegistryState.selectedSubject = '';
+      safeRegistryState.selectedSubjectId = '';
       if (usesKafkaWorkflow) {
         resetKafkaTopicSuggestions({ clearInput: true });
       }
@@ -2190,7 +2279,20 @@
         }
 
         const session = payload && typeof payload.session === 'object' ? payload.session : null;
-        const subjects = Array.isArray(payload.subjects) ? payload.subjects : [];
+        const subjectCatalog = (() => {
+          if (Array.isArray(payload.subjects_catalog)) {
+            return payload.subjects_catalog;
+          }
+          if (Array.isArray(payload.subject_catalog)) {
+            return payload.subject_catalog;
+          }
+          return null;
+        })();
+        const subjects = subjectCatalog && subjectCatalog.length > 0
+          ? subjectCatalog
+          : Array.isArray(payload.subjects)
+            ? payload.subjects
+            : [];
         let bundlePayload = (() => {
           if (!payload || typeof payload !== 'object') return null;
           const direct = payload.topic_bundle ?? payload.topicBundle;
@@ -2295,14 +2397,103 @@
       ensureRegistrySubjectFilter();
       const previous = registrySubjectSelect.value;
       const rawSubjects = Array.isArray(subjects) ? subjects.slice() : [];
-      const unique = Array.from(
-        new Set(
-          rawSubjects
-            .map((subject) => (typeof subject === 'string' ? subject.trim() : ''))
-            .filter((name) => name.length > 0)
-        )
-      ).sort((a, b) => a.localeCompare(b));
-      const subjectNames = unique.slice();
+      const labelToRecord = new Map();
+
+      const rememberRecord = (record) => {
+        if (!record) return;
+        const idValue = typeof record.id === 'string' ? record.id.trim() : '';
+        const nameValue = typeof record.name === 'string' ? record.name.trim() : '';
+        const label = nameValue || idValue;
+        if (!label || labelToRecord.has(label)) {
+          return;
+        }
+        labelToRecord.set(label, {
+          id: idValue,
+          name: nameValue,
+          label,
+        });
+      };
+
+      rawSubjects.forEach((subject) => {
+        if (!subject) return;
+        if (typeof subject === 'string') {
+          const nameValue = subject.trim();
+          if (!nameValue) {
+            return;
+          }
+          const idLookup =
+            safeRegistryState.subjectIdByName instanceof Map
+              ? safeRegistryState.subjectIdByName.get(nameValue)
+              : '';
+          rememberRecord({
+            id: idLookup ? String(idLookup) : '',
+            name: nameValue,
+          });
+          return;
+        }
+        if (typeof subject === 'object') {
+          const rawId =
+            Object.prototype.hasOwnProperty.call(subject, 'id')
+              ? subject.id
+              : Object.prototype.hasOwnProperty.call(subject, 'subject_id')
+                ? subject.subject_id
+                : Object.prototype.hasOwnProperty.call(subject, 'subjectId')
+                  ? subject.subjectId
+                  : null;
+          const idValue =
+            rawId !== null && rawId !== undefined
+              ? String(rawId).trim()
+              : '';
+          const rawName =
+            Object.prototype.hasOwnProperty.call(subject, 'name')
+              ? subject.name
+              : Object.prototype.hasOwnProperty.call(subject, 'subject_name')
+                ? subject.subject_name
+                : Object.prototype.hasOwnProperty.call(subject, 'subjectName')
+                  ? subject.subjectName
+                  : '';
+          const nameValue = typeof rawName === 'string' ? rawName.trim() : '';
+          rememberRecord({ id: idValue, name: nameValue });
+        }
+      });
+
+      const uniqueRecords = Array.from(labelToRecord.values()).sort((a, b) =>
+        a.label.localeCompare(b.label)
+      );
+      const subjectNames = uniqueRecords.map((record) => record.label);
+
+      if (uniqueRecords.length > 0) {
+        const nameToId =
+          safeRegistryState.subjectIdByName instanceof Map
+            ? safeRegistryState.subjectIdByName
+            : new Map();
+        uniqueRecords.forEach((record) => {
+          if (record.name) {
+            nameToId.set(record.name, record.id || nameToId.get(record.name) || '');
+          }
+        });
+        safeRegistryState.subjectIdByName = nameToId;
+
+        const idToName =
+          safeRegistryState.subjectCatalogById instanceof Map
+            ? safeRegistryState.subjectCatalogById
+            : new Map();
+        uniqueRecords.forEach((record) => {
+          if (record.id) {
+            idToName.set(record.id, record.name || record.label);
+          }
+        });
+        safeRegistryState.subjectCatalogById = idToName;
+        safeRegistryState.availableSubjectIds = uniqueRecords
+          .map((record) => record.id)
+          .filter((id) => typeof id === 'string' && id.length > 0);
+      } else {
+        safeRegistryState.availableSubjectIds = [];
+      }
+
+      safeRegistryState.availableSubjects = uniqueRecords
+        .map((record) => record.name || record.label)
+        .filter((label) => label.length > 0);
 
       const sessionActive = hasRegistrySession();
       const allowWhenInactive = Boolean(options && options.allowWhenInactive);
@@ -2311,14 +2502,12 @@
       const allowInactiveSelection = canShowInactive && isRegistryViewer;
       const showInactiveSubjects = canShowInactive && !isRegistryViewer;
 
-      safeRegistryState.availableSubjects = unique.slice();
-
       registrySubjectSelect.innerHTML = '';
       const placeholder = document.createElement('option');
       placeholder.value = '';
       placeholder.disabled = true;
       placeholder.selected = true;
-      if (subjectNames.length === 0) {
+      if (uniqueRecords.length === 0) {
         placeholder.textContent = 'No subjects available';
       } else if (sessionActive || allowInactiveSelection) {
         placeholder.textContent = 'Select subject';
@@ -2328,17 +2517,26 @@
       registrySubjectSelect.appendChild(placeholder);
 
       let matched = '';
+      let matchedRecord = null;
       if (sessionActive || showInactiveSubjects || allowInactiveSelection) {
-        subjectNames.forEach((subject) => {
+        uniqueRecords.forEach((record) => {
           const opt = document.createElement('option');
-          opt.value = subject;
-          opt.textContent = subject;
+          const optionValue = record.id || record.label;
+          opt.value = optionValue;
+          opt.textContent = record.label;
+          if (record.name) {
+            opt.dataset.name = record.name;
+          }
+          if (record.id) {
+            opt.dataset.subjectId = record.id;
+          }
           if (showInactiveSubjects) {
             opt.disabled = true;
           }
           registrySubjectSelect.appendChild(opt);
-          if (!matched && subject === previous) {
-            matched = subject;
+          if (!matched && optionValue === previous) {
+            matched = optionValue;
+            matchedRecord = record;
           }
         });
       }
@@ -2349,7 +2547,7 @@
       }
 
       const allowManualSelection = !isKafkaConsumer;
-      const canSelect = sessionActive && subjectNames.length > 0 && allowManualSelection;
+      const canSelect = sessionActive && uniqueRecords.length > 0 && allowManualSelection;
       const shouldEnable = canSelect || showInactiveSubjects || allowInactiveSelection;
       registrySubjectSelect.disabled = !shouldEnable;
       if (registrySubjectSelect.disabled) {
@@ -2362,19 +2560,23 @@
       if (!sessionActive && !allowInactiveSelection) {
         resetRegistrySchemaSelect();
         safeRegistryState.selectedSubject = '';
-      } else if (subjectNames.length === 0) {
+        safeRegistryState.selectedSubjectId = '';
+      } else if (uniqueRecords.length === 0) {
         resetRegistrySchemaSelect('No schema available');
         safeRegistryState.selectedSubject = '';
-      } else if (matched) {
-        safeRegistryState.selectedSubject = matched;
+        safeRegistryState.selectedSubjectId = '';
+      } else if (matchedRecord) {
+        safeRegistryState.selectedSubject = matchedRecord.name || matchedRecord.label;
+        safeRegistryState.selectedSubjectId = matchedRecord.id || '';
       } else {
         safeRegistryState.selectedSubject = '';
+        safeRegistryState.selectedSubjectId = '';
       }
 
       applySubjectFilter(safeRegistryState.subjectFilterText || '');
 
       if (usesKafkaWorkflow) {
-        if (!sessionActive || subjectNames.length === 0) {
+        if (!sessionActive || uniqueRecords.length === 0) {
           resetKafkaTopicSuggestions({ clearInput: true });
           if (!skipTopicSuggestions) {
             if (isKafkaProducer) {
@@ -2424,6 +2626,12 @@
           return;
         }
 
+        const catalogSubjects =
+          data && Array.isArray(data.catalog) ? data.catalog : null;
+        if (catalogSubjects && catalogSubjects.length > 0) {
+          populateRegistrySubjects(catalogSubjects);
+          return;
+        }
         if (data && Array.isArray(data.subjects)) {
           populateRegistrySubjects(data.subjects);
         } else {
@@ -2541,13 +2749,14 @@
     async function loadRegistrySubject(subject, version) {
       if (!subject) {
         clearUI();
-        if (!CURRENT?.kind) {
-          setStatus('Select a subject to load its schema.', 'info');
-        }
-        resetRegistrySchemaSelect();
-        safeRegistryState.selectedSubject = '';
-        return { ok: false };
+      if (!CURRENT?.kind) {
+        setStatus('Select a subject to load its schema.', 'info');
       }
+      resetRegistrySchemaSelect();
+      safeRegistryState.selectedSubject = '';
+      safeRegistryState.selectedSubjectId = '';
+      return { ok: false };
+    }
 
       if (!hasRegistrySession() && !isRegistryViewer) {
         setStatus('Connect to the Schema Registry before selecting a subject.', 'err');
@@ -2599,6 +2808,25 @@
         }
         updateRegistrySchemaSelect(outcome.data, requestedVersion);
         safeRegistryState.selectedSubject = subject;
+        const resolvedSubjectId = (() => {
+          if (
+            safeRegistryState.subjectIdByName instanceof Map &&
+            safeRegistryState.subjectIdByName.has(subject)
+          ) {
+            return safeRegistryState.subjectIdByName.get(subject) || '';
+          }
+          if (
+            safeRegistryState.subjectCatalogById instanceof Map &&
+            safeRegistryState.subjectCatalogById.has(subject)
+          ) {
+            return subject;
+          }
+          return '';
+        })();
+        safeRegistryState.selectedSubjectId =
+          resolvedSubjectId !== undefined && resolvedSubjectId !== null
+            ? String(resolvedSubjectId)
+            : '';
         return outcome;
       } catch (err) {
         console.error(`Failed to load registry subject ${subject}:`, err);
@@ -2648,16 +2876,40 @@
 
       if (registrySubjectSelect && (isKafkaProducer || isRegistryViewer || isKafkaConsumer)) {
         registrySubjectSelect.addEventListener('change', async (event) => {
-          const previousSubject =
+          const previousSubjectId =
+            typeof safeRegistryState.selectedSubjectId === 'string'
+              ? safeRegistryState.selectedSubjectId.trim()
+              : '';
+          const previousSubjectName =
             typeof safeRegistryState.selectedSubject === 'string'
               ? safeRegistryState.selectedSubject.trim()
               : '';
-          const subject = event.target?.value ? event.target.value.trim() : '';
-          safeRegistryState.selectedSubject = subject;
+          const subjectId = event.target?.value ? event.target.value.trim() : '';
+          const selectedOption =
+            event.target?.selectedOptions && event.target.selectedOptions.length > 0
+              ? event.target.selectedOptions[0]
+              : event.target?.options && typeof event.target.selectedIndex === 'number'
+                ? event.target.options[event.target.selectedIndex]
+                : null;
+          const subjectName =
+            (selectedOption?.dataset &&
+            typeof selectedOption.dataset.name === 'string' &&
+            selectedOption.dataset.name.trim()) ||
+            (selectedOption?.dataset &&
+            typeof selectedOption.dataset.subjectName === 'string'
+              ? selectedOption.dataset.subjectName.trim()
+              : '') ||
+            (selectedOption && selectedOption.textContent
+              ? selectedOption.textContent.trim()
+              : '');
+
+          safeRegistryState.selectedSubjectId = subjectId;
+          safeRegistryState.selectedSubject = subjectName;
           safeRegistryState.selectedVersion = '';
-          safeRegistryState.subjectManuallySelected = Boolean(subject);
+          safeRegistryState.subjectManuallySelected = Boolean(subjectId);
+
           if (isKafkaProducer) {
-            if (subject !== previousSubject) {
+            if (subjectId !== previousSubjectId) {
               if (kafkaTopicInput) {
                 kafkaTopicInput.value = '';
                 if (kafkaTopicInput.dataset) {
@@ -2671,12 +2923,12 @@
                 kafkaKeyInput.value = '';
               }
             }
-            applyKafkaTopicSuggestionForSubject(subject);
+            applyKafkaTopicSuggestionForSubject(subjectName || previousSubjectName || subjectId);
           }
-          if (isKafkaConsumer && subject && consumerState) {
+          if (isKafkaConsumer && subjectId && consumerState) {
             consumerState.partitionManuallySelected = false;
           }
-          if (!subject) {
+          if (!subjectId) {
             clearUI();
             resetRegistrySchemaSelect();
             if (!CURRENT?.kind && hasRegistrySession()) {
@@ -2687,14 +2939,15 @@
 
           clearUI();
           resetRegistrySchemaSelect('Loading schema versions…');
-          setStatus(`Loading schema versions for “${subject}”…`, 'info');
+          const subjectLabel = subjectName || subjectId;
+          setStatus(`Loading schema versions for “${subjectLabel}”…`, 'info');
 
-          const result = await fetchRegistrySubjectVersions(subject);
+          const result = await fetchRegistrySubjectVersions(subjectLabel);
           if (!result || !result.ok) {
             const errorMessage =
               (result && typeof result.error === 'string' && result.error.trim()
                 ? result.error.trim()
-                : '') || `Failed to load schemas for “${subject}”.`;
+                : '') || `Failed to load schemas for “${subjectLabel}”.`;
             resetRegistrySchemaSelect();
             return;
           }
@@ -2722,7 +2975,7 @@
           }
 
           safeRegistryState.selectedVersion = selectedVersion;
-          await loadRegistrySubject(subject, selectedVersion);
+          await loadRegistrySubject(subjectLabel, selectedVersion);
         });
       }
 
