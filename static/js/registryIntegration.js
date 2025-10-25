@@ -794,7 +794,11 @@
         return { ok: false, reason: 'missing-schema-id' };
       }
       if (!hasRegistrySession()) {
-        return { ok: false, reason: 'missing-session' };
+        const cacheSessionAllowed =
+          Boolean(safeRegistryState.cacheSessionActive) || Boolean(isRegistryViewer);
+        if (!cacheSessionAllowed) {
+          return { ok: false, reason: 'missing-session' };
+        }
       }
       const endpointBase = buildSchemaByIdEndpoint(normalizedId);
       if (!endpointBase) {
