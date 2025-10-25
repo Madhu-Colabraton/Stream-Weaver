@@ -2,20 +2,14 @@
 
 from __future__ import annotations
 
-import importlib
-import importlib.util
 import json
-from contextlib import suppress
 from dataclasses import dataclass
-from typing import (
-    TYPE_CHECKING,
-    Any,
-    Dict,
-    Iterable,
-    Mapping,
-    Optional,
-    Sequence,
-    Tuple,
+from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
+
+from stream_weaver.core.sw_server_core import (
+    SchemasDictionary,
+    SubjectsDictionary,
+    SubjectsSchemasMap,
 )
 
 __all__ = [
@@ -29,63 +23,10 @@ __all__ = [
     "parse_properties",
     "build_registry_settings",
     "SchemaRegistrySessionProtocol",
-    "SchemaRegistryClientSession",
-    "InMemorySchemaRegistrySession",
+    "SchemaRegistrySession",
     "create_schema_registry_session",
     "extract_schema_display_name",
 ]
-
-
-if TYPE_CHECKING:  # pragma: no cover - import for typing only
-    from confluent_kafka.schema_registry import (
-        SchemaRegistryClient as _SchemaRegistryClient,
-    )
-else:  # pragma: no cover - runtime fallback when dependency is missing
-    _SchemaRegistryClient = Any
-
-
-def _load_schema_registry_client_class() -> type[_SchemaRegistryClient] | None:
-    """Return the SchemaRegistryClient class if the dependency is installed."""
-
-    spec = importlib.util.find_spec("confluent_kafka.schema_registry")
-    if spec is None:
-        return None
-
-    with suppress(ImportError, AttributeError):
-        module = importlib.import_module("confluent_kafka.schema_registry")
-        client_cls = getattr(module, "SchemaRegistryClient")
-        if isinstance(client_cls, type):
-            return client_cls
-
-    return None
-
-
-_SCHEMA_REGISTRY_CLIENT_CLS = _load_schema_registry_client_class()
-
-_CONFLUENT_MISSING_MESSAGE = (
-    "Schema Registry support requires the 'confluent-kafka' package with "
-    "Schema Registry extras installed. Install 'confluent-kafka[schema-registry]' "
-    "to continue."
-)
-
-
-def _load_confluent_error_class() -> type[Exception] | None:
-    """Return Confluent's SchemaRegistryError class when available."""
-
-    spec = importlib.util.find_spec("confluent_kafka.schema_registry.error")
-    if spec is None:
-        return None
-
-    with suppress(ImportError, AttributeError):
-        module = importlib.import_module("confluent_kafka.schema_registry.error")
-        error_cls = getattr(module, "SchemaRegistryError")
-        if isinstance(error_cls, type):
-            return error_cls
-
-    return None
-
-
-_CONFLUENT_SCHEMA_REGISTRY_ERROR_CLS = _load_confluent_error_class()
 
 
 class SchemaRegistryError(RuntimeError):
@@ -106,118 +47,6 @@ class SchemaRegistryConnectionError(SchemaRegistryError):
 
 class SchemaRegistryConfigError(ValueError):
     """Raised when the uploaded client properties cannot be parsed."""
-
-
-_DEFAULT_SCHEMA_REGISTRY_CLIENT_CONFIG: Dict[str, int] = {
-    "max.retries": 10,
-    "retries.wait.ms": 2000,
-    "retries.max.wait.ms": 30000,
-}
-
-_NUMERIC_SCHEMA_REGISTRY_PROPERTY_KEYS: Tuple[str, ...] = tuple(
-    _DEFAULT_SCHEMA_REGISTRY_CLIENT_CONFIG.keys()
-)
-
-_BOOLEAN_CLIENT_PROPERTY_KEYS: Tuple[str, ...] = ("schema.registry.url.randomize",)
-
-_SCHEMA_REGISTRY_CLIENT_ALLOWED_KEYS: Tuple[str, ...] = (
-    "url",
-    "basic.auth.user.info",
-    "max.retries",
-    "retries.wait.ms",
-    "retries.max.wait.ms",
-    "schema.registry.url.randomize",
-)
-
-_KAFKA_ONLY_CLIENT_PROPERTIES: Tuple[str, ...] = (
-    "bootstrap.servers",
-    "security.protocol",
-    "sasl.mechanisms",
-    "sasl.username",
-    "sasl.password",
-    "session.timeout.ms",
-    "group.id",
-    "group_id",
-    "auto_offset_reset",
-    "enable_auto_commit",
-    "heartbeat_interval_ms",
-    "session_timeout_ms",
-    "max_poll_interval_ms",
-    "max_poll_records",
-    "confluent.schema.registry.data.contract.enable",
-)
-
-_REDUNDANT_CLIENT_PROPERTIES: Tuple[str, ...] = (
-    "schema.registry.url",
-    "schema.registry.basic.auth.user.info",
-    "basic.auth.credentials.source",
-)
-
-
-def _parse_numeric_client_properties(properties: Mapping[str, Any]) -> Dict[str, int]:
-    """Return parsed integer overrides for recognised numeric client keys."""
-
-    parsed: Dict[str, int] = {}
-    for key in _NUMERIC_SCHEMA_REGISTRY_PROPERTY_KEYS:
-        if key not in properties:
-            continue
-
-        raw_value = properties[key]
-        if isinstance(raw_value, str):
-            candidate: Any = raw_value.strip()
-        else:
-            candidate = raw_value
-
-        try:
-            parsed[key] = int(candidate)
-        except (TypeError, ValueError) as exc:
-            raise SchemaRegistryConfigError(
-                f"Schema Registry property '{key}' must be an integer value."
-            ) from exc
-
-    return parsed
-
-
-def _parse_boolean_client_properties(properties: Mapping[str, Any]) -> Dict[str, bool]:
-    """Return parsed boolean overrides for recognised client keys."""
-
-    parsed: Dict[str, bool] = {}
-    for key in _BOOLEAN_CLIENT_PROPERTY_KEYS:
-        if key not in properties:
-            continue
-
-        raw_value = properties[key]
-        if isinstance(raw_value, bool):
-            parsed[key] = raw_value
-            continue
-
-        if isinstance(raw_value, str):
-            lowered = raw_value.strip().lower()
-            if lowered in {"true", "1", "yes", "on"}:
-                parsed[key] = True
-                continue
-            if lowered in {"false", "0", "no", "off"}:
-                parsed[key] = False
-                continue
-
-        raise SchemaRegistryConfigError(
-            f"Schema Registry property '{key}' must be a boolean value."
-        )
-
-    return parsed
-
-
-def _filter_confluent_client_config(config: Mapping[str, Any]) -> Dict[str, Any]:
-    """Return a mapping containing only keys accepted by the client library."""
-
-    return {
-        key: value
-        for key, value in config.items()
-        if key in _SCHEMA_REGISTRY_CLIENT_ALLOWED_KEYS
-        and key not in _KAFKA_ONLY_CLIENT_PROPERTIES
-        and key not in _REDUNDANT_CLIENT_PROPERTIES
-        and value is not None
-    }
 
 
 @dataclass(frozen=True)
@@ -471,346 +300,53 @@ class SchemaRegistrySessionProtocol:
         raise NotImplementedError
 
 
-class SchemaRegistryClientSession(SchemaRegistrySessionProtocol):
-    """Adapter around ``confluent_kafka.SchemaRegistryClient``."""
+class SchemaRegistrySession(SchemaRegistrySessionProtocol):
+    """Session backed entirely by the cached data in ``sw_server_core``."""
 
-    def __init__(
-        self,
-        settings: RegistrySettings,
-        *,
-        client_properties: Optional[Mapping[str, str]] = None,
-    ) -> None:
-        if _SCHEMA_REGISTRY_CLIENT_CLS is None:
-            raise SchemaRegistryError(_CONFLUENT_MISSING_MESSAGE)
-
-        self._settings = settings
-        self.registry_identifier = RegistryIdentifier.from_settings(settings)
-        self.base_url = self.registry_identifier.url
-        self.client_id = settings.client_id
-        self.client_properties = dict(client_properties or {})
-        self.kafka_resume_offsets: Dict[str, Dict[int, int]] = {}
-        self._client_config = self._build_client_config(
-            settings, self.client_properties
-        )
-        self.registry_client = self._build_client()
-        self._closed = False
+    def __init__(self) -> None:
+        self.registry_client = None
+        self.client_properties: Optional[Mapping[str, str]] = None
+        self.base_url = "registry://core-cache"
+        self.client_id = None
+        self.registry_identifier = RegistryIdentifier(url=self.base_url)
 
     def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        close = getattr(self.registry_client, "close", None)
-        if callable(close):  # pragma: no cover - defensive cleanup
-            try:
-                close()
-            except Exception:
-                pass
-        rest_client = getattr(self.registry_client, "_rest_client", None)
-        session = getattr(rest_client, "session", None)
-        if callable(getattr(session, "close", None)):
-            try:
-                session.close()
-            except Exception:  # pragma: no cover - defensive cleanup
-                pass
-
-    # ----------------- Registry operations -----------------
-    def list_subjects(self) -> Sequence[str]:
-        try:
-            subjects = self.registry_client.get_subjects()
-        except Exception as exc:  # pragma: no cover - dependency surface area
-            raise self._translate_error(exc) from exc
-        return [str(subject) for subject in subjects]
-
-    def list_versions(self, subject: str) -> Sequence[int]:
-        try:
-            subject_versions = self.registry_client.get_subject_versions(subject)
-        except Exception as exc:  # pragma: no cover - dependency surface area
-            raise self._translate_error(exc) from exc
-        normalized, _ = self._normalise_subject_versions(subject_versions)
-        return normalized
-
-    @staticmethod
-    def _normalise_subject_versions(
-        payload: Optional[Iterable[Any]],
-    ) -> Tuple[list[int], Dict[int, list[int]]]:
-        versions: list[int] = []
-        seen_versions: set[int] = set()
-        schema_versions: Dict[int, set[int]] = {}
-
-        if payload is None:
-            return versions, {}
-
-        for item in payload:
-            version_candidate: Any = None
-            schema_id_candidate: Any = None
-
-            if isinstance(item, Mapping):
-                version_candidate = (
-                    item.get("version")
-                    or item.get("schema_version")
-                    or item.get("schemaVersion")
-                )
-                schema_id_candidate = (
-                    item.get("id") or item.get("schema_id") or item.get("schemaId")
-                )
-            else:
-                version_candidate = getattr(item, "version", None)
-                if version_candidate is None:
-                    version_candidate = getattr(item, "schema_version", None)
-                if version_candidate is None:
-                    version_candidate = getattr(item, "schemaVersion", None)
-
-                schema_id_candidate = getattr(item, "id", None)
-                if schema_id_candidate is None:
-                    schema_id_candidate = getattr(item, "schema_id", None)
-                if schema_id_candidate is None:
-                    schema_id_candidate = getattr(item, "schemaId", None)
-
-            try:
-                version_number = int(version_candidate)
-            except (TypeError, ValueError):
-                continue
-
-            if version_number not in seen_versions:
-                seen_versions.add(version_number)
-                versions.append(version_number)
-
-            try:
-                schema_identifier = (
-                    int(schema_id_candidate)
-                    if schema_id_candidate is not None
-                    else None
-                )
-            except (TypeError, ValueError):
-                schema_identifier = None
-
-            if schema_identifier is not None:
-                schema_versions.setdefault(schema_identifier, set()).add(version_number)
-
-        versions.sort()
-        normalized_schema_versions = {
-            schema_id: sorted(version_set)
-            for schema_id, version_set in schema_versions.items()
-        }
-        return versions, normalized_schema_versions
-
-    def get_schema(
-        self, subject: str, version: Optional[str | int] = None
-    ) -> Mapping[str, Any]:
-        if version in (None, "latest"):
-            try:
-                registered = self.registry_client.get_latest_version(subject)
-            except Exception as exc:  # pragma: no cover - dependency surface area
-                raise self._translate_error(exc) from exc
-            return self._registered_schema_to_payload(registered)
-
-        try:
-            resolved_version = int(version)
-        except (TypeError, ValueError) as exc:
-            raise SchemaRegistryError(
-                f"Invalid schema version '{version}' for subject '{subject}'."
-            ) from exc
-
-        try:
-            registered = self.registry_client.get_version(subject, resolved_version)
-        except Exception as exc:  # pragma: no cover - dependency surface area
-            raise self._translate_error(exc) from exc
-        return self._registered_schema_to_payload(registered)
-
-    def get_schema_text(
-        self, subject: str, version: Optional[str | int] = None
-    ) -> Tuple[str, Mapping[str, Any]]:
-        payload = self.get_schema(subject, version=version)
-        return payload["schema"], payload
-
-    def get_schema_by_id(self, schema_id: int) -> Mapping[str, Any]:
-        try:
-            resolved_id = int(schema_id)
-        except (TypeError, ValueError) as exc:
-            raise SchemaRegistryError(f"Invalid schema id '{schema_id}'.") from exc
-
-        try:
-            schema = self.registry_client.get_schema(resolved_id)
-        except Exception as exc:  # pragma: no cover - dependency surface area
-            raise self._translate_error(exc) from exc
-
-        return self._schema_to_payload(resolved_id, schema)
-
-    # ----------------- Internal helpers -----------------
-    def _build_client(self) -> _SchemaRegistryClient:
-        client_cls = _SCHEMA_REGISTRY_CLIENT_CLS
-        if client_cls is None:  # pragma: no cover - defensive guard
-            raise SchemaRegistryError(
-                "confluent-kafka SchemaRegistryClient is unavailable."
-            )
-        filtered_config = _filter_confluent_client_config(self._client_config)
-        return client_cls(filtered_config)
-
-    def _build_client_config(
-        self,
-        settings: RegistrySettings,
-        client_properties: Mapping[str, str],
-    ) -> Dict[str, Any]:
-        config: Dict[str, Any] = {"url": settings.url.rstrip("/")}
-        config.update(_DEFAULT_SCHEMA_REGISTRY_CLIENT_CONFIG)
-
-        numeric_overrides = _parse_numeric_client_properties(client_properties)
-        if numeric_overrides:
-            config.update(numeric_overrides)
-
-        boolean_overrides = _parse_boolean_client_properties(client_properties)
-        if boolean_overrides:
-            config.update(boolean_overrides)
-
-        if settings.auth:
-            username, password = settings.auth
-            config["basic.auth.user.info"] = f"{username}:{password}"
-        return _filter_confluent_client_config(config)
-
-    def _registered_schema_to_payload(self, registered: Any) -> Mapping[str, Any]:
-        schema = registered.schema
-        payload: Dict[str, Any] = {
-            "subject": registered.subject,
-            "version": registered.version,
-            "id": registered.schema_id,
-            "schema": schema.schema_str,
-        }
-        schema_type = getattr(schema, "schema_type", None)
-        if schema_type:
-            payload["schemaType"] = schema_type
-        references = getattr(schema, "references", None) or []
-        if references:
-            payload["references"] = [
-                {"name": ref.name, "subject": ref.subject, "version": ref.version}
-                for ref in references
-            ]
-        return payload
-
-    def _schema_to_payload(self, schema_id: int, schema: Any) -> Mapping[str, Any]:
-        payload: Dict[str, Any] = {
-            "id": schema_id,
-            "schema": schema.schema_str,
-        }
-        schema_type = getattr(schema, "schema_type", None)
-        if schema_type:
-            payload["schemaType"] = schema_type
-        references = getattr(schema, "references", None) or []
-        if references:
-            payload["references"] = [
-                {"name": ref.name, "subject": ref.subject, "version": ref.version}
-                for ref in references
-            ]
-        return payload
-
-    def _translate_error(self, exc: Exception) -> SchemaRegistryError:
-        error_cls = _CONFLUENT_SCHEMA_REGISTRY_ERROR_CLS
-        if error_cls is not None and isinstance(exc, error_cls):
-            message = getattr(exc, "error_message", str(exc))
-            status_code = getattr(exc, "http_status_code", None)
-            if status_code in {401, 403}:
-                return SchemaRegistryAuthError(message)
-            if status_code == 404:
-                return SchemaRegistryNotFound(message)
-            return SchemaRegistryError(message)
-        if isinstance(exc, SchemaRegistryError):
-            return exc
-        return SchemaRegistryError(str(exc))
-
-
-class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
-    """Test helper that mimics a Schema Registry in memory."""
-
-    def __init__(
-        self,
-        subjects: Mapping[str, Sequence[str]],
-        *,
-        client_properties: Optional[Mapping[str, str]] = None,
-    ):
-        self.base_url = "inmemory://schema-registry"
-        self.client_id: Optional[str] = None
-        self.client_properties = dict(client_properties or {})
-        self.registry_identifier: Optional[RegistryIdentifier] = RegistryIdentifier(
-            url=self.base_url
-        )
-        self.registry_client: Any = None
-        self._subjects: Dict[str, list[str]] = {
-            subject: list(versions) for subject, versions in subjects.items()
-        }
-        self.kafka_resume_offsets: Dict[str, Dict[int, int]] = {}
-        self._schemas_by_id: Dict[int, Mapping[str, Any]] = {}
-
-    def close(self) -> None:
+        # Lifecycle is managed by ``sw_server_core``.
         return None
 
     def list_subjects(self) -> Sequence[str]:
-        return sorted(self._subjects.keys())
+        return SubjectsDictionary.get_subject_names()
 
     def list_versions(self, subject: str) -> Sequence[int]:
-        try:
-            schemas = self._subjects[subject]
-        except KeyError as exc:
-            raise SchemaRegistryNotFound(
-                f"Subject '{subject}' was not found in the Schema Registry."
-            ) from exc
-        return list(range(1, len(schemas) + 1))
-
-    def _resolve_schema(
-        self, subject: str, version: Optional[str | int]
-    ) -> Tuple[int, str]:
-        try:
-            schemas = self._subjects[subject]
-        except KeyError as exc:
-            raise SchemaRegistryNotFound(
-                f"Subject '{subject}' was not found in the Schema Registry."
-            ) from exc
-
-        if version in (None, "latest"):
-            if not schemas:
-                raise SchemaRegistryNotFound(
-                    f"Subject '{subject}' does not contain any schema versions."
-                )
-            version_index = len(schemas) - 1
-            version_number = len(schemas)
-        else:
-            try:
-                version_number = int(version)
-            except (TypeError, ValueError) as exc:
-                raise SchemaRegistryError(
-                    f"Invalid schema version '{version}' for subject '{subject}'."
-                ) from exc
-
-            if version_number < 1 or version_number > len(schemas):
-                raise SchemaRegistryNotFound(
-                    f"Subject '{subject}' does not have version {version_number}."
-                )
-
-            version_index = version_number - 1
-
-        return version_number, schemas[version_index]
+        subject_id = self._resolve_subject_id(subject)
+        schemas = SubjectsSchemasMap.get_schemas_metadata_for_subject(subject_id)
+        return sorted(schema.version for schema in schemas)
 
     def get_schema(
         self, subject: str, version: Optional[str | int] = None
     ) -> Mapping[str, Any]:
+        subject_id = self._resolve_subject_id(subject)
+
         if version in (None, "latest"):
-            version_number, schema_text = self._resolve_schema(subject, version)
+            metadata = SubjectsSchemasMap.get_latest_schema_metadata_for_subject(
+                subject_id
+            )
         else:
-            try:
-                resolved_version = int(version)
-            except (TypeError, ValueError) as exc:
-                raise SchemaRegistryError(
-                    f"Invalid schema version '{version}' for subject '{subject}'."
-                ) from exc
-            version_number, schema_text = self._resolve_schema(
-                subject, resolved_version
+            metadata = SubjectsSchemasMap.get_schema_metadata_for_subject_version(
+                subject_id,
+                int(version),  # type: ignore[arg-type]
             )
 
-        payload = {
-            "subject": subject,
-            "version": version_number,
-            "id": version_number,
+        schema_text = SchemasDictionary.get_schema(metadata.schema_id)
+        payload: Dict[str, Any] = {
+            "id": metadata.schema_id,
             "schema": schema_text,
+            "subject": subject,
+            "version": metadata.version,
         }
-        self._schemas_by_id[version_number] = dict(payload)
+        schema_type = getattr(metadata, "schema_type", None)
+        if schema_type:
+            payload["schemaType"] = schema_type
         return payload
 
     def get_schema_text(
@@ -819,61 +355,39 @@ class InMemorySchemaRegistrySession(SchemaRegistrySessionProtocol):
         payload = self.get_schema(subject, version=version)
         return payload["schema"], payload
 
-    def register_schema_id(
-        self,
-        schema_id: int,
-        schema: Mapping[str, Any] | str,
-        *,
-        schema_type: str | None = "AVRO",
-        references: Optional[Sequence[Mapping[str, Any]]] = None,
-    ) -> None:
-        try:
-            key = int(schema_id)
-        except (TypeError, ValueError) as exc:
-            raise SchemaRegistryError(f"Invalid schema id '{schema_id}'.") from exc
-
-        if isinstance(schema, Mapping):
-            schema_text = json.dumps(schema)
-        else:
-            schema_text = str(schema)
-
-        payload: Dict[str, Any] = {
-            "id": key,
-            "schema": schema_text,
-        }
-        if schema_type is not None:
-            payload["schemaType"] = schema_type
-        if references is not None:
-            payload["references"] = list(references)
-
-        self._schemas_by_id[key] = payload
-
     def get_schema_by_id(self, schema_id: int) -> Mapping[str, Any]:
         try:
-            key = int(schema_id)
-        except (TypeError, ValueError) as exc:
-            raise SchemaRegistryError(f"Invalid schema id '{schema_id}'.") from exc
-
-        try:
-            payload = self._schemas_by_id[key]
+            metadata = SchemasDictionary.get_schema_metadata(schema_id)
         except KeyError as exc:
             raise SchemaRegistryNotFound(
                 f"Schema id '{schema_id}' was not found in the Schema Registry."
             ) from exc
+        schema_text = SchemasDictionary.get_schema(metadata.schema_id)
+        payload: Dict[str, Any] = {
+            "id": metadata.schema_id,
+            "schema": schema_text,
+            "version": metadata.version,
+        }
+        schema_type = getattr(metadata, "schema_type", None)
+        if schema_type:
+            payload["schemaType"] = schema_type
+        return payload
 
-        return dict(payload)
+    def _resolve_subject_id(self, subject: str) -> int:
+        try:
+            return SubjectsDictionary.get_subject_id(subject)
+        except KeyError as exc:
+            raise SchemaRegistryNotFound(
+                f"Subject '{subject}' was not found in the Schema Registry."
+            ) from exc
 
 
 def create_schema_registry_session(
-    settings: RegistrySettings,
+    settings: RegistrySettings | None = None,
     *,
     client_properties: Optional[Mapping[str, str]] = None,
 ) -> SchemaRegistrySessionProtocol:
-    """Create a registry session using the preferred backend."""
+    """Create a session that surfaces cached Schema Registry data."""
 
-    if _SCHEMA_REGISTRY_CLIENT_CLS is None:
-        raise SchemaRegistryError(_CONFLUENT_MISSING_MESSAGE)
-    return SchemaRegistryClientSession(
-        settings,
-        client_properties=client_properties,
-    )
+    _ = settings, client_properties
+    return SchemaRegistrySession()
