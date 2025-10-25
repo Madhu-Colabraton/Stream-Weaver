@@ -2418,10 +2418,10 @@
 
       const sessionActive = hasRegistrySession();
       const allowWhenInactive = Boolean(options && options.allowWhenInactive);
-      const allowInactiveSelection =
-        !sessionActive && allowWhenInactive && unique.length > 0 && isRegistryViewer;
-      const showInactiveSubjects =
-        !sessionActive && allowWhenInactive && unique.length > 0 && !isRegistryViewer;
+      const canShowInactive =
+        !sessionActive && allowWhenInactive && unique.length > 0;
+      const allowInactiveSelection = canShowInactive && isRegistryViewer;
+      const showInactiveSubjects = canShowInactive && !isRegistryViewer;
 
       safeRegistryState.availableSubjects = unique.slice();
 
@@ -2430,23 +2430,17 @@
       placeholder.value = '';
       placeholder.disabled = true;
       placeholder.selected = true;
-      if (!sessionActive) {
-        if (unique.length === 0) {
-          placeholder.textContent = 'No subjects available';
-        } else if (allowInactiveSelection) {
-          placeholder.textContent = 'Select subject';
-        } else {
-          placeholder.textContent = 'Connect to list subjects…';
-        }
-      } else if (unique.length === 0) {
+      if (unique.length === 0) {
         placeholder.textContent = 'No subjects available';
-      } else {
+      } else if (sessionActive || allowInactiveSelection) {
         placeholder.textContent = 'Select subject';
+      } else {
+        placeholder.textContent = 'Connect to list subjects…';
       }
       registrySubjectSelect.appendChild(placeholder);
 
       let matched = '';
-      if (sessionActive || showInactiveSubjects) {
+      if (sessionActive || showInactiveSubjects || allowInactiveSelection) {
         unique.forEach((subject) => {
           const opt = document.createElement('option');
           opt.value = subject;
