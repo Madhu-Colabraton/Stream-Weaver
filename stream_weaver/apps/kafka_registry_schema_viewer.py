@@ -25,7 +25,7 @@ from stream_weaver.core.sw_server_core import (
     SubjectsSchemasMap,
 )
 
-from .kafka_producer import build_topic_bundle_payload
+from .topic_bundle import build_topic_bundle_payload
 from .registry import (
     SchemaRegistryConfigError,
     SchemaRegistrySessionProtocol,
