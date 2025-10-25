@@ -25,10 +25,14 @@ from flask import current_app
 from .json_utils import json_safe_data
 from .registry import SchemaRegistryError, SchemaRegistrySessionProtocol
 from .transports import DEFAULT_ROLE_SUFFIXES, KAFKA_TRANSPORT, KafkaTransport
+from stream_weaver.core.sw_server_core import (
+    SubjectsDictionary,
+    TopicSubjectsMap,
+    TopicsDictionary,
+)
 
 __all__ = [
     "SubjectTopicRecord",
-    "TopicMappingBundle",
     "build_topic_subject_mapping",
     "reset_topic_mapping_state",
 ]
@@ -528,25 +532,6 @@ class SubjectTopicRecord:
 
 
 @dataclass
-class TopicMappingBundle:
-    """Return bundle produced by the TSM routine."""
-
-    registry_id: str
-    topics: List[str]
-    mapped_topics: List[str]
-    generic_topics: List[str]
-    subject_strategies: Dict[str, str]
-    topic_subjects: Dict[str, List[Dict[str, Any]]]
-    topic_partitions: Dict[str, int]
-    value_subjects: List[str]
-    key_subjects: List[str]
-    generic_subjects: List[str]
-    dropped_subjects: List[str]
-    subject_candidates: Dict[str, List[Tuple[str, str]]]
-    schema_scaffold: Dict[str, Any]
-
-
-@dataclass
 class _RegistryState:
     value_subjects: set[str] = field(default_factory=set)
     key_subjects: set[str] = field(default_factory=set)
@@ -665,12 +650,42 @@ def _preload_topic_schemas(
     return hydrated
 
 
+def _apply_topic_mapping_to_core(
+    topics: Sequence[str],
+    topic_partitions: Mapping[str, int],
+    subject_topics: Mapping[str, str],
+    subject_strategies: Mapping[str, str],
+) -> None:
+    for topic in topics:
+        partitions = topic_partitions.get(topic)
+        if not isinstance(partitions, int) or partitions < 0:
+            partitions = 0
+        TopicsDictionary.get_or_create(topic, partitions)
+
+    for subject in subject_topics:
+        SubjectsDictionary.get_or_create(subject)
+
+    for subject, topic in subject_topics.items():
+        if not topic:
+            continue
+        try:
+            topic_entry = TopicsDictionary.get_topic_by_name(topic)
+            subject_id = SubjectsDictionary.get_subject_id(subject)
+        except KeyError:
+            continue
+
+        strategy = subject_strategies.get(subject)
+        if not isinstance(strategy, str) or not strategy.strip():
+            strategy = "NNS"
+        TopicSubjectsMap.add_mapping(topic_entry.id, subject_id, strategy)
+
+
 def build_topic_subject_mapping(
     session: SchemaRegistrySessionProtocol,
     subjects: Optional[Iterable[str]] = None,
     *,
     transport: Optional[KafkaTransport] = None,
-) -> TopicMappingBundle:
+) -> Dict[str, Any]:
     registry_id = _resolve_registry_identifier(session)
     state = _get_registry_state(registry_id)
 
@@ -1142,37 +1157,44 @@ def build_topic_subject_mapping(
         {"registry": registry_id, "topics": remaining_topics},
     )
 
-    bundle = TopicMappingBundle(
-        registry_id=registry_id,
-        topics=sorted_topics,
-        mapped_topics=mapped_topics,
-        generic_topics=generic_topics,
-        subject_strategies=dict(sorted(subject_strategies.items())),
-        topic_subjects={
+    bundle: Dict[str, Any] = {
+        "registry_id": registry_id,
+        "topics": list(sorted_topics),
+        "mapped_topics": list(mapped_topics),
+        "generic_topics": list(generic_topics),
+        "subject_strategies": dict(sorted(subject_strategies.items())),
+        "topic_subjects": {
             topic: [dict(entry) for entry in entries]
             for topic, entries in topic_subjects_payload.items()
         },
-        topic_partitions=dict(filtered_partitions),
-        value_subjects=sorted(state.value_subjects),
-        key_subjects=sorted(state.key_subjects),
-        generic_subjects=sorted(state.generic_subjects),
-        dropped_subjects=sorted(state.dropped_subjects),
-        subject_candidates={
+        "topic_partitions": dict(filtered_partitions),
+        "value_subjects": sorted(state.value_subjects),
+        "key_subjects": sorted(state.key_subjects),
+        "generic_subjects": sorted(state.generic_subjects),
+        "dropped_subjects": sorted(state.dropped_subjects),
+        "subject_candidates": {
             subject: list(candidates)
             for subject, candidates in sorted(subject_candidates.items())
         },
-        schema_scaffold=copy.deepcopy(state.schema_scaffold),
+        "schema_scaffold": copy.deepcopy(state.schema_scaffold),
+    }
+
+    _apply_topic_mapping_to_core(
+        bundle["topics"],
+        bundle["topic_partitions"],
+        subject_topics,
+        bundle["subject_strategies"],
     )
 
     _debug_dump(
         "11-bundle",
         {
             "registry": registry_id,
-            "topics": bundle.topics,
-            "value_subjects": bundle.value_subjects,
-            "key_subjects": bundle.key_subjects,
-            "generic_subjects": bundle.generic_subjects,
-            "dropped_subjects": bundle.dropped_subjects,
+            "topics": bundle["topics"],
+            "value_subjects": bundle["value_subjects"],
+            "key_subjects": bundle["key_subjects"],
+            "generic_subjects": bundle["generic_subjects"],
+            "dropped_subjects": bundle["dropped_subjects"],
         },
     )
 
