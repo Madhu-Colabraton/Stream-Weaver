@@ -1858,9 +1858,7 @@ def api_subscribe():
     if consumer_properties_raw is not None:
         if not isinstance(consumer_properties_raw, Mapping):
             return (
-                jsonify(
-                    error="consumer_properties must be provided as a JSON object."
-                ),
+                jsonify(error="consumer_properties must be provided as a JSON object."),
                 400,
             )
 
