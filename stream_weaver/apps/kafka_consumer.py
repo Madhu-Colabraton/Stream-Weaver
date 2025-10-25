@@ -56,9 +56,6 @@ from stream_weaver.core.sw_server_core import (
 from .json_utils import json_safe_data
 from .registry import extract_schema_display_name
 
-if TYPE_CHECKING:  # pragma: no cover - typing helper
-    from .topic_mapping import TopicMappingBundle
-
 from .transports import KAFKA_TRANSPORT, TRANSPORT
 from .workflows import ConsumerWorkflow
 
