@@ -1,9 +1,4 @@
-"""Stream-Weaver Kafka-Producer (App C).
-
-The producer shares the :mod:`tmpSchemas` cache directory managed by
-``SESSION_STORE`` with the consumer and viewer modules so resolved schemas are
-reused when the applications run concurrently.
-"""
+"""Stream-Weaver Kafka-Producer (App C)."""
 
 from __future__ import annotations
 
@@ -26,14 +21,11 @@ from stream_weaver.core.sw_server_core import (
 )
 
 from .json_utils import json_safe_data
-from .session_store import create_session_store_binder
 from .utils import convert_app_properties_payload
 from .workflows import ProducerWorkflow
 
 kafka_producer = Blueprint("kafka_producer", __name__, url_prefix="/kafka-producer")
 workflow = ProducerWorkflow()
-
-bind_session_store = create_session_store_binder(globals())
 
 
 def _normalise_json_field(value: Any) -> Any:
@@ -387,9 +379,24 @@ def list_topics_catalogue():
     topics = sorted(
         TopicsDictionary.get_all(), key=lambda entry: entry.topic_name.lower()
     )
-    catalog = [_serialise_topic_entry(topic) for topic in topics]
-    topic_partitions = {entry["name"]: entry["partitions"] for entry in catalog}
-    topic_ids = {entry["name"]: entry["id"] for entry in catalog}
+
+    catalog: List[Dict[str, Any]] = []
+    topic_partitions: Dict[str, int] = {}
+    topic_ids: Dict[str, int] = {}
+
+    for topic in topics:
+        try:
+            partitions = TopicsDictionary.get_topic_partitions_count(topic.id)
+        except KeyError:
+            partitions = topic.partitions_count
+        entry = {
+            "id": topic.id,
+            "name": topic.topic_name,
+            "partitions": partitions,
+        }
+        catalog.append(entry)
+        topic_partitions[topic.topic_name] = partitions
+        topic_ids[topic.topic_name] = topic.id
 
     payload = {
         "topics": [entry["name"] for entry in catalog],
@@ -407,19 +414,101 @@ def api_topic_bundle():
     topics = sorted(
         TopicsDictionary.get_all(), key=lambda entry: entry.topic_name.lower()
     )
-    subjects = sorted(
-        SubjectsDictionary.get_all(), key=lambda entry: entry.subject_name.lower()
-    )
 
-    catalog = [_serialise_topic_entry(topic) for topic in topics]
-    subject_catalog = [_serialise_subject_entry(subject) for subject in subjects]
-
-    topic_partitions = {entry["name"]: entry["partitions"] for entry in catalog}
-    topic_ids = {entry["name"]: entry["id"] for entry in catalog}
-
+    catalog: List[Dict[str, Any]] = []
+    topic_partitions: Dict[str, int] = {}
+    topic_ids: Dict[str, int] = {}
     topic_subject_records: Dict[str, List[Dict[str, Any]]] = {}
+
+    for topic in topics:
+        try:
+            partitions = TopicsDictionary.get_topic_partitions_count(topic.id)
+        except KeyError:
+            partitions = topic.partitions_count
+        catalog.append(
+            {
+                "id": topic.id,
+                "name": topic.topic_name,
+                "partitions": partitions,
+            }
+        )
+        topic_partitions[topic.topic_name] = partitions
+        topic_ids[topic.topic_name] = topic.id
+        topic_subject_records.setdefault(topic.topic_name, [])
+
     subject_topic_map: Dict[str, List[str]] = {}
     subject_strategies: Dict[str, str] = {}
+
+    subject_catalog_by_id: Dict[int, Dict[str, Any]] = {}
+    subject_catalog_by_name: Dict[str, Dict[str, Any]] = {}
+    subject_schema_cache: Dict[int, List[Dict[str, Any]]] = {}
+    subject_schema_map: Dict[str, List[Dict[str, Any]]] = {}
+    schema_catalog: Dict[int, Dict[str, Any]] = {}
+    latest_schema_cache: Dict[int, SchemasDictionary | None] = {}
+
+    def record_subject(subject_name: Any, subject_id_value: Any) -> str:
+        name_hint = subject_name.strip() if isinstance(subject_name, str) else ""
+        resolved_id: Optional[int]
+        if isinstance(subject_id_value, int):
+            resolved_id = subject_id_value
+        elif isinstance(subject_id_value, str) and subject_id_value.strip():
+            try:
+                resolved_id = int(subject_id_value)
+            except ValueError:
+                resolved_id = None
+        else:
+            resolved_id = None
+
+        if resolved_id is not None:
+            if resolved_id not in subject_catalog_by_id:
+                try:
+                    subject_entry = SubjectsDictionary.get_subject(resolved_id)
+                except KeyError:
+                    subject_entry = None
+                if subject_entry is not None:
+                    payload = _serialise_subject_entry(subject_entry)
+                    name_hint_local = payload.get("name") or name_hint
+                    subject_catalog_by_id[resolved_id] = payload
+                    if name_hint_local:
+                        name_hint = name_hint_local
+                else:
+                    if not name_hint:
+                        name_hint = str(resolved_id)
+                    subject_catalog_by_id[resolved_id] = {
+                        "id": resolved_id,
+                        "name": name_hint,
+                    }
+            else:
+                if not name_hint:
+                    name_hint = subject_catalog_by_id[resolved_id].get("name", "")
+
+            if resolved_id not in subject_schema_cache:
+                try:
+                    schemas = SubjectsSchemasMap.get_schemas_metadata_for_subject(
+                        resolved_id
+                    )
+                except Exception:
+                    schemas = []
+                serialised_schemas: List[Dict[str, Any]] = []
+                for schema_entry in schemas:
+                    metadata = _serialise_schema_metadata(
+                        schema_entry, subject_id=resolved_id
+                    )
+                    metadata.setdefault("available", True)
+                    serialised_schemas.append(metadata)
+                    schema_catalog[schema_entry.schema_id] = dict(metadata)
+                subject_schema_cache[resolved_id] = serialised_schemas
+            schema_payloads = subject_schema_cache.get(resolved_id) or []
+            canonical_name = name_hint or subject_catalog_by_id[resolved_id].get("name", "")
+            if canonical_name and schema_payloads:
+                subject_schema_map.setdefault(canonical_name, list(schema_payloads))
+            return canonical_name
+
+        if not name_hint:
+            return ""
+
+        subject_catalog_by_name.setdefault(name_hint, {"id": None, "name": name_hint})
+        return name_hint
 
     for mapping in TopicSubjectsMap.get_all_details():
         topic_name = mapping.get("topic_name") or ""
@@ -428,37 +517,70 @@ def api_topic_bundle():
         subject_id = mapping.get("subject_id")
         strategy = mapping.get("strategy") or ""
 
-        if not topic_name or not subject_name:
+        if not topic_name:
+            continue
+
+        canonical_subject = record_subject(subject_name, subject_id)
+        if not canonical_subject and not subject_name:
             continue
 
         record: Dict[str, Any] = {
             "topic": topic_name,
             "topic_id": topic_id,
-            "subject": subject_name,
+            "subject": canonical_subject or subject_name,
             "subject_id": subject_id,
             "strategy": strategy,
             "qualifier": "topic-found",
         }
 
-        if subject_id not in (None, ""):
-            try:
-                schema = SubjectsSchemasMap.get_latest_schema_metadata_for_subject(
-                    subject_id
-                )
-            except KeyError:
-                schema = None
-            if schema is not None:
+        if isinstance(subject_id, int):
+            if subject_id not in latest_schema_cache:
+                try:
+                    latest_schema_cache[subject_id] = (
+                        SubjectsSchemasMap.get_latest_schema_metadata_for_subject(
+                            subject_id
+                        )
+                    )
+                except KeyError:
+                    latest_schema_cache[subject_id] = None
+            schema_entry = latest_schema_cache.get(subject_id)
+            if schema_entry is not None:
                 record["schema_metadata"] = _serialise_schema_metadata(
-                    schema, subject_id=subject_id
+                    schema_entry, subject_id=subject_id
                 )
 
         topic_subject_records.setdefault(topic_name, []).append(record)
-        subject_topic_map.setdefault(subject_name, []).append(topic_name)
-        if strategy:
-            subject_strategies.setdefault(subject_name, strategy)
+        subject_topic_map.setdefault(canonical_subject or subject_name, []).append(
+            topic_name
+        )
+        if strategy and (canonical_subject or subject_name):
+            subject_strategies.setdefault(canonical_subject or subject_name, strategy)
+
+    for subject_entry in TopicSubjectsMap.get_unmapped_subjects():
+        record_subject(subject_entry.subject_name, subject_entry.id)
 
     for topic_name, records in topic_subject_records.items():
         records.sort(key=lambda entry: entry.get("subject", ""))
+
+    subject_catalog = list(subject_catalog_by_id.values()) + list(
+        subject_catalog_by_name.values()
+    )
+    subject_catalog.sort(key=lambda entry: (entry.get("name") or "").lower())
+
+    for entry in subject_catalog:
+        subject_name = entry.get("name")
+        if isinstance(subject_name, str) and subject_name:
+            subject_topic_map.setdefault(subject_name, [])
+
+    schema_catalog_values = list(schema_catalog.values())
+    schema_catalog_values.sort(
+        key=lambda entry: (
+            (entry.get("subject") or "").lower(),
+            entry.get("schema_name") or "",
+            entry.get("version") or 0,
+            entry.get("schema_id") or 0,
+        )
+    )
 
     bundle = {
         "topics": [entry["name"] for entry in catalog],
@@ -466,6 +588,8 @@ def api_topic_bundle():
         "topic_partitions": topic_partitions,
         "topic_ids": topic_ids,
         "subjects": subject_catalog,
+        "subject_schemas": subject_schema_map,
+        "schemas": schema_catalog_values,
         "topic_subjects": topic_subject_records,
         "subject_topics": subject_topic_map,
         "subject_strategies": subject_strategies,
