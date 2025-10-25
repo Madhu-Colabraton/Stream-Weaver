@@ -686,7 +686,7 @@ def build_sr_conf_from_props(props):
         "max.retries": 5,
         "retries.wait.ms": 2000,
         "retries.max.wait.ms": 30000,
-        "cache.capacity": 2000
+        "cache.capacity": 2000,
     }
     conf.update(defaults)
     # Override with props if they exist and are valid
@@ -696,7 +696,9 @@ def build_sr_conf_from_props(props):
             try:
                 conf[key] = int(value)
             except (ValueError, TypeError):
-                print(f"Warning: Invalid value for {key}: '{value}', using default: {defaults[key]}")
+                print(
+                    f"Warning: Invalid value for {key}: '{value}', using default: {defaults[key]}"
+                )
     return conf
 
 
