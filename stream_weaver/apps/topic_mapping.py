@@ -30,7 +30,12 @@ from stream_weaver.core.sw_server_core import (
 
 from .json_utils import json_safe_data
 from .registry import SchemaRegistryError, SchemaRegistrySessionProtocol
-from .transports import DEFAULT_ROLE_SUFFIXES, KAFKA_TRANSPORT, KafkaTransport
+from .transports import KAFKA_TRANSPORT, KafkaTransport
+
+DEFAULT_ROLE_SUFFIXES: Tuple[Tuple[str, str], ...] = (
+    ("-key", "key"),
+    ("-value", "value"),
+)
 
 __all__ = [
     "SubjectTopicRecord",

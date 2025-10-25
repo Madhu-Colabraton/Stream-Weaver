@@ -460,6 +460,7 @@ class ProducerWorkflow(RegistryWorkflow):
                 record,
                 client_properties=client_properties,
                 topic=topic,
+                topic_id=topic_id,
                 partition=partition,
                 key=key,
                 subject=subject,
