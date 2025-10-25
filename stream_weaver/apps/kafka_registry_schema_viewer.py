@@ -31,6 +31,8 @@ kafka_registry_schema_viewer = Blueprint(
 )
 workflow = SchemaWorkflow()
 logger = logging.getLogger(__name__)
+
+
 def _serialise_subjects(subjects: Iterable[SubjectsDictionary]) -> List[Dict[str, Any]]:
     return [
         {
@@ -67,9 +69,7 @@ def index():
     )
     if schema_endpoint.endswith("/0"):
         schema_endpoint = schema_endpoint[:-2]
-    subjects = [
-        subject.subject_name for subject in SubjectsDictionary.get_all()
-    ]
+    subjects = [subject.subject_name for subject in SubjectsDictionary.get_all()]
     return render_template(
         "apps/kafka_registry_schema_viewer.html",
         app_title="Stream-Weaver Kafka-Schema-Registry-Viewer",
