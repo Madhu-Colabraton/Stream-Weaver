@@ -471,6 +471,42 @@ def test_fetch_schema_detects_proto_schema():
     assert detection.metadata["message_count"] == 1
 
 
+def test_fetch_schema_detects_json_schema_file():
+    workflow = SchemaWorkflow()
+
+    document = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "MainObject",
+        "type": "object",
+        "properties": {
+            "id": {"type": "string"},
+            "details": {
+                "type": "object",
+                "properties": {
+                    "description": {"type": "string"}
+                },
+            },
+        },
+        "required": ["id", "details"],
+    }
+
+    result = workflow.fetch_schema(
+        SchemaSource(
+            file_bytes=json.dumps(document).encode("utf-8"),
+            metadata={"name": "main.schema.json"},
+        )
+    )
+
+    assert result.avro_container is None
+    assert result.text is not None
+    detection = result.messaging_detection
+    assert detection is not None
+    assert detection.standard == "json_schema"
+    assert detection.content_type == "schema"
+    assert detection.supported is True
+    assert detection.metadata.get("title") == "MainObject"
+
+
 def test_fetch_schema_detects_schema_payload_bundle():
     workflow = SchemaWorkflow()
 
