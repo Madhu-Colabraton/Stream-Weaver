@@ -1408,8 +1408,7 @@
                   ? String(entry.topic)
                   : '';
             if (!topicValue) return;
-            const strategyValue =
-              typeof entry.strategy === 'string' ? entry.strategy.trim() : '';
+            const strategyValue = typeof entry.strategy === 'string' ? entry.strategy.trim() : '';
             addSubjectToTopic(topicValue, subjectKey);
           });
         });
@@ -1534,9 +1533,8 @@
         });
       }
 
-      safeRegistryState.cachedTopicBundle = cache && payload && typeof payload === 'object'
-        ? payload
-        : null;
+      safeRegistryState.cachedTopicBundle =
+        cache && payload && typeof payload === 'object' ? payload : null;
     }
 
     function applyKafkaTopics(payload, options = {}) {

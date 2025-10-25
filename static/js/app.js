@@ -4939,8 +4939,7 @@ function applyKafkaTopicSuggestionForSubject(subject) {
       suggestion = findSuggestion((_topicName, entries) => {
         for (const record of entries) {
           if (!record || typeof record !== 'object') continue;
-          const recordSubject =
-            typeof record.subject === 'string' ? record.subject.trim() : '';
+          const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
           if (recordSubject !== subjectKey) continue;
           const candidates = Array.isArray(record.candidates) ? record.candidates : [];
           const candidate = candidates.find((item) => {
@@ -4958,8 +4957,7 @@ function applyKafkaTopicSuggestionForSubject(subject) {
         suggestion = findSuggestion((topicName, entries) => {
           const match = entries.find((record) => {
             if (!record || typeof record !== 'object') return false;
-            const recordSubject =
-              typeof record.subject === 'string' ? record.subject.trim() : '';
+            const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
             if (recordSubject !== subjectKey) return false;
             const qualifier =
               typeof record.qualifier === 'string' ? record.qualifier.trim().toLowerCase() : '';
@@ -4973,8 +4971,7 @@ function applyKafkaTopicSuggestionForSubject(subject) {
         suggestion = findSuggestion((topicName, entries) => {
           const match = entries.find((record) => {
             if (!record || typeof record !== 'object') return false;
-            const recordSubject =
-              typeof record.subject === 'string' ? record.subject.trim() : '';
+            const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
             return recordSubject === subjectKey;
           });
           return match ? topicName : '';
