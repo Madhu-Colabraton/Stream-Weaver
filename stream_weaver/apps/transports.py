@@ -9,10 +9,20 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
 from stream_weaver.core.sw_server_core import TopicsDictionary
- 
+
 _KAFKA_PYTHON_UNAVAILABLE_MESSAGE = (
     "Kafka python backend could not be loaded. Install confluent-kafka "
     "or a kafka-python distribution compatible with this Python version."
@@ -210,7 +220,6 @@ class KafkaTransport:
             password = password_match.group(1)
         return username, password
 
-
     def _resolve_topic_reference(
         self, topic: Optional[str], topic_id: Any
     ) -> Tuple[Optional[str], Optional[int], Optional[str]]:
@@ -268,9 +277,7 @@ class KafkaTransport:
 
         if fetch_all:
             for topic_entry in TopicsDictionary.get_all():
-                partition_counts[topic_entry.topic_name] = (
-                    topic_entry.partitions_count
-                )
+                partition_counts[topic_entry.topic_name] = topic_entry.partitions_count
             return partition_counts
 
         for topic_name in cleaned:
