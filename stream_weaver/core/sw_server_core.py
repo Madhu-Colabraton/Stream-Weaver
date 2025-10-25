@@ -25,6 +25,16 @@ _MSG_PATTERN = re.compile(r"^\s*(?:message|enum)\s+([A-Za-z0-9_]+)\s*{", re.MULT
 http_debug = False
 debug_mode = False
 
+# Cached client properties prepared during backend initialisation.
+_KAFKA_CLIENT_PROPERTIES: Dict[str, str] = {}
+
+
+def get_kafka_client_properties() -> Dict[str, str]:
+    """Return a copy of the Kafka client properties cache."""
+
+    return dict(_KAFKA_CLIENT_PROPERTIES)
+
+
 #  -|--TopicsDictionary---|
 #   |                     |-->TopicSubjectsMap
 #   |--SubjectsDictionary-|-|
@@ -705,6 +715,8 @@ def initialize_backend(properties: str, dirpath: str):
         # Moving AdminClient() top of the block to allow librdkafka to populate cache
         errStr = f"Failed to read properties file: {client_properties}"
         props = read_properties(client_properties)
+        global _KAFKA_CLIENT_PROPERTIES
+        _KAFKA_CLIENT_PROPERTIES = dict(props)
         kafka_conf = build_kafka_conf_from_props(props)
         errStr = "Failed to create Kafka AdminClient"
         admin = AdminClient(kafka_conf)

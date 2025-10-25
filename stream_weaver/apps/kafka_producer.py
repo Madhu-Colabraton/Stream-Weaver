@@ -8,61 +8,32 @@ reused when the applications run concurrently.
 from __future__ import annotations
 
 import json
-import logging
 from copy import deepcopy
-from dataclasses import asdict
 from datetime import datetime, timezone
-from typing import Any, Dict, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from flask import Blueprint, jsonify, render_template, request, url_for
 from server.validate_export import _normalize_avro_preview_types
 
-from stream_weaver.core import FetchError, FieldValidationError, SchemaProcessingError
+from stream_weaver.core import FieldValidationError, SchemaProcessingError
+from stream_weaver.core.sw_server_core import (
+    SchemasDictionary,
+    SubjectsDictionary,
+    SubjectsSchemasMap,
+    TopicsDictionary,
+    TopicSubjectsMap,
+    get_kafka_client_properties,
+)
 
 from .json_utils import json_safe_data
-from .registry import (
-    SESSION_STORE,
-    SchemaRegistryConfigError,
-    SchemaRegistryError,
-    parse_properties,
-)
-from .session_helpers import extract_session_id
 from .session_store import create_session_store_binder
-from .topic_mapping import build_topic_subject_mapping
-from .transports import KafkaTransport
 from .utils import convert_app_properties_payload
 from .workflows import ProducerWorkflow
 
 kafka_producer = Blueprint("kafka_producer", __name__, url_prefix="/kafka-producer")
-workflow = ProducerWorkflow(session_store=SESSION_STORE)
-logger = logging.getLogger(__name__)
+workflow = ProducerWorkflow()
 
 bind_session_store = create_session_store_binder(globals())
-
-
-def load_client_properties_payload() -> str:
-    file_storage = request.files.get("file")
-    if file_storage:
-        raw_bytes = file_storage.read()
-        if not raw_bytes:
-            raise SchemaRegistryConfigError(
-                "Uploaded client properties file was empty."
-            )
-        try:
-            return raw_bytes.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise SchemaRegistryConfigError(
-                "Client properties file must be UTF-8 encoded."
-            ) from exc
-
-    json_payload = request.get_json(silent=True) or {}
-    properties_text = json_payload.get("properties")
-    if isinstance(properties_text, str) and properties_text.strip():
-        return properties_text
-
-    raise SchemaRegistryConfigError(
-        "Upload a client properties file using 'file' or provide a 'properties' string."
-    )
 
 
 def _normalise_json_field(value: Any) -> Any:
@@ -182,6 +153,205 @@ def _normalise_app_properties_payload(
     return {"format": selected_format, "json": json_entries, "avro": avro_info}
 
 
+def _serialise_topic_entry(topic: TopicsDictionary) -> Dict[str, Any]:
+    return {
+        "id": topic.id,
+        "name": topic.topic_name,
+        "partitions": topic.partitions_count,
+    }
+
+
+def _serialise_subject_entry(subject: SubjectsDictionary) -> Dict[str, Any]:
+    return {
+        "id": subject.id,
+        "name": subject.subject_name,
+    }
+
+
+def _serialise_schema_metadata(
+    schema: SchemasDictionary, *, subject_id: int | None = None
+) -> Dict[str, Any]:
+    payload: Dict[str, Any] = {
+        "schema_id": schema.schema_id,
+        "id": schema.schema_id,
+        "version": schema.version,
+        "schema_name": schema.schema_name,
+        "schema_type": schema.schema_type,
+    }
+    if subject_id is not None:
+        payload["subject_id"] = subject_id
+        try:
+            payload["subject"] = SubjectsDictionary.get_subject_name(subject_id)
+        except KeyError:
+            pass
+    return payload
+
+
+def _resolve_subject_reference(
+    subject_value: Any, subject_id_value: Any
+) -> Tuple[str, int]:
+    if subject_id_value not in (None, ""):
+        try:
+            subject_id = int(subject_id_value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("subject_id must be an integer.") from exc
+        try:
+            subject_entry = SubjectsDictionary.get_subject(subject_id)
+        except KeyError as exc:
+            raise ValueError("Unknown subject identifier.") from exc
+        return subject_entry.subject_name, subject_entry.id
+
+    if isinstance(subject_value, str):
+        candidate = subject_value.strip()
+        if candidate:
+            try:
+                subject_id = SubjectsDictionary.get_subject_id(candidate)
+                subject_entry = SubjectsDictionary.get_subject(subject_id)
+            except KeyError as exc:
+                raise ValueError("Unknown subject.") from exc
+            return subject_entry.subject_name, subject_entry.id
+
+    raise ValueError("Provide a registry subject using 'subject' or 'subject_id'.")
+
+
+def _resolve_topic_reference(
+    topic_value: Any, topic_id_value: Any
+) -> Tuple[Optional[str], Optional[int]]:
+    if topic_id_value not in (None, ""):
+        try:
+            topic_id = int(topic_id_value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("topic_id must be an integer.") from exc
+        try:
+            topic_entry = TopicsDictionary.get_topic(topic_id)
+        except KeyError as exc:
+            raise ValueError("Unknown topic identifier.") from exc
+        return topic_entry.topic_name, topic_entry.id
+
+    if isinstance(topic_value, str):
+        candidate = topic_value.strip()
+        if candidate:
+            try:
+                topic_id = TopicsDictionary.get_topic_id(candidate)
+            except KeyError:
+                return candidate, None
+            return TopicsDictionary.get_topic(topic_id).topic_name, topic_id
+
+    return None, None
+
+
+def _resolve_schema_metadata(
+    payload: Mapping[str, Any] | None,
+    *,
+    subject_id: int | None = None,
+) -> Dict[str, Any] | None:
+    if not isinstance(payload, Mapping) or not payload:
+        return None
+
+    schema_id_value = payload.get("schema_id") or payload.get("id")
+    subject_id_value = payload.get("subject_id") or subject_id
+    version_value = payload.get("version") or payload.get("schema_version")
+
+    resolved_schema: SchemasDictionary | None = None
+    resolved_subject_id: int | None = None
+
+    if schema_id_value not in (None, ""):
+        try:
+            schema_id = int(schema_id_value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("schema_metadata.schema_id must be an integer.") from exc
+        try:
+            resolved_schema = SchemasDictionary.get_schema_metadata(schema_id)
+        except KeyError as exc:
+            raise ValueError("schema_metadata schema_id was not recognised.") from exc
+
+        if subject_id_value not in (None, ""):
+            try:
+                resolved_subject_id = int(subject_id_value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    "schema_metadata.subject_id must be an integer."
+                ) from exc
+            try:
+                SubjectsDictionary.get_subject(resolved_subject_id)
+            except KeyError as exc:
+                raise ValueError(
+                    "schema_metadata subject_id was not recognised."
+                ) from exc
+
+    elif subject_id_value not in (None, ""):
+        try:
+            resolved_subject_id = int(subject_id_value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("schema_metadata.subject_id must be an integer.") from exc
+        try:
+            SubjectsDictionary.get_subject(resolved_subject_id)
+        except KeyError as exc:
+            raise ValueError("schema_metadata subject_id was not recognised.") from exc
+
+        if version_value not in (None, ""):
+            try:
+                version_number = int(version_value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("schema_metadata.version must be an integer.") from exc
+            try:
+                resolved_schema = (
+                    SubjectsSchemasMap.get_schema_metadata_for_subject_version(
+                        resolved_subject_id, version_number
+                    )
+                )
+            except KeyError as exc:
+                raise ValueError(
+                    "schema_metadata version was not available for the subject."
+                ) from exc
+        else:
+            try:
+                resolved_schema = (
+                    SubjectsSchemasMap.get_latest_schema_metadata_for_subject(
+                        resolved_subject_id
+                    )
+                )
+            except KeyError as exc:
+                raise ValueError(
+                    "No schema metadata available for the subject."
+                ) from exc
+
+    if resolved_schema is None:
+        return None
+
+    metadata = _serialise_schema_metadata(
+        resolved_schema, subject_id=resolved_subject_id
+    )
+    metadata.setdefault("available", True)
+    return metadata
+
+
+def _merge_producer_properties(
+    overrides: Mapping[str, Any] | None,
+) -> Dict[str, str] | None:
+    base = {
+        key: str(value)
+        for key, value in get_kafka_client_properties().items()
+        if isinstance(key, str) and value is not None
+    }
+
+    if overrides is None:
+        return base or None
+
+    if not isinstance(overrides, Mapping):
+        raise ValueError("producer_properties must be a JSON object.")
+
+    for key, value in overrides.items():
+        if not isinstance(key, str):
+            raise ValueError("producer_properties keys must be strings.")
+        if value is None:
+            base.pop(key, None)
+            continue
+        base[key] = value if isinstance(value, str) else str(value)
+
+    return base or None
+
+
 @kafka_producer.get("/")
 def index():
     schema_endpoint = url_for(
@@ -212,29 +382,20 @@ def index():
     )
 
 
-@kafka_producer.post("/api/topics")
+@kafka_producer.route("/api/topics", methods=["GET", "POST"])
 def list_topics_catalogue():
-    try:
-        raw_properties = load_client_properties_payload()
-        properties = parse_properties(raw_properties)
-    except SchemaRegistryConfigError as exc:
-        return jsonify(error=str(exc)), 400
+    topics = sorted(
+        TopicsDictionary.get_all(), key=lambda entry: entry.topic_name.lower()
+    )
+    catalog = [_serialise_topic_entry(topic) for topic in topics]
+    topic_partitions = {entry["name"]: entry["partitions"] for entry in catalog}
+    topic_ids = {entry["name"]: entry["id"] for entry in catalog}
 
-    transport = KafkaTransport()
-    try:
-        partition_map = transport.fetch_topic_partitions(
-            None, client_properties=properties
-        )
-    except FetchError as exc:
-        return jsonify(error=str(exc)), 502
-    except Exception as exc:  # pragma: no cover - defensive
-        logger.debug("Kafka topics lookup failed", exc_info=exc)
-        return jsonify(error="Failed to fetch Kafka topics."), 502
-
-    topics = sorted(partition_map)
     payload = {
-        "topics": topics,
-        "topic_partitions": partition_map,
+        "topics": [entry["name"] for entry in catalog],
+        "catalog": catalog,
+        "topic_partitions": topic_partitions,
+        "topic_ids": topic_ids,
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -243,44 +404,75 @@ def list_topics_catalogue():
 
 @kafka_producer.post("/api/topic-bundle")
 def api_topic_bundle():
-    try:
-        payload = request.get_json(force=True, silent=False)
-    except Exception:
-        payload = None
-
-    try:
-        session_id = extract_session_id(
-            payload if isinstance(payload, Mapping) else None
-        )
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
-
-    try:
-        session = SESSION_STORE.get(session_id)
-    except KeyError:
-        return jsonify(error="Unknown Schema Registry session identifier."), 404
-
-    try:
-        mapping_bundle = build_topic_subject_mapping(session)
-    except Exception as exc:  # pragma: no cover - defensive guard
-        logger.warning("Failed to build topic-subject bundle: %s", exc)
-        return jsonify(error="Failed to build topic-subject mapping."), 502
-
-    try:
-        topic_bundle_payload = asdict(mapping_bundle)
-    except Exception as exc:  # pragma: no cover - defensive guard
-        logger.warning("Unable to serialise topic bundle: %s", exc)
-        return jsonify(error="Failed to serialise topic-subject mapping."), 500
-
-    registry_identifier = topic_bundle_payload.pop("registry_id", None)
-    if registry_identifier is not None:
-        topic_bundle_payload["registry_identifier"] = registry_identifier
-
-    topic_bundle_payload.setdefault(
-        "generated_at", datetime.now(timezone.utc).isoformat()
+    topics = sorted(
+        TopicsDictionary.get_all(), key=lambda entry: entry.topic_name.lower()
+    )
+    subjects = sorted(
+        SubjectsDictionary.get_all(), key=lambda entry: entry.subject_name.lower()
     )
 
-    return jsonify(topic_bundle=topic_bundle_payload)
+    catalog = [_serialise_topic_entry(topic) for topic in topics]
+    subject_catalog = [_serialise_subject_entry(subject) for subject in subjects]
+
+    topic_partitions = {entry["name"]: entry["partitions"] for entry in catalog}
+    topic_ids = {entry["name"]: entry["id"] for entry in catalog}
+
+    topic_subject_records: Dict[str, List[Dict[str, Any]]] = {}
+    subject_topic_map: Dict[str, List[str]] = {}
+    subject_strategies: Dict[str, str] = {}
+
+    for mapping in TopicSubjectsMap.get_all_details():
+        topic_name = mapping.get("topic_name") or ""
+        subject_name = mapping.get("subject_name") or ""
+        topic_id = mapping.get("topic_id")
+        subject_id = mapping.get("subject_id")
+        strategy = mapping.get("strategy") or ""
+
+        if not topic_name or not subject_name:
+            continue
+
+        record: Dict[str, Any] = {
+            "topic": topic_name,
+            "topic_id": topic_id,
+            "subject": subject_name,
+            "subject_id": subject_id,
+            "strategy": strategy,
+            "qualifier": "topic-found",
+        }
+
+        if subject_id not in (None, ""):
+            try:
+                schema = SubjectsSchemasMap.get_latest_schema_metadata_for_subject(
+                    subject_id
+                )
+            except KeyError:
+                schema = None
+            if schema is not None:
+                record["schema_metadata"] = _serialise_schema_metadata(
+                    schema, subject_id=subject_id
+                )
+
+        topic_subject_records.setdefault(topic_name, []).append(record)
+        subject_topic_map.setdefault(subject_name, []).append(topic_name)
+        if strategy:
+            subject_strategies.setdefault(subject_name, strategy)
+
+    for topic_name, records in topic_subject_records.items():
+        records.sort(key=lambda entry: entry.get("subject", ""))
+
+    bundle = {
+        "topics": [entry["name"] for entry in catalog],
+        "catalog": catalog,
+        "topic_partitions": topic_partitions,
+        "topic_ids": topic_ids,
+        "subjects": subject_catalog,
+        "topic_subjects": topic_subject_records,
+        "subject_topics": subject_topic_map,
+        "subject_strategies": subject_strategies,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    return jsonify(topic_bundle=bundle)
 
 
 @kafka_producer.post("/api/app-properties")
@@ -365,19 +557,26 @@ def api_app_properties():
 @kafka_producer.post("/api/send")
 def api_send():
     payload = request.get_json(force=True, silent=False)
-    subject = (payload.get("subject") or "").strip()
+    subject_value = payload.get("subject")
+    subject_id_value = payload.get("subject_id")
+    try:
+        subject, subject_id = _resolve_subject_reference(
+            subject_value, subject_id_value
+        )
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
     instance = payload.get("instance") or {}
     app_properties = payload.get("app_properties")
     kafka_payload = payload.get("kafka")
     schema_metadata_payload = payload.get("schema_metadata")
-
-    if not subject:
-        return jsonify(error="Provide a registry subject."), 400
-
-    try:
-        session_id = extract_session_id(payload)
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
+    session_value = payload.get("session")
+    session_id = (
+        session_value.strip()
+        if isinstance(session_value, str) and session_value.strip()
+        else None
+    )
+    topic_id_value = payload.get("topic_id")
 
     if app_properties is not None and not isinstance(app_properties, dict):
         return jsonify(error="app_properties must be a JSON object."), 400
@@ -390,27 +589,36 @@ def api_send():
     kafka_topic: Optional[str] = None
     kafka_partition: Optional[int] = None
     kafka_key: Optional[str] = None
+    topic_id: Optional[int] = None
 
     if schema_metadata_payload is not None and not isinstance(
         schema_metadata_payload, dict
     ):
         return jsonify(error="schema_metadata must be a JSON object."), 400
 
-    schema_metadata: Optional[Dict[str, Any]] = None
-    if isinstance(schema_metadata_payload, dict):
-        schema_metadata = dict(schema_metadata_payload)
+    try:
+        schema_metadata = _resolve_schema_metadata(
+            schema_metadata_payload, subject_id=subject_id
+        )
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
 
     if kafka_payload is not None:
         if not isinstance(kafka_payload, dict):
             return jsonify(error="kafka must be a JSON object."), 400
 
         topic_value = kafka_payload.get("topic")
-        if topic_value is not None:
-            if not isinstance(topic_value, str):
-                return jsonify(error="Kafka topic must be a string."), 400
-            topic_value = topic_value.strip()
-            if topic_value:
-                kafka_topic = topic_value
+        topic_id_candidate = kafka_payload.get("topic_id") or topic_id_value
+        try:
+            resolved_topic, resolved_topic_id = _resolve_topic_reference(
+                topic_value, topic_id_candidate
+            )
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        if resolved_topic:
+            kafka_topic = resolved_topic
+        if resolved_topic_id is not None:
+            topic_id = resolved_topic_id
 
         partition_value = kafka_payload.get("partition")
         if partition_value not in (None, ""):
@@ -435,6 +643,17 @@ def api_send():
             kafka_key_candidate = key_value.strip()
             if kafka_key_candidate:
                 kafka_key = kafka_key_candidate
+    elif topic_id_value not in (None, ""):
+        try:
+            resolved_topic, resolved_topic_id = _resolve_topic_reference(
+                None, topic_id_value
+            )
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        if resolved_topic:
+            kafka_topic = resolved_topic
+        if resolved_topic_id is not None:
+            topic_id = resolved_topic_id
 
     version = payload.get("version")
     kind = (payload.get("kind") or "").strip()
@@ -450,6 +669,19 @@ def api_send():
 
     if not isinstance(instance, dict):
         return jsonify(error="Instance must be a JSON object."), 400
+
+    producer_properties_payload = payload.get("producer_properties")
+    if producer_properties_payload is not None and not isinstance(
+        producer_properties_payload, Mapping
+    ):
+        return jsonify(error="producer_properties must be a JSON object."), 400
+
+    try:
+        merged_producer_properties = _merge_producer_properties(
+            producer_properties_payload
+        )
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
 
     try:
         validated = workflow.prepare_instance(
@@ -482,10 +714,13 @@ def api_send():
             transport_options={
                 "session_id": session_id,
                 "subject": subject,
+                "subject_id": subject_id,
                 "topic": kafka_topic,
+                "topic_id": topic_id,
                 "partition": kafka_partition,
                 "key": kafka_key,
                 "schema_metadata": schema_metadata,
+                "producer_properties": merged_producer_properties,
             },
         )
     except SchemaProcessingError as exc:

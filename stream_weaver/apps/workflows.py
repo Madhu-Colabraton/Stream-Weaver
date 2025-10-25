@@ -258,13 +258,13 @@ class RegistryWorkflow(SchemaWorkflow):
         if schema_id is not None:
             try:
                 schema_entry = SchemasDictionary.get_schema_metadata(schema_id)
-            except KeyError as exc:
-                raise FetchError(f"Schema id {schema_id} is unavailable.") from exc
+            except KeyError:
+                schema_entry = None
         elif subject_name:
             try:
                 subject_id = SubjectsDictionary.get_subject_id(subject_name)
-            except KeyError as exc:
-                raise FetchError(f"Unknown subject '{subject_name}'.") from exc
+            except KeyError:
+                return None
 
             try:
                 if version_number is None:
@@ -279,10 +279,8 @@ class RegistryWorkflow(SchemaWorkflow):
                             subject_id, version_number
                         )
                     )
-            except KeyError as exc:
-                raise FetchError(
-                    f"Schema metadata for subject '{subject_name}' is unavailable."
-                ) from exc
+            except KeyError:
+                return None
 
         if schema_entry is None:
             return None
@@ -452,9 +450,12 @@ class ProducerWorkflow(RegistryWorkflow):
             if isinstance(schema_metadata_raw, Mapping)
             else None
         )
+        producer_properties_raw = options.pop("producer_properties", None)
         session_id = options.get("session_id")
         subject = options.get("subject")
+        subject_id = options.get("subject_id")
         topic = options.get("topic")
+        topic_id = options.get("topic_id")
         partition = options.get("partition")
         key = options.get("key")
 
@@ -474,6 +475,14 @@ class ProducerWorkflow(RegistryWorkflow):
             kafka_headers = dict(kafka_headers)
             kafka_headers.setdefault("schemaId", str(schema_id))
 
+        producer_properties: Mapping[str, Any] | None = None
+        if isinstance(producer_properties_raw, Mapping):
+            producer_properties = {
+                str(key): (value if isinstance(value, str) else str(value))
+                for key, value in producer_properties_raw.items()
+                if isinstance(key, str)
+            }
+
         record = {
             "kind": kind,
             "schema": schema,
@@ -484,7 +493,9 @@ class ProducerWorkflow(RegistryWorkflow):
             "transport": {
                 "session": session_id,
                 "subject": subject,
+                "subject_id": subject_id,
                 "topic": topic,
+                "topic_id": topic_id,
                 "partition": partition,
                 "key": key,
             },
@@ -497,7 +508,9 @@ class ProducerWorkflow(RegistryWorkflow):
             ack.update(memory_ack)
 
         client_properties = None
-        if isinstance(session_id, str) and session_id:
+        if producer_properties is not None:
+            client_properties = producer_properties
+        elif isinstance(session_id, str) and session_id:
             try:
                 session = self.session_store.get(session_id)
             except KeyError:
