@@ -4569,10 +4569,8 @@ const registryState = {
   topicPartitions: new Map(),
   topicDetailsByTopic: new Map(),
   subjectFilterText: '',
-  cachedTopicBundle: null,
   clientProperties: {},
   subjectManuallySelected: false,
-  cacheSessionActive: false,
 };
 
 // ---------- Kafka topic & partition helpers ----------
@@ -6652,20 +6650,22 @@ function hasRegistrySession() {
     registryState && typeof registryState.sessionId === 'string'
       ? registryState.sessionId.trim()
       : '';
-  if (sessionId) {
-    return true;
-  }
-  return Boolean(registryState?.cacheSessionActive);
+  return Boolean(sessionId);
 }
 
 function buildUrlWithParams(base, params) {
   if (!base) return '';
-  const search = new URLSearchParams();
+  const supportsSearchParams = typeof URLSearchParams === 'function';
+  const search = supportsSearchParams ? new URLSearchParams() : [];
   const appendValue = (key, raw) => {
     if (raw === undefined || raw === null) return;
     const text = String(raw).trim();
     if (!text) return;
-    search.append(key, text);
+    if (supportsSearchParams) {
+      search.append(key, text);
+    } else {
+      search.push(`${encodeURIComponent(key)}=${encodeURIComponent(text)}`);
+    }
   };
   Object.entries(params || {}).forEach(([key, value]) => {
     if (Array.isArray(value)) {
@@ -6678,7 +6678,7 @@ function buildUrlWithParams(base, params) {
     }
     appendValue(key, value);
   });
-  const query = search.toString();
+  const query = supportsSearchParams ? search.toString() : search.join('&');
   if (!query) return base;
   return `${base}${base.includes('?') ? '&' : '?'}${query}`;
 }

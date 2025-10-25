@@ -69,10 +69,6 @@
     const safeRegistryState =
       registryState && typeof registryState === 'object' ? registryState : {};
 
-    if (typeof safeRegistryState.cacheSessionActive !== 'boolean') {
-      safeRegistryState.cacheSessionActive = Boolean(safeRegistryState.cacheSessionActive);
-    }
-
     if (!(safeRegistryState.subjectByTopic instanceof Map)) {
       safeRegistryState.subjectByTopic = new Map();
     }
@@ -81,13 +77,6 @@
     }
     if (!(safeRegistryState.topicPartitions instanceof Map)) {
       safeRegistryState.topicPartitions = new Map();
-    }
-
-    if (
-      !safeRegistryState.cachedTopicBundle ||
-      typeof safeRegistryState.cachedTopicBundle !== 'object'
-    ) {
-      safeRegistryState.cachedTopicBundle = null;
     }
 
     if (!Array.isArray(safeRegistryState.availableSubjects)) {
@@ -1040,7 +1029,6 @@
     function resetRegistryWorkflow({ keepProperties = false } = {}) {
       safeRegistryState.sessionId = null;
       safeRegistryState.sessionMeta = null;
-      safeRegistryState.cacheSessionActive = false;
       if (!keepProperties) {
         safeRegistryState.propertiesText = null;
         safeRegistryState.lastLoadedFileName = '';
@@ -1337,10 +1325,8 @@
       }
     }
 
-    function storeRegistryTopicsFromResponse(payload, options = {}) {
+    function storeRegistryTopicsFromResponse(payload, _options = {}) {
       if (!usesKafkaWorkflow) return;
-
-      const { cache = true } = options || {};
       const subjectSetByTopic = new Map();
       const previousDetails =
         safeRegistryState.topicDetailsByTopic instanceof Map
@@ -1525,9 +1511,6 @@
       uniqueTopics.sort((a, b) => a.localeCompare(b));
 
       safeRegistryState.availableTopics = uniqueTopics;
-      if (!hasRegistrySession() && uniqueTopics.length > 0) {
-        safeRegistryState.cacheSessionActive = true;
-      }
       populateKafkaTopicDatalist(uniqueTopics);
       if (isKafkaProducer) {
         applyKafkaTopicSuggestionForSubject(safeRegistryState.selectedSubject);
@@ -1549,9 +1532,6 @@
           timestamp: new Date(),
         });
       }
-
-      safeRegistryState.cachedTopicBundle =
-        cache && payload && typeof payload === 'object' ? payload : null;
     }
 
     function applyKafkaTopics(payload, options = {}) {
@@ -1559,8 +1539,7 @@
         return { ok: false, reason: 'unsupported' };
       }
 
-      const { cache = false } = options || {};
-      storeRegistryTopicsFromResponse(payload, { cache });
+      storeRegistryTopicsFromResponse(payload, options);
       return { ok: true, data: payload };
     }
 
@@ -1575,17 +1554,6 @@
 
       if (!hasRegistrySession()) {
         return { ok: false, reason: 'missing-session' };
-      }
-
-      if (!force) {
-        const cachedBundle =
-          safeRegistryState.cachedTopicBundle &&
-          typeof safeRegistryState.cachedTopicBundle === 'object'
-            ? safeRegistryState.cachedTopicBundle
-            : null;
-        if (cachedBundle) {
-          return { ok: true, data: cachedBundle, cached: true };
-        }
       }
 
       try {
@@ -1648,61 +1616,6 @@
           error: err,
           message: 'Network error while fetching topic bundle.',
         };
-      }
-    }
-
-    async function prefetchInitialTopicBundle() {
-      if (!usesKafkaWorkflow || !apiEndpoints.topicBundle) {
-        return;
-      }
-
-      if (typeof fetch !== 'function') {
-        return;
-      }
-
-      try {
-        const res = await fetch(apiEndpoints.topicBundle, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify({}),
-        });
-
-        let payload = null;
-        try {
-          payload = await res.json();
-        } catch (err) {
-          console.error('Failed to parse initial topic bundle JSON:', err);
-          return;
-        }
-
-        if (!res.ok) {
-          const message =
-            payload && typeof payload === 'object' && payload.error
-              ? payload.error
-              : 'Failed to prefetch topic bundle.';
-          console.warn(message);
-          return;
-        }
-
-        const bundle = (() => {
-          if (!payload || typeof payload !== 'object') {
-            return null;
-          }
-          const direct = payload.topic_bundle ?? payload.topicBundle;
-          if (direct && typeof direct === 'object') {
-            return direct;
-          }
-          return typeof payload === 'object' ? payload : null;
-        })();
-
-        if (bundle && typeof bundle === 'object') {
-          storeRegistryTopicsFromResponse(bundle, { cache: true });
-        }
-      } catch (err) {
-        console.error('Failed to prefetch Kafka topic bundle:', err);
       }
     }
 
@@ -1776,46 +1689,7 @@
       }
     }
 
-    async function prefetchInitialTopicCatalogue() {
-      if (!usesKafkaWorkflow || !apiEndpoints.topics) {
-        return;
-      }
-
-      if (typeof fetch !== 'function') {
-        return;
-      }
-
-      try {
-        const res = await fetch(apiEndpoints.topics, {
-          headers: { Accept: 'application/json' },
-        });
-
-        let payload = null;
-        try {
-          payload = await res.json();
-        } catch (err) {
-          console.error('Failed to parse initial Kafka topics JSON:', err);
-          return;
-        }
-
-        if (!res.ok) {
-          const message =
-            payload && typeof payload === 'object' && payload.error
-              ? payload.error
-              : 'Failed to prefetch Kafka topics catalogue.';
-          console.warn(message);
-          return;
-        }
-
-        if (payload && typeof payload === 'object') {
-          storeRegistryTopicsFromResponse(payload, { cache: false });
-        }
-      } catch (err) {
-        console.error('Failed to prefetch Kafka topics dictionary:', err);
-      }
-    }
-
-    async function refreshKafkaTopics({ resetTopics = false } = {}) {
+    async function refreshKafkaTopics({ resetTopics = false, forceBundle = false } = {}) {
       if (!usesKafkaWorkflow) {
         return { ok: false, reason: 'unsupported' };
       }
@@ -1829,28 +1703,30 @@
         resetKafkaTopicSuggestions({ clearInput: false });
       }
 
-      const bundle =
-        safeRegistryState.cachedTopicBundle &&
-        typeof safeRegistryState.cachedTopicBundle === 'object'
-          ? safeRegistryState.cachedTopicBundle
-          : null;
+      let payload = null;
 
-      if (bundle) {
-        storeRegistryTopicsFromResponse(bundle);
-        return { ok: true, data: bundle };
+      if (isKafkaProducer && apiEndpoints.topicBundle) {
+        const bundleResult = await fetchProducerTopicBundle({ force: Boolean(forceBundle) });
+        if (bundleResult?.ok && bundleResult.data) {
+          payload = bundleResult.data;
+        }
       }
 
-      const catalogue = await fetchKafkaTopicCatalogue();
-      if (catalogue?.ok) {
-        storeRegistryTopicsFromResponse(catalogue.data, { cache: false });
-        return { ok: true, data: catalogue.data };
+      if (!payload) {
+        const catalogue = await fetchKafkaTopicCatalogue();
+        if (catalogue?.ok && catalogue.data) {
+          payload = catalogue.data;
+        } else if (catalogue) {
+          return catalogue;
+        }
       }
 
-      if (catalogue) {
-        return catalogue;
+      if (!payload) {
+        return { ok: false, reason: 'no-topics' };
       }
 
-      return { ok: false, reason: 'no-bundle' };
+      storeRegistryTopicsFromResponse(payload);
+      return { ok: true, data: payload };
     }
 
     async function fetchTopicDetails(topic, { force = false } = {}) {
@@ -2249,7 +2125,7 @@
         setStatus('Fetching Kafka topics…', 'info');
         const topicCatalogue = await fetchKafkaTopicCatalogue({ propertiesText });
         if (topicCatalogue?.ok) {
-          applyKafkaTopics(topicCatalogue.data, { cache: false });
+          applyKafkaTopics(topicCatalogue.data);
           if (
             Array.isArray(safeRegistryState.availableTopics) &&
             safeRegistryState.availableTopics.length > 0
@@ -2335,15 +2211,14 @@
         if (usesKafkaWorkflow) {
           if (bundlePayload) {
             resetKafkaTopicSuggestions({ clearInput: false });
-            storeRegistryTopicsFromResponse(bundlePayload, { cache: true });
+            storeRegistryTopicsFromResponse(bundlePayload);
           } else {
-            safeRegistryState.cachedTopicBundle = null;
-            if (
-              (!Array.isArray(safeRegistryState.availableTopics) ||
-                safeRegistryState.availableTopics.length === 0) &&
-              !topicCatalogueLoaded
-            ) {
-              resetKafkaTopicSuggestions({ clearInput: true });
+            if (!topicCatalogueLoaded) {
+              if (isKafkaConsumer) {
+                syncConsumerControls();
+              } else {
+                resetKafkaTopicSuggestions({ clearInput: true });
+              }
             } else if (isKafkaConsumer) {
               syncConsumerControls();
             }
@@ -2428,13 +2303,7 @@
       const allowInactiveSelection = canShowInactive && isRegistryViewer;
       const showInactiveSubjects = canShowInactive && !isRegistryViewer;
 
-      safeRegistryState.availableSubjects = subjectNames.slice();
-      if (!sessionActive && allowWhenInactive && subjectNames.length > 0) {
-        safeRegistryState.cacheSessionActive = true;
-      }
-      if (!sessionActive && subjectNames.length === 0 && !allowInactiveSelection) {
-        safeRegistryState.cacheSessionActive = false;
-      }
+      safeRegistryState.availableSubjects = unique.slice();
 
       registrySubjectSelect.innerHTML = '';
       const placeholder = document.createElement('option');
@@ -2509,19 +2378,8 @@
             syncConsumerControls();
           }
         } else {
-          if (
-            safeRegistryState.cachedTopicBundle &&
-            typeof safeRegistryState.cachedTopicBundle === 'object'
-          ) {
-            storeRegistryTopicsFromResponse(safeRegistryState.cachedTopicBundle);
-          }
-
-          if (!skipTopicSuggestions) {
-            if (isKafkaProducer) {
-              applyKafkaTopicSuggestionForSubject(safeRegistryState.selectedSubject);
-            } else if (isKafkaConsumer) {
-              syncConsumerControls();
-            }
+          if (isKafkaProducer) {
+            applyKafkaTopicSuggestionForSubject(safeRegistryState.selectedSubject);
           } else if (isKafkaConsumer) {
             syncConsumerControls();
           }
@@ -2566,46 +2424,6 @@
       } catch (err) {
         console.error('Failed to fetch registry subjects:', err);
         setStatus('Network error while fetching registry subjects.', 'err');
-      }
-    }
-
-    async function prefetchInitialRegistrySubjects() {
-      if (!usesRegistryIntegration || !apiEndpoints.subjects) {
-        return;
-      }
-
-      if (typeof fetch !== 'function') {
-        return;
-      }
-
-      try {
-        const res = await fetch(apiEndpoints.subjects, {
-          headers: { Accept: 'application/json' },
-        });
-
-        let data = null;
-        try {
-          data = await res.json();
-        } catch (err) {
-          console.error('Failed to parse initial registry subjects JSON:', err);
-          return;
-        }
-
-        if (!res.ok) {
-          const message =
-            data && typeof data === 'object' && data.error
-              ? data.error
-              : 'Failed to prefetch registry subjects.';
-          console.warn(message);
-          return;
-        }
-
-        if (data && Array.isArray(data.subjects) && data.subjects.length > 0) {
-          populateRegistrySubjects(data.subjects, { allowWhenInactive: true });
-          safeRegistryState.cacheSessionActive = true;
-        }
-      } catch (err) {
-        console.error('Failed to prefetch registry subjects:', err);
       }
     }
 
@@ -2814,12 +2632,11 @@
         btnConnect.addEventListener('click', handleRegistryConnectClick);
       }
 
-      if (usesKafkaWorkflow) {
-        prefetchInitialTopicBundle();
-        prefetchInitialTopicCatalogue();
+      if (isRegistryViewer || hasRegistrySession()) {
+        refreshRegistrySubjects().catch((err) => {
+          console.error('Failed to refresh registry subjects during initialisation:', err);
+        });
       }
-
-      prefetchInitialRegistrySubjects();
 
       if (registrySubjectSelect && (isKafkaProducer || isRegistryViewer || isKafkaConsumer)) {
         registrySubjectSelect.addEventListener('change', async (event) => {
