@@ -7,57 +7,83 @@ from stream_weaver.core.sw_server_core import (
     initialize_backend,
     setup_global_shutdown_handler,
 )
+import argparse
+import pathlib
+import time
+import sys
 
+def parse_args():
+    parser = argparse.ArgumentParser( description="Stream-weaver command line parser utility")
+    parser.add_argument("-d", "--debug", action="store_true", help="Enable debug mode")
+    parser.add_argument("-g", "--http-debug", action="store_true", help="Enable HTTP debug logs")
+    parser.add_argument("-p", "--port", metavar="PORT", default=5000, help="Port to bind the development server (default: 5000).")
+    parser.add_argument("-c", "--cache-dirpath", metavar="CACHE_DIR", help="Path to cache directory")
+    # Mandatory Parameter
+    parser.add_argument("-P", "--client-properties", metavar="CLIENT_PROPERTIES", help="Path to client properties file", required=True)
+    args = parser.parse_args()
+    return args
+
+def check_required_modules():
+    required_modules = [
+        'confluent_kafka',
+        'flask',
+        'json',
+        'dataclasses',
+        'typing',
+        'os',
+        'glob',
+        'signal',
+        'sys',
+        'atexit',
+        'argparse',
+        're',
+        'time',
+        'collections'
+    ]
+    missing_modules = []
+   
+    for module in required_modules:
+        try:
+            __import__(module)
+        except ImportError:
+            missing_modules.append(module)
+    if missing_modules:
+        print(f"❌ Missing required modules: {missing_modules}")
+        print("Please install with: pip install " + " ".join(missing_modules))
+        sys.exit(2)
+    return
 
 def main() -> None:
-    import argparse
-    import pathlib
 
-    parser = argparse.ArgumentParser(description="Run the Stream-Weaver server.")
-    parser.add_argument(
-        "--port",
-        "-p",
-        type=int,
-        default=5000,
-        help="Port to bind the development server (default: 5000).",
-    )
-    parser.add_argument(
-        "--http-debug",
-        action="store_true",
-        help="Enable the HTTP debug pane across all applications.",
-    )
-    parser.add_argument(
-        "--schema-cache-dir",
-        type=str,
-        help="Directory used to cache downloaded schemas.",
-    )
-    parser.add_argument(
-        "--client-properties",
-        "-c",
-        required=True,
-        type=pathlib.Path,
-        help="Path to the client properties file required for startup.",
-    )
-    options = parser.parse_args()
-
-    schema_cache_dir = None
-    if options.schema_cache_dir:
-        schema_cache_dir = pathlib.Path(options.schema_cache_dir).expanduser().resolve()
-
-    setup_global_shutdown_handler()
+    args = parse_args()
+    check_required_modules()
+    http_debug = args.http_debug
+    debug_mode = args.debug
+    port = args.port
 
     try:
-        initialize_backend(
-            str(options.client_properties.expanduser().resolve()),
-            str(schema_cache_dir) if schema_cache_dir is not None else "",
-        )
-    except Exception as exc:  # pragma: no cover - defensive fail-fast
-        parser.error(str(exc))
+        print(f"Initializing Backend .......... ")
+        start = time.perf_counter()
+        setup_global_shutdown_handler()
+        initialize_backend(args.client_properties, args.cache_dirpath)
+        end = time.perf_counter()
+        print(f"✅ Backend initialized successfully ... in {end - start:.6f} seconds")
+    except Exception as e:
+        print(f"❌ Backend initialization failed: {e}")
+        sys.exit(2)
 
-    app = create_app()
-    app.config["HTTP_DEBUG_ENABLED"] = bool(options.http_debug)
-    app.run(debug=True, use_reloader=False, port=options.port)
+    try:
+        # Start Flask or your application ...... here .....
+        print("🚀 Application running. Press CTRL-C to shutdown gracefully.")
 
+        app = create_app()
+        app.config["HTTP_DEBUG_ENABLED"] = http_debug
+        app.run(debug=debug_mode, use_reloader=False, port=port)
+
+    except KeyboardInterrupt:
+        print("\n KeyboardInterrupt received")
+    finally:
+        print("\n Application exiting....")
 
 if __name__ != "__main__":
     app = create_app()
