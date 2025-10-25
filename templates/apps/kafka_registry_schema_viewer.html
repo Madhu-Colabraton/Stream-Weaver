@@ -42,7 +42,9 @@
               {% endif %}
             </option>
             {% for subject in subjects %}
-            <option value="{{ subject }}">{{ subject }}</option>
+            <option value="{{ subject.id }}" data-name="{{ subject.name }}">
+              {{ subject.name }}
+            </option>
             {% endfor %}
           </select>
         </div>

@@ -644,6 +644,19 @@ function buildPayloadForTransport(previewPayload) {
 
   let payload = previewIsObject ? { ...previewPayload } : {};
 
+  const selectedSubjectId =
+    registryState && typeof registryState.selectedSubjectId === 'string'
+      ? registryState.selectedSubjectId.trim()
+      : '';
+  if (
+    selectedSubjectId &&
+    payload &&
+    typeof payload === 'object' &&
+    !Object.prototype.hasOwnProperty.call(payload, 'subject_id')
+  ) {
+    payload.subject_id = selectedSubjectId;
+  }
+
   const previewSchemaMetadata =
     previewIsObject &&
     previewPayload &&
@@ -885,6 +898,10 @@ function buildPayloadForTransport(previewPayload) {
       payload.subject = subjectCandidate;
     } else {
       delete payload.subject;
+    }
+
+    if (selectedSubjectId && !Object.prototype.hasOwnProperty.call(payload, 'subject_id')) {
+      payload.subject_id = selectedSubjectId;
     }
 
     const sessionCandidate = resolveConsumerString(
@@ -1462,16 +1479,52 @@ async function handleConsumerNextClick(event) {
 }
 
 function ensureSelectHasOption(selectEl, value) {
-  if (!selectEl || !value) {
+  if (!selectEl || value === undefined || value === null) {
     return;
   }
+  const rawValue = String(value);
+  if (!rawValue) {
+    return;
+  }
+
+  let optionValue = rawValue;
+  let optionLabel = rawValue;
+
+  const isRegistrySubjectSelect = selectEl === registrySubjectSelect;
+  if (isRegistrySubjectSelect) {
+    const trimmedLabel = rawValue.trim();
+    const knownId =
+      registryState && registryState.subjectIdByName instanceof Map
+        ? registryState.subjectIdByName.get(trimmedLabel)
+        : null;
+    if (knownId) {
+      optionValue = String(knownId);
+    }
+    optionLabel = trimmedLabel || optionValue;
+  }
+
   const options = Array.from(selectEl.options || []);
-  if (options.some((opt) => opt.value === value)) {
+  const existing = options.find((opt) => opt && opt.value === optionValue);
+  if (existing) {
+    if (isRegistrySubjectSelect) {
+      existing.textContent = optionLabel;
+      existing.dataset.name = optionLabel;
+      if (optionValue !== optionLabel) {
+        existing.dataset.subjectId = optionValue;
+      }
+    }
     return;
   }
+
   const option = document.createElement('option');
-  option.value = value;
-  option.textContent = value;
+  option.value = optionValue;
+  option.textContent = optionLabel;
+  if (isRegistrySubjectSelect) {
+    option.dataset.name = optionLabel;
+    if (optionValue !== optionLabel) {
+      option.dataset.subjectId = optionValue;
+    }
+  }
   selectEl.appendChild(option);
 }
 
@@ -4621,6 +4674,7 @@ const registryState = {
   propertiesText: null,
   lastLoadedFileName: '',
   selectedSubject: '',
+  selectedSubjectId: '',
   selectedVersion: '',
   availableVersions: [],
   versionDetails: [],
@@ -4632,6 +4686,9 @@ const registryState = {
   subjectFilterText: '',
   clientProperties: {},
   subjectManuallySelected: false,
+  subjectCatalogById: new Map(),
+  subjectIdByName: new Map(),
+  availableSubjectIds: [],
 };
 
 // ---------- Kafka topic & partition helpers ----------
