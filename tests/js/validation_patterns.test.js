@@ -849,8 +849,6 @@ test("resetAppForFreshNavigation clears cached registry state and UI", () => {
       registryState.sessionId = 'session-1';
       registryState.selectedSubject = 'subject-1';
       registryState.availableTopics = ['orders'];
-      registryState.topicBySubject = new Map([['subject-1', 'orders']]);
-      registryState.partitionBySubject = new Map([['subject-1', '3']]);
     `,
     sandbox,
   );
@@ -890,11 +888,8 @@ test("resetAppForFreshNavigation clears cached registry state and UI", () => {
       availableTopics: Array.isArray(registryState.availableTopics)
         ? registryState.availableTopics.slice()
         : [],
-      topicBySubjectSize: registryState.topicBySubject instanceof Map
-        ? registryState.topicBySubject.size
-        : 0,
-      partitionBySubjectSize: registryState.partitionBySubject instanceof Map
-        ? registryState.partitionBySubject.size
+      subjectByTopicSize: registryState.subjectByTopic instanceof Map
+        ? registryState.subjectByTopic.size
         : 0,
     })`,
     sandbox,
@@ -904,8 +899,7 @@ test("resetAppForFreshNavigation clears cached registry state and UI", () => {
   assert.equal(registrySnapshot.selectedSubject, "");
   assert.ok(Array.isArray(registrySnapshot.availableTopics));
   assert.equal(registrySnapshot.availableTopics.length, 0);
-  assert.equal(registrySnapshot.topicBySubjectSize, 0);
-  assert.equal(registrySnapshot.partitionBySubjectSize, 0);
+  assert.equal(registrySnapshot.subjectByTopicSize, 0);
 });
 
 test("handleLoadResponse persists metadata onto CURRENT", async () => {

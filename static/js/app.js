@@ -4564,28 +4564,14 @@ const registryState = {
   availableVersions: [],
   versionDetails: [],
   subjectByTopic: new Map(),
-  topicCandidatesBySubject: new Map(),
   topicSubjectsByTopic: new Map(),
-  topicMetadataByTopic: new Map(),
-  topicStrategies: new Map(),
   availableTopics: [],
   topicPartitions: new Map(),
-  partitionBySubject: new Map(),
-  keySubjects: new Set(),
-  genericTopics: new Set(),
-  registryIdentifier: '',
-  droppedSubjects: new Map(),
-  valueSubjects: [],
   topicDetailsByTopic: new Map(),
   subjectFilterText: '',
-  topicBundleLoadedAt: 0,
   cachedTopicBundle: null,
   clientProperties: {},
   subjectManuallySelected: false,
-  valueSubjects: [],
-  keySubjectList: [],
-  genericSubjects: [],
-  droppedSubjectList: [],
 };
 
 // ---------- Kafka topic & partition helpers ----------
@@ -4796,11 +4782,6 @@ function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
     if (Array.isArray(registryState.availableTopics)) {
       registryState.availableTopics = [];
     }
-    if (registryState.topicCandidatesBySubject instanceof Map) {
-      registryState.topicCandidatesBySubject.clear();
-    } else {
-      registryState.topicCandidatesBySubject = new Map();
-    }
     if (registryState.subjectByTopic instanceof Map) {
       registryState.subjectByTopic.clear();
     } else {
@@ -4811,20 +4792,11 @@ function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
     } else {
       registryState.topicPartitions = new Map();
     }
-    if (registryState.partitionBySubject instanceof Map) {
-      registryState.partitionBySubject.clear();
-    } else {
-      registryState.partitionBySubject = new Map();
-    }
-    if (Array.isArray(registryState.valueSubjects)) {
-      registryState.valueSubjects = [];
-    }
     if (registryState.topicDetailsByTopic instanceof Map) {
       registryState.topicDetailsByTopic.clear();
     } else {
       registryState.topicDetailsByTopic = new Map();
     }
-    registryState.topicBundleLoadedAt = 0;
   }
 
   if (kafkaTopicIsSelect) {
@@ -4892,26 +4864,12 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = '', autoSelect
   kafkaPartitionInput.disabled = false;
   removeAttributeIfPossible(kafkaPartitionInput, 'aria-disabled');
 
-  const subjectKey = typeof subject === 'string' ? subject.trim() : '';
   let desiredValue = '';
   if (
     previousValue &&
     Array.from(kafkaPartitionInput.options || []).some((opt) => opt && opt.value === previousValue)
   ) {
     desiredValue = previousValue;
-  }
-
-  if (!desiredValue && subjectKey && registryState.partitionBySubject instanceof Map) {
-    const stored = registryState.partitionBySubject.get(subjectKey);
-    if (stored !== undefined && stored !== null && stored !== '') {
-      const storedValue = String(stored);
-      const hasStored = Array.from(kafkaPartitionInput.options || []).some(
-        (opt) => opt && opt.value === storedValue
-      );
-      if (hasStored) {
-        desiredValue = storedValue;
-      }
-    }
   }
 
   if (!desiredValue && autoSelect) {
@@ -4961,54 +4919,63 @@ function applyKafkaTopicSuggestionForSubject(subject) {
 
   const subjectKey = typeof subject === 'string' ? subject.trim() : '';
   let suggestion = '';
-  const candidateMap =
-    registryState && registryState.topicCandidatesBySubject instanceof Map
-      ? registryState.topicCandidatesBySubject
-      : null;
-  if (subjectKey && candidateMap && candidateMap.has(subjectKey)) {
-    const entries = candidateMap.get(subjectKey);
-    if (Array.isArray(entries) && entries.length > 0) {
-      const [first] = entries;
-      if (first && typeof first.topic === 'string') {
-        suggestion = first.topic.trim();
-      }
-    }
-  }
-
-  if (!suggestion && subjectKey) {
-    if (
-      registryState &&
-      registryState.topicSubjectsByTopic instanceof Map &&
-      registryState.topicSubjectsByTopic.size > 0
-    ) {
-      for (const [topicName, records] of registryState.topicSubjectsByTopic.entries()) {
-        const entries = Array.isArray(records) ? records : [];
-        const match = entries.find((record) => {
-          if (!record || typeof record !== 'object') return false;
-          const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
-          if (recordSubject !== subjectKey) return false;
-          const qualifier =
-            typeof record.qualifier === 'string' ? record.qualifier.trim().toLowerCase() : '';
-          return qualifier === 'topic-found';
-        });
-        if (match) {
-          suggestion = topicName;
-          break;
-        }
-      }
-      if (!suggestion) {
-        for (const [topicName, records] of registryState.topicSubjectsByTopic.entries()) {
+  if (subjectKey) {
+    const topicRecordsMap =
+      registryState && registryState.topicSubjectsByTopic instanceof Map
+        ? registryState.topicSubjectsByTopic
+        : null;
+    if (topicRecordsMap && topicRecordsMap.size > 0) {
+      const findSuggestion = (picker) => {
+        for (const [topicName, records] of topicRecordsMap.entries()) {
           const entries = Array.isArray(records) ? records : [];
+          const value = picker(topicName, entries);
+          if (value) {
+            return value;
+          }
+        }
+        return '';
+      };
+
+      suggestion = findSuggestion((_topicName, entries) => {
+        for (const record of entries) {
+          if (!record || typeof record !== 'object') continue;
+          const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
+          if (recordSubject !== subjectKey) continue;
+          const candidates = Array.isArray(record.candidates) ? record.candidates : [];
+          const candidate = candidates.find((item) => {
+            if (!item || typeof item.topic !== 'string') return false;
+            return item.topic.trim().length > 0;
+          });
+          if (candidate) {
+            return candidate.topic.trim();
+          }
+        }
+        return '';
+      });
+
+      if (!suggestion) {
+        suggestion = findSuggestion((topicName, entries) => {
+          const match = entries.find((record) => {
+            if (!record || typeof record !== 'object') return false;
+            const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
+            if (recordSubject !== subjectKey) return false;
+            const qualifier =
+              typeof record.qualifier === 'string' ? record.qualifier.trim().toLowerCase() : '';
+            return qualifier === 'topic-found';
+          });
+          return match ? topicName : '';
+        });
+      }
+
+      if (!suggestion) {
+        suggestion = findSuggestion((topicName, entries) => {
           const match = entries.find((record) => {
             if (!record || typeof record !== 'object') return false;
             const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
             return recordSubject === subjectKey;
           });
-          if (match) {
-            suggestion = topicName;
-            break;
-          }
-        }
+          return match ? topicName : '';
+        });
       }
     }
   }
@@ -5247,28 +5214,6 @@ if (kafkaTopicInput && typeof kafkaTopicInput.addEventListener === 'function') {
 
 if (kafkaPartitionInput && typeof kafkaPartitionInput.addEventListener === 'function') {
   kafkaPartitionInput.addEventListener('change', () => {
-    if (isKafkaProducer) {
-      const subjectKey =
-        typeof registryState.selectedSubject === 'string'
-          ? registryState.selectedSubject.trim()
-          : '';
-      if (subjectKey) {
-        if (
-          !registryState.partitionBySubject ||
-          !(registryState.partitionBySubject instanceof Map)
-        ) {
-          registryState.partitionBySubject = new Map();
-        }
-        const mapping = registryState.partitionBySubject;
-        const value =
-          typeof kafkaPartitionInput.value === 'string' ? kafkaPartitionInput.value.trim() : '';
-        if (!value) {
-          mapping.delete(subjectKey);
-        } else {
-          mapping.set(subjectKey, value);
-        }
-      }
-    }
     if (isKafkaConsumer) {
       const value =
         typeof kafkaPartitionInput.value === 'string' ? kafkaPartitionInput.value.trim() : '';

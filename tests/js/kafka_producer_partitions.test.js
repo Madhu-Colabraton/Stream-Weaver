@@ -302,13 +302,6 @@ test('producer auto-selects the first partition for multi-partition topics', () 
   populateKafkaPartitionOptionsForTopic('orders', { subject: 'orders-value' });
 
   assert.equal(kafkaPartitionInput.value, '');
-  const partitionMapIsMap = vm.runInContext('registryState.partitionBySubject instanceof Map', sandbox);
-  assert.equal(partitionMapIsMap, true);
-  const partitionHasSubject = vm.runInContext(
-    "registryState.partitionBySubject.has('orders-value')",
-    sandbox,
-  );
-  assert.equal(partitionHasSubject, false);
 
   sandbox.buildInstanceFromForm = () => ({ message: 'hello' });
   CURRENT.kind = 'record';
@@ -333,15 +326,14 @@ test('producer auto-selects the first partition for multi-partition topics', () 
   assert.equal(previewWithPartition.ok, true);
   assert.ok(previewWithPartition.payload.kafka);
   assert.equal(previewWithPartition.payload.kafka.partition, 1);
-  const storedPartition = vm.runInContext(
-    "registryState.partitionBySubject.get('orders-value')",
-    sandbox,
-  );
-  assert.equal(storedPartition, '1');
 
   kafkaPartitionInput.value = '';
   populateKafkaPartitionOptionsForTopic('orders', { subject: 'orders-value' });
-  assert.equal(kafkaPartitionInput.value, '1');
+  assert.equal(
+    kafkaPartitionInput.value,
+    '',
+    'partition selection should reset when the control is cleared and rebuilt',
+  );
 });
 
 test('producer auto-selects partition zero for single-partition topics', () => {
