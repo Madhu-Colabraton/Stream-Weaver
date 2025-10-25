@@ -244,4 +244,3 @@ __all__ = [
     "serialise_subject_entry",
     "serialise_topic_entry",
 ]
-
