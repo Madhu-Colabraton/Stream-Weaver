@@ -29,7 +29,7 @@ from stream_weaver.core.sw_server_core import (
 )
 from stream_weaver.core.types import WorkflowLoadResult
 
-from .registry import SchemaRegistrySessionStore, extract_schema_display_name
+from .registry import extract_schema_display_name
 from .transports import KAFKA_TRANSPORT, TRANSPORT, InMemoryTransport, KafkaTransport
 
 
@@ -227,12 +227,8 @@ def _encode_avro_with_schema_id(
 class RegistryWorkflow(SchemaWorkflow):
     """Workflow that fetches schemas using the pre-warmed backend caches."""
 
-    def __init__(self, session_store: SchemaRegistrySessionStore | None = None):
+    def __init__(self) -> None:
         super().__init__()
-        # ``session_store`` is accepted for backwards-compatibility with tests and
-        # extension points. The cached backend is now authoritative so the value
-        # is unused but retained to avoid breaking callers that still provide it.
-        self.session_store = session_store
 
     def _load_from_cache(
         self, metadata: Dict[str, Any]
@@ -335,10 +331,9 @@ class ProducerWorkflow(RegistryWorkflow):
     def __init__(
         self,
         transport: InMemoryTransport | None = None,
-        session_store: SchemaRegistrySessionStore | None = None,
         kafka_transport: KafkaTransport | None = None,
     ):
-        super().__init__(session_store=session_store)
+        super().__init__()
         self.transport = transport or TRANSPORT
         self.kafka_transport = kafka_transport or KAFKA_TRANSPORT
 
