@@ -8,7 +8,11 @@ from stream_weaver import create_app
 def main() -> None:
     import argparse
     import pathlib
-    import time
+
+    from stream_weaver.core.sw_server_core import (
+        initialize_backend,
+        setup_global_shutdown_handler,
+    )
 
     parser = argparse.ArgumentParser(description="Run the Stream-Weaver server.")
     parser.add_argument(
@@ -37,19 +41,21 @@ def main() -> None:
     )
     options = parser.parse_args()
 
-    config = {}
+    schema_cache_dir = None
     if options.schema_cache_dir:
-        config["SCHEMA_CACHE_DIR"] = options.schema_cache_dir
+        schema_cache_dir = pathlib.Path(options.schema_cache_dir).expanduser().resolve()
 
-    client_properties_path = options.client_properties
+    setup_global_shutdown_handler()
+
     try:
-        client_properties_path.read_text()
-    except OSError as exc:
-        parser.error(f"Unable to read client properties file: {exc}")
+        initialize_backend(
+            str(options.client_properties.expanduser().resolve()),
+            str(schema_cache_dir) if schema_cache_dir is not None else "",
+        )
+    except Exception as exc:  # pragma: no cover - defensive fail-fast
+        parser.error(str(exc))
 
-    time.sleep(10)
-
-    app = create_app(config=config or None)
+    app = create_app()
     app.config["HTTP_DEBUG_ENABLED"] = bool(options.http_debug)
     app.run(debug=True, use_reloader=False, port=options.port)
 

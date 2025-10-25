@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import atexit
 from pathlib import Path
 from typing import Iterable, Optional
 
 from flask import Flask, current_app
 
 from .apps import BLUEPRINT_NAMES, load_blueprint
-from .apps import registry as registry_module
-from .apps.session_store import rebind_registered_session_stores
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -29,24 +26,6 @@ def create_app(
     if config:
         app.config.update(config)
     app.config["HTTP_DEBUG_ENABLED"] = bool(app.config.get("HTTP_DEBUG_ENABLED"))
-
-    if registry_module._SCHEMA_REGISTRY_CLIENT_CLS is None:
-        raise RuntimeError(registry_module._CONFLUENT_MISSING_MESSAGE)
-
-    schema_cache_dir = app.config.get("SCHEMA_CACHE_DIR")
-    store = registry_module.SESSION_STORE
-    if schema_cache_dir is not None:
-        desired_path = Path(schema_cache_dir)
-        if store.schema_cache_dir != desired_path.resolve():
-            store = registry_module.SchemaRegistrySessionStore(
-                schema_cache_dir=desired_path
-            )
-            registry_module.SESSION_STORE = store
-            atexit.register(store.shutdown)
-
-    store.prepare_runtime()
-
-    rebind_registered_session_stores(store)
 
     @app.context_processor
     def inject_http_debug_flag():

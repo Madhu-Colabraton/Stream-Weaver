@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Callable, MutableMapping
 from typing import Any
 
@@ -9,15 +10,10 @@ from .registry import SchemaRegistrySessionProtocol
 
 SessionStoreBinder = Callable[[SchemaRegistrySessionProtocol], None]
 
-_BINDERS: list[SessionStoreBinder] = []
-
-
-def register_session_store_binder(binder: SessionStoreBinder) -> SessionStoreBinder:
-    """Register ``binder`` so the application factory can rebind it later."""
-
-    if binder not in _BINDERS:
-        _BINDERS.append(binder)
-    return binder
+_DEPRECATION_MESSAGE = (
+    "Session store binders are deprecated; rely on the backend caches initialized "
+    "by 'initialize_backend' instead."
+)
 
 
 def create_session_store_binder(
@@ -26,20 +22,9 @@ def create_session_store_binder(
     workflow_attr: str = "workflow",
     on_bind: SessionStoreBinder | None = None,
 ) -> SessionStoreBinder:
-    """Create and register a standard session store binder for a module.
+    """Create a deprecated session store binder for legacy modules."""
 
-    Parameters
-    ----------
-    module_globals:
-        The ``globals()`` mapping for the caller so the binder can update the
-        module-level ``SESSION_STORE`` reference.
-    workflow_attr:
-        The global name of the workflow instance that should be rebound. The
-        default assumes modules expose a ``workflow`` variable.
-    on_bind:
-        Optional callable invoked after the ``SESSION_STORE`` and workflow have
-        been updated, allowing modules to perform additional bookkeeping.
-    """
+    warnings.warn(_DEPRECATION_MESSAGE, DeprecationWarning, stacklevel=2)
 
     def binder(store: SchemaRegistrySessionProtocol) -> None:
         module_globals["SESSION_STORE"] = store
@@ -53,13 +38,15 @@ def create_session_store_binder(
             on_bind(store)
 
     binder.__name__ = "bind_session_store"
-    binder.__doc__ = "Rebind module-level references to the provided session store."
+    binder.__doc__ = (
+        "Rebind module-level references to the provided session store. "
+        "Deprecated in favour of backend cache access."
+    )
 
-    return register_session_store_binder(binder)
+    return binder
 
 
 def rebind_registered_session_stores(store: SchemaRegistrySessionProtocol) -> None:
-    """Invoke all registered binders with ``store``."""
+    """Backward compatible no-op for deprecated session binder support."""
 
-    for binder in list(_BINDERS):
-        binder(store)
+    warnings.warn(_DEPRECATION_MESSAGE, DeprecationWarning, stacklevel=2)
