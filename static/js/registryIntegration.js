@@ -2322,8 +2322,8 @@
       registrySubjectSelect.appendChild(placeholder);
 
       let matched = '';
-        if (sessionActive || showInactiveSubjects || allowInactiveSelection) {
-          unique.forEach((subject) => {
+      if (sessionActive || showInactiveSubjects || allowInactiveSelection) {
+        unique.forEach((subject) => {
           const opt = document.createElement('option');
           opt.value = subject;
           opt.textContent = subject;
