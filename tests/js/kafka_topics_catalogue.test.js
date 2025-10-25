@@ -57,11 +57,19 @@ test('handleRegistryConnectClick preloads Kafka topics before session mapping', 
 
   const fetchStub = async (url, options = {}) => {
     fetchCalls.push({ url, options });
+    const method = (options.method || 'GET').toUpperCase();
     if (url === '/topics') {
+      if (method === 'POST') {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => topicResponseBody,
+          json: async () => JSON.parse(topicResponseBody),
+        };
+      }
       return {
         ok: true,
         status: 200,
-        text: async () => topicResponseBody,
         json: async () => JSON.parse(topicResponseBody),
       };
     }
@@ -95,6 +103,15 @@ test('handleRegistryConnectClick preloads Kafka topics before session mapping', 
         json: async () => JSON.parse(topicBundleResponseBody),
       };
     }
+    if (url === '/subjects') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          subjects: ['stream-weaver.accounts-value', 'stream-weaver.orders-value'],
+        }),
+      };
+    }
     throw new Error(`Unexpected fetch request to ${url}`);
   };
 
@@ -112,12 +129,21 @@ test('handleRegistryConnectClick preloads Kafka topics before session mapping', 
 
   const clickHandlers = btnConnect.getListeners('click');
   assert.ok(Array.isArray(clickHandlers) && clickHandlers.length > 0);
+
+  const initialCallCount = fetchCalls.length;
+
   await clickHandlers[0].call(btnConnect, { preventDefault() {} });
 
-  assert.equal(fetchCalls.length, 3, 'expected topics, session, and topic bundle requests');
-  assert.equal(fetchCalls[0].url, '/topics');
-  assert.equal(fetchCalls[1].url, '/session');
-  assert.equal(fetchCalls[2].url, '/topic-bundle');
+  const newCalls = fetchCalls.slice(initialCallCount);
+  assert.equal(
+    newCalls.length,
+    3,
+    'expected topics, session, and topic bundle requests after connect',
+  );
+  assert.equal(newCalls[0].url, '/topics');
+  assert.equal((newCalls[0].options.method || 'GET').toUpperCase(), 'POST');
+  assert.equal(newCalls[1].url, '/session');
+  assert.equal(newCalls[2].url, '/topic-bundle');
   assert.ok(sessionSnapshot, 'session snapshot should capture topic catalogue');
   assert.deepEqual(sessionSnapshot.availableTopics, ['accounts', 'orders']);
   assert.deepEqual(sessionSnapshot.topicPartitions, [

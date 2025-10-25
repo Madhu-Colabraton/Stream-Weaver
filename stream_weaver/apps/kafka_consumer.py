@@ -1836,6 +1836,8 @@ def index():
 
     endpoints = {
         "topics": safe_url("kafka_producer.list_topics_catalogue"),
+        "topic_bundle": safe_url("kafka_producer.api_topic_bundle"),
+        "subjects": safe_url("kafka_registry_schema_viewer.list_subjects"),
         "send": safe_url("kafka_producer.api_send"),
         "subscribe": safe_url("kafka_consumer.api_subscribe"),
         "unsubscribe": safe_url("kafka_consumer.api_unsubscribe"),
