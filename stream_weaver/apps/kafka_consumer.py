@@ -50,15 +50,11 @@ from stream_weaver.core.sw_server_core import (
     SubjectsDictionary,
     SubjectsSchemasMap,
     TopicsDictionary,
-    TopicSubjectsMap,
     get_kafka_client_properties,
 )
 
 from .json_utils import json_safe_data
-from .registry import (
-    SchemaRegistryConfigError,
-    extract_schema_display_name,
-)
+from .registry import extract_schema_display_name
 
 if TYPE_CHECKING:  # pragma: no cover - typing helper
     from .topic_mapping import TopicMappingBundle
@@ -593,12 +589,7 @@ def _extract_subscription_id(payload: Mapping[str, Any] | None) -> str:
     """Return the subscription identifier from the request payload."""
 
     payload = payload or {}
-    raw_id = (
-        payload.get("subscription")
-        or payload.get("subscription_id")
-        or payload.get("session")
-        or ""
-    )
+    raw_id = payload.get("subscription") or payload.get("subscription_id") or ""
     subscription_id = str(raw_id).strip()
     if not subscription_id:
         raise ValueError("Provide a subscription identifier using 'subscription'.")
@@ -662,43 +653,12 @@ def _normalise_offset_mode(value: Any) -> str:
     return normalised
 
 
-def _coerce_consumer_properties_payload(
-    raw: Any,
-) -> Optional[Dict[str, str]]:
-    """Normalise optional consumer properties provided via the subscription API."""
-
-    if raw is None:
-        return None
-
-    if not isinstance(raw, Mapping):
-        raise SchemaRegistryConfigError(
-            "consumer_properties must be provided as a JSON object."
-        )
-
-    cleaned: Dict[str, str] = {}
-    for key, value in raw.items():
-        if not isinstance(key, str):
-            raise SchemaRegistryConfigError("Consumer property keys must be strings.")
-        name = key.strip()
-        if not name:
-            raise SchemaRegistryConfigError("Consumer property keys must not be empty.")
-        value_text = "" if value is None else str(value).strip()
-        cleaned[name] = value_text
-
-    if not cleaned:
-        raise SchemaRegistryConfigError(
-            "consumer_properties must include at least one entry."
-        )
-
-    return cleaned
-
-
 def _build_consumer_config(
     subscription_id: str,
     *,
     offset_mode: str,
     group_id: Optional[str] = None,
-    consumer_properties_override: Optional[Mapping[str, str]] = None,
+    consumer_properties: Optional[Mapping[str, Optional[str]]] = None,
 ) -> Dict[str, Any]:
     """Build Kafka consumer configuration using cached startup properties."""
 
@@ -709,8 +669,8 @@ def _build_consumer_config(
         if value not in (None, "")
     }
 
-    if consumer_properties_override:
-        for key, value in consumer_properties_override.items():
+    if consumer_properties:
+        for key, value in consumer_properties.items():
             if value is None:
                 effective_properties.pop(key, None)
             else:
@@ -1640,7 +1600,6 @@ def _merge_transport_metadata(
         transport.setdefault("key", key_text)
     if getattr(subscription, "subscription_id", None):
         transport.setdefault("subscription", subscription.subscription_id)
-        transport.setdefault("session", subscription.subscription_id)
     transport.setdefault("subject", subscription.subject)
     return transport
 
@@ -1875,33 +1834,17 @@ def index():
         except BuildError:
             return ""
 
-    schema_endpoint = safe_url(
-        "kafka_registry_schema_viewer.fetch_schema_by_id", schema_id=0
-    )
-    if schema_endpoint.endswith("/0"):
-        schema_endpoint = schema_endpoint[:-2]
-
     endpoints = {
-        "load": safe_url("kafka_registry_schema_viewer.api_load"),
-        "export": safe_url("kafka_registry_schema_viewer.api_export"),
-        "session": safe_url("kafka_registry_schema_viewer.create_session"),
-        "subjects": safe_url("kafka_registry_schema_viewer.list_subjects"),
-        "versions": safe_url(
-            "kafka_registry_schema_viewer.list_subject_versions",
-            subject="__SUBJECT__",
-        ),
         "topics": safe_url("kafka_producer.list_topics_catalogue"),
         "send": safe_url("kafka_producer.api_send"),
         "subscribe": safe_url("kafka_consumer.api_subscribe"),
         "unsubscribe": safe_url("kafka_consumer.api_unsubscribe"),
         "next": safe_url("kafka_consumer.api_next"),
-        "schema": schema_endpoint,
     }
 
     return render_template(
         "apps/kafka_consumer.html",
         app_title="Stream-Weaver Kafka-Consumer",
-        subjects=[],
         endpoints=endpoints,
     )
 
@@ -1910,12 +1853,36 @@ def index():
 def api_subscribe():
     payload = request.get_json(force=True, silent=False)
 
-    try:
-        consumer_properties_override = _coerce_consumer_properties_payload(
-            payload.get("consumer_properties")
-        )
-    except SchemaRegistryConfigError as exc:
-        return jsonify(error=str(exc)), 400
+    consumer_properties_raw = payload.get("consumer_properties")
+    consumer_properties: Optional[Dict[str, Optional[str]]] = None
+    if consumer_properties_raw is not None:
+        if not isinstance(consumer_properties_raw, Mapping):
+            return (
+                jsonify(
+                    error="consumer_properties must be provided as a JSON object."
+                ),
+                400,
+            )
+
+        consumer_properties = {}
+        for key, value in consumer_properties_raw.items():
+            if not isinstance(key, str):
+                return (
+                    jsonify(error="Consumer property keys must be strings."),
+                    400,
+                )
+
+            name = key.strip()
+            if not name:
+                return (
+                    jsonify(error="Consumer property keys must not be empty."),
+                    400,
+                )
+
+            consumer_properties[name] = None if value is None else str(value).strip()
+
+        if not consumer_properties:
+            consumer_properties = None
 
     try:
         subscription_id = _extract_subscription_id(payload)
@@ -2048,7 +2015,7 @@ def api_subscribe():
         subscription_id,
         offset_mode=offset_mode,
         group_id=group_id_text,
-        consumer_properties_override=consumer_properties_override,
+        consumer_properties=consumer_properties,
     )
 
     resolved_group_id = consumer_config.get("group.id")
