@@ -4628,6 +4628,61 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       }
     }
 
+    async function prefetchInitialTopicBundle() {
+      if (!usesKafkaWorkflow || !apiEndpoints.topicBundle) {
+        return;
+      }
+
+      if (typeof fetch !== 'function') {
+        return;
+      }
+
+      try {
+        const res = await fetch(apiEndpoints.topicBundle, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({}),
+        });
+
+        let payload = null;
+        try {
+          payload = await res.json();
+        } catch (err) {
+          console.error('Failed to parse initial topic bundle JSON:', err);
+          return;
+        }
+
+        if (!res.ok) {
+          const message =
+            payload && typeof payload === 'object' && payload.error
+              ? payload.error
+              : 'Failed to prefetch topic bundle.';
+          console.warn(message);
+          return;
+        }
+
+        const bundle = (() => {
+          if (!payload || typeof payload !== 'object') {
+            return null;
+          }
+          const direct = payload.topic_bundle ?? payload.topicBundle;
+          if (direct && typeof direct === 'object') {
+            return direct;
+          }
+          return typeof payload === 'object' ? payload : null;
+        })();
+
+        if (bundle && typeof bundle === 'object') {
+          storeRegistryTopicsFromResponse(bundle, { cache: true });
+        }
+      } catch (err) {
+        console.error('Failed to prefetch Kafka topic bundle:', err);
+      }
+    }
+
     async function fetchKafkaTopicCatalogue({ propertiesText: overrideProperties } = {}) {
       if (!usesKafkaWorkflow) {
         return { ok: false, reason: 'unsupported' };
@@ -4695,6 +4750,45 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       } catch (err) {
         console.error('Failed to fetch Kafka topics:', err);
         return { ok: false, reason: 'network', error: err };
+      }
+    }
+
+    async function prefetchInitialTopicCatalogue() {
+      if (!usesKafkaWorkflow || !apiEndpoints.topics) {
+        return;
+      }
+
+      if (typeof fetch !== 'function') {
+        return;
+      }
+
+      try {
+        const res = await fetch(apiEndpoints.topics, {
+          headers: { Accept: 'application/json' },
+        });
+
+        let payload = null;
+        try {
+          payload = await res.json();
+        } catch (err) {
+          console.error('Failed to parse initial Kafka topics JSON:', err);
+          return;
+        }
+
+        if (!res.ok) {
+          const message =
+            payload && typeof payload === 'object' && payload.error
+              ? payload.error
+              : 'Failed to prefetch Kafka topics catalogue.';
+          console.warn(message);
+          return;
+        }
+
+        if (payload && typeof payload === 'object') {
+          storeRegistryTopicsFromResponse(payload, { cache: false });
+        }
+      } catch (err) {
+        console.error('Failed to prefetch Kafka topics dictionary:', err);
       }
     }
 
@@ -5215,7 +5309,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
 
         const session = payload && typeof payload.session === 'object' ? payload.session : null;
         const subjects = Array.isArray(payload.subjects) ? payload.subjects : [];
-        const bundlePayload = (() => {
+        let bundlePayload = (() => {
           if (!payload || typeof payload !== 'object') return null;
           const direct = payload.topic_bundle ?? payload.topicBundle;
           return direct && typeof direct === 'object' ? direct : null;
@@ -5463,6 +5557,45 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       }
     }
 
+    async function prefetchInitialRegistrySubjects() {
+      if (!usesRegistryIntegration || !apiEndpoints.subjects) {
+        return;
+      }
+
+      if (typeof fetch !== 'function') {
+        return;
+      }
+
+      try {
+        const res = await fetch(apiEndpoints.subjects, {
+          headers: { Accept: 'application/json' },
+        });
+
+        let data = null;
+        try {
+          data = await res.json();
+        } catch (err) {
+          console.error('Failed to parse initial registry subjects JSON:', err);
+          return;
+        }
+
+        if (!res.ok) {
+          const message =
+            data && typeof data === 'object' && data.error
+              ? data.error
+              : 'Failed to prefetch registry subjects.';
+          console.warn(message);
+          return;
+        }
+
+        if (data && Array.isArray(data.subjects) && data.subjects.length > 0) {
+          populateRegistrySubjects(data.subjects, { allowWhenInactive: true });
+        }
+      } catch (err) {
+        console.error('Failed to prefetch registry subjects:', err);
+      }
+    }
+
     function buildVersionDetailFromMetadata(metadata) {
       if (!metadata || typeof metadata !== 'object') return null;
       const rawVersion = metadata.version ?? metadata.schema_version ?? metadata.schemaVersion;
@@ -5667,6 +5800,13 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       if (btnConnect) {
         btnConnect.addEventListener('click', handleRegistryConnectClick);
       }
+
+      if (usesKafkaWorkflow) {
+        prefetchInitialTopicBundle();
+        prefetchInitialTopicCatalogue();
+      }
+
+      prefetchInitialRegistrySubjects();
 
       if (registrySubjectSelect && (isKafkaProducer || isRegistryViewer || isKafkaConsumer)) {
         registrySubjectSelect.addEventListener('change', async (event) => {
