@@ -2826,10 +2826,6 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
     const safeRegistryState =
       registryState && typeof registryState === 'object' ? registryState : {};
 
-    if (typeof safeRegistryState.cacheSessionActive !== 'boolean') {
-      safeRegistryState.cacheSessionActive = Boolean(safeRegistryState.cacheSessionActive);
-    }
-
     if (!(safeRegistryState.subjectByTopic instanceof Map)) {
       safeRegistryState.subjectByTopic = new Map();
     }
@@ -2838,13 +2834,6 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
     }
     if (!(safeRegistryState.topicPartitions instanceof Map)) {
       safeRegistryState.topicPartitions = new Map();
-    }
-
-    if (
-      !safeRegistryState.cachedTopicBundle ||
-      typeof safeRegistryState.cachedTopicBundle !== 'object'
-    ) {
-      safeRegistryState.cachedTopicBundle = null;
     }
 
     if (!Array.isArray(safeRegistryState.availableSubjects)) {
@@ -3793,7 +3782,6 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
     function resetRegistryWorkflow({ keepProperties = false } = {}) {
       safeRegistryState.sessionId = null;
       safeRegistryState.sessionMeta = null;
-      safeRegistryState.cacheSessionActive = false;
       if (!keepProperties) {
         safeRegistryState.propertiesText = null;
         safeRegistryState.lastLoadedFileName = '';
@@ -4090,10 +4078,8 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       }
     }
 
-    function storeRegistryTopicsFromResponse(payload, options = {}) {
+    function storeRegistryTopicsFromResponse(payload, _options = {}) {
       if (!usesKafkaWorkflow) return;
-
-      const { cache = true } = options || {};
 
       const subjectSetByTopic = new Map();
       const previousDetails =
@@ -4277,9 +4263,6 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       uniqueTopics.sort((a, b) => a.localeCompare(b));
 
       safeRegistryState.availableTopics = uniqueTopics;
-      if (!hasRegistrySession() && uniqueTopics.length > 0) {
-        safeRegistryState.cacheSessionActive = true;
-      }
       populateKafkaTopicDatalist(uniqueTopics);
       if (isKafkaProducer) {
         applyKafkaTopicSuggestionForSubject(safeRegistryState.selectedSubject);
@@ -4300,9 +4283,6 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
           timestamp: new Date(),
         });
       }
-
-      safeRegistryState.cachedTopicBundle =
-        cache && payload && typeof payload === 'object' ? payload : null;
     }
 
     function applyKafkaTopics(payload, options = {}) {
@@ -4310,8 +4290,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         return { ok: false, reason: 'unsupported' };
       }
 
-      const { cache = false } = options || {};
-      storeRegistryTopicsFromResponse(payload, { cache });
+      storeRegistryTopicsFromResponse(payload, options);
       return { ok: true, data: payload };
     }
 
@@ -4326,17 +4305,6 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
 
       if (!hasRegistrySession()) {
         return { ok: false, reason: 'missing-session' };
-      }
-
-      if (!force) {
-        const cachedBundle =
-          safeRegistryState.cachedTopicBundle &&
-          typeof safeRegistryState.cachedTopicBundle === 'object'
-            ? safeRegistryState.cachedTopicBundle
-            : null;
-        if (cachedBundle) {
-          return { ok: true, data: cachedBundle, cached: true };
-        }
       }
 
       try {
@@ -4399,61 +4367,6 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
           error: err,
           message: 'Network error while fetching topic bundle.',
         };
-      }
-    }
-
-    async function prefetchInitialTopicBundle() {
-      if (!usesKafkaWorkflow || !apiEndpoints.topicBundle) {
-        return;
-      }
-
-      if (typeof fetch !== 'function') {
-        return;
-      }
-
-      try {
-        const res = await fetch(apiEndpoints.topicBundle, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify({}),
-        });
-
-        let payload = null;
-        try {
-          payload = await res.json();
-        } catch (err) {
-          console.error('Failed to parse initial topic bundle JSON:', err);
-          return;
-        }
-
-        if (!res.ok) {
-          const message =
-            payload && typeof payload === 'object' && payload.error
-              ? payload.error
-              : 'Failed to prefetch topic bundle.';
-          console.warn(message);
-          return;
-        }
-
-        const bundle = (() => {
-          if (!payload || typeof payload !== 'object') {
-            return null;
-          }
-          const direct = payload.topic_bundle ?? payload.topicBundle;
-          if (direct && typeof direct === 'object') {
-            return direct;
-          }
-          return typeof payload === 'object' ? payload : null;
-        })();
-
-        if (bundle && typeof bundle === 'object') {
-          storeRegistryTopicsFromResponse(bundle, { cache: true });
-        }
-      } catch (err) {
-        console.error('Failed to prefetch Kafka topic bundle:', err);
       }
     }
 
@@ -4527,46 +4440,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       }
     }
 
-    async function prefetchInitialTopicCatalogue() {
-      if (!usesKafkaWorkflow || !apiEndpoints.topics) {
-        return;
-      }
-
-      if (typeof fetch !== 'function') {
-        return;
-      }
-
-      try {
-        const res = await fetch(apiEndpoints.topics, {
-          headers: { Accept: 'application/json' },
-        });
-
-        let payload = null;
-        try {
-          payload = await res.json();
-        } catch (err) {
-          console.error('Failed to parse initial Kafka topics JSON:', err);
-          return;
-        }
-
-        if (!res.ok) {
-          const message =
-            payload && typeof payload === 'object' && payload.error
-              ? payload.error
-              : 'Failed to prefetch Kafka topics catalogue.';
-          console.warn(message);
-          return;
-        }
-
-        if (payload && typeof payload === 'object') {
-          storeRegistryTopicsFromResponse(payload, { cache: false });
-        }
-      } catch (err) {
-        console.error('Failed to prefetch Kafka topics dictionary:', err);
-      }
-    }
-
-    async function refreshKafkaTopics({ resetTopics = false } = {}) {
+    async function refreshKafkaTopics({ resetTopics = false, forceBundle = false } = {}) {
       if (!usesKafkaWorkflow) {
         return { ok: false, reason: 'unsupported' };
       }
@@ -4580,28 +4454,30 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         resetKafkaTopicSuggestions({ clearInput: false });
       }
 
-      const bundle =
-        safeRegistryState.cachedTopicBundle &&
-        typeof safeRegistryState.cachedTopicBundle === 'object'
-          ? safeRegistryState.cachedTopicBundle
-          : null;
+      let payload = null;
 
-      if (bundle) {
-        storeRegistryTopicsFromResponse(bundle);
-        return { ok: true, data: bundle };
+      if (isKafkaProducer && apiEndpoints.topicBundle) {
+        const bundleResult = await fetchProducerTopicBundle({ force: Boolean(forceBundle) });
+        if (bundleResult?.ok && bundleResult.data) {
+          payload = bundleResult.data;
+        }
       }
 
-      const catalogue = await fetchKafkaTopicCatalogue();
-      if (catalogue?.ok) {
-        storeRegistryTopicsFromResponse(catalogue.data, { cache: false });
-        return { ok: true, data: catalogue.data };
+      if (!payload) {
+        const catalogue = await fetchKafkaTopicCatalogue();
+        if (catalogue?.ok && catalogue.data) {
+          payload = catalogue.data;
+        } else if (catalogue) {
+          return catalogue;
+        }
       }
 
-      if (catalogue) {
-        return catalogue;
+      if (!payload) {
+        return { ok: false, reason: 'no-topics' };
       }
 
-      return { ok: false, reason: 'no-bundle' };
+      storeRegistryTopicsFromResponse(payload);
+      return { ok: true, data: payload };
     }
 
     async function fetchTopicDetails(topic, { force = false } = {}) {
@@ -5112,15 +4988,14 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         if (usesKafkaWorkflow) {
           if (bundlePayload) {
             resetKafkaTopicSuggestions({ clearInput: false });
-            storeRegistryTopicsFromResponse(bundlePayload, { cache: true });
+            storeRegistryTopicsFromResponse(bundlePayload);
           } else {
-            safeRegistryState.cachedTopicBundle = null;
-            if (
-              (!Array.isArray(safeRegistryState.availableTopics) ||
-                safeRegistryState.availableTopics.length === 0) &&
-              !topicCatalogueLoaded
-            ) {
-              resetKafkaTopicSuggestions({ clearInput: true });
+            if (!topicCatalogueLoaded) {
+              if (isKafkaConsumer) {
+                syncConsumerControls();
+              } else {
+                resetKafkaTopicSuggestions({ clearInput: true });
+              }
             } else if (isKafkaConsumer) {
               syncConsumerControls();
             }
@@ -5215,12 +5090,6 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         !sessionActive && allowWhenInactive && unique.length > 0 && !isRegistryViewer;
 
       safeRegistryState.availableSubjects = unique.slice();
-      if (!sessionActive && allowWhenInactive && unique.length > 0) {
-        safeRegistryState.cacheSessionActive = true;
-      }
-      if (!sessionActive && unique.length === 0 && !allowInactiveSelection) {
-        safeRegistryState.cacheSessionActive = false;
-      }
 
       registrySubjectSelect.innerHTML = '';
       const placeholder = document.createElement('option');
@@ -5297,13 +5166,6 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
             syncConsumerControls();
           }
         } else {
-          if (
-            safeRegistryState.cachedTopicBundle &&
-            typeof safeRegistryState.cachedTopicBundle === 'object'
-          ) {
-            storeRegistryTopicsFromResponse(safeRegistryState.cachedTopicBundle);
-          }
-
           if (isKafkaProducer) {
             applyKafkaTopicSuggestionForSubject(safeRegistryState.selectedSubject);
           } else if (isKafkaConsumer) {
@@ -5350,46 +5212,6 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       } catch (err) {
         console.error('Failed to fetch registry subjects:', err);
         setStatus('Network error while fetching registry subjects.', 'err');
-      }
-    }
-
-    async function prefetchInitialRegistrySubjects() {
-      if (!usesRegistryIntegration || !apiEndpoints.subjects) {
-        return;
-      }
-
-      if (typeof fetch !== 'function') {
-        return;
-      }
-
-      try {
-        const res = await fetch(apiEndpoints.subjects, {
-          headers: { Accept: 'application/json' },
-        });
-
-        let data = null;
-        try {
-          data = await res.json();
-        } catch (err) {
-          console.error('Failed to parse initial registry subjects JSON:', err);
-          return;
-        }
-
-        if (!res.ok) {
-          const message =
-            data && typeof data === 'object' && data.error
-              ? data.error
-              : 'Failed to prefetch registry subjects.';
-          console.warn(message);
-          return;
-        }
-
-        if (data && Array.isArray(data.subjects) && data.subjects.length > 0) {
-          populateRegistrySubjects(data.subjects, { allowWhenInactive: true });
-          safeRegistryState.cacheSessionActive = true;
-        }
-      } catch (err) {
-        console.error('Failed to prefetch registry subjects:', err);
       }
     }
 
@@ -5598,12 +5420,11 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         btnConnect.addEventListener('click', handleRegistryConnectClick);
       }
 
-      if (usesKafkaWorkflow) {
-        prefetchInitialTopicBundle();
-        prefetchInitialTopicCatalogue();
+      if (isRegistryViewer || hasRegistrySession()) {
+        refreshRegistrySubjects().catch((err) => {
+          console.error('Failed to refresh registry subjects during initialisation:', err);
+        });
       }
-
-      prefetchInitialRegistrySubjects();
 
       if (registrySubjectSelect && (isKafkaProducer || isRegistryViewer || isKafkaConsumer)) {
         registrySubjectSelect.addEventListener('change', async (event) => {
@@ -11400,10 +11221,8 @@ const registryState = {
   topicPartitions: new Map(),
   topicDetailsByTopic: new Map(),
   subjectFilterText: '',
-  cachedTopicBundle: null,
   clientProperties: {},
   subjectManuallySelected: false,
-  cacheSessionActive: false,
 };
 
 // ---------- Kafka topic & partition helpers ----------
@@ -13483,20 +13302,22 @@ function hasRegistrySession() {
     registryState && typeof registryState.sessionId === 'string'
       ? registryState.sessionId.trim()
       : '';
-  if (sessionId) {
-    return true;
-  }
-  return Boolean(registryState?.cacheSessionActive);
+  return Boolean(sessionId);
 }
 
 function buildUrlWithParams(base, params) {
   if (!base) return '';
-  const search = new URLSearchParams();
+  const supportsSearchParams = typeof URLSearchParams === 'function';
+  const search = supportsSearchParams ? new URLSearchParams() : [];
   const appendValue = (key, raw) => {
     if (raw === undefined || raw === null) return;
     const text = String(raw).trim();
     if (!text) return;
-    search.append(key, text);
+    if (supportsSearchParams) {
+      search.append(key, text);
+    } else {
+      search.push(`${encodeURIComponent(key)}=${encodeURIComponent(text)}`);
+    }
   };
   Object.entries(params || {}).forEach(([key, value]) => {
     if (Array.isArray(value)) {
@@ -13509,7 +13330,7 @@ function buildUrlWithParams(base, params) {
     }
     appendValue(key, value);
   });
-  const query = search.toString();
+  const query = supportsSearchParams ? search.toString() : search.join('&');
   if (!query) return base;
   return `${base}${base.includes('?') ? '&' : '?'}${query}`;
 }

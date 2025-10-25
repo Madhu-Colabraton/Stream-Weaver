@@ -127,7 +127,7 @@ test('handleRegistryConnectClick preloads Kafka topics before session mapping', 
         json: async () => JSON.parse(topicBundleResponseBody),
       };
     }
-    if (url === '/subjects') {
+    if (url === '/subjects' || url.startsWith('/subjects?')) {
       return {
         ok: true,
         status: 200,
@@ -161,13 +161,14 @@ test('handleRegistryConnectClick preloads Kafka topics before session mapping', 
   const newCalls = fetchCalls.slice(initialCallCount);
   assert.equal(
     newCalls.length,
-    3,
-    'expected topics, session, and topic bundle requests after connect',
+    4,
+    'expected topics, session, bundle, and subjects requests after connect',
   );
   assert.equal(newCalls[0].url, '/topics');
   assert.equal((newCalls[0].options.method || 'GET').toUpperCase(), 'POST');
   assert.equal(newCalls[1].url, '/session');
   assert.equal(newCalls[2].url, '/topic-bundle');
+  assert.ok(newCalls[3].url.startsWith('/subjects'));
   assert.ok(sessionSnapshot, 'session snapshot should capture topic catalogue');
   assert.deepEqual(sessionSnapshot.availableTopics, ['accounts', 'orders']);
   assert.deepEqual(sessionSnapshot.topicPartitions, [
@@ -179,14 +180,6 @@ test('handleRegistryConnectClick preloads Kafka topics before session mapping', 
   );
   assert.deepEqual(optionLabels, ['accounts', 'orders']);
 
-  const cachedBundle = vm.runInContext('registryState.cachedTopicBundle', sandbox);
-  assert.ok(cachedBundle, 'expected topic bundle to be cached');
-  assert.deepEqual(
-    cachedBundle.topic_partitions,
-    { accounts: 2, orders: 3 },
-    'cached bundle should include topic partitions',
-  );
-
   const kafkaTopicOptions = sandbox.document
     .getElementById('kafkaTopic')
     .children.map((child) => child.textContent);
@@ -194,4 +187,26 @@ test('handleRegistryConnectClick preloads Kafka topics before session mapping', 
     kafkaTopicOptions.includes('accounts') && kafkaTopicOptions.includes('orders'),
     'topic select should list catalogue entries',
   );
+
+  const topicSubjectsEntries = vm.runInContext(
+    `Array.from(registryState.topicSubjectsByTopic.entries()).map(([topic, records]) => [
+      topic,
+      records.map((record) => record?.subject).filter(Boolean).sort(),
+    ])`,
+    sandbox,
+  );
+  assert.equal(
+    JSON.stringify(topicSubjectsEntries),
+    JSON.stringify([
+      ['accounts', ['stream-weaver.accounts-value']],
+      ['orders', ['stream-weaver.orders-value']],
+    ]),
+    'topic subjects map should expose bundle records',
+  );
+
+  const hasCachedBundle = vm.runInContext(
+    "Object.prototype.hasOwnProperty.call(registryState, 'cachedTopicBundle')",
+    sandbox,
+  );
+  assert.equal(hasCachedBundle, false, 'registryState should not retain raw topic bundle snapshots');
 });
