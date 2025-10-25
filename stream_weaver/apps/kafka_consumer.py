@@ -45,13 +45,12 @@ from stream_weaver.core import (
     SchemaProcessingError,
     SchemaSource,
 )
-
 from stream_weaver.core.sw_server_core import (
     SchemasDictionary,
     SubjectsDictionary,
     SubjectsSchemasMap,
-    TopicSubjectsMap,
     TopicsDictionary,
+    TopicSubjectsMap,
     get_kafka_client_properties,
 )
 
@@ -682,9 +681,7 @@ def _coerce_consumer_properties_payload(
             raise SchemaRegistryConfigError("Consumer property keys must be strings.")
         name = key.strip()
         if not name:
-            raise SchemaRegistryConfigError(
-                "Consumer property keys must not be empty."
-            )
+            raise SchemaRegistryConfigError("Consumer property keys must not be empty.")
         value_text = "" if value is None else str(value).strip()
         cleaned[name] = value_text
 
@@ -748,9 +745,9 @@ def _build_consumer_config(
     else:
         candidate = config.get("group.id")
         if not candidate:
-            candidate = effective_properties.get("group.id") or effective_properties.get(
-                "group_id"
-            )
+            candidate = effective_properties.get(
+                "group.id"
+            ) or effective_properties.get("group_id")
         if candidate:
             config["group.id"] = str(candidate).strip()
         else:
@@ -2013,9 +2010,7 @@ def api_subscribe():
         schema_text = SchemasDictionary.get_schema(schema_entry.schema_id)
     except KeyError:
         return (
-            jsonify(
-                error="Cached schema payload is unavailable for this subject."
-            ),
+            jsonify(error="Cached schema payload is unavailable for this subject."),
             409,
         )
 
