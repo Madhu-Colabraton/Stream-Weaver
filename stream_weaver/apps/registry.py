@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import atexit
 import importlib
 import importlib.util
 import json
@@ -41,8 +40,6 @@ __all__ = [
     "InMemorySchemaRegistrySession",
     "CachedSchemaVersion",
     "RegistrySchemaCache",
-    "SchemaRegistrySessionStore",
-    "SESSION_STORE",
     "create_schema_registry_session",
     "extract_schema_display_name",
 ]
@@ -1459,7 +1456,7 @@ def create_schema_registry_session(
 ) -> SchemaRegistrySessionProtocol:
     """Create a registry session using the preferred backend."""
 
-    store = session_store or SESSION_STORE
+    store = session_store or SchemaRegistrySessionStore()
     if _SCHEMA_REGISTRY_CLIENT_CLS is None:
         raise SchemaRegistryError(_CONFLUENT_MISSING_MESSAGE)
     return SchemaRegistryClientSession(
@@ -1467,8 +1464,3 @@ def create_schema_registry_session(
         client_properties=client_properties,
         session_store=store,
     )
-
-
-# Global session store shared across blueprints.
-SESSION_STORE = SchemaRegistrySessionStore()
-atexit.register(SESSION_STORE.shutdown)
