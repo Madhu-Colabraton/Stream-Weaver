@@ -288,6 +288,7 @@ def _resolve_schema_metadata(
     metadata.setdefault("available", True)
     return metadata
 
+
 def _merge_producer_properties(
     overrides: Mapping[str, Any] | None,
 ) -> Dict[str, str] | None:
