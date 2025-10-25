@@ -2418,8 +2418,7 @@
 
       const sessionActive = hasRegistrySession();
       const allowWhenInactive = Boolean(options && options.allowWhenInactive);
-      const canShowInactive =
-        !sessionActive && allowWhenInactive && unique.length > 0;
+      const canShowInactive = !sessionActive && allowWhenInactive && unique.length > 0;
       const allowInactiveSelection = canShowInactive && isRegistryViewer;
       const showInactiveSubjects = canShowInactive && !isRegistryViewer;
 
