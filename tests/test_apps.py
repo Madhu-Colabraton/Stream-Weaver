@@ -11,7 +11,6 @@ from stream_weaver.core.sw_server_core import (
     SchemasDictionary,
     SubjectsDictionary,
     SubjectsSchemasMap,
-    TopicSubjectsMap,
     TopicsDictionary,
 )
 
@@ -33,8 +32,6 @@ class SchemaCatalogBuilder:
         SchemasDictionary._id_counter = 1
         SubjectsSchemasMap._subject_to_schemas.clear()
         SubjectsSchemasMap._schema_to_subjects.clear()
-        TopicSubjectsMap._topic_subject_to_strategy.clear()
-        TopicSubjectsMap._topic_to_subjects.clear()
 
     def reset(self) -> None:
         self.reset_state()
@@ -63,12 +60,6 @@ class SchemaCatalogBuilder:
             str(cache_file),
         )
         SubjectsSchemasMap.add_mapping(subject_entry.id, schema_entry.schema_id)
-
-    def map_topic_to_subject(self, topic_name: str, subject_name: str) -> None:
-        topic_entry = TopicsDictionary.get_topic_by_name(topic_name)
-        subject_entry = SubjectsDictionary.get_subject_id(subject_name)
-        TopicSubjectsMap.add_mapping(topic_entry.id, subject_entry, "NNS")
-
 
 SAMPLE_AVRO_SCHEMA = json.dumps(
     {
@@ -115,17 +106,17 @@ def clear_transport():
 def _prepare_catalog(builder: SchemaCatalogBuilder) -> Dict[str, Any]:
     topic = "customers"
     subject = "customers-value"
+    schema_id = 1
     builder.add_topic(topic, partitions=3)
     builder.add_subject_schema(
         subject,
         SAMPLE_AVRO_SCHEMA,
-        schema_id=1,
+        schema_id=schema_id,
         version=1,
         schema_name="Customer",
         schema_type="AVRO",
     )
-    builder.map_topic_to_subject(topic, subject)
-    return {"topic": topic, "subject": subject}
+    return {"topic": topic, "subject": subject, "schema_id": schema_id}
 
 
 def test_build_consumer_config_defaults(schema_catalog):
@@ -166,7 +157,7 @@ def test_api_subscribe_uses_catalogue(client, schema_catalog):
         json={
             "subscription": "test-sub",
             "topic": identifiers["topic"],
-            "subject": identifiers["subject"],
+            "schema_id": identifiers["schema_id"],
         },
     )
 
@@ -174,8 +165,9 @@ def test_api_subscribe_uses_catalogue(client, schema_catalog):
     payload = response.get_json()
     assert payload["status"] == "subscribed"
     assert payload["subscription"] == "test-sub"
-    assert payload["schema"]["metadata"]["subject"] == identifiers["subject"]
-    assert payload["schema"]["metadata"]["schema_id"] == 1
+    assert payload["schema"]["metadata"]["schema_id"] == identifiers["schema_id"]
+    assert payload["schema_id"] == identifiers["schema_id"]
+    assert payload["subject"] == ""
 
 
 def test_api_next_returns_empty_when_no_messages(client, schema_catalog):
@@ -186,7 +178,7 @@ def test_api_next_returns_empty_when_no_messages(client, schema_catalog):
         json={
             "subscription": "sub-789",
             "topic": identifiers["topic"],
-            "subject": identifiers["subject"],
+            "schema_id": identifiers["schema_id"],
         },
     )
 
@@ -207,7 +199,7 @@ def test_api_consume_loads_cached_schema(client, schema_catalog):
     response = client.post(
         "/kafka-consumer/api/consume",
         json={
-            "subject": identifiers["subject"],
+            "schema_id": identifiers["schema_id"],
             "instance": {"customer_id": "abc", "email": "test@example.com"},
         },
     )

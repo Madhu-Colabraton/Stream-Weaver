@@ -35,48 +35,48 @@ test('handleRegistryConnectClick preloads Kafka topics before session mapping', 
     subjects: [],
   });
   const topicBundleResponseBody = JSON.stringify({
-      topic_bundle: {
-        generated_at: '2024-01-01T00:00:00Z',
-        topics: ['accounts', 'orders'],
-        catalog: [
-          { id: 1, name: 'accounts', partitions: 2 },
-          { id: 2, name: 'orders', partitions: 3 },
+    topic_bundle: {
+      generated_at: '2024-01-01T00:00:00Z',
+      topics: ['accounts', 'orders'],
+      catalog: [
+        { id: 1, name: 'accounts', partitions: 2 },
+        { id: 2, name: 'orders', partitions: 3 },
+      ],
+      topic_ids: { accounts: 1, orders: 2 },
+      topic_partitions: { accounts: 2, orders: 3 },
+      subjects: [
+        { id: 10, name: 'stream-weaver.accounts-value' },
+        { id: 20, name: 'stream-weaver.orders-value' },
+      ],
+      subject_schemas: {
+        'stream-weaver.accounts-value': [
+          {
+            schema_id: 101,
+            id: 101,
+            version: 1,
+            schema_name: 'Account',
+            schema_type: 'AVRO',
+            subject_id: 10,
+            subject: 'stream-weaver.accounts-value',
+          },
         ],
-        topic_ids: { accounts: 1, orders: 2 },
-        topic_partitions: { accounts: 2, orders: 3 },
-        subjects: [
-          { id: 10, name: 'stream-weaver.accounts-value' },
-          { id: 20, name: 'stream-weaver.orders-value' },
+        'stream-weaver.orders-value': [
+          {
+            schema_id: 202,
+            id: 202,
+            version: 1,
+            schema_name: 'Order',
+            schema_type: 'AVRO',
+            subject_id: 20,
+            subject: 'stream-weaver.orders-value',
+          },
         ],
-        subject_schemas: {},
-        schemas: [],
-        topic_subjects: {
-          accounts: [
-            {
-              topic: 'accounts',
-              subject: 'stream-weaver.accounts-value',
-              strategy: 'manual',
-              qualifier: 'topic-found',
-            },
-          ],
-          orders: [
-            {
-              topic: 'orders',
-              subject: 'stream-weaver.orders-value',
-              strategy: 'manual',
-              qualifier: 'topic-found',
-            },
-          ],
-        },
-        subject_topics: {
-          'stream-weaver.accounts-value': ['accounts'],
-          'stream-weaver.orders-value': ['orders'],
-        },
-        subject_strategies: {
-          'stream-weaver.accounts-value': 'manual',
-          'stream-weaver.orders-value': 'manual',
-        },
       },
+      schemas: [
+        { schema_id: 101, id: 101, version: 1, schema_name: 'Account', schema_type: 'AVRO' },
+        { schema_id: 202, id: 202, version: 1, schema_name: 'Order', schema_type: 'AVRO' },
+      ],
+    },
   });
 
   const fetchStub = async (url, options = {}) => {
@@ -197,11 +197,8 @@ test('handleRegistryConnectClick preloads Kafka topics before session mapping', 
   );
   assert.equal(
     JSON.stringify(topicSubjectsEntries),
-    JSON.stringify([
-      ['accounts', ['stream-weaver.accounts-value']],
-      ['orders', ['stream-weaver.orders-value']],
-    ]),
-    'topic subjects map should expose bundle records',
+    JSON.stringify([]),
+    'topic subjects map should be empty when bundle omits mappings',
   );
 
   const hasCachedBundle = vm.runInContext(

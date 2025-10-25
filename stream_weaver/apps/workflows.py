@@ -508,17 +508,39 @@ class ConsumerWorkflow(ProducerWorkflow):
 
     def consume(
         self,
-        subject: str,
         record: Dict[str, object],
         *,
+        schema_id: Optional[int] = None,
+        subject: Optional[str] = None,
         session: Optional[str] = None,
         version: Optional[str | int] = None,
+        topic: Optional[str] = None,
     ):
-        metadata = {"subject": subject}
-        if version is not None:
-            metadata["version"] = version
-
-        load_result = self.load(SchemaSource(metadata=metadata))
+        metadata: Dict[str, Any] = {}
+        if schema_id is not None:
+            schema_entry = SchemasDictionary.get_schema_metadata(schema_id)
+            schema_text = SchemasDictionary.get_schema(schema_entry.schema_id)
+            metadata.update(
+                {
+                    "schema_id": schema_entry.schema_id,
+                    "version": schema_entry.version,
+                    "schema_type": schema_entry.schema_type,
+                }
+            )
+            if subject:
+                metadata["subject"] = subject
+            if topic:
+                metadata["topic"] = topic
+            load_result = self.load(SchemaSource(inline=schema_text, metadata=metadata))
+        else:
+            if not subject:
+                raise ValueError("Provide schema_id or subject.")
+            metadata["subject"] = subject
+            if version is not None:
+                metadata["version"] = version
+            if topic:
+                metadata["topic"] = topic
+            load_result = self.load(SchemaSource(metadata=metadata))
         validated = self.prepare_instance(
             load_result.kind,
             load_result.flattened_schema,
@@ -534,7 +556,11 @@ class ConsumerWorkflow(ProducerWorkflow):
                 )
             except Exception:  # pragma: no cover - defensive
                 preview_instance = deepcopy(validated)
-        transport_options = {"subject": subject}
+        transport_options: Dict[str, Any] = {}
+        if subject:
+            transport_options["subject"] = subject
+        if schema_id is not None:
+            transport_options["schema_id"] = schema_id
         delivery = super().deliver(
             load_result.kind,
             load_result.flattened_schema,

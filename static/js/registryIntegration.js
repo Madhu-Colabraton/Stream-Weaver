@@ -2294,7 +2294,15 @@
       if (!registrySubjectSelect) return;
       ensureRegistrySubjectFilter();
       const previous = registrySubjectSelect.value;
-      const subjectNames = Array.isArray(subjects) ? subjects.slice() : [];
+      const rawSubjects = Array.isArray(subjects) ? subjects.slice() : [];
+      const unique = Array.from(
+        new Set(
+          rawSubjects
+            .map((subject) => (typeof subject === 'string' ? subject.trim() : ''))
+            .filter((name) => name.length > 0)
+        )
+      ).sort((a, b) => a.localeCompare(b));
+      const subjectNames = unique.slice();
 
       const sessionActive = hasRegistrySession();
       const allowWhenInactive = Boolean(options && options.allowWhenInactive);
