@@ -5203,8 +5203,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       const sessionActive = hasRegistrySession();
       const allowWhenInactive = Boolean(options && options.allowWhenInactive);
       const skipTopicSuggestions = Boolean(options && options.skipTopicSuggestions);
-      const canShowInactive =
-        !sessionActive && allowWhenInactive && subjectNames.length > 0;
+      const canShowInactive = !sessionActive && allowWhenInactive && subjectNames.length > 0;
       const allowInactiveSelection = canShowInactive && isRegistryViewer;
       const showInactiveSubjects = canShowInactive && !isRegistryViewer;
 
