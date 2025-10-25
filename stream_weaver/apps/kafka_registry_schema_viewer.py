@@ -67,7 +67,9 @@ def index():
     schema_endpoint = url_for(
         "kafka_registry_schema_viewer.fetch_schema_by_id", schema_id=0
     )
-    subjects = sorted(subject.subject_name for subject in SubjectsDictionary.get_all())
+    if schema_endpoint.endswith("/0"):
+        schema_endpoint = schema_endpoint[:-2]
+    subjects = [subject.subject_name for subject in SubjectsDictionary.get_all()]
     return render_template(
         "apps/kafka_registry_schema_viewer.html",
         app_title="Stream-Weaver Kafka-Schema-Registry-Viewer",
