@@ -499,7 +499,9 @@ def api_topic_bundle():
                     schema_catalog[schema_entry.schema_id] = dict(metadata)
                 subject_schema_cache[resolved_id] = serialised_schemas
             schema_payloads = subject_schema_cache.get(resolved_id) or []
-            canonical_name = name_hint or subject_catalog_by_id[resolved_id].get("name", "")
+            canonical_name = name_hint or subject_catalog_by_id[resolved_id].get(
+                "name", ""
+            )
             if canonical_name and schema_payloads:
                 subject_schema_map.setdefault(canonical_name, list(schema_payloads))
             return canonical_name
