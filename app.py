@@ -3,16 +3,15 @@
 from __future__ import annotations
 
 from stream_weaver import create_app
+from stream_weaver.core.sw_server_core import (
+    initialize_backend,
+    setup_global_shutdown_handler,
+)
 
 
 def main() -> None:
     import argparse
     import pathlib
-
-    from stream_weaver.core.sw_server_core import (
-        initialize_backend,
-        setup_global_shutdown_handler,
-    )
 
     parser = argparse.ArgumentParser(description="Run the Stream-Weaver server.")
     parser.add_argument(
