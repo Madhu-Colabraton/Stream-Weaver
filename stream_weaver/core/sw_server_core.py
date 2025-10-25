@@ -718,6 +718,8 @@ def initialize_backend(properties: str, dirpath: str):
         global _KAFKA_CLIENT_PROPERTIES
         _KAFKA_CLIENT_PROPERTIES = dict(props)
         kafka_conf = build_kafka_conf_from_props(props)
+        global _KAFKA_CLIENT_PROPERTIES
+        _KAFKA_CLIENT_PROPERTIES = dict(kafka_conf)
         errStr = "Failed to create Kafka AdminClient"
         admin = AdminClient(kafka_conf)
         try:  # Warm-up fetch (non-blocking, small timeout)
