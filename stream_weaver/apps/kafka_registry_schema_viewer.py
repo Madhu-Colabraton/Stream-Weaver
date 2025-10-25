@@ -25,7 +25,6 @@ from stream_weaver.core.sw_server_core import (
     SubjectsSchemasMap,
 )
 
-from .topic_bundle import build_topic_bundle_payload
 from .registry import (
     SchemaRegistryConfigError,
     SchemaRegistrySessionProtocol,
@@ -33,6 +32,7 @@ from .registry import (
     create_schema_registry_session,
     parse_properties,
 )
+from .topic_bundle import build_topic_bundle_payload
 from .utils import send_delivery
 
 kafka_registry_schema_viewer = Blueprint(
