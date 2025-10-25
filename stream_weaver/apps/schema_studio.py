@@ -175,6 +175,7 @@ def _detection_hint(detection: MessagingDetection) -> str:
         "thrift": "Apache Thrift",
         "kafka_connect": "Kafka Connect",
         "avro": "Avro",
+        "json_schema": "JSON Schema",
     }
     label = friendly_names.get(standard_value, standard_value.replace("_", " ").title())
     if detection.supported:
@@ -186,7 +187,9 @@ def _detection_hint(detection: MessagingDetection) -> str:
         )
     return (
         f"Detected {label} schema. Stream-Weaver does not currently auto-load this "
-        "format, but detection metadata is provided for reference."
+        "format, but detection metadata is provided for reference. This message "
+        "only reflects the current viewer support—it does not indicate the schema "
+        "is invalid."
     )
 
 

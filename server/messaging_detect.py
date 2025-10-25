@@ -181,7 +181,7 @@ def _detect_json_payload(
             standard=MessagingStandard.JSON_SCHEMA,
             content_type=ContentType.SCHEMA,
             metadata=metadata,
-            supported=False,
+            supported=True,
         )
 
     if {"type", "name", "fields"}.issubset(parsed.keys()):
