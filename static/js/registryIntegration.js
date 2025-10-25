@@ -70,9 +70,7 @@
       registryState && typeof registryState === 'object' ? registryState : {};
 
     if (typeof safeRegistryState.cacheSessionActive !== 'boolean') {
-      safeRegistryState.cacheSessionActive = Boolean(
-        safeRegistryState.cacheSessionActive
-      );
+      safeRegistryState.cacheSessionActive = Boolean(safeRegistryState.cacheSessionActive);
     }
 
     if (!(safeRegistryState.subjectByTopic instanceof Map)) {
