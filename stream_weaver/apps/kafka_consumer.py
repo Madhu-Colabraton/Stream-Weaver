@@ -1,7 +1,7 @@
 """Stream-Weaver Kafka-Consumer (App D).
 
-The consumer relies on the shared :mod:`tmpSchemas` directory prepared by
-``SESSION_STORE`` so schema payloads stay coherent with the viewer and
+The consumer relies on the backend caches prepared during
+``initialize_backend`` so schema payloads stay coherent with the viewer and
 producer modules in concurrent workflows.
 """
 
@@ -45,18 +45,20 @@ from stream_weaver.core import (
     SchemaProcessingError,
     SchemaSource,
 )
+from stream_weaver.core.sw_server_core import (
+    SchemasDictionary,
+    SubjectsDictionary,
+    SubjectsSchemasMap,
+    TopicsDictionary,
+    TopicSubjectsMap,
+    get_kafka_client_properties,
+)
 
 from .json_utils import json_safe_data
 from .registry import (
-    SESSION_STORE,
     SchemaRegistryConfigError,
-    SchemaRegistryConnectionError,
-    SchemaRegistryError,
     extract_schema_display_name,
-    parse_properties,
 )
-from .session_helpers import extract_session_id
-from .session_store import create_session_store_binder
 
 if TYPE_CHECKING:  # pragma: no cover - typing helper
     from .topic_mapping import TopicMappingBundle
@@ -99,11 +101,6 @@ except ImportError:  # pragma: no cover - optional dependency
     OFFSET_BEGINNING = -2  # type: ignore[assignment]
     OFFSET_END = -1  # type: ignore[assignment]
 
-
-_SCHEMA_SESSION_EXPIRED_ERROR = (
-    "Schema Registry session is no longer active. "
-    "Reconnect to the Schema Registry and subscribe again."
-)
 
 _SCHEMA_REGISTRY_CONNECTION_ERROR = (
     "Unable to reach the Schema Registry. Check the connection details and try again."
@@ -408,10 +405,7 @@ class _InMemoryKafkaConsumer:
 
 
 kafka_consumer = Blueprint("kafka_consumer", __name__, url_prefix="/kafka-consumer")
-workflow = ConsumerWorkflow(session_store=SESSION_STORE)
-
-
-bind_session_store = create_session_store_binder(globals())
+workflow = ConsumerWorkflow()
 
 
 _ALLOW_SUBSCRIPTION_TEARDOWN = False
@@ -444,9 +438,9 @@ def _register_consumer_teardown(
 
 @dataclass
 class SubscriptionState:
-    """Tracks the active topic subscription for a registry session."""
+    """Tracks the active topic subscription for the cached registry."""
 
-    session_id: str
+    subscription_id: str
     topic: str
     subject: str
     partition: Optional[int] = None
@@ -559,22 +553,22 @@ class SubscriptionStore:
         self._items: Dict[str, SubscriptionState] = {}
         self._lock = threading.RLock()
 
-    def set(self, session_id: str, subscription: SubscriptionState) -> None:
+    def set(self, subscription_id: str, subscription: SubscriptionState) -> None:
         previous: SubscriptionState | None = None
         with self._lock:
-            previous = self._items.get(session_id)
-            self._items[session_id] = subscription
+            previous = self._items.get(subscription_id)
+            self._items[subscription_id] = subscription
         if previous is not None:
             _close_subscription_consumer(previous, replacement=subscription)
             _clear_subscription_queue(previous)
 
-    def get(self, session_id: str) -> Optional[SubscriptionState]:
+    def get(self, subscription_id: str) -> Optional[SubscriptionState]:
         with self._lock:
-            return self._items.get(session_id)
+            return self._items.get(subscription_id)
 
-    def remove(self, session_id: str) -> Optional[SubscriptionState]:
+    def remove(self, subscription_id: str) -> Optional[SubscriptionState]:
         with self._lock:
-            removed = self._items.pop(session_id, None)
+            removed = self._items.pop(subscription_id, None)
         if removed is not None:
             _close_subscription_consumer(removed)
             _clear_subscription_queue(removed)
@@ -593,6 +587,22 @@ class SubscriptionStore:
 
 
 SUBSCRIPTIONS = SubscriptionStore()
+
+
+def _extract_subscription_id(payload: Mapping[str, Any] | None) -> str:
+    """Return the subscription identifier from the request payload."""
+
+    payload = payload or {}
+    raw_id = (
+        payload.get("subscription")
+        or payload.get("subscription_id")
+        or payload.get("session")
+        or ""
+    )
+    subscription_id = str(raw_id).strip()
+    if not subscription_id:
+        raise ValueError("Provide a subscription identifier using 'subscription'.")
+    return subscription_id
 
 
 def _close_subscription_consumer(
@@ -652,80 +662,70 @@ def _normalise_offset_mode(value: Any) -> str:
     return normalised
 
 
-def _coerce_client_properties_payload(
+def _coerce_consumer_properties_payload(
     raw: Any,
 ) -> Optional[Dict[str, str]]:
-    """Normalise optional client properties provided via the subscription API."""
+    """Normalise optional consumer properties provided via the subscription API."""
 
     if raw is None:
         return None
 
-    if isinstance(raw, str):
-        text = raw.strip()
-        if not text:
-            raise SchemaRegistryConfigError(
-                "Client properties payload must not be empty."
-            )
-        return parse_properties(text)
+    if not isinstance(raw, Mapping):
+        raise SchemaRegistryConfigError(
+            "consumer_properties must be provided as a JSON object."
+        )
 
-    if isinstance(raw, Mapping):
-        cleaned: Dict[str, str] = {}
-        for key, value in raw.items():
-            if not isinstance(key, str):
-                raise SchemaRegistryConfigError("Client property keys must be strings.")
-            name = key.strip()
-            if not name:
-                raise SchemaRegistryConfigError(
-                    "Client property keys must not be empty."
-                )
-            value_text = "" if value is None else str(value).strip()
-            cleaned[name] = value_text
+    cleaned: Dict[str, str] = {}
+    for key, value in raw.items():
+        if not isinstance(key, str):
+            raise SchemaRegistryConfigError("Consumer property keys must be strings.")
+        name = key.strip()
+        if not name:
+            raise SchemaRegistryConfigError("Consumer property keys must not be empty.")
+        value_text = "" if value is None else str(value).strip()
+        cleaned[name] = value_text
 
-        if not cleaned:
-            raise SchemaRegistryConfigError(
-                "Client properties payload must include at least one entry."
-            )
+    if not cleaned:
+        raise SchemaRegistryConfigError(
+            "consumer_properties must include at least one entry."
+        )
 
-        return cleaned
-
-    raise SchemaRegistryConfigError(
-        "client_properties must be provided as a string or JSON object."
-    )
+    return cleaned
 
 
 def _build_consumer_config(
-    session: Any,
-    session_id: str,
+    subscription_id: str,
     *,
     offset_mode: str,
     group_id: Optional[str] = None,
-    client_properties_override: Optional[Mapping[str, str]] = None,
+    consumer_properties_override: Optional[Mapping[str, str]] = None,
 ) -> Dict[str, Any]:
-    """Build Kafka consumer configuration for the provided session."""
+    """Build Kafka consumer configuration using cached startup properties."""
 
-    client_properties_source: Any
-    if client_properties_override is not None:
-        client_properties_source = dict(client_properties_override)
-    else:
-        client_properties_source = getattr(session, "client_properties", None)
+    base_properties = get_kafka_client_properties()
+    effective_properties: Dict[str, str] = {
+        key: str(value)
+        for key, value in base_properties.items()
+        if value not in (None, "")
+    }
 
-    client_properties = (
-        dict(client_properties_source)
-        if isinstance(client_properties_source, Mapping)
-        else client_properties_source
-    )
+    if consumer_properties_override:
+        for key, value in consumer_properties_override.items():
+            if value is None:
+                effective_properties.pop(key, None)
+            else:
+                effective_properties[key] = str(value)
+
     transport = KAFKA_TRANSPORT
     builder = getattr(transport, "_build_producer_config", None)
-    base_config = None
+    base_config: Optional[Dict[str, Any]] = None
     if callable(builder):
         try:
-            base_config = builder(client_properties, include_consumer_tuning=True)
+            base_config = builder(effective_properties, include_consumer_tuning=True)
         except TypeError:
-            base_config = builder(client_properties)
-    if not base_config:
-        config: Dict[str, Any] = {}
-    else:
-        config = dict(base_config)
+            base_config = builder(effective_properties)
+
+    config: Dict[str, Any] = dict(base_config or {})
 
     passthrough_keys = (
         "session.timeout.ms",
@@ -733,44 +733,25 @@ def _build_consumer_config(
         "max.poll.interval.ms",
         "max.poll.records",
     )
-    if isinstance(client_properties, dict):
-        for key in passthrough_keys:
-            if key in client_properties and client_properties[key] is not None:
-                value_str = str(client_properties[key]).strip()
-                if value_str:
-                    config[key] = value_str
-
-    client_id = config.get("client.id")
-    if not client_id:
-        session_client_id = getattr(session, "client_id", None)
-        if isinstance(session_client_id, str) and session_client_id.strip():
-            config["client.id"] = session_client_id.strip()
+    for key in passthrough_keys:
+        if key in effective_properties and effective_properties[key] is not None:
+            value_str = str(effective_properties[key]).strip()
+            if value_str:
+                config[key] = value_str
 
     group_id_config = (group_id or "").strip() if isinstance(group_id, str) else ""
     if group_id_config:
         config["group.id"] = group_id_config
     else:
-        group_id_value = config.get("group.id")
-        if not group_id_value:
-            properties = client_properties or {}
-            candidate: Optional[str] = None
-            if isinstance(properties, dict):
-                raw_group_id = properties.get("group.id")
-                if isinstance(raw_group_id, str) and raw_group_id.strip():
-                    candidate = raw_group_id.strip()
-                else:
-                    raw_alias = properties.get("group_id")
-                    if isinstance(raw_alias, str) and raw_alias.strip():
-                        candidate = raw_alias.strip()
-            if candidate:
-                group_id_value = candidate
-            else:
-                session_client_id = getattr(session, "client_id", None)
-                if isinstance(session_client_id, str) and session_client_id.strip():
-                    group_id_value = f"{session_client_id.strip()}-consumer"
-                else:
-                    group_id_value = f"stream-weaver-{session_id}"
-        config["group.id"] = str(group_id_value)
+        candidate = config.get("group.id")
+        if not candidate:
+            candidate = effective_properties.get(
+                "group.id"
+            ) or effective_properties.get("group_id")
+        if candidate:
+            config["group.id"] = str(candidate).strip()
+        else:
+            config["group.id"] = f"stream-weaver-{subscription_id}"
 
     config["enable.auto.commit"] = False
     config["enable.auto.offset.store"] = False
@@ -1246,33 +1227,21 @@ def _fetch_registry_avro_schema(
     if schema_id is None:
         return None
 
-    session_id = getattr(subscription, "session_id", None)
-    if not isinstance(session_id, str) or not session_id:
-        return None
-
     try:
-        session = SESSION_STORE.get(session_id)
+        schema_text = SchemasDictionary.get_schema(schema_id)
     except KeyError:
         return None
 
-    fetch_fn = getattr(session, "get_schema_by_id", None)
-    if not callable(fetch_fn):
-        return None
-
     try:
-        payload = fetch_fn(schema_id)
-    except (SchemaRegistryError, SchemaRegistryConnectionError):
+        payload = json.loads(schema_text)
+    except (TypeError, ValueError):
         return None
 
     if isinstance(payload, Mapping):
         schema_type = payload.get("schemaType") or payload.get("schema_type")
         if schema_type and str(schema_type).strip().lower() not in {"", "avro"}:
             return None
-        schema_value = payload.get("schema")
-        document = _coerce_avro_schema_node(schema_value)
-        if document is not None:
-            return document
-        return _coerce_avro_schema_node(payload)
+        return _coerce_avro_schema_node(payload.get("schema") or payload)
 
     return _coerce_avro_schema_node(payload)
 
@@ -1669,7 +1638,9 @@ def _merge_transport_metadata(
         transport.setdefault("partition", partition)
     if key_text is not None:
         transport.setdefault("key", key_text)
-    transport.setdefault("session", subscription.session_id)
+    if getattr(subscription, "subscription_id", None):
+        transport.setdefault("subscription", subscription.subscription_id)
+        transport.setdefault("session", subscription.subscription_id)
     transport.setdefault("subject", subscription.subject)
     return transport
 
@@ -1874,43 +1845,8 @@ def _commit_subscription_message(
 
 
 def _persist_subscription_offsets(subscription: SubscriptionState) -> None:
-    if not subscription.resume_offsets:
-        return
-
-    valid_offsets: Dict[int, int] = {}
-    for partition, offset in subscription.resume_offsets.items():
-        if not isinstance(partition, int):
-            continue
-        if isinstance(offset, int) and offset >= 0:
-            valid_offsets[partition] = offset
-
-    try:
-        session = SESSION_STORE.get(subscription.session_id)
-    except KeyError:
-        return
-
-    existing = getattr(session, "kafka_resume_offsets", None)
-    if not isinstance(existing, dict):
-        existing = {}
-
-    if valid_offsets:
-        topic_offsets = existing.get(subscription.topic)
-        if not isinstance(topic_offsets, dict):
-            topic_offsets = {}
-        for partition, offset in valid_offsets.items():
-            topic_offsets[partition] = offset
-        existing[subscription.topic] = topic_offsets
-    else:
-        existing.pop(subscription.topic, None)
-
-    # Remove empty topic entries to avoid stale resume data.
-    existing = {
-        topic: offsets
-        for topic, offsets in existing.items()
-        if isinstance(offsets, dict) and offsets
-    }
-
-    setattr(session, "kafka_resume_offsets", existing)
+    """Persist resume offsets. No-op in cache-backed mode."""
+    return None
 
 
 def _close_subscription(subscription: Optional[SubscriptionState]) -> None:
@@ -1975,14 +1911,14 @@ def api_subscribe():
     payload = request.get_json(force=True, silent=False)
 
     try:
-        client_properties_override = _coerce_client_properties_payload(
-            payload.get("client_properties")
+        consumer_properties_override = _coerce_consumer_properties_payload(
+            payload.get("consumer_properties")
         )
     except SchemaRegistryConfigError as exc:
         return jsonify(error=str(exc)), 400
 
     try:
-        session_id = extract_session_id(payload)
+        subscription_id = _extract_subscription_id(payload)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
@@ -1991,9 +1927,26 @@ def api_subscribe():
         return jsonify(error="Provide a Kafka topic to subscribe to."), 400
 
     try:
+        partitions_total = TopicsDictionary.get_topic_partitions_count_by_name(topic)
+        topic_entry = TopicsDictionary.get_topic_by_name(topic)
+    except KeyError:
+        return jsonify(error="Unknown Kafka topic."), 400
+
+    try:
         partition_value = _coerce_partition(payload.get("partition"))
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
+
+    if (
+        partition_value is not None
+        and isinstance(partitions_total, int)
+        and partitions_total >= 0
+        and partition_value >= partitions_total
+    ):
+        return (
+            jsonify(error="Requested partition is not available for this topic."),
+            400,
+        )
 
     try:
         offset_mode = _normalise_offset_mode(payload.get("offset_mode"))
@@ -2014,188 +1967,103 @@ def api_subscribe():
     key_text = key_value.strip() if isinstance(key_value, str) else None
     key_text = key_text or None
 
-    try:
-        session = SESSION_STORE.get(session_id)
-    except KeyError:
-        return jsonify(error="Unknown Schema Registry session identifier."), 400
-
-    session_client_properties = getattr(session, "client_properties", None)
-    if client_properties_override is not None:
-        active_client_properties: Optional[Mapping[str, str]] = dict(
-            client_properties_override
-        )
-    elif isinstance(session_client_properties, Mapping):
-        active_client_properties = session_client_properties
-    else:
-        active_client_properties = None
-
     subject = (payload.get("subject") or "").strip()
     if not subject:
         return jsonify(error="Provide a Schema Registry subject to subscribe to."), 400
-    version = payload.get("version")
 
-    version_hint: Optional[str | int]
-    if version in (None, "", "latest"):
-        version_hint = "latest"
-    else:
-        version_hint = version
+    try:
+        subject_id = SubjectsDictionary.get_subject_id(subject)
+    except KeyError:
+        return jsonify(error="Unknown Schema Registry subject."), 400
 
-    topic_partitions: Dict[str, int] = {}
-    fetch_partitions = getattr(KAFKA_TRANSPORT, "fetch_topic_partitions", None)
-    if callable(fetch_partitions):
+    version_hint = payload.get("version")
+    if version_hint in (None, "", "latest"):
         try:
-            partitions = fetch_partitions(
-                [topic],
-                client_properties=active_client_properties,
+            schema_entry = SubjectsSchemasMap.get_latest_schema_metadata_for_subject(
+                subject_id
             )
-        except Exception as exc:  # pragma: no cover - defensive guard
-            _log_consumer_warning(
-                f"Failed to load Kafka topic metadata for {topic!r}: {exc}"
+        except KeyError:
+            return (
+                jsonify(
+                    error=(
+                        "Cached Schema Registry metadata for the subject is unavailable."
+                    )
+                ),
+                409,
             )
-            partitions = None
-        if isinstance(partitions, Mapping):
-            for name, value in partitions.items():
-                if not isinstance(name, str):
-                    continue
-                try:
-                    count = int(value)
-                except (TypeError, ValueError):
-                    continue
-                if count >= 0:
-                    topic_partitions[name] = count
+    else:
+        try:
+            version_number = int(version_hint)
+        except (TypeError, ValueError):
+            return jsonify(error="Schema version must be a positive integer."), 400
+        try:
+            schema_entry = SubjectsSchemasMap.get_schema_metadata_for_subject_version(
+                subject_id, version_number
+            )
+        except KeyError:
+            return (
+                jsonify(error="Requested schema version is not cached."),
+                404,
+            )
 
-    partition_count = topic_partitions.get(topic)
-    if (
-        partition_value is not None
-        and isinstance(partition_count, int)
-        and partition_count >= 0
-        and partition_value >= partition_count
-    ):
+    try:
+        schema_text = SchemasDictionary.get_schema(schema_entry.schema_id)
+    except KeyError:
         return (
-            jsonify(error="Requested partition is not available for this topic."),
-            400,
+            jsonify(error="Cached schema payload is unavailable for this subject."),
+            409,
         )
 
-    schema_metadata_payload = payload.get("schema_metadata")
-    if not isinstance(schema_metadata_payload, Mapping):
-        return jsonify(error="Provide schema_metadata as a JSON object."), 400
+    schema_metadata = {
+        "subject": subject,
+        "subject_id": subject_id,
+        "schema_id": schema_entry.schema_id,
+        "version": schema_entry.version,
+        "schema_type": schema_entry.schema_type,
+        "topic": topic,
+        "topic_id": topic_entry.id,
+    }
 
-    sanitized_metadata = json_safe_data(schema_metadata_payload)
-    if isinstance(sanitized_metadata, Mapping):
-        schema_metadata = dict(sanitized_metadata)
-    else:
-        schema_metadata = dict(schema_metadata_payload)
-
-    schema_text_error: Optional[ValueError] = None
-    schema_text_value: Optional[str] = None
-    for candidate in (
-        schema_metadata.get("schema"),
-        schema_metadata.get("schema_text"),
-        schema_metadata.get("schemaText"),
-        payload.get("schema"),
-        payload.get("schema_text"),
-        payload.get("schemaText"),
-    ):
-        if candidate is None:
-            continue
-        try:
-            schema_text_value = _coerce_schema_text(candidate)
-        except ValueError as exc:
-            schema_text_error = exc
-            continue
-        else:
-            break
-
-    if schema_text_value is None:
-        error_message = (
-            str(schema_text_error)
-            if schema_text_error is not None
-            else "Provide schema metadata with a schema definition."
-        )
-        return jsonify(error=error_message), 400
-
-    schema_metadata["schema"] = schema_text_value
-    schema_metadata.setdefault("session", session_id)
-    schema_metadata.setdefault("subject", subject)
-    if version not in (None, ""):
-        schema_metadata.setdefault("version", version)
-    if version_hint not in (None, "", "latest"):
-        schema_metadata.setdefault("requested_version", version_hint)
-    schema_metadata.setdefault("available", True)
-
-    schema_type = schema_metadata.get("schema_type") or schema_metadata.get(
-        "schemaType"
+    schema_name = schema_entry.schema_name or extract_schema_display_name(
+        schema_text, schema_entry.schema_type
     )
-    schema_name = extract_schema_display_name(schema_text_value, schema_type)
-    if schema_name and not schema_metadata.get("name"):
+    if schema_name:
         schema_metadata["name"] = schema_name
 
-    schema_source = SchemaSource(
-        inline=schema_text_value, metadata=dict(schema_metadata)
-    )
+    inline_source = SchemaSource(inline=schema_text, metadata=schema_metadata)
 
     try:
-        load_result = workflow.load(schema_source)
+        load_result = workflow.load(inline_source)
     except FetchError as exc:
-        if isinstance(exc.__cause__, SchemaRegistryConnectionError):
-            return jsonify(error=_SCHEMA_REGISTRY_CONNECTION_ERROR), 502
-        return jsonify(error=str(exc)), 502
+        return jsonify(error=str(exc)), 404
     except SchemaProcessingError as exc:
         return jsonify(error=str(exc)), 400
-
-    enriched_metadata = dict(schema_metadata)
-    load_metadata = load_result.metadata or {}
-    if isinstance(load_metadata, Mapping):
-        enriched_metadata.update(load_metadata)
-    enriched_metadata.setdefault("subject", subject)
-    enriched_metadata.setdefault("session", session_id)
-    if version not in (None, ""):
-        enriched_metadata.setdefault("version", version)
-    enriched_metadata.setdefault("topic", topic)
-    if partition_value is not None:
-        enriched_metadata.setdefault("partition", partition_value)
-    enriched_metadata.setdefault("offset_mode", offset_mode)
-    if group_id_text:
-        enriched_metadata.setdefault("group_id", group_id_text)
-
-    try:
-        consumer_config = _build_consumer_config(
-            session,
-            session_id,
-            offset_mode=offset_mode,
-            group_id=group_id_text,
-            client_properties_override=client_properties_override,
-        )
-    except ValueError as exc:
+    except FieldValidationError as exc:
         return jsonify(error=str(exc)), 400
+
+    enriched_metadata = dict(load_result.metadata or {})
+    enriched_metadata.update(schema_metadata)
+
+    consumer_config = _build_consumer_config(
+        subscription_id,
+        offset_mode=offset_mode,
+        group_id=group_id_text,
+        consumer_properties_override=consumer_properties_override,
+    )
 
     resolved_group_id = consumer_config.get("group.id")
     if isinstance(resolved_group_id, str) and resolved_group_id.strip():
-        enriched_metadata.setdefault("group_id", resolved_group_id.strip())
+        enriched_metadata["group_id"] = resolved_group_id.strip()
 
     try:
         consumer = _create_consumer_instance(consumer_config)
     except RuntimeError as exc:
         return jsonify(error=str(exc)), 502
 
+    topic_partitions = {topic: partitions_total}
     partitions = _resolve_requested_partitions(topic, partition_value, topic_partitions)
 
     resume_state: Dict[int, Any] = {}
-    session_resume_offsets = getattr(session, "kafka_resume_offsets", None)
-    if isinstance(session_resume_offsets, dict):
-        topic_resume = session_resume_offsets.get(topic)
-        if isinstance(topic_resume, dict):
-            for partition_key, offset_value in topic_resume.items():
-                try:
-                    partition_index = int(partition_key)
-                except (TypeError, ValueError):
-                    continue
-                try:
-                    offset_number = int(offset_value)
-                except (TypeError, ValueError):
-                    continue
-                if partition_index >= 0 and offset_number >= 0:
-                    resume_state[partition_index] = offset_number
 
     auto_commit_setting = consumer_config.get("enable.auto.commit")
     if isinstance(auto_commit_setting, str):
@@ -2222,8 +2090,6 @@ def api_subscribe():
         if not fallback_value:
             fallback_value = "latest"
 
-        # Only trust committed offsets when the consumer would otherwise fall back
-        # to the latest messages and auto-commit is active.
         if fallback_value != "latest":
             allow_committed_lookup = False
             committed_skip_message = (
@@ -2254,17 +2120,17 @@ def api_subscribe():
     except RuntimeError as exc:
         close_fn = getattr(consumer, "close", None)
         if callable(close_fn):
-            with suppress(Exception):  # pragma: no cover - defensive cleanup
+            with suppress(Exception):
                 close_fn()
         return jsonify(error=str(exc)), 502
 
     subscription = SubscriptionState(
-        session_id=session_id,
+        subscription_id=subscription_id,
         topic=topic,
         subject=subject,
         partition=partition_value,
         key=key_text,
-        version=version if version not in (None, "") else None,
+        version=schema_entry.version,
         kind=load_result.kind,
         fields=load_result.fields,
         flattened_schema=load_result.flattened_schema,
@@ -2276,11 +2142,11 @@ def api_subscribe():
         resume_offsets=resume_offsets,
     )
 
-    SUBSCRIPTIONS.set(session_id, subscription)
+    SUBSCRIPTIONS.set(subscription_id, subscription)
 
     return jsonify(
         status="subscribed",
-        session=session_id,
+        subscription=subscription_id,
         topic=topic,
         subject=subject,
         partition=partition_value,
@@ -2298,15 +2164,15 @@ def api_subscribe():
 def api_unsubscribe():
     payload = request.get_json(force=True, silent=False)
     try:
-        session_id = extract_session_id(payload)
+        subscription_id = _extract_subscription_id(payload)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
-    removed = SUBSCRIPTIONS.remove(session_id)
+    removed = SUBSCRIPTIONS.remove(subscription_id)
     _close_subscription(removed)
     response: Dict[str, Any] = {
         "status": "unsubscribed",
-        "session": session_id,
+        "subscription": subscription_id,
         "msgNotifiedToJS": False,
     }
     if removed is not None:
@@ -2323,25 +2189,17 @@ def api_unsubscribe():
 def api_next():
     payload = request.get_json(force=True, silent=False)
     try:
-        session_id = extract_session_id(payload)
+        subscription_id = _extract_subscription_id(payload)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
-    subscription = SUBSCRIPTIONS.get(session_id)
+    subscription = SUBSCRIPTIONS.get(subscription_id)
     if subscription is None:
-        if session_id not in SESSION_STORE:
-            return jsonify(error=_SCHEMA_SESSION_EXPIRED_ERROR), 409
-        return jsonify(error="No active subscription for this session."), 404
-
-    try:
-        SESSION_STORE.get(subscription.session_id)
-    except KeyError:
-        SUBSCRIPTIONS.remove(session_id)
-        return jsonify(error=_SCHEMA_SESSION_EXPIRED_ERROR), 409
+        return jsonify(error="No active subscription."), 404
 
     requested_topic = (payload.get("topic") or "").strip()
     if requested_topic and requested_topic != subscription.topic:
-        return jsonify(error="Session is subscribed to a different topic."), 409
+        return jsonify(error="Subscription is attached to a different topic."), 409
 
     commit_required = (
         not subscription.auto_commit
@@ -2355,7 +2213,7 @@ def api_next():
     if message_entry is None:
         return jsonify(
             status="empty",
-            session=session_id,
+            subscription=subscription_id,
             topic=subscription.topic,
             subject=subscription.subject,
             msgNotifiedToJS=subscription.message_notified,
@@ -2432,7 +2290,7 @@ def api_next():
 
     return jsonify(
         status="ok",
-        session=session_id,
+        subscription=subscription_id,
         topic=subscription.topic,
         subject=subscription.subject,
         partition=subscription.partition,
@@ -2457,18 +2315,12 @@ def api_consume():
     if not subject:
         return jsonify(error="Provide a registry subject."), 400
 
-    try:
-        session_id = extract_session_id(payload)
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
-
     version = payload.get("version")
 
     try:
         result = workflow.consume(
             subject,
             record,
-            session=session_id,
             version=version,
         )
     except (FetchError, SchemaProcessingError) as exc:

@@ -29,14 +29,7 @@ from stream_weaver.core.sw_server_core import (
 )
 from stream_weaver.core.types import WorkflowLoadResult
 
-from .registry import (
-    SESSION_STORE,
-    SchemaRegistryAuthError,
-    SchemaRegistryError,
-    SchemaRegistryNotFound,
-    SchemaRegistrySessionStore,
-    extract_schema_display_name,
-)
+from .registry import SchemaRegistrySessionStore, extract_schema_display_name
 from .transports import KAFKA_TRANSPORT, TRANSPORT, InMemoryTransport, KafkaTransport
 
 
@@ -232,11 +225,14 @@ def _encode_avro_with_schema_id(
 
 
 class RegistryWorkflow(SchemaWorkflow):
-    """Workflow that fetches schemas from the cache or a live Schema Registry."""
+    """Workflow that fetches schemas using the pre-warmed backend caches."""
 
     def __init__(self, session_store: SchemaRegistrySessionStore | None = None):
         super().__init__()
-        self.session_store = session_store or SESSION_STORE
+        # ``session_store`` is accepted for backwards-compatibility with tests and
+        # extension points. The cached backend is now authoritative so the value
+        # is unused but retained to avoid breaking callers that still provide it.
+        self.session_store = session_store
 
     def _load_from_cache(
         self, metadata: Dict[str, Any]
@@ -325,56 +321,10 @@ class RegistryWorkflow(SchemaWorkflow):
             result.metadata.update(enriched_metadata)
             return result
 
-        if subject and session_id:
-            try:
-                session = self.session_store.get(session_id)
-            except KeyError as exc:
-                raise FetchError(
-                    "Unknown or expired Schema Registry session identifier."
-                ) from exc
-
-            try:
-                schema_text, registry_info = session.get_schema_text(
-                    subject, version=metadata.get("version")
-                )
-            except SchemaRegistryNotFound as exc:
-                raise FetchError(str(exc)) from exc
-            except SchemaRegistryAuthError as exc:
-                raise FetchError(str(exc)) from exc
-            except SchemaRegistryError as exc:
-                raise FetchError(
-                    f"Failed to fetch schema for subject '{subject}': {exc}"
-                ) from exc
-
-            enriched_metadata = {
-                "subject": registry_info.get("subject", subject),
-                "session": session_id,
-            }
-            client_id = getattr(session, "client_id", None)
-            if client_id:
-                enriched_metadata["client_id"] = client_id
-            if registry_info.get("version") is not None:
-                enriched_metadata["version"] = registry_info.get("version")
-            if registry_info.get("id") is not None:
-                enriched_metadata["schema_id"] = registry_info.get("id")
-            if registry_info.get("schemaType"):
-                enriched_metadata["schema_type"] = registry_info.get("schemaType")
-            if registry_info.get("references"):
-                enriched_metadata["references"] = registry_info.get("references")
-
-            schema_name = extract_schema_display_name(
-                schema_text, registry_info.get("schemaType")
+        if subject:
+            raise FetchError(
+                f"Schema metadata for subject '{subject}' is unavailable in the cache."
             )
-            if schema_name:
-                enriched_metadata["name"] = schema_name
-
-            inline_source = SchemaSource(inline=schema_text, metadata=enriched_metadata)
-            result = super().load(inline_source)
-            result.metadata.update(enriched_metadata)
-            return result
-
-        if subject and not session_id:
-            raise FetchError("Provide a Schema Registry session identifier.")
 
         return super().load(source)
 
@@ -507,16 +457,7 @@ class ProducerWorkflow(RegistryWorkflow):
         if isinstance(memory_ack, dict):
             ack.update(memory_ack)
 
-        client_properties = None
-        if producer_properties is not None:
-            client_properties = producer_properties
-        elif isinstance(session_id, str) and session_id:
-            try:
-                session = self.session_store.get(session_id)
-            except KeyError:
-                session = None
-            if session is not None:
-                client_properties = getattr(session, "client_properties", None)
+        client_properties = producer_properties
 
         kafka_ack = None
         if self.kafka_transport is not None:
@@ -578,8 +519,6 @@ class ConsumerWorkflow(ProducerWorkflow):
         version: Optional[str | int] = None,
     ):
         metadata = {"subject": subject}
-        if session is not None:
-            metadata["session"] = session
         if version is not None:
             metadata["version"] = version
 
@@ -599,10 +538,7 @@ class ConsumerWorkflow(ProducerWorkflow):
                 )
             except Exception:  # pragma: no cover - defensive
                 preview_instance = deepcopy(validated)
-        transport_options = {
-            "session_id": session,
-            "subject": subject,
-        }
+        transport_options = {"subject": subject}
         delivery = super().deliver(
             load_result.kind,
             load_result.flattened_schema,

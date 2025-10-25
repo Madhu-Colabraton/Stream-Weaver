@@ -716,10 +716,7 @@ def initialize_backend(properties: str, dirpath: str):
         errStr = f"Failed to read properties file: {client_properties}"
         props = read_properties(client_properties)
         global _KAFKA_CLIENT_PROPERTIES
-        _KAFKA_CLIENT_PROPERTIES = dict(props)
         kafka_conf = build_kafka_conf_from_props(props)
-        global _KAFKA_CLIENT_PROPERTIES
-        _KAFKA_CLIENT_PROPERTIES = dict(kafka_conf)
         errStr = "Failed to create Kafka AdminClient"
         admin = AdminClient(kafka_conf)
         try:  # Warm-up fetch (non-blocking, small timeout)
@@ -728,6 +725,7 @@ def initialize_backend(properties: str, dirpath: str):
             pass  # populates cache even if timeout occurs
 
         errStr = "Failed to create/cleanup cache directory"
+        _KAFKA_CLIENT_PROPERTIES = dict(kafka_conf)
         if not os.path.isdir(cache_dir):
             os.makedirs(cache_dir, exist_ok=True)
         else:
