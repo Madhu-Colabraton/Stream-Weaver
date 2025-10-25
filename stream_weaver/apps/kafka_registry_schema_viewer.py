@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import logging
 from typing import Any, Dict, Iterable, List
-
 from uuid import uuid4
 
 from flask import Blueprint, jsonify, render_template, request, url_for
@@ -117,7 +116,8 @@ def create_session():
     session_payload: Dict[str, Any] = {
         "id": session_id,
         "url": settings_meta.get("url") or getattr(session, "base_url", ""),
-        "client_id": settings_meta.get("client_id") or getattr(session, "client_id", None),
+        "client_id": settings_meta.get("client_id")
+        or getattr(session, "client_id", None),
         "credentials_source": settings_meta.get("credentials_source", "CACHE"),
         "has_auth": bool(settings_meta.get("has_auth")),
         "mode": "cache",
