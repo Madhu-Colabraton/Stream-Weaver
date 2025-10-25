@@ -935,7 +935,12 @@
       safeRegistryState.selectedVersion = '';
       safeRegistryState.versionDetails = [];
       const resolvedPlaceholder =
-        placeholderText || (hasRegistrySession() ? 'Select schema…' : 'Connect to load schema…');
+        placeholderText ||
+        (isRegistryViewer
+          ? 'Select schema'
+          : hasRegistrySession()
+            ? 'Select schema…'
+            : 'Connect to load schema…');
       registrySchemaSelect.innerHTML = '';
       const option = document.createElement('option');
       option.value = '';
@@ -2413,7 +2418,9 @@
 
       const sessionActive = hasRegistrySession();
       const allowWhenInactive = Boolean(options && options.allowWhenInactive);
-      const showInactiveSubjects = !sessionActive && allowWhenInactive && unique.length > 0;
+      const canShowInactive = !sessionActive && allowWhenInactive && unique.length > 0;
+      const allowInactiveSelection = canShowInactive && isRegistryViewer;
+      const showInactiveSubjects = canShowInactive && !isRegistryViewer;
 
       safeRegistryState.availableSubjects = unique.slice();
 
@@ -2422,17 +2429,17 @@
       placeholder.value = '';
       placeholder.disabled = true;
       placeholder.selected = true;
-      if (!sessionActive) {
-        placeholder.textContent = 'Connect to list subjects…';
-      } else if (unique.length === 0) {
+      if (unique.length === 0) {
         placeholder.textContent = 'No subjects available';
+      } else if (sessionActive || allowInactiveSelection) {
+        placeholder.textContent = 'Select subject';
       } else {
-        placeholder.textContent = 'Select subject…';
+        placeholder.textContent = 'Connect to list subjects…';
       }
       registrySubjectSelect.appendChild(placeholder);
 
       let matched = '';
-      if (sessionActive || showInactiveSubjects) {
+      if (sessionActive || showInactiveSubjects || allowInactiveSelection) {
         unique.forEach((subject) => {
           const opt = document.createElement('option');
           opt.value = subject;
@@ -2454,7 +2461,7 @@
 
       const allowManualSelection = !isKafkaConsumer;
       const canSelect = sessionActive && unique.length > 0 && allowManualSelection;
-      const shouldEnable = canSelect || showInactiveSubjects;
+      const shouldEnable = canSelect || showInactiveSubjects || allowInactiveSelection;
       registrySubjectSelect.disabled = !shouldEnable;
       if (registrySubjectSelect.disabled) {
         registrySubjectSelect.setAttribute('aria-disabled', 'true');
@@ -2463,7 +2470,7 @@
       } else {
         removeAttributeIfPossible(registrySubjectSelect, 'aria-disabled');
       }
-      if (!sessionActive) {
+      if (!sessionActive && !allowInactiveSelection) {
         resetRegistrySchemaSelect();
         safeRegistryState.selectedSubject = '';
       } else if (unique.length === 0) {
@@ -2695,7 +2702,7 @@
         return { ok: false };
       }
 
-      if (!hasRegistrySession()) {
+      if (!hasRegistrySession() && !isRegistryViewer) {
         setStatus('Connect to the Schema Registry before selecting a subject.', 'err');
         resetRegistrySchemaSelect();
         return { ok: false };

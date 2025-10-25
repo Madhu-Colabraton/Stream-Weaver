@@ -36,7 +36,7 @@
           >
             <option value="" selected {% if subjects %}disabled{% endif %}>
               {% if subjects %}
-              Select subject…
+              Select subject
               {% else %}
               No cached subjects available.
               {% endif %}
@@ -44,6 +44,13 @@
             {% for subject in subjects %}
             <option value="{{ subject }}">{{ subject }}</option>
             {% endfor %}
+          </select>
+        </div>
+        <span class="bar-label">Schemas</span>
+        <div class="schema-select">
+          <label for="registrySchema" class="visually-hidden">Schema version</label>
+          <select id="registrySchema" disabled>
+            <option value="" selected disabled>Select schema</option>
           </select>
         </div>
         <span id="registrySchemaMeta" class="schema-meta">

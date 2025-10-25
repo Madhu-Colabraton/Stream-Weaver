@@ -177,6 +177,25 @@ select {
   color: #111827;
   white-space: nowrap;
 }
+#registrySubjectCache,
+.schema-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.subject-filter-input {
+  flex: 0 0 auto;
+  width: 10ch;
+  min-width: 10ch;
+  max-width: 12ch;
+  padding: var(--dropdown-padding-block) 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font: inherit;
+  line-height: 1.25;
+}
+
 .url-label {
   white-space: nowrap;
   color: #111827;
