@@ -333,7 +333,8 @@ class SchemaRegistrySession(SchemaRegistrySessionProtocol):
             )
         else:
             metadata = SubjectsSchemasMap.get_schema_metadata_for_subject_version(
-                subject_id, int(version)  # type: ignore[arg-type]
+                subject_id,
+                int(version),  # type: ignore[arg-type]
             )
 
         schema_text = SchemasDictionary.get_schema(metadata.schema_id)
