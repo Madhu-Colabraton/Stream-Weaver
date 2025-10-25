@@ -1,15 +1,14 @@
 """Stream-Weaver Kafka-Schema-Registry-Viewer (App B).
 
-This module uses the shared :mod:`tmpSchemas` cache maintained by
-``SESSION_STORE`` alongside the producer and consumer apps so they remain in
-sync when running together.
+This module now reads cached schema registry information from the shared
+dictionary caches maintained by :mod:`stream_weaver.core.sw_server_core`.
 """
 
 from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Iterable, List
 
 from flask import Blueprint, jsonify, render_template, request, url_for
 
@@ -18,79 +17,59 @@ from stream_weaver.core import (
     FieldValidationError,
     SchemaProcessingError,
     SchemaSource,
+    SchemaWorkflow,
+)
+from stream_weaver.core.sw_server_core import (
+    SchemasDictionary,
+    SubjectsDictionary,
+    SubjectsSchemasMap,
+    TopicsDictionary,
 )
 
-from .registry import (
-    SESSION_STORE,
-    SchemaRegistryAuthError,
-    SchemaRegistryConfigError,
-    SchemaRegistryError,
-    SchemaRegistryNotFound,
-    build_registry_settings,
-    create_schema_registry_session,
-    extract_schema_display_name,
-    parse_properties,
-)
-from .session_store import create_session_store_binder
-from .transports import KafkaTransport
 from .utils import send_delivery
-from .workflows import RegistryWorkflow
 
 kafka_registry_schema_viewer = Blueprint(
     "kafka_registry_schema_viewer", __name__, url_prefix="/kafka-registry-schema-viewer"
 )
-workflow = RegistryWorkflow(session_store=SESSION_STORE)
+workflow = SchemaWorkflow()
 logger = logging.getLogger(__name__)
 
 
-bind_session_store = create_session_store_binder(globals())
+def _serialise_topics(topics: Iterable[TopicsDictionary]) -> List[Dict[str, Any]]:
+    return [
+        {
+            "id": topic.id,
+            "name": topic.topic_name,
+            "partitions": topic.partitions_count,
+        }
+        for topic in topics
+    ]
 
 
-def _resolve_session_from_request(
-    payload: Dict[str, Any] | None = None,
-) -> Tuple[str, SchemaRegistrySessionProtocol]:
-    session_id = (request.args.get("session") or "").strip()
-    if not session_id and payload:
-        maybe = payload.get("session")
-        if isinstance(maybe, str):
-            session_id = maybe.strip()
-
-    if not session_id:
-        raise ValueError(
-            "Provide a Schema Registry session identifier using 'session'."
-        )
-
-    try:
-        session = SESSION_STORE.get(session_id)
-    except KeyError as exc:
-        raise ValueError("Unknown Schema Registry session identifier.") from exc
-
-    return session_id, session
+def _serialise_subjects(subjects: Iterable[SubjectsDictionary]) -> List[Dict[str, Any]]:
+    return [
+        {
+            "id": subject.id,
+            "name": subject.subject_name,
+        }
+        for subject in subjects
+    ]
 
 
-def load_client_properties_payload() -> str:
-    file_storage = request.files.get("file")
-    if file_storage:
-        raw_bytes = file_storage.read()
-        if not raw_bytes:
-            raise SchemaRegistryConfigError(
-                "Uploaded client properties file was empty."
-            )
-        try:
-            return raw_bytes.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise SchemaRegistryConfigError(
-                "Client properties file must be UTF-8 encoded."
-            ) from exc
-
-    json_payload = request.get_json(silent=True) or {}
-    properties_text = json_payload.get("properties")
-    if isinstance(properties_text, str) and properties_text.strip():
-        return properties_text
-
-    raise SchemaRegistryConfigError(
-        "Upload a client properties file using 'file' or provide a 'properties' string."
-    )
+def _serialise_schema_metadata(
+    schema: SchemasDictionary, *, subject: str | None = None, subject_id: int | None = None
+) -> Dict[str, Any]:
+    payload: Dict[str, Any] = {
+        "schema_id": schema.schema_id,
+        "version": schema.version,
+        "schema_name": schema.schema_name,
+        "schema_type": schema.schema_type,
+    }
+    if subject_id is not None:
+        payload["subject_id"] = subject_id
+    if subject is not None:
+        payload["subject"] = subject
+    return payload
 
 
 @kafka_registry_schema_viewer.get("/")
@@ -108,150 +87,50 @@ def index():
     )
 
 
-@kafka_registry_schema_viewer.post("/api/session")
-def create_session():
-    try:
-        raw_properties = load_client_properties_payload()
-        properties = parse_properties(raw_properties)
-        settings = build_registry_settings(properties)
-    except SchemaRegistryConfigError as exc:
-        return jsonify(error=str(exc)), 400
-
-    try:
-        session = create_schema_registry_session(
-            settings,
-            client_properties=properties,
-            session_store=SESSION_STORE,
-        )
-    except SchemaRegistryError as exc:
-        message = str(exc)
-        status_code = 502
-        if "confluent" in message.lower():
-            status_code = 503
-            message = (
-                "Stream-Weaver requires the 'confluent-kafka' package to connect to "
-                "the Schema Registry. Install 'confluent-kafka>=2.3.0' and try "
-                "again."
-            )
-        return jsonify(error=message), status_code
-    try:
-        subjects = session.list_subjects()
-    except SchemaRegistryAuthError as exc:
-        session.close()
-        return jsonify(error=str(exc)), 401
-    except SchemaRegistryError as exc:
-        session.close()
-        return jsonify(error=str(exc)), 502
-
-    session_id = SESSION_STORE.create(session)
-    return (
-        jsonify(
-            session={"id": session_id, **settings.describe()},
-            subjects=subjects,
-        ),
-        201,
-    )
-
-
-@kafka_registry_schema_viewer.post("/api/topics")
+@kafka_registry_schema_viewer.get("/api/topics")
 def list_topics_catalogue():
-    try:
-        raw_properties = _load_properties_payload()
-        properties = parse_properties(raw_properties)
-    except SchemaRegistryConfigError as exc:
-        return jsonify(error=str(exc)), 400
-
-    transport = KafkaTransport()
-    try:
-        partition_map = transport.fetch_topic_partitions(
-            None, client_properties=properties
-        )
-    except FetchError as exc:
-        return jsonify(error=str(exc)), 502
-    except Exception as exc:  # pragma: no cover - defensive
-        logger.debug("Kafka topics lookup failed", exc_info=exc)
-        return jsonify(error="Failed to fetch Kafka topics."), 502
-
-    topics = sorted(partition_map)
-    payload = {
-        "topics": topics,
-        "topic_partitions": partition_map,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+    topics = TopicsDictionary.get_all()
+    catalog = _serialise_topics(topics)
+    partition_map = {
+        entry["name"]: entry["partitions"]
+        for entry in catalog
     }
-
-    return jsonify(payload)
+    return jsonify(
+        topics=[entry["name"] for entry in catalog],
+        catalog=catalog,
+        topic_partitions=partition_map,
+        generated_at=datetime.now(timezone.utc).isoformat(),
+    )
 
 
 @kafka_registry_schema_viewer.get("/api/subjects")
 def list_subjects():
-    try:
-        session_id, session = _resolve_session_from_request()
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
-
-    try:
-        subjects = session.list_subjects()
-    except SchemaRegistryError as exc:
-        return jsonify(error=str(exc)), 502
-
-    return jsonify(session=session_id, subjects=subjects)
+    subjects = SubjectsDictionary.get_all()
+    catalog = _serialise_subjects(subjects)
+    return jsonify(
+        subjects=[entry["name"] for entry in catalog],
+        catalog=catalog,
+    )
 
 
 @kafka_registry_schema_viewer.get("/api/subjects/<path:subject>/versions")
 def list_subject_versions(subject: str):
     try:
-        session_id, session = _resolve_session_from_request()
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
+        subject_id = SubjectsDictionary.get_subject_id(subject)
+    except KeyError:
+        return jsonify(error="Unknown subject."), 404
 
-    try:
-        versions = list(session.list_versions(subject))
-    except SchemaRegistryNotFound as exc:
-        return jsonify(error=str(exc)), 404
-    except SchemaRegistryError as exc:
-        return jsonify(error=str(exc)), 502
-
-    version_details = []
-    for version_number in versions:
-        entry: Dict[str, Any] = {"version": version_number}
-        try:
-            payload = session.get_schema(subject, version=version_number)
-        except SchemaRegistryNotFound:
-            version_details.append(entry)
-            continue
-        except SchemaRegistryError as exc:
-            logger.warning(
-                "Failed to fetch schema metadata for subject %s version %s: %s",
-                subject,
-                version_number,
-                exc,
-            )
-            version_details.append(entry)
-            continue
-
-        schema_name = extract_schema_display_name(
-            payload.get("schema"), payload.get("schemaType")
-        )
-        if schema_name:
-            entry["schema_name"] = schema_name
-
-        schema_id = payload.get("id")
-        if schema_id is not None:
-            entry["schema_id"] = schema_id
-
-        schema_type = payload.get("schemaType")
-        if schema_type:
-            entry["schema_type"] = schema_type
-
-        if payload.get("references"):
-            entry["references"] = payload.get("references")
-
-        entry["subject"] = payload.get("subject", subject)
-        version_details.append(entry)
-
+    schemas = SubjectsSchemasMap.get_schemas_metadata_for_subject(subject_id)
+    version_details = [
+        {
+            **_serialise_schema_metadata(schema, subject=subject, subject_id=subject_id),
+        }
+        for schema in schemas
+    ]
+    versions = [detail["version"] for detail in version_details]
     return jsonify(
-        session=session_id,
         subject=subject,
+        subject_id=subject_id,
         versions=versions,
         version_details=version_details,
     )
@@ -260,62 +139,126 @@ def list_subject_versions(subject: str):
 @kafka_registry_schema_viewer.get("/api/subjects/<path:subject>/versions/<version>")
 def fetch_subject_version(subject: str, version: str):
     try:
-        session_id, session = _resolve_session_from_request()
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
+        subject_id = SubjectsDictionary.get_subject_id(subject)
+    except KeyError:
+        return jsonify(error="Unknown subject."), 404
 
     try:
-        payload = session.get_schema(subject, version=version)
-    except SchemaRegistryNotFound as exc:
-        return jsonify(error=str(exc)), 404
-    except SchemaRegistryAuthError as exc:
-        return jsonify(error=str(exc)), 401
-    except SchemaRegistryError as exc:
-        return jsonify(error=str(exc)), 502
+        version_number = int(version)
+    except (TypeError, ValueError):
+        return jsonify(error="Invalid version."), 400
 
-    return jsonify(session=session_id, **payload)
+    try:
+        schema = SubjectsSchemasMap.get_schema_metadata_for_subject_version(
+            subject_id, version_number
+        )
+    except KeyError:
+        return jsonify(error="Schema version not found."), 404
+
+    payload = _serialise_schema_metadata(
+        schema, subject=subject, subject_id=subject_id
+    )
+    return jsonify(payload)
 
 
 @kafka_registry_schema_viewer.get("/api/schemas/<int:schema_id>")
 def fetch_schema_by_id(schema_id: int):
     try:
-        session_id, session = _resolve_session_from_request()
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
+        schema = SchemasDictionary.get_schema_metadata(schema_id)
+    except KeyError:
+        return jsonify(error="Schema id was not found."), 404
 
-    try:
-        payload = session.get_schema_by_id(schema_id)
-    except SchemaRegistryNotFound as exc:
-        return jsonify(error=str(exc)), 404
-    except SchemaRegistryAuthError as exc:
-        return jsonify(error=str(exc)), 401
-    except SchemaRegistryError as exc:
-        return jsonify(error=str(exc)), 502
-
-    return jsonify(session=session_id, **payload)
+    schema_text = SchemasDictionary.get_schema(schema_id)
+    subjects = SubjectsSchemasMap.get_subjects_for_schema(schema_id)
+    return jsonify(
+        id=schema.schema_id,
+        schema=schema_text,
+        metadata={
+            "schema_id": schema.schema_id,
+            "version": schema.version,
+            "schema_name": schema.schema_name,
+            "schema_type": schema.schema_type,
+        },
+        subjects=_serialise_subjects(subjects),
+    )
 
 
 @kafka_registry_schema_viewer.post("/api/load")
 def api_load():
     payload = request.get_json(force=True, silent=False)
     subject = (payload.get("subject") or "").strip()
-    if not subject:
-        return jsonify(error="Provide a registry subject."), 400
-
     version = payload.get("version")
-    try:
-        session_id, _session = _resolve_session_from_request(payload)
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
+    schema_id_value = payload.get("schema_id")
 
-    metadata: Dict[str, Any] = {"subject": subject, "session": session_id}
-    if version is not None:
-        metadata["version"] = version
+    metadata: Dict[str, Any] = {}
+    schema_text: str | None = None
+
+    if schema_id_value is not None:
+        try:
+            schema_id = int(schema_id_value)
+        except (TypeError, ValueError):
+            return jsonify(error="Invalid schema id."), 400
+
+        try:
+            schema = SchemasDictionary.get_schema_metadata(schema_id)
+        except KeyError:
+            return jsonify(error="Schema id was not found."), 404
+
+        schema_text = SchemasDictionary.get_schema(schema_id)
+        subjects = SubjectsSchemasMap.get_subjects_for_schema(schema_id)
+        metadata.update(
+            {
+                "schema_id": schema.schema_id,
+                "version": schema.version,
+                "schema_type": schema.schema_type,
+                "name": schema.schema_name,
+            }
+        )
+        if subjects:
+            metadata["subject"] = subjects[0].subject_name
+            metadata["subject_id"] = subjects[0].id
+            metadata["subjects"] = [subject_entry.subject_name for subject_entry in subjects]
+
+    elif subject:
+        try:
+            subject_id = SubjectsDictionary.get_subject_id(subject)
+        except KeyError:
+            return jsonify(error="Unknown subject."), 404
+
+        if version is None:
+            try:
+                schema = SubjectsSchemasMap.get_latest_schema_metadata_for_subject(subject_id)
+            except KeyError:
+                return jsonify(error="No schema metadata available for subject."), 404
+        else:
+            try:
+                version_number = int(version)
+            except (TypeError, ValueError):
+                return jsonify(error="Invalid version."), 400
+            try:
+                schema = SubjectsSchemasMap.get_schema_metadata_for_subject_version(
+                    subject_id, version_number
+                )
+            except KeyError:
+                return jsonify(error="Schema version not found."), 404
+
+        schema_text = SchemasDictionary.get_schema(schema.schema_id)
+        metadata.update(
+            {
+                "subject": subject,
+                "subject_id": subject_id,
+                "schema_id": schema.schema_id,
+                "version": schema.version,
+                "schema_type": schema.schema_type,
+                "name": schema.schema_name,
+            }
+        )
+    else:
+        return jsonify(error="Provide either a schema id or subject."), 400
 
     try:
-        result = workflow.load(SchemaSource(metadata=metadata))
+        result = workflow.load(SchemaSource(inline=schema_text, metadata=metadata))
         data = result.as_dict()
-        data.setdefault("metadata", {}).setdefault("session", session_id)
         return jsonify(data)
     except (FetchError, SchemaProcessingError) as exc:
         return jsonify(error=str(exc)), 400

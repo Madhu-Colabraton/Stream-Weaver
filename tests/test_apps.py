@@ -55,6 +55,12 @@ from stream_weaver.apps.transports import TRANSPORT
 from stream_weaver.apps.utils import APP_PROPERTIES_SCHEMA
 from stream_weaver.apps.workflows import ProducerWorkflow
 from stream_weaver.core import DeliveryResult, FetchError, SchemaSource
+from stream_weaver.core.sw_server_core import (
+    SchemasDictionary,
+    SubjectsDictionary,
+    SubjectsSchemasMap,
+    TopicsDictionary,
+)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -97,6 +103,55 @@ SAMPLE_REGISTRY_SCHEMAS = {
 }
 
 
+class SchemaCatalogBuilder:
+    def __init__(self, tmp_path: pathlib.Path):
+        self.tmp_path = tmp_path
+
+    @staticmethod
+    def reset_state() -> None:
+        TopicsDictionary._topics_store.clear()
+        TopicsDictionary._id_to_topic.clear()
+        TopicsDictionary._id_counter = 1
+        SubjectsDictionary._subjects_store.clear()
+        SubjectsDictionary._id_to_subject.clear()
+        SubjectsDictionary._id_counter = 1
+        SchemasDictionary._id_to_schema.clear()
+        SchemasDictionary._schema_id_to_schema.clear()
+        SchemasDictionary._id_counter = 1
+        SubjectsSchemasMap._subject_to_schemas.clear()
+        SubjectsSchemasMap._schema_to_subjects.clear()
+
+    def reset(self) -> None:
+        self.reset_state()
+
+    def add_topic(self, topic_name: str, partitions: int = 1):
+        topic, _ = TopicsDictionary.get_or_create(topic_name, partitions)
+        return topic
+
+    def add_subject_schema(
+        self,
+        subject_name: str,
+        schema_text: str,
+        *,
+        schema_id: int,
+        version: int,
+        schema_name: str,
+        schema_type: str = "AVRO",
+    ):
+        subject_entry, _ = SubjectsDictionary.get_or_create(subject_name)
+        cache_file = self.tmp_path / f"{schema_id}.{schema_type}.sch_cache"
+        cache_file.write_text(schema_text, encoding="utf-8")
+        schema_entry, _ = SchemasDictionary.get_or_create(
+            schema_id,
+            version,
+            schema_name,
+            schema_type,
+            str(cache_file),
+        )
+        SubjectsSchemasMap.add_mapping(subject_entry.id, schema_entry.schema_id)
+        return schema_entry
+
+
 def build_schema_metadata(subject: str, session_id: str, version: int | None = None) -> Dict[str, Any]:
     schemas = SAMPLE_REGISTRY_SCHEMAS.get(subject) or []
     if not schemas:
@@ -124,6 +179,14 @@ def client():
     app.config.update(TESTING=True)
     with app.test_client() as client:
         yield client
+
+
+@pytest.fixture
+def schema_catalog(tmp_path):
+    builder = SchemaCatalogBuilder(tmp_path)
+    builder.reset()
+    yield builder
+    builder.reset()
 
 
 @pytest.fixture(autouse=True)
@@ -769,189 +832,34 @@ def test_json_safe_populated_serializes_temporal_values():
     assert result["nested"][1] == temporal_record["nested"][1].isoformat()
 
 
-def test_registry_session_upload(client, monkeypatch):
-    import importlib
-
-    class FakeSchemaRegistryClientSession:
-        def __init__(
-            self,
-            settings,
-            *,
-            client_properties=None,
-            session_store=None,
-        ):
-            self.settings = settings
-            self.base_url = RegistryIdentifier.from_settings(settings).url
-            self.client_id = settings.client_id
-            self.client_properties = dict(client_properties or {})
-            self.registry_identifier = RegistryIdentifier.from_settings(settings)
-            self.kafka_resume_offsets: dict[str, dict[int, int]] = {}
-            self._session_store = session_store
-            self._closed = False
-
-            self._schemas: dict[str, list[str]] = {
-                subject: list(versions)
-                for subject, versions in SAMPLE_REGISTRY_SCHEMAS.items()
-            }
-            self._schema_ids: dict[str, list[int]] = {}
-            self._schemas_by_id: dict[int, dict[str, Any]] = {}
-            next_id = 1
-            for subject, versions in self._schemas.items():
-                ids: list[int] = []
-                for index, schema_text in enumerate(versions, start=1):
-                    schema_id = next_id
-                    next_id += 1
-                    ids.append(schema_id)
-                    self._schemas_by_id[schema_id] = {
-                        "id": schema_id,
-                        "schema": schema_text,
-                    }
-                self._schema_ids[subject] = ids
-
-            def _client_get_subjects() -> list[str]:
-                return sorted(self._schemas.keys())
-
-            def _client_get_versions(subject: str) -> list[int]:
-                return list(range(1, len(self._schemas.get(subject, [])) + 1))
-
-            def _client_get_version(subject: str, version: int | str):
-                version_number, schema_text, schema_id = self._resolve_schema(
-                    subject, version
-                )
-                return types.SimpleNamespace(
-                    subject=subject,
-                    version=version_number,
-                    schema_id=schema_id,
-                    schema=types.SimpleNamespace(
-                        schema_str=schema_text, schema_type=None, references=[]
-                    ),
-                )
-
-            def _client_get_latest_version(subject: str):
-                return _client_get_version(subject, "latest")
-
-            def _client_get_schema(schema_id: int):
-                payload = self.get_schema_by_id(schema_id)
-                return types.SimpleNamespace(
-                    schema_str=payload["schema"],
-                    schema_type=None,
-                    references=[],
-                )
-
-            self.registry_client = types.SimpleNamespace(
-                get_subjects=_client_get_subjects,
-                get_versions=_client_get_versions,
-                get_version=_client_get_version,
-                get_latest_version=_client_get_latest_version,
-                get_schema=_client_get_schema,
-            )
-
-        def _resolve_schema(
-            self, subject: str, version: int | str | None
-        ) -> tuple[int, str, int]:
-            try:
-                schemas = self._schemas[subject]
-                schema_ids = self._schema_ids[subject]
-            except KeyError as exc:
-                raise SchemaRegistryNotFound(
-                    f"Subject '{subject}' was not found in the Schema Registry."
-                ) from exc
-
-            if version in (None, "latest"):
-                version_number = len(schemas)
-            else:
-                try:
-                    version_number = int(version)
-                except (TypeError, ValueError) as exc:
-                    raise SchemaRegistryError(
-                        f"Invalid schema version '{version}' for subject '{subject}'."
-                    ) from exc
-
-            if version_number < 1 or version_number > len(schemas):
-                raise SchemaRegistryNotFound(
-                    f"Subject '{subject}' does not have version {version_number}."
-                )
-
-            schema_text = schemas[version_number - 1]
-            schema_id = schema_ids[version_number - 1]
-            return version_number, schema_text, schema_id
-
-        def close(self):
-            self._closed = True
-
-        def list_subjects(self):
-            return sorted(self._schemas.keys())
-
-        def list_versions(self, subject: str):
-            return list(range(1, len(self._schemas.get(subject, [])) + 1))
-
-        def get_schema(self, subject: str, version: int | str | None = None):
-            version_number, schema_text, schema_id = self._resolve_schema(
-                subject, version
-            )
-            return {
-                "subject": subject,
-                "version": version_number,
-                "id": schema_id,
-                "schema": schema_text,
-            }
-
-        def get_schema_text(
-            self, subject: str, version: int | str | None = None
-        ) -> tuple[str, dict[str, Any]]:
-            payload = self.get_schema(subject, version=version)
-            return payload["schema"], payload
-
-        def get_schema_by_id(self, schema_id: int) -> dict[str, Any]:
-            try:
-                resolved = int(schema_id)
-            except (TypeError, ValueError) as exc:
-                raise SchemaRegistryError(f"Invalid schema id '{schema_id}'.") from exc
-
-            try:
-                payload = self._schemas_by_id[resolved]
-            except KeyError as exc:
-                raise SchemaRegistryNotFound(
-                    f"Schema id '{schema_id}' was not found in the Schema Registry."
-                ) from exc
-
-            return dict(payload)
-
-    registry_impl = importlib.import_module("stream_weaver.apps.registry")
-
-    monkeypatch.setattr(
-        registry_impl, "SchemaRegistryClientSession", FakeSchemaRegistryClientSession
+def test_registry_viewer_subject_catalog_endpoint(client, schema_catalog):
+    subject = "stream-weaver.customer-value"
+    schema_catalog.add_subject_schema(
+        subject,
+        json.dumps(CUSTOMER_AVRO_SCHEMA),
+        schema_id=101,
+        version=1,
+        schema_name="stream_weaver.sample.Customer",
     )
 
-    properties = (
-        "schema.registry.url=https://example.com\nbasic.auth.user.info=key:secret\n"
-    )
-
-    response = client.post(
-        "/kafka-registry-schema-viewer/api/session",
-        json={"properties": properties},
-    )
-
-    assert response.status_code == 201
+    response = client.get("/kafka-registry-schema-viewer/api/subjects")
+    assert response.status_code == 200
     payload = response.get_json()
-    assert payload["session"]["url"] == "https://example.com"
-    assert payload["session"]["credentials_source"] == "USER_INFO"
-    assert payload["subjects"] == [
-        "stream-weaver.customer-value",
-        "stream-weaver.order-json",
-    ]
-    assert "topic_bundle" not in payload
+    assert payload["subjects"] == [subject]
+    assert payload["catalog"][0]["name"] == subject
+    assert payload["catalog"][0]["id"] > 0
 
-    response_bundle = client.post(
-        "/kafka-producer/api/topic-bundle",
-        json={"session": payload["session"]["id"]},
-    )
 
-    assert response_bundle.status_code == 200
-    bundle_payload = response_bundle.get_json()
-    bundle = bundle_payload["topic_bundle"]
-    assert bundle is not None
-    assert bundle["generic_subjects"] == ["stream-weaver.order-json"]
+def test_registry_viewer_topics_catalog_endpoint(client, schema_catalog):
+    schema_catalog.add_topic("orders", partitions=3)
+    schema_catalog.add_topic("payments", partitions=1)
+
+    response = client.get("/kafka-registry-schema-viewer/api/topics")
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["topics"] == ["orders", "payments"]
+    assert payload["topic_partitions"] == {"orders": 3, "payments": 1}
+    assert isinstance(payload["generated_at"], str)
 
 
 def test_topics_endpoint_returns_catalogue(client, monkeypatch):
@@ -989,66 +897,82 @@ def test_topics_endpoint_returns_catalogue(client, monkeypatch):
     assert captured["client_properties"]["bootstrap.servers"] == "broker:9092"
 
 
-def test_registry_viewer_load(client, registry_session_id):
+def test_registry_viewer_load(client, schema_catalog):
     subject = "stream-weaver.customer-value"
+    schema_entry = schema_catalog.add_subject_schema(
+        subject,
+        json.dumps(CUSTOMER_AVRO_SCHEMA),
+        schema_id=101,
+        version=1,
+        schema_name="stream_weaver.sample.Customer",
+    )
 
     response = client.post(
         "/kafka-registry-schema-viewer/api/load",
-        json={"subject": subject, "session": registry_session_id},
+        json={"schema_id": schema_entry.schema_id},
     )
     assert response.status_code == 200
     payload = response.get_json()
     assert payload["kind"] == "avro"
+    assert payload["metadata"]["schema_id"] == schema_entry.schema_id
     assert payload["metadata"]["subject"] == subject
-    assert payload["metadata"]["session"] == registry_session_id
+    assert payload["metadata"]["version"] == 1
 
 
-def test_registry_viewer_lists_all_schema_versions(client):
+def test_registry_viewer_lists_all_schema_versions(client, schema_catalog):
     subject = "com.example.multi-value"
-    schema_versions = {
-        subject: [
-            json.dumps({"type": "record", "name": "VersionOne", "fields": []}),
-            json.dumps({"type": "record", "name": "VersionTwo", "fields": []}),
-            json.dumps({"type": "record", "name": "VersionThree", "fields": []}),
-        ]
-    }
-
-    class PartialSession(InMemorySchemaRegistrySession):
-        def list_versions(self, subject: str) -> Sequence[int]:  # type: ignore[override]
-            versions = list(super().list_versions(subject))
-            # Return duplicates and out-of-order values to ensure normalization.
-            return [versions[-1], *versions, versions[-1]]
-
-    session = PartialSession(schema_versions)
-    session_id = SESSION_STORE.create(session, session_id="test-multi")
+    schema_catalog.add_subject_schema(
+        subject,
+        json.dumps({"type": "record", "name": "VersionOne", "fields": []}),
+        schema_id=201,
+        version=1,
+        schema_name="VersionOne",
+    )
+    schema_catalog.add_subject_schema(
+        subject,
+        json.dumps({"type": "record", "name": "VersionTwo", "fields": []}),
+        schema_id=202,
+        version=2,
+        schema_name="VersionTwo",
+    )
+    schema_catalog.add_subject_schema(
+        subject,
+        json.dumps({"type": "record", "name": "VersionThree", "fields": []}),
+        schema_id=203,
+        version=3,
+        schema_name="VersionThree",
+    )
 
     response = client.get(
-        f"/kafka-registry-schema-viewer/api/subjects/{subject}/versions",
-        query_string={"session": session_id},
+        f"/kafka-registry-schema-viewer/api/subjects/{subject}/versions"
     )
 
     assert response.status_code == 200
     payload = response.get_json()
-    assert payload["versions"] == [3, 1, 2, 3, 3]
-    assert [detail["version"] for detail in payload["version_details"]] == [3, 1, 2, 3, 3]
+    assert payload["versions"] == [1, 2, 3]
+    names = [detail["schema_name"] for detail in payload["version_details"]]
+    assert names == ["VersionOne", "VersionTwo", "VersionThree"]
 
 
-def test_registry_viewer_fetches_schema_by_id(client, registry_session_id):
+def test_registry_viewer_fetches_schema_by_id(client, schema_catalog):
     subject = "stream-weaver.customer-value"
-    schema_text = SAMPLE_REGISTRY_SCHEMAS[subject][0]
-    session = SESSION_STORE.get(registry_session_id)
-    session.register_schema_id(101, schema_text)
-
-    response = client.get(
-        "/kafka-registry-schema-viewer/api/schemas/101",
-        query_string={"session": registry_session_id},
+    schema_text = json.dumps(CUSTOMER_AVRO_SCHEMA)
+    schema_entry = schema_catalog.add_subject_schema(
+        subject,
+        schema_text,
+        schema_id=101,
+        version=5,
+        schema_name="stream_weaver.sample.Customer",
     )
+
+    response = client.get("/kafka-registry-schema-viewer/api/schemas/101")
 
     assert response.status_code == 200
     payload = response.get_json()
-    assert payload["session"] == registry_session_id
-    assert payload["id"] == 101
+    assert payload["id"] == schema_entry.schema_id
     assert payload["schema"] == schema_text
+    assert payload["metadata"]["version"] == 5
+    assert payload["subjects"][0]["name"] == subject
 
 
 def test_kafka_producer_app_properties_json_upload(client):

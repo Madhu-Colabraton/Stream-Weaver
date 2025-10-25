@@ -2828,6 +2828,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
 
     if (!(safeRegistryState.subjectByTopic instanceof Map)) {
       safeRegistryState.subjectByTopic = new Map();
+      safeRegistryState.topicBySubject = new Map();
     }
     if (!(safeRegistryState.topicCandidatesBySubject instanceof Map)) {
       safeRegistryState.topicCandidatesBySubject = new Map();
@@ -11457,6 +11458,7 @@ const registryState = {
   availableVersions: [],
   versionDetails: [],
   subjectByTopic: new Map(),
+  topicBySubject: new Map(),
   topicCandidatesBySubject: new Map(),
   topicSubjectsByTopic: new Map(),
   topicMetadataByTopic: new Map(),
@@ -11698,6 +11700,11 @@ function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
       registryState.subjectByTopic.clear();
     } else {
       registryState.subjectByTopic = new Map();
+    }
+    if (registryState.topicBySubject instanceof Map) {
+      registryState.topicBySubject.clear();
+    } else {
+      registryState.topicBySubject = new Map();
     }
     if (registryState.topicPartitions instanceof Map) {
       registryState.topicPartitions.clear();
