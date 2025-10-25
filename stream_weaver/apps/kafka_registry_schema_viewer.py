@@ -7,7 +7,6 @@ dictionary caches maintained by :mod:`stream_weaver.core.sw_server_core`.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List
 
 from flask import Blueprint, jsonify, render_template, request, url_for
@@ -23,7 +22,6 @@ from stream_weaver.core.sw_server_core import (
     SchemasDictionary,
     SubjectsDictionary,
     SubjectsSchemasMap,
-    TopicsDictionary,
 )
 
 from .utils import send_delivery
@@ -33,19 +31,6 @@ kafka_registry_schema_viewer = Blueprint(
 )
 workflow = SchemaWorkflow()
 logger = logging.getLogger(__name__)
-
-
-def _serialise_topics(topics: Iterable[TopicsDictionary]) -> List[Dict[str, Any]]:
-    return [
-        {
-            "id": topic.id,
-            "name": topic.topic_name,
-            "partitions": topic.partitions_count,
-        }
-        for topic in topics
-    ]
-
-
 def _serialise_subjects(subjects: Iterable[SubjectsDictionary]) -> List[Dict[str, Any]]:
     return [
         {
@@ -82,24 +67,14 @@ def index():
     )
     if schema_endpoint.endswith("/0"):
         schema_endpoint = schema_endpoint[:-2]
+    subjects = [
+        subject.subject_name for subject in SubjectsDictionary.get_all()
+    ]
     return render_template(
         "apps/kafka_registry_schema_viewer.html",
         app_title="Stream-Weaver Kafka-Schema-Registry-Viewer",
-        subjects=[],
+        subjects=subjects,
         schema_endpoint=schema_endpoint,
-    )
-
-
-@kafka_registry_schema_viewer.get("/api/topics")
-def list_topics_catalogue():
-    topics = TopicsDictionary.get_all()
-    catalog = _serialise_topics(topics)
-    partition_map = {entry["name"]: entry["partitions"] for entry in catalog}
-    return jsonify(
-        topics=[entry["name"] for entry in catalog],
-        catalog=catalog,
-        topic_partitions=partition_map,
-        generated_at=datetime.now(timezone.utc).isoformat(),
     )
 
 
