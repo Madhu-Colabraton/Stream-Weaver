@@ -346,25 +346,6 @@
       return `${trimmed}/${encoded}`;
     }
 
-    function normalizeRegistryVersions(raw) {
-      if (!Array.isArray(raw)) return [];
-      const results = [];
-      const seen = new Set();
-      raw.forEach((value) => {
-        if (value === null || value === undefined) return;
-        const num =
-          typeof value === 'number' && Number.isFinite(value)
-            ? Math.trunc(value)
-            : parseInt(String(value), 10);
-        if (!Number.isNaN(num) && !seen.has(num)) {
-          seen.add(num);
-          results.push(num);
-        }
-      });
-      results.sort((a, b) => a - b);
-      return results;
-    }
-
     function getLatestVersion(versions) {
       if (!Array.isArray(versions) || versions.length === 0) {
         return null;
@@ -399,82 +380,6 @@
         }
       }
       return '';
-    }
-
-    function normalizeVersionDetailEntry(detail) {
-      if (!detail || typeof detail !== 'object') return null;
-      const rawVersion =
-        detail.version ?? detail.schema_version ?? detail.schemaVersion ?? detail.id;
-      if (rawVersion === undefined || rawVersion === null || rawVersion === '') {
-        return null;
-      }
-      const versionNumber = parseInt(String(rawVersion), 10);
-      if (Number.isNaN(versionNumber)) return null;
-
-      const normalized = {
-        version: versionNumber,
-        schemaId: null,
-        schemaType: null,
-        name: null,
-      };
-
-      const idCandidate = detail.schemaId ?? detail.schema_id ?? detail.id;
-      if (idCandidate !== undefined && idCandidate !== null && idCandidate !== '') {
-        normalized.schemaId = idCandidate;
-      }
-
-      const typeCandidate = detail.schemaType ?? detail.schema_type;
-      if (typeof typeCandidate === 'string' && typeCandidate.trim()) {
-        normalized.schemaType = typeCandidate;
-      }
-
-      const nameCandidate = detail.schemaName ?? detail.schema_name ?? detail.name;
-      if (typeof nameCandidate === 'string' && nameCandidate.trim()) {
-        normalized.name = nameCandidate.trim();
-      }
-
-      return normalized;
-    }
-
-    function mergeRegistryVersionDetails(base, updates) {
-      const map = new Map();
-      const register = (entry) => {
-        const normalized = normalizeVersionDetailEntry(entry);
-        if (!normalized) return;
-        const key = normalized.version;
-        const existing = map.get(key);
-        if (!existing) {
-          map.set(key, { ...normalized });
-          return;
-        }
-        if (!existing.name && normalized.name) {
-          existing.name = normalized.name;
-        }
-        if (normalized.schemaId !== undefined && normalized.schemaId !== null) {
-          existing.schemaId = normalized.schemaId;
-        }
-        if (normalized.schemaType) {
-          existing.schemaType = normalized.schemaType;
-        }
-      };
-
-      (Array.isArray(base) ? base : []).forEach(register);
-      (Array.isArray(updates) ? updates : []).forEach(register);
-
-      const merged = Array.from(map.values());
-      merged.sort((a, b) => a.version - b.version);
-      return merged;
-    }
-
-    function normalizeRegistryVersionDetails(raw) {
-      let entries = [];
-      if (Array.isArray(raw)) {
-        entries = raw.slice();
-      } else if (raw && typeof raw === 'object') {
-        entries = Object.values(raw);
-      }
-
-      return mergeRegistryVersionDetails([], entries);
     }
 
     function normalizeSchemaIdValue(candidate) {
@@ -572,39 +477,22 @@
       { selected, defaultToLatest = false, details } = {}
     ) {
       if (!registrySchemaSelect) return;
-      const normalizedFromVersions = normalizeRegistryVersions(versions);
-      const normalizedDetailEntries = normalizeRegistryVersionDetails(details);
-      const detailVersionNumbers = normalizeRegistryVersions(
-        normalizedDetailEntries
-          .map((entry) => (entry && typeof entry.version === 'number' ? entry.version : null))
-          .filter((value) => typeof value === 'number' && Number.isFinite(value))
-      );
-      let normalized = normalizedFromVersions;
-      if (!normalized.length && detailVersionNumbers.length) {
-        normalized = detailVersionNumbers;
-      }
-      safeRegistryState.availableVersions = normalized.slice();
 
-      let finalDetails = [];
-      if (normalized.length > 0) {
-        const fallbackDetails = normalized.map((versionNumber) => ({ version: versionNumber }));
-        const merged = mergeRegistryVersionDetails(
-          safeRegistryState.versionDetails,
-          mergeRegistryVersionDetails(normalizedDetailEntries, fallbackDetails)
-        );
-        finalDetails = merged.filter((detail) => normalized.includes(detail.version));
-      }
-      safeRegistryState.versionDetails = finalDetails;
+      const versionList = Array.isArray(versions) ? versions.slice() : [];
+      safeRegistryState.availableVersions = versionList.slice();
+
+      const detailEntries = Array.isArray(details) ? details.slice() : [];
+      safeRegistryState.versionDetails = detailEntries.slice();
 
       registrySchemaSelect.innerHTML = '';
       const placeholder = document.createElement('option');
       placeholder.value = '';
       placeholder.disabled = true;
-      placeholder.textContent = normalized.length > 0 ? 'Select schema…' : 'No schemas available';
+      placeholder.textContent = versionList.length > 0 ? 'Select schema…' : 'No schemas available';
       placeholder.selected = true;
       registrySchemaSelect.appendChild(placeholder);
 
-      if (normalized.length === 0) {
+      if (versionList.length === 0) {
         registrySchemaSelect.disabled = true;
         safeRegistryState.selectedVersion = '';
         return;
@@ -612,24 +500,38 @@
 
       const detailMap = new Map();
       safeRegistryState.versionDetails.forEach((detail) => {
-        detailMap.set(String(detail.version), detail);
+        if (!detail || typeof detail !== 'object') {
+          return;
+        }
+        const versionKey = detail.version;
+        if (versionKey === undefined || versionKey === null) {
+          return;
+        }
+        detailMap.set(String(versionKey), detail);
       });
 
-      const latestVersion = normalized.length > 0 ? normalized[normalized.length - 1] : null;
+      const latestVersion = versionList.length > 0 ? versionList[versionList.length - 1] : null;
 
-      normalized.forEach((versionNumber) => {
+      versionList.forEach((versionNumber) => {
         const key = String(versionNumber);
         const detail = detailMap.get(key);
         const opt = document.createElement('option');
         opt.value = key;
-        const schemaName = detail?.name ? detail.name : '';
+        const schemaName = detail?.schema_name ?? detail?.name ?? '';
         opt.textContent = schemaName ? `${schemaName} (v${versionNumber})` : `v${versionNumber}`;
         if (schemaName) opt.dataset.schemaName = schemaName;
-        if (detail && detail.schemaId !== undefined && detail.schemaId !== null) {
-          opt.dataset.schemaId = String(detail.schemaId);
+        const schemaIdValue =
+          detail && detail.schema_id !== undefined && detail.schema_id !== null
+            ? detail.schema_id
+            : detail && detail.schemaId !== undefined && detail.schemaId !== null
+              ? detail.schemaId
+              : null;
+        if (schemaIdValue !== null) {
+          opt.dataset.schemaId = String(schemaIdValue);
         }
-        if (detail?.schemaType) {
-          opt.dataset.schemaType = String(detail.schemaType);
+        const schemaTypeValue = detail?.schema_type ?? detail?.schemaType;
+        if (schemaTypeValue) {
+          opt.dataset.schemaType = String(schemaTypeValue);
         }
         registrySchemaSelect.appendChild(opt);
       });
@@ -665,6 +567,26 @@
       } else {
         safeRegistryState.selectedVersion = '';
       }
+    }
+
+    function upsertVersionDetail(detail) {
+      if (!detail || typeof detail !== 'object') {
+        return;
+      }
+      const versionKey = detail.version;
+      if (versionKey === undefined || versionKey === null) {
+        return;
+      }
+      const existingDetails = Array.isArray(safeRegistryState.versionDetails)
+        ? safeRegistryState.versionDetails.slice()
+        : [];
+      const index = existingDetails.findIndex((entry) => entry && entry.version === versionKey);
+      if (index >= 0) {
+        existingDetails[index] = { ...existingDetails[index], ...detail };
+      } else {
+        existingDetails.push(detail);
+      }
+      safeRegistryState.versionDetails = existingDetails;
     }
 
     function setRegistrySchemaSelectValue(value) {
@@ -743,27 +665,8 @@
           return { ok: false, versions: [], details: [], error: message };
         }
 
-        let versions = normalizeRegistryVersions(data?.versions);
-        const detailSource =
-          data &&
-          (data.version_details ??
-            data.versionDetails ??
-            data.version_metadata ??
-            data.versionMetadata ??
-            data.schemas);
-        let details = normalizeRegistryVersionDetails(detailSource);
-        if (!versions.length && details.length) {
-          const derivedVersions = normalizeRegistryVersions(
-            details.map((entry) => (entry ? entry.version : null))
-          );
-          if (derivedVersions.length) {
-            versions = derivedVersions;
-          }
-        }
-        if (versions.length) {
-          const fallbackDetails = versions.map((versionNumber) => ({ version: versionNumber }));
-          details = mergeRegistryVersionDetails(details, fallbackDetails);
-        }
+        const versions = Array.isArray(data?.versions) ? data.versions : [];
+        const details = Array.isArray(data?.version_details) ? data.version_details : [];
         if (versions.length === 0 && details.length === 0) {
           setStatus(`No schemas available for “${subject}”.`, 'info');
         }
@@ -837,13 +740,7 @@
               safeRegistryState.availableVersions = available;
             }
             if (detail) {
-              const fallbackDetails = safeRegistryState.availableVersions.map((version) => ({
-                version,
-              }));
-              safeRegistryState.versionDetails = mergeRegistryVersionDetails(
-                mergeRegistryVersionDetails(safeRegistryState.versionDetails, [detail]),
-                fallbackDetails
-              );
+              upsertVersionDetail(detail);
             }
           }
         }
@@ -910,13 +807,10 @@
           details: result.details,
         });
       } else {
-        const normalizedVersions = normalizeRegistryVersions(result.versions);
-        const normalizedDetails = mergeRegistryVersionDetails(
-          normalizeRegistryVersionDetails(result.details),
-          normalizedVersions.map((versionNumber) => ({ version: versionNumber }))
-        );
-        safeRegistryState.availableVersions = normalizedVersions;
-        safeRegistryState.versionDetails = mergeRegistryVersionDetails([], normalizedDetails);
+        const versions = Array.isArray(result.versions) ? result.versions.slice() : [];
+        const details = Array.isArray(result.details) ? result.details.slice() : [];
+        safeRegistryState.availableVersions = versions;
+        safeRegistryState.versionDetails = details;
       }
 
       return {
@@ -2017,10 +1911,7 @@
           ? available
           : [...available, numericVersion].sort((a, b) => a - b);
         safeRegistryState.availableVersions = versions;
-        safeRegistryState.versionDetails = mergeRegistryVersionDetails(
-          safeRegistryState.versionDetails,
-          [detail]
-        );
+        upsertVersionDetail(detail);
 
         return { ok: true, detail, payload };
       } catch (err) {
@@ -2437,30 +2328,19 @@
 
     function buildVersionDetailFromMetadata(metadata) {
       if (!metadata || typeof metadata !== 'object') return null;
-      const rawVersion = metadata.version ?? metadata.schema_version ?? metadata.schemaVersion;
-      if (rawVersion === undefined || rawVersion === null || rawVersion === '') {
+      if (metadata.version === undefined || metadata.version === null) {
         return null;
       }
-      const versionNumber = parseInt(String(rawVersion), 10);
-      if (Number.isNaN(versionNumber)) return null;
-
-      const detail = { version: versionNumber };
-
-      const idCandidate = metadata.schema_id ?? metadata.schemaId ?? metadata.id;
-      if (idCandidate !== undefined && idCandidate !== null && idCandidate !== '') {
-        detail.schemaId = idCandidate;
+      const detail = { ...metadata };
+      if (detail.schema_id !== undefined && detail.schemaId === undefined) {
+        detail.schemaId = detail.schema_id;
       }
-
-      const typeCandidate = metadata.schema_type ?? metadata.schemaType;
-      if (typeof typeCandidate === 'string' && typeCandidate.trim()) {
-        detail.schemaType = typeCandidate;
+      if (detail.schema_type !== undefined && detail.schemaType === undefined) {
+        detail.schemaType = detail.schema_type;
       }
-
-      const nameCandidate = metadata.name;
-      if (typeof nameCandidate === 'string' && nameCandidate.trim()) {
-        detail.name = nameCandidate.trim();
+      if (detail.schema_name !== undefined && detail.name === undefined) {
+        detail.name = detail.schema_name;
       }
-
       return detail;
     }
 
