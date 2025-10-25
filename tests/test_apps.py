@@ -59,6 +59,7 @@ from stream_weaver.core.sw_server_core import (
     SchemasDictionary,
     SubjectsDictionary,
     SubjectsSchemasMap,
+    TopicSubjectsMap,
     TopicsDictionary,
 )
 
@@ -120,6 +121,8 @@ class SchemaCatalogBuilder:
         SchemasDictionary._id_counter = 1
         SubjectsSchemasMap._subject_to_schemas.clear()
         SubjectsSchemasMap._schema_to_subjects.clear()
+        TopicSubjectsMap._topic_subject_to_strategy.clear()
+        TopicSubjectsMap._topic_to_subjects.clear()
 
     def reset(self) -> None:
         self.reset_state()
@@ -862,39 +865,46 @@ def test_registry_viewer_topics_catalog_endpoint(client, schema_catalog):
     assert isinstance(payload["generated_at"], str)
 
 
-def test_topics_endpoint_returns_catalogue(client, monkeypatch):
-    properties = "bootstrap.servers=broker:9092\nsecurity.protocol=PLAINTEXT\n"
+def test_topics_endpoint_returns_catalogue(client, schema_catalog):
+    schema_catalog.add_topic("orders", partitions=3)
+    schema_catalog.add_topic("payments", partitions=1)
 
-    captured: Dict[str, Any] = {}
-
-    class StubTransport:
-        def __init__(self) -> None:
-            captured["created"] = True
-
-        def fetch_topic_partitions(
-            self, topics=None, *, client_properties=None
-        ) -> Dict[str, int]:
-            captured["client_properties"] = dict(client_properties or {})
-            return {"orders": 3, "payments": 1}
-
-    monkeypatch.setattr(
-        kafka_producer_module,
-        "KafkaTransport",
-        lambda: StubTransport(),
-    )
-
-    response = client.post(
-        "/kafka-producer/api/topics",
-        json={"properties": properties},
-    )
+    response = client.get("/kafka-producer/api/topics")
 
     assert response.status_code == 200
     payload = response.get_json()
     assert payload["topics"] == ["orders", "payments"]
     assert payload["topic_partitions"] == {"orders": 3, "payments": 1}
+    assert payload["topic_ids"]["orders"] != payload["topic_ids"]["payments"]
+    assert payload["catalog"][0]["id"] == payload["topic_ids"]["orders"]
     assert "generated_at" in payload
-    assert captured.get("created")
-    assert captured["client_properties"]["bootstrap.servers"] == "broker:9092"
+
+
+def test_topic_bundle_endpoint_reflects_cached_state(client, schema_catalog):
+    orders = schema_catalog.add_topic("orders", partitions=3)
+    customers_schema = schema_catalog.add_subject_schema(
+        "stream-weaver.customer-value",
+        json.dumps(CUSTOMER_AVRO_SCHEMA),
+        schema_id=101,
+        version=1,
+        schema_name="stream_weaver.sample.Customer",
+    )
+    subject_id = SubjectsDictionary.get_subject_id("stream-weaver.customer-value")
+    TopicSubjectsMap.add_mapping(orders.id, subject_id, "configured")
+
+    response = client.post("/kafka-producer/api/topic-bundle")
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    bundle = payload["topic_bundle"]
+    assert bundle["topic_ids"]["orders"] == orders.id
+    assert bundle["subject_strategies"]["stream-weaver.customer-value"] == "configured"
+    records = bundle["topic_subjects"].get("orders")
+    assert records and records[0]["subject_id"] == subject_id
+    assert (
+        records[0]["schema_metadata"]["schema_id"]
+        == customers_schema.schema_id
+    )
 
 
 def test_registry_viewer_load(client, schema_catalog):
@@ -1021,9 +1031,17 @@ def test_kafka_producer_app_properties_avro_upload(client):
     assert json.loads(stored_record["entries"]["nested"]) == {"flag": True}
 
 
-def test_kafka_producer_send_serialises_ack_bytes(
-    client, monkeypatch, registry_session_id
-):
+def test_kafka_producer_send_serialises_ack_bytes(client, monkeypatch, schema_catalog):
+    subject_name = "demo.subject-value"
+    schema_catalog.add_subject_schema(
+        subject_name,
+        json.dumps(ORDER_JSON_SCHEMA),
+        schema_id=201,
+        version=1,
+        schema_name="DemoSchema",
+    )
+    subject_id = SubjectsDictionary.get_subject_id(subject_name)
+
     def fake_deliver(*_args, **_kwargs):
         metadata = {
             "ack": {
@@ -1050,8 +1068,8 @@ def test_kafka_producer_send_serialises_ack_bytes(
     response = client.post(
         "/kafka-producer/api/send",
         json={
-            "subject": "demo.subject-value",
-            "session": registry_session_id,
+            "subject": subject_name,
+            "subject_id": subject_id,
             "kind": "json",
             "flattened_schema": {"type": "object", "properties": {}},
             "instance": {},
@@ -1066,7 +1084,7 @@ def test_kafka_producer_send_serialises_ack_bytes(
 
 
 def test_kafka_producer_send_returns_decimal_base64(
-    client, monkeypatch, registry_session_id
+    client, monkeypatch, schema_catalog
 ):
     decimal_schema = {
         "type": "record",
@@ -1098,11 +1116,21 @@ def test_kafka_producer_send_returns_decimal_base64(
 
     monkeypatch.setattr(kafka_producer_module.workflow, "deliver", fake_deliver)
 
+    subject_name = "stream-weaver.decimal-value"
+    schema_catalog.add_subject_schema(
+        subject_name,
+        json.dumps(CUSTOMER_AVRO_SCHEMA),
+        schema_id=301,
+        version=1,
+        schema_name="stream_weaver.sample.Decimal",
+    )
+    subject_id = SubjectsDictionary.get_subject_id(subject_name)
+
     response = client.post(
         "/kafka-producer/api/send",
         json={
-            "subject": "stream-weaver.decimal-value",
-            "session": registry_session_id,
+            "subject": subject_name,
+            "subject_id": subject_id,
             "kind": "avro",
             "flattened_schema": decimal_schema,
             "instance": {"amount": "123.45"},
@@ -1118,7 +1146,7 @@ def test_kafka_producer_send_returns_decimal_base64(
 
 
 def test_kafka_producer_send_normalises_app_properties(
-    client, monkeypatch, registry_session_id
+    client, monkeypatch, schema_catalog
 ):
     captured: dict[str, Any] = {}
 
@@ -1135,11 +1163,22 @@ def test_kafka_producer_send_normalises_app_properties(
     monkeypatch.setattr(kafka_producer_module.workflow, "deliver", fake_deliver)
 
     binary = base64.b64encode(b"payload").decode("ascii")
+
+    subject_name = "demo.subject-value"
+    schema_catalog.add_subject_schema(
+        subject_name,
+        json.dumps(ORDER_JSON_SCHEMA),
+        schema_id=401,
+        version=1,
+        schema_name="DemoSchema",
+    )
+    subject_id = SubjectsDictionary.get_subject_id(subject_name)
+
     response = client.post(
         "/kafka-producer/api/send",
         json={
-            "subject": "demo.subject-value",
-            "session": registry_session_id,
+            "subject": subject_name,
+            "subject_id": subject_id,
             "kind": "avro",
             "flattened_schema": {"type": "record", "name": "Demo", "fields": []},
             "instance": {},
@@ -1915,12 +1954,31 @@ def test_kafka_consumer_unsubscribe_clears_subscription(client, registry_session
     assert "error" in missing_payload
 
 
-def test_producer_send_uses_prevalidated_instance(client, registry_session_id):
+def test_producer_send_uses_prevalidated_instance(
+    client, registry_session_id, schema_catalog
+):
     subject = "stream-weaver.customer-value"
+    schema_catalog.add_subject_schema(
+        subject,
+        json.dumps(CUSTOMER_AVRO_SCHEMA),
+        schema_id=601,
+        version=1,
+        schema_name="stream_weaver.sample.Customer",
+    )
+    subject_id = SubjectsDictionary.get_subject_id(subject)
     workflow = ProducerWorkflow(session_store=SESSION_STORE)
     load_result = workflow.load(
         SchemaSource(metadata={"subject": subject, "session": registry_session_id})
     )
+    schema_entry = SubjectsSchemasMap.get_latest_schema_metadata_for_subject(subject_id)
+    schema_metadata = {
+        "schema_id": schema_entry.schema_id,
+        "version": schema_entry.version,
+        "schema_name": schema_entry.schema_name,
+        "schema_type": schema_entry.schema_type,
+        "subject": subject,
+        "subject_id": subject_id,
+    }
     instance = {
         "customer_id": "c-1",
         "email": "ada@example.com",
@@ -1930,10 +1988,11 @@ def test_producer_send_uses_prevalidated_instance(client, registry_session_id):
         "/kafka-producer/api/send",
         json={
             "subject": subject,
+            "subject_id": subject_id,
             "session": registry_session_id,
             "kind": load_result.kind,
             "flattened_schema": load_result.flattened_schema,
-            "schema_metadata": load_result.metadata,
+            "schema_metadata": schema_metadata,
             "instance": instance,
         },
     )
@@ -1952,8 +2011,18 @@ def test_producer_send_uses_prevalidated_instance(client, registry_session_id):
     assert payload["validated_instance"] == instance
 
 
-def test_producer_send_forwards_avro_payload_bytes(client, registry_session_id):
+def test_producer_send_forwards_avro_payload_bytes(
+    client, registry_session_id, schema_catalog
+):
     subject = "stream-weaver.customer-value"
+    schema_catalog.add_subject_schema(
+        subject,
+        json.dumps(CUSTOMER_AVRO_SCHEMA),
+        schema_id=701,
+        version=1,
+        schema_name="stream_weaver.sample.Customer",
+    )
+    subject_id = SubjectsDictionary.get_subject_id(subject)
     instance = {
         "customer_id": "c-42",
         "email": "carol@example.com",
@@ -1963,6 +2032,7 @@ def test_producer_send_forwards_avro_payload_bytes(client, registry_session_id):
         "/kafka-producer/api/send",
         json={
             "subject": subject,
+            "subject_id": subject_id,
             "session": registry_session_id,
             "kind": "avro",
             "flattened_schema": CUSTOMER_AVRO_SCHEMA,
