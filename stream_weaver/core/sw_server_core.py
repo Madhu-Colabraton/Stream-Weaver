@@ -715,6 +715,8 @@ def initialize_backend(properties: str, dirpath: str):
         # Moving AdminClient() top of the block to allow librdkafka to populate cache
         errStr = f"Failed to read properties file: {client_properties}"
         props = read_properties(client_properties)
+        global _KAFKA_CLIENT_PROPERTIES
+        _KAFKA_CLIENT_PROPERTIES = dict(props)
         kafka_conf = build_kafka_conf_from_props(props)
         global _KAFKA_CLIENT_PROPERTIES
         _KAFKA_CLIENT_PROPERTIES = dict(kafka_conf)

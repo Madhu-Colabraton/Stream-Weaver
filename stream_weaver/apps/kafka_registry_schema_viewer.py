@@ -57,7 +57,10 @@ def _serialise_subjects(subjects: Iterable[SubjectsDictionary]) -> List[Dict[str
 
 
 def _serialise_schema_metadata(
-    schema: SchemasDictionary, *, subject: str | None = None, subject_id: int | None = None
+    schema: SchemasDictionary,
+    *,
+    subject: str | None = None,
+    subject_id: int | None = None,
 ) -> Dict[str, Any]:
     payload: Dict[str, Any] = {
         "schema_id": schema.schema_id,
@@ -91,10 +94,7 @@ def index():
 def list_topics_catalogue():
     topics = TopicsDictionary.get_all()
     catalog = _serialise_topics(topics)
-    partition_map = {
-        entry["name"]: entry["partitions"]
-        for entry in catalog
-    }
+    partition_map = {entry["name"]: entry["partitions"] for entry in catalog}
     return jsonify(
         topics=[entry["name"] for entry in catalog],
         catalog=catalog,
@@ -123,7 +123,9 @@ def list_subject_versions(subject: str):
     schemas = SubjectsSchemasMap.get_schemas_metadata_for_subject(subject_id)
     version_details = [
         {
-            **_serialise_schema_metadata(schema, subject=subject, subject_id=subject_id),
+            **_serialise_schema_metadata(
+                schema, subject=subject, subject_id=subject_id
+            ),
         }
         for schema in schemas
     ]
@@ -155,9 +157,7 @@ def fetch_subject_version(subject: str, version: str):
     except KeyError:
         return jsonify(error="Schema version not found."), 404
 
-    payload = _serialise_schema_metadata(
-        schema, subject=subject, subject_id=subject_id
-    )
+    payload = _serialise_schema_metadata(schema, subject=subject, subject_id=subject_id)
     return jsonify(payload)
 
 
@@ -217,7 +217,9 @@ def api_load():
         if subjects:
             metadata["subject"] = subjects[0].subject_name
             metadata["subject_id"] = subjects[0].id
-            metadata["subjects"] = [subject_entry.subject_name for subject_entry in subjects]
+            metadata["subjects"] = [
+                subject_entry.subject_name for subject_entry in subjects
+            ]
 
     elif subject:
         try:
@@ -227,7 +229,9 @@ def api_load():
 
         if version is None:
             try:
-                schema = SubjectsSchemasMap.get_latest_schema_metadata_for_subject(subject_id)
+                schema = SubjectsSchemasMap.get_latest_schema_metadata_for_subject(
+                    subject_id
+                )
             except KeyError:
                 return jsonify(error="No schema metadata available for subject."), 404
         else:
