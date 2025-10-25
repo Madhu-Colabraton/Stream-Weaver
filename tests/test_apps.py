@@ -134,7 +134,7 @@ def test_build_consumer_config_defaults(schema_catalog):
     config = _build_consumer_config(
         "sub-123",
         offset_mode="latest",
-        consumer_properties_override=None,
+        consumer_properties=None,
     )
 
     assert config["group.id"] == "stream-weaver-sub-123"
@@ -150,7 +150,7 @@ def test_build_consumer_config_applies_override(schema_catalog):
     config = _build_consumer_config(
         "sub-456",
         offset_mode="beginning",
-        consumer_properties_override=override,
+        consumer_properties=override,
     )
 
     assert config["bootstrap.servers"] == "override:9092"
