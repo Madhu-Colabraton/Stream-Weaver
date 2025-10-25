@@ -44,9 +44,3 @@ def create_session_store_binder(
     )
 
     return binder
-
-
-def rebind_registered_session_stores(store: SchemaRegistrySessionProtocol) -> None:
-    """Backward compatible no-op for deprecated session binder support."""
-
-    warnings.warn(_DEPRECATION_MESSAGE, DeprecationWarning, stacklevel=2)
