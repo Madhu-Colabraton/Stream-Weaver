@@ -20,8 +20,8 @@ from stream_weaver.core.sw_server_core import (
     SchemasDictionary,
     SubjectsDictionary,
     SubjectsSchemasMap,
-    TopicSubjectsMap,
     TopicsDictionary,
+    TopicSubjectsMap,
     get_kafka_client_properties,
 )
 
@@ -269,11 +269,15 @@ def _resolve_schema_metadata(
             try:
                 resolved_subject_id = int(subject_id_value)
             except (TypeError, ValueError) as exc:
-                raise ValueError("schema_metadata.subject_id must be an integer.") from exc
+                raise ValueError(
+                    "schema_metadata.subject_id must be an integer."
+                ) from exc
             try:
                 SubjectsDictionary.get_subject(resolved_subject_id)
             except KeyError as exc:
-                raise ValueError("schema_metadata subject_id was not recognised.") from exc
+                raise ValueError(
+                    "schema_metadata subject_id was not recognised."
+                ) from exc
 
     elif subject_id_value not in (None, ""):
         try:
@@ -291,8 +295,10 @@ def _resolve_schema_metadata(
             except (TypeError, ValueError) as exc:
                 raise ValueError("schema_metadata.version must be an integer.") from exc
             try:
-                resolved_schema = SubjectsSchemasMap.get_schema_metadata_for_subject_version(
-                    resolved_subject_id, version_number
+                resolved_schema = (
+                    SubjectsSchemasMap.get_schema_metadata_for_subject_version(
+                        resolved_subject_id, version_number
+                    )
                 )
             except KeyError as exc:
                 raise ValueError(
@@ -306,7 +312,9 @@ def _resolve_schema_metadata(
                     )
                 )
             except KeyError as exc:
-                raise ValueError("No schema metadata available for the subject.") from exc
+                raise ValueError(
+                    "No schema metadata available for the subject."
+                ) from exc
 
     if resolved_schema is None:
         return None
@@ -380,10 +388,7 @@ def list_topics_catalogue():
         TopicsDictionary.get_all(), key=lambda entry: entry.topic_name.lower()
     )
     catalog = [_serialise_topic_entry(topic) for topic in topics]
-    topic_partitions = {
-        entry["name"]: entry["partitions"]
-        for entry in catalog
-    }
+    topic_partitions = {entry["name"]: entry["partitions"] for entry in catalog}
     topic_ids = {entry["name"]: entry["id"] for entry in catalog}
 
     payload = {
@@ -409,10 +414,7 @@ def api_topic_bundle():
     catalog = [_serialise_topic_entry(topic) for topic in topics]
     subject_catalog = [_serialise_subject_entry(subject) for subject in subjects]
 
-    topic_partitions = {
-        entry["name"]: entry["partitions"]
-        for entry in catalog
-    }
+    topic_partitions = {entry["name"]: entry["partitions"] for entry in catalog}
     topic_ids = {entry["name"]: entry["id"] for entry in catalog}
 
     topic_subject_records: Dict[str, List[Dict[str, Any]]] = {}
@@ -440,8 +442,8 @@ def api_topic_bundle():
 
         if subject_id not in (None, ""):
             try:
-                schema = (
-                    SubjectsSchemasMap.get_latest_schema_metadata_for_subject(subject_id)
+                schema = SubjectsSchemasMap.get_latest_schema_metadata_for_subject(
+                    subject_id
                 )
             except KeyError:
                 schema = None
@@ -558,7 +560,9 @@ def api_send():
     subject_value = payload.get("subject")
     subject_id_value = payload.get("subject_id")
     try:
-        subject, subject_id = _resolve_subject_reference(subject_value, subject_id_value)
+        subject, subject_id = _resolve_subject_reference(
+            subject_value, subject_id_value
+        )
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
@@ -568,7 +572,9 @@ def api_send():
     schema_metadata_payload = payload.get("schema_metadata")
     session_value = payload.get("session")
     session_id = (
-        session_value.strip() if isinstance(session_value, str) and session_value.strip() else None
+        session_value.strip()
+        if isinstance(session_value, str) and session_value.strip()
+        else None
     )
     topic_id_value = payload.get("topic_id")
 
