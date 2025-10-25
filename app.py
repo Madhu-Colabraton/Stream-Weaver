@@ -13,13 +13,49 @@ import time
 import sys
 
 def parse_args():
-    parser = argparse.ArgumentParser( description="Stream-weaver command line parser utility")
-    parser.add_argument("-d", "--debug", action="store_true", help="Enable debug mode")
-    parser.add_argument("-g", "--http-debug", action="store_true", help="Enable HTTP debug logs")
-    parser.add_argument("-p", "--port", metavar="PORT", default=5000, help="Port to bind the development server (default: 5000).")
-    parser.add_argument("-c", "--cache-dirpath", metavar="CACHE_DIR", help="Path to cache directory")
-    # Mandatory Parameter
-    parser.add_argument("-P", "--client-properties", metavar="CLIENT_PROPERTIES", help="Path to client properties file", required=True)
+    parser = argparse.ArgumentParser(
+        description="Stream-weaver command line parser utility"
+    )
+    parser.add_argument(
+        "-d",
+        "--debug",
+        dest="debug",
+        action="store_true",
+        default=True,
+        help="Enable debug mode",
+    )
+    parser.add_argument(
+        "--no-debug",
+        dest="debug",
+        action="store_false",
+        help="Disable debug mode",
+    )
+    parser.add_argument(
+        "-g", "--http-debug", action="store_true", help="Enable HTTP debug logs"
+    )
+    parser.add_argument(
+        "-p",
+        "--port",
+        metavar="PORT",
+        default=5000,
+        type=int,
+        help="Port to bind the development server (default: 5000).",
+    )
+    parser.add_argument(
+        "-c",
+        "--cache-dir",
+        "--schema-cache-dir",
+        dest="cache_dir",
+        metavar="CACHE_DIR",
+        help="Path to cache directory",
+    )
+    parser.add_argument(
+        "-P",
+        "--client-properties",
+        metavar="CLIENT_PROPERTIES",
+        help="Path to client properties file",
+        required=True,
+    )
     args = parser.parse_args()
     return args
 
@@ -65,7 +101,7 @@ def main() -> None:
         print(f"Initializing Backend .......... ")
         start = time.perf_counter()
         setup_global_shutdown_handler()
-        initialize_backend(args.client_properties, args.cache_dirpath)
+        initialize_backend(args.client_properties, args.cache_dir)
         end = time.perf_counter()
         print(f"✅ Backend initialized successfully ... in {end - start:.6f} seconds")
     except Exception as e:

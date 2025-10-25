@@ -4572,6 +4572,7 @@ const registryState = {
   cachedTopicBundle: null,
   clientProperties: {},
   subjectManuallySelected: false,
+  cacheSessionActive: false,
 };
 
 // ---------- Kafka topic & partition helpers ----------
@@ -6647,7 +6648,14 @@ async function handleLoadResponse(res) {
 }
 
 function hasRegistrySession() {
-  return Boolean(registryState.sessionId);
+  const sessionId =
+    registryState && typeof registryState.sessionId === 'string'
+      ? registryState.sessionId.trim()
+      : '';
+  if (sessionId) {
+    return true;
+  }
+  return Boolean(registryState?.cacheSessionActive);
 }
 
 function buildUrlWithParams(base, params) {

@@ -2826,6 +2826,12 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
     const safeRegistryState =
       registryState && typeof registryState === 'object' ? registryState : {};
 
+    if (typeof safeRegistryState.cacheSessionActive !== 'boolean') {
+      safeRegistryState.cacheSessionActive = Boolean(
+        safeRegistryState.cacheSessionActive
+      );
+    }
+
     if (!(safeRegistryState.subjectByTopic instanceof Map)) {
       safeRegistryState.subjectByTopic = new Map();
     }
@@ -3789,6 +3795,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
     function resetRegistryWorkflow({ keepProperties = false } = {}) {
       safeRegistryState.sessionId = null;
       safeRegistryState.sessionMeta = null;
+      safeRegistryState.cacheSessionActive = false;
       if (!keepProperties) {
         safeRegistryState.propertiesText = null;
         safeRegistryState.lastLoadedFileName = '';
@@ -4272,6 +4279,9 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       uniqueTopics.sort((a, b) => a.localeCompare(b));
 
       safeRegistryState.availableTopics = uniqueTopics;
+      if (!hasRegistrySession() && uniqueTopics.length > 0) {
+        safeRegistryState.cacheSessionActive = true;
+      }
       populateKafkaTopicDatalist(uniqueTopics);
       if (isKafkaProducer) {
         applyKafkaTopicSuggestionForSubject(safeRegistryState.selectedSubject);
@@ -5207,6 +5217,12 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         !sessionActive && allowWhenInactive && unique.length > 0 && !isRegistryViewer;
 
       safeRegistryState.availableSubjects = unique.slice();
+      if (!sessionActive && allowWhenInactive && unique.length > 0) {
+        safeRegistryState.cacheSessionActive = true;
+      }
+      if (!sessionActive && unique.length === 0 && !allowInactiveSelection) {
+        safeRegistryState.cacheSessionActive = false;
+      }
 
       registrySubjectSelect.innerHTML = '';
       const placeholder = document.createElement('option');
@@ -5372,6 +5388,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
 
         if (data && Array.isArray(data.subjects) && data.subjects.length > 0) {
           populateRegistrySubjects(data.subjects, { allowWhenInactive: true });
+          safeRegistryState.cacheSessionActive = true;
         }
       } catch (err) {
         console.error('Failed to prefetch registry subjects:', err);
@@ -11388,6 +11405,7 @@ const registryState = {
   cachedTopicBundle: null,
   clientProperties: {},
   subjectManuallySelected: false,
+  cacheSessionActive: false,
 };
 
 // ---------- Kafka topic & partition helpers ----------
@@ -13463,7 +13481,14 @@ async function handleLoadResponse(res) {
 }
 
 function hasRegistrySession() {
-  return Boolean(registryState.sessionId);
+  const sessionId =
+    registryState && typeof registryState.sessionId === 'string'
+      ? registryState.sessionId.trim()
+      : '';
+  if (sessionId) {
+    return true;
+  }
+  return Boolean(registryState?.cacheSessionActive);
 }
 
 function buildUrlWithParams(base, params) {

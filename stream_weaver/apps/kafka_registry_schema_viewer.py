@@ -9,6 +9,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, Iterable, List
 
+from uuid import uuid4
+
 from flask import Blueprint, jsonify, render_template, request, url_for
 
 from stream_weaver.core import (
@@ -24,6 +26,14 @@ from stream_weaver.core.sw_server_core import (
     SubjectsSchemasMap,
 )
 
+from .kafka_producer import build_topic_bundle_payload
+from .registry import (
+    SchemaRegistryConfigError,
+    SchemaRegistrySessionProtocol,
+    build_registry_settings,
+    create_schema_registry_session,
+    parse_properties,
+)
 from .utils import send_delivery
 
 kafka_registry_schema_viewer = Blueprint(
@@ -76,6 +86,53 @@ def index():
         subjects=subjects,
         schema_endpoint=schema_endpoint,
     )
+
+
+@kafka_registry_schema_viewer.post("/api/session")
+def create_session():
+    payload = request.get_json(silent=True) or {}
+    properties_value = payload.get("properties")
+
+    settings = None
+    client_properties = None
+
+    if properties_value not in (None, ""):
+        if not isinstance(properties_value, str):
+            return jsonify(error="Session properties must be provided as text."), 400
+        properties_text = properties_value.strip()
+        if not properties_text:
+            return jsonify(error="Session properties must not be empty."), 400
+        try:
+            client_properties = parse_properties(properties_text)
+            settings = build_registry_settings(client_properties)
+        except SchemaRegistryConfigError as exc:
+            return jsonify(error=str(exc)), 400
+
+    session: SchemaRegistrySessionProtocol = create_schema_registry_session(
+        settings, client_properties=client_properties
+    )
+
+    session_id = uuid4().hex
+    settings_meta = settings.describe() if settings is not None else {}
+    session_payload: Dict[str, Any] = {
+        "id": session_id,
+        "url": settings_meta.get("url") or getattr(session, "base_url", ""),
+        "client_id": settings_meta.get("client_id") or getattr(session, "client_id", None),
+        "credentials_source": settings_meta.get("credentials_source", "CACHE"),
+        "has_auth": bool(settings_meta.get("has_auth")),
+        "mode": "cache",
+    }
+
+    subjects = SubjectsDictionary.get_subject_names()
+    topic_bundle = build_topic_bundle_payload()
+
+    response_payload = {
+        "session": session_payload,
+        "subjects": subjects,
+        "topic_bundle": topic_bundle,
+    }
+
+    return jsonify(response_payload)
 
 
 @kafka_registry_schema_viewer.get("/api/subjects")

@@ -69,6 +69,12 @@
     const safeRegistryState =
       registryState && typeof registryState === 'object' ? registryState : {};
 
+    if (typeof safeRegistryState.cacheSessionActive !== 'boolean') {
+      safeRegistryState.cacheSessionActive = Boolean(
+        safeRegistryState.cacheSessionActive
+      );
+    }
+
     if (!(safeRegistryState.subjectByTopic instanceof Map)) {
       safeRegistryState.subjectByTopic = new Map();
     }
@@ -1032,6 +1038,7 @@
     function resetRegistryWorkflow({ keepProperties = false } = {}) {
       safeRegistryState.sessionId = null;
       safeRegistryState.sessionMeta = null;
+      safeRegistryState.cacheSessionActive = false;
       if (!keepProperties) {
         safeRegistryState.propertiesText = null;
         safeRegistryState.lastLoadedFileName = '';
@@ -1516,6 +1523,9 @@
       uniqueTopics.sort((a, b) => a.localeCompare(b));
 
       safeRegistryState.availableTopics = uniqueTopics;
+      if (!hasRegistrySession() && uniqueTopics.length > 0) {
+        safeRegistryState.cacheSessionActive = true;
+      }
       populateKafkaTopicDatalist(uniqueTopics);
       if (isKafkaProducer) {
         applyKafkaTopicSuggestionForSubject(safeRegistryState.selectedSubject);
@@ -2423,6 +2433,12 @@
       const showInactiveSubjects = canShowInactive && !isRegistryViewer;
 
       safeRegistryState.availableSubjects = unique.slice();
+      if (!sessionActive && allowWhenInactive && unique.length > 0) {
+        safeRegistryState.cacheSessionActive = true;
+      }
+      if (!sessionActive && unique.length === 0 && !allowInactiveSelection) {
+        safeRegistryState.cacheSessionActive = false;
+      }
 
       registrySubjectSelect.innerHTML = '';
       const placeholder = document.createElement('option');
@@ -2582,6 +2598,7 @@
 
         if (data && Array.isArray(data.subjects) && data.subjects.length > 0) {
           populateRegistrySubjects(data.subjects, { allowWhenInactive: true });
+          safeRegistryState.cacheSessionActive = true;
         }
       } catch (err) {
         console.error('Failed to prefetch registry subjects:', err);

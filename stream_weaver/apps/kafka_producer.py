@@ -318,99 +318,7 @@ def _resolve_schema_metadata(
     return metadata
 
 
-def _merge_producer_properties(
-    overrides: Mapping[str, Any] | None,
-) -> Dict[str, str] | None:
-    base = {
-        key: str(value)
-        for key, value in get_kafka_client_properties().items()
-        if isinstance(key, str) and value is not None
-    }
-
-    if overrides is None:
-        return base or None
-
-    if not isinstance(overrides, Mapping):
-        raise ValueError("producer_properties must be a JSON object.")
-
-    for key, value in overrides.items():
-        if not isinstance(key, str):
-            raise ValueError("producer_properties keys must be strings.")
-        if value is None:
-            base.pop(key, None)
-            continue
-        base[key] = value if isinstance(value, str) else str(value)
-
-    return base or None
-
-
-@kafka_producer.get("/")
-def index():
-    schema_endpoint = url_for(
-        "kafka_registry_schema_viewer.fetch_schema_by_id", schema_id=0
-    )
-    if schema_endpoint.endswith("/0"):
-        schema_endpoint = schema_endpoint[:-2]
-    endpoints = {
-        "load": url_for("kafka_registry_schema_viewer.api_load"),
-        "export": url_for("kafka_registry_schema_viewer.api_export"),
-        "session": url_for("kafka_registry_schema_viewer.create_session"),
-        "subjects": url_for("kafka_registry_schema_viewer.list_subjects"),
-        "versions": url_for(
-            "kafka_registry_schema_viewer.list_subject_versions",
-            subject="__SUBJECT__",
-        ),
-        "topics": url_for("kafka_producer.list_topics_catalogue"),
-        "topic_bundle": url_for("kafka_producer.api_topic_bundle"),
-        "send": url_for("kafka_producer.api_send"),
-        "schema": schema_endpoint,
-    }
-
-    return render_template(
-        "apps/kafka_producer.html",
-        app_title="Stream-Weaver Kafka-Producer",
-        subjects=[],
-        endpoints=endpoints,
-    )
-
-
-@kafka_producer.route("/api/topics", methods=["GET", "POST"])
-def list_topics_catalogue():
-    topics = sorted(
-        TopicsDictionary.get_all(), key=lambda entry: entry.topic_name.lower()
-    )
-
-    catalog: List[Dict[str, Any]] = []
-    topic_partitions: Dict[str, int] = {}
-    topic_ids: Dict[str, int] = {}
-
-    for topic in topics:
-        try:
-            partitions = TopicsDictionary.get_topic_partitions_count(topic.id)
-        except KeyError:
-            partitions = topic.partitions_count
-        entry = {
-            "id": topic.id,
-            "name": topic.topic_name,
-            "partitions": partitions,
-        }
-        catalog.append(entry)
-        topic_partitions[topic.topic_name] = partitions
-        topic_ids[topic.topic_name] = topic.id
-
-    payload = {
-        "topics": [entry["name"] for entry in catalog],
-        "catalog": catalog,
-        "topic_partitions": topic_partitions,
-        "topic_ids": topic_ids,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
-    }
-
-    return jsonify(payload)
-
-
-@kafka_producer.post("/api/topic-bundle")
-def api_topic_bundle():
+def build_topic_bundle_payload() -> Dict[str, Any]:
     topics = sorted(
         TopicsDictionary.get_all(), key=lambda entry: entry.topic_name.lower()
     )
@@ -584,7 +492,7 @@ def api_topic_bundle():
         )
     )
 
-    bundle = {
+    return {
         "topics": [entry["name"] for entry in catalog],
         "catalog": catalog,
         "topic_partitions": topic_partitions,
@@ -598,6 +506,80 @@ def api_topic_bundle():
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
 
+
+def _merge_producer_properties(
+    overrides: Mapping[str, Any] | None,
+) -> Dict[str, str] | None:
+    base = {
+        key: str(value)
+        for key, value in get_kafka_client_properties().items()
+        if isinstance(key, str) and value is not None
+    }
+
+    if overrides is None:
+        return base or None
+
+    if not isinstance(overrides, Mapping):
+        raise ValueError("producer_properties must be a JSON object.")
+
+    for key, value in overrides.items():
+        if not isinstance(key, str):
+            raise ValueError("producer_properties keys must be strings.")
+        if value is None:
+            base.pop(key, None)
+            continue
+        base[key] = value if isinstance(value, str) else str(value)
+
+    return base or None
+
+
+@kafka_producer.get("/")
+def index():
+    schema_endpoint = url_for(
+        "kafka_registry_schema_viewer.fetch_schema_by_id", schema_id=0
+    )
+    if schema_endpoint.endswith("/0"):
+        schema_endpoint = schema_endpoint[:-2]
+    endpoints = {
+        "load": url_for("kafka_registry_schema_viewer.api_load"),
+        "export": url_for("kafka_registry_schema_viewer.api_export"),
+        "session": url_for("kafka_registry_schema_viewer.create_session"),
+        "subjects": url_for("kafka_registry_schema_viewer.list_subjects"),
+        "versions": url_for(
+            "kafka_registry_schema_viewer.list_subject_versions",
+            subject="__SUBJECT__",
+        ),
+        "topics": url_for("kafka_producer.list_topics_catalogue"),
+        "topic_bundle": url_for("kafka_producer.api_topic_bundle"),
+        "send": url_for("kafka_producer.api_send"),
+        "schema": schema_endpoint,
+    }
+
+    return render_template(
+        "apps/kafka_producer.html",
+        app_title="Stream-Weaver Kafka-Producer",
+        subjects=[],
+        endpoints=endpoints,
+    )
+
+
+@kafka_producer.route("/api/topics", methods=["GET", "POST"])
+def list_topics_catalogue():
+    bundle = build_topic_bundle_payload()
+    payload = {
+        "topics": bundle["topics"],
+        "catalog": bundle["catalog"],
+        "topic_partitions": bundle["topic_partitions"],
+        "topic_ids": bundle["topic_ids"],
+        "generated_at": bundle["generated_at"],
+    }
+
+    return jsonify(payload)
+
+
+@kafka_producer.post("/api/topic-bundle")
+def api_topic_bundle():
+    bundle = build_topic_bundle_payload()
     return jsonify(topic_bundle=bundle)
 
 
