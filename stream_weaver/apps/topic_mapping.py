@@ -22,14 +22,15 @@ from typing import (
 
 from flask import current_app
 
+from stream_weaver.core.sw_server_core import (
+    SubjectsDictionary,
+    TopicsDictionary,
+    TopicSubjectsMap,
+)
+
 from .json_utils import json_safe_data
 from .registry import SchemaRegistryError, SchemaRegistrySessionProtocol
 from .transports import DEFAULT_ROLE_SUFFIXES, KAFKA_TRANSPORT, KafkaTransport
-from stream_weaver.core.sw_server_core import (
-    SubjectsDictionary,
-    TopicSubjectsMap,
-    TopicsDictionary,
-)
 
 __all__ = [
     "SubjectTopicRecord",
