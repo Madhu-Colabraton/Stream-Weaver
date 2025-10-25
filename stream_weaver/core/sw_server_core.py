@@ -34,6 +34,7 @@ def get_kafka_client_properties() -> Dict[str, str]:
 
     return dict(_KAFKA_CLIENT_PROPERTIES)
 
+
 #  -|--TopicsDictionary---|
 #   |                     |-->TopicSubjectsMap
 #   |--SubjectsDictionary-|-|
