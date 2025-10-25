@@ -2827,9 +2827,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       registryState && typeof registryState === 'object' ? registryState : {};
 
     if (typeof safeRegistryState.cacheSessionActive !== 'boolean') {
-      safeRegistryState.cacheSessionActive = Boolean(
-        safeRegistryState.cacheSessionActive
-      );
+      safeRegistryState.cacheSessionActive = Boolean(safeRegistryState.cacheSessionActive);
     }
 
     if (!(safeRegistryState.subjectByTopic instanceof Map)) {
@@ -4729,6 +4727,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       }
 
       const topicKey = typeof topic === 'string' ? topic.trim() : '';
+      const skipTopicSuggestions = options.skipTopicSuggestions !== false;
 
       if (!topicKey) {
         if (!options.preserveList) {
@@ -4817,6 +4816,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
 
       populateRegistrySubjects(subjectList, {
         allowWhenInactive: true,
+        skipTopicSuggestions,
       });
 
       let targetSubject = '';
@@ -5202,29 +5202,20 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       if (!registrySubjectSelect) return;
       ensureRegistrySubjectFilter();
       const previous = registrySubjectSelect.value;
-      const candidates = Array.isArray(subjects) ? subjects : [];
-      const unique = Array.from(
-        new Set(
-          candidates
-            .filter((s) => typeof s === 'string')
-            .map((s) => s.trim())
-            .filter((s) => s.length > 0)
-        )
-      );
-      unique.sort((a, b) => a.localeCompare(b));
+      const subjectNames = Array.isArray(subjects) ? subjects.slice() : [];
 
       const sessionActive = hasRegistrySession();
       const allowWhenInactive = Boolean(options && options.allowWhenInactive);
-      const allowInactiveSelection =
-        !sessionActive && allowWhenInactive && unique.length > 0 && isRegistryViewer;
-      const showInactiveSubjects =
-        !sessionActive && allowWhenInactive && unique.length > 0 && !isRegistryViewer;
+      const skipTopicSuggestions = Boolean(options && options.skipTopicSuggestions);
+      const canShowInactive = !sessionActive && allowWhenInactive && subjectNames.length > 0;
+      const allowInactiveSelection = canShowInactive && isRegistryViewer;
+      const showInactiveSubjects = canShowInactive && !isRegistryViewer;
 
-      safeRegistryState.availableSubjects = unique.slice();
-      if (!sessionActive && allowWhenInactive && unique.length > 0) {
+      safeRegistryState.availableSubjects = subjectNames.slice();
+      if (!sessionActive && allowWhenInactive && subjectNames.length > 0) {
         safeRegistryState.cacheSessionActive = true;
       }
-      if (!sessionActive && unique.length === 0 && !allowInactiveSelection) {
+      if (!sessionActive && subjectNames.length === 0 && !allowInactiveSelection) {
         safeRegistryState.cacheSessionActive = false;
       }
 
@@ -5233,24 +5224,18 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       placeholder.value = '';
       placeholder.disabled = true;
       placeholder.selected = true;
-      if (!sessionActive) {
-        if (unique.length === 0) {
-          placeholder.textContent = 'No subjects available';
-        } else if (allowInactiveSelection) {
-          placeholder.textContent = 'Select subject';
-        } else {
-          placeholder.textContent = 'Connect to list subjects…';
-        }
-      } else if (unique.length === 0) {
+      if (subjectNames.length === 0) {
         placeholder.textContent = 'No subjects available';
-      } else {
+      } else if (sessionActive || allowInactiveSelection) {
         placeholder.textContent = 'Select subject';
+      } else {
+        placeholder.textContent = 'Connect to list subjects…';
       }
       registrySubjectSelect.appendChild(placeholder);
 
       let matched = '';
-      if (sessionActive || showInactiveSubjects) {
-        unique.forEach((subject) => {
+      if (sessionActive || showInactiveSubjects || allowInactiveSelection) {
+        subjectNames.forEach((subject) => {
           const opt = document.createElement('option');
           opt.value = subject;
           opt.textContent = subject;
@@ -5270,7 +5255,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       }
 
       const allowManualSelection = !isKafkaConsumer;
-      const canSelect = sessionActive && unique.length > 0 && allowManualSelection;
+      const canSelect = sessionActive && subjectNames.length > 0 && allowManualSelection;
       const shouldEnable = canSelect || showInactiveSubjects || allowInactiveSelection;
       registrySubjectSelect.disabled = !shouldEnable;
       if (registrySubjectSelect.disabled) {
@@ -5283,7 +5268,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       if (!sessionActive && !allowInactiveSelection) {
         resetRegistrySchemaSelect();
         safeRegistryState.selectedSubject = '';
-      } else if (unique.length === 0) {
+      } else if (subjectNames.length === 0) {
         resetRegistrySchemaSelect('No schema available');
         safeRegistryState.selectedSubject = '';
       } else if (matched) {
@@ -5295,10 +5280,14 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       applySubjectFilter(safeRegistryState.subjectFilterText || '');
 
       if (usesKafkaWorkflow) {
-        if (!sessionActive || unique.length === 0) {
+        if (!sessionActive || subjectNames.length === 0) {
           resetKafkaTopicSuggestions({ clearInput: true });
-          if (isKafkaProducer) {
-            applyKafkaTopicSuggestionForSubject('');
+          if (!skipTopicSuggestions) {
+            if (isKafkaProducer) {
+              applyKafkaTopicSuggestionForSubject('');
+            } else if (isKafkaConsumer) {
+              syncConsumerControls();
+            }
           } else if (isKafkaConsumer) {
             syncConsumerControls();
           }
@@ -5310,8 +5299,12 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
             storeRegistryTopicsFromResponse(safeRegistryState.cachedTopicBundle);
           }
 
-          if (isKafkaProducer) {
-            applyKafkaTopicSuggestionForSubject(safeRegistryState.selectedSubject);
+          if (!skipTopicSuggestions) {
+            if (isKafkaProducer) {
+              applyKafkaTopicSuggestionForSubject(safeRegistryState.selectedSubject);
+            } else if (isKafkaConsumer) {
+              syncConsumerControls();
+            }
           } else if (isKafkaConsumer) {
             syncConsumerControls();
           }
