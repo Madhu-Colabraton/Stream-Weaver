@@ -510,8 +510,7 @@
         detailMap.set(String(versionKey), detail);
       });
 
-      const latestVersion =
-        versionList.length > 0 ? versionList[versionList.length - 1] : null;
+      const latestVersion = versionList.length > 0 ? versionList[versionList.length - 1] : null;
 
       versionList.forEach((versionNumber) => {
         const key = String(versionNumber);
@@ -581,9 +580,7 @@
       const existingDetails = Array.isArray(safeRegistryState.versionDetails)
         ? safeRegistryState.versionDetails.slice()
         : [];
-      const index = existingDetails.findIndex(
-        (entry) => entry && entry.version === versionKey
-      );
+      const index = existingDetails.findIndex((entry) => entry && entry.version === versionKey);
       if (index >= 0) {
         existingDetails[index] = { ...existingDetails[index], ...detail };
       } else {
