@@ -268,12 +268,16 @@ class RegistryWorkflow(SchemaWorkflow):
 
             try:
                 if version_number is None:
-                    schema_entry = SubjectsSchemasMap.get_latest_schema_metadata_for_subject(
-                        subject_id
+                    schema_entry = (
+                        SubjectsSchemasMap.get_latest_schema_metadata_for_subject(
+                            subject_id
+                        )
                     )
                 else:
-                    schema_entry = SubjectsSchemasMap.get_schema_metadata_for_subject_version(
-                        subject_id, version_number
+                    schema_entry = (
+                        SubjectsSchemasMap.get_schema_metadata_for_subject_version(
+                            subject_id, version_number
+                        )
                     )
             except KeyError as exc:
                 raise FetchError(
