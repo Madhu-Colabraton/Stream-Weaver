@@ -160,6 +160,18 @@ select {
   flex-wrap: nowrap;
   min-width: 0;
 }
+.properties-input {
+  flex: 0 1 360px;
+  min-width: 220px;
+  max-width: 100%;
+  min-height: 90px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 14px;
+  resize: vertical;
+}
 .bar-label {
   font-weight: 600;
   color: #111827;

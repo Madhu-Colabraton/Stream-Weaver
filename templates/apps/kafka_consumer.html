@@ -27,16 +27,6 @@
 
     <section class="topbar">
       <div class="leftcluster">
-        <span class="bar-label">Client Properties</span>
-        <input
-          id="clientPropsFile"
-          type="file"
-          accept=".properties,.txt,.json"
-        />
-        <button id="btnClientLoad" class="secondary" disabled>Load</button>
-        <button id="btnConnect" class="secondary" disabled>Connect</button>
-      </div>
-      <div class="leftcluster">
         <span class="bar-label">My App Properties</span>
         <input id="appPropsFile" type="file" accept=".json,application/json" />
         <button id="btnAppPropsUse" class="secondary" disabled>Use</button>
@@ -48,6 +38,19 @@
           <input type="checkbox" id="chkAppPropsKafkaHeader" disabled />
           in Kafka header
         </label>
+      </div>
+      <div class="leftcluster">
+        <label for="consumerPropertiesInput" class="bar-label"
+          >Consumer Properties</label
+        >
+        <textarea
+          id="consumerPropertiesInput"
+          name="consumer_properties"
+          class="properties-input"
+          rows="3"
+          placeholder="Optional JSON overrides"
+          aria-label="Consumer Properties overrides"
+        ></textarea>
       </div>
     </section>
 
