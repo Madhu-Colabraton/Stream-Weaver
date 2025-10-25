@@ -26,19 +26,18 @@
 
     <section class="topbar">
       <div class="leftcluster subject-pane">
-        <span class="bar-label">Schema Registry ==> Subjects:</span>
-        <label for="registrySubject" class="visually-hidden">Subject</label>
-        <select id="registrySubject" disabled>
-          <option value="" selected disabled>Connect to list subjects…</option>
-          {% for subject in subjects %}
-          <option value="{{ subject }}">{{ subject }}</option>
-          {% endfor %}
-        </select>
-        <span class="bar-label">Schemas:</span>
-        <label for="registrySchema" class="visually-hidden">Schema</label>
-        <select id="registrySchema" disabled>
-          <option value="" selected disabled>Select schema…</option>
-        </select>
+        <span class="bar-label">Schema Registry Cache</span>
+        <div id="registrySubjectCache" class="subject-cache" aria-live="polite">
+          {% if subjects %}
+          <ul>
+            {% for subject in subjects %}
+            <li data-subject="{{ subject }}">{{ subject }}</li>
+            {% endfor %}
+          </ul>
+          {% else %}
+          <p class="empty-state">No cached subjects available.</p>
+          {% endif %}
+        </div>
         <span id="registrySchemaMeta" class="schema-meta">
           <span class="schema-meta-id">ID: -NA-</span>
           <span class="schema-meta-version">Version: -NA-</span>
