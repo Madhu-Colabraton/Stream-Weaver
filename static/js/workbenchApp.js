@@ -8620,8 +8620,7 @@ function hasAppPropertiesContent(candidate) {
         },
         getValidateValueAgainstSpec: () => validateValueAgainstSpec,
         setValidateValueAgainstSpec: (fn) => {
-          validateValueAgainstSpec =
-            typeof fn === 'function' ? fn : () => ({ ok: true });
+          validateValueAgainstSpec = typeof fn === 'function' ? fn : () => ({ ok: true });
           if (typeof globalThis === 'object' && globalThis !== null) {
             globalThis.validateValueAgainstSpec = validateValueAgainstSpec;
           }

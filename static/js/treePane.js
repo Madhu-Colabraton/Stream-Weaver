@@ -24,8 +24,7 @@
     const statusMsg = dom.statusMsg || null;
 
     const CURRENT = state && state.CURRENT ? state.CURRENT : {};
-    const mergedFormState =
-      state && state.mergedFormState ? state.mergedFormState : {};
+    const mergedFormState = state && state.mergedFormState ? state.mergedFormState : {};
 
     const {
       CHIP_LABEL_MAP = {},
@@ -119,8 +118,7 @@
     }
 
     function updateValidateValueAgainstSpec(next) {
-      validateValueAgainstSpec =
-        typeof next === 'function' ? next : () => ({ ok: true });
+      validateValueAgainstSpec = typeof next === 'function' ? next : () => ({ ok: true });
       setValidateValueAgainstSpec(validateValueAgainstSpec);
     }
 
@@ -246,10 +244,16 @@
       if (!trimmed) {
         return false;
       }
-      if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+      if (
+        (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+        (trimmed.startsWith('[') && trimmed.endsWith(']'))
+      ) {
         return true;
       }
-      if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
+      if (
+        (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+        (trimmed.startsWith("'") && trimmed.endsWith("'"))
+      ) {
         return true;
       }
       return false;
@@ -459,8 +463,7 @@
           return `object { ${entries.join(', ')} }`;
         }
         case 'avro-array': {
-          const summary =
-            summarizeAvroNode(node.items, depth + 1) || fallbackAvroLabel(node.items);
+          const summary = summarizeAvroNode(node.items, depth + 1) || fallbackAvroLabel(node.items);
           return summary ? `array<${summary}>` : 'array';
         }
         case 'avro-map': {
@@ -713,8 +716,7 @@
           const entries = [];
           for (let idx = 0; idx < items.length; idx += 1) {
             const item = items[idx];
-            const summary =
-              summarizeJsonSchemaNode(item, depth + 1) || fallbackJsonTypeLabel(item);
+            const summary = summarizeJsonSchemaNode(item, depth + 1) || fallbackJsonTypeLabel(item);
             if (summary) entries.push(summary);
             if (entries.length >= SCHEMA_SUMMARY_MAX_CHILDREN) {
               if (idx < items.length - 1) entries.push('…');
@@ -725,8 +727,7 @@
           return `array[${entries.join(', ')}]`;
         }
         if (isPlainObject(items)) {
-          const summary =
-            summarizeJsonSchemaNode(items, depth + 1) || fallbackJsonTypeLabel(items);
+          const summary = summarizeJsonSchemaNode(items, depth + 1) || fallbackJsonTypeLabel(items);
           return `array<${summary}>`;
         }
         return 'array';
@@ -936,7 +937,7 @@
 
       const path = spec.path || spec.name;
       const legacyDisablePrefill = Boolean(
-        renderContext && typeof renderContext === 'object' && renderContext.disablePrefill,
+        renderContext && typeof renderContext === 'object' && renderContext.disablePrefill
       );
       const requestedPrefillMode = (() => {
         if (!renderContext || typeof renderContext !== 'object') {
@@ -957,7 +958,9 @@
       const skipPrefill = prefillMode === 'skip';
       const allowPrefillFallbacks = !skipPrefill;
       const contextPrefillCandidate =
-        renderContext && typeof renderContext === 'object' ? renderContext.prefillContext : undefined;
+        renderContext && typeof renderContext === 'object'
+          ? renderContext.prefillContext
+          : undefined;
       const contextPrefill = prefillDisabled ? undefined : contextPrefillCandidate;
       const prefilled = prefillDisabled ? undefined : prefillValueFn(spec, contextPrefill);
       const isEnum = Array.isArray(spec.enum) && spec.enum.length > 0;
@@ -980,8 +983,10 @@
         ? resolveDefaultRegexInfo(spec, primaryType, null, logicalType)
         : null;
       const combinedInfo = resolveDefaultRegexInfo(spec, primaryType, fmt, logicalType);
-      const prefillExample = prefilled !== undefined && prefilled !== null ? String(prefilled) : null;
-      const isDecimalLike = Boolean(decimalMeta) && primaryType !== 'bytes' && primaryType !== 'fixed';
+      const prefillExample =
+        prefilled !== undefined && prefilled !== null ? String(prefilled) : null;
+      const isDecimalLike =
+        Boolean(decimalMeta) && primaryType !== 'bytes' && primaryType !== 'fixed';
       const isByteField = primaryType === 'bytes';
       const isFixedBinary = primaryType === 'fixed';
       const expectedFixedSize = isFixedBinary ? numFn(spec.size) : undefined;
@@ -1361,9 +1366,11 @@
       const collapseState = ensureCollapsedState();
       const autoCollapse = collapseState.size === 0;
       const disablePrefillOption = Boolean(
-        options && typeof options === 'object' && options.disablePrefill,
+        options && typeof options === 'object' && options.disablePrefill
       );
-      const skipPrefillOption = Boolean(options && typeof options === 'object' && options.skipPrefill);
+      const skipPrefillOption = Boolean(
+        options && typeof options === 'object' && options.skipPrefill
+      );
       let prefillMode = (() => {
         if (!options || typeof options !== 'object') {
           return 'auto';
