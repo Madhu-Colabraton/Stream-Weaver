@@ -413,8 +413,7 @@
     function buildSubjectSchemaVersionEndpoint(subject, version) {
       if (!apiEndpoints.subjectSchemaVersion) return '';
       const subjectId = toSubjectId(subject);
-      const versionValue =
-        version === undefined || version === null ? '' : String(version).trim();
+      const versionValue = version === undefined || version === null ? '' : String(version).trim();
       if (!subjectId || !versionValue) return '';
       const template = apiEndpoints.subjectSchemaVersion;
       const encodedSubject = encodeURIComponent(subjectId);
@@ -587,8 +586,7 @@
       if (options.some((opt) => opt && opt.value === trimmedValue)) {
         return;
       }
-      const optionLabel =
-        label !== undefined && label !== null ? String(label) : stringValue;
+      const optionLabel = label !== undefined && label !== null ? String(label) : stringValue;
       const trimmedLabel = optionLabel.trim();
       const option = document.createElement('option');
       option.value = trimmedValue;
@@ -881,7 +879,7 @@
           }
           safeRegistryState.subjectCatalogById.set(
             payloadSubjectId,
-            payloadSubjectName || payloadSubjectId,
+            payloadSubjectName || payloadSubjectId
           );
           if (payloadSubjectName) {
             if (!(safeRegistryState.subjectIdByName instanceof Map)) {
