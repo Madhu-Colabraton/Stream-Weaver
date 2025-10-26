@@ -10,7 +10,7 @@ test('handleRegistryConnectClick preloads Kafka topics before session mapping', 
       endpointTopics: '/topics',
       endpointSession: '/session',
       endpointSubjects: '/subjects',
-      endpointVersions: '/subjects/__SUBJECT__/versions',
+      endpointVersions: '/subjects/__SUBJECT_ID__/versions',
       endpointLoad: '/load',
       endpointExport: '/export',
       endpointSend: '/send',
@@ -49,32 +49,28 @@ test('handleRegistryConnectClick preloads Kafka topics before session mapping', 
         { id: 20, name: 'stream-weaver.orders-value' },
       ],
       subject_schemas: {
-        'stream-weaver.accounts-value': [
+        '10': [
           {
             schema_id: 101,
-            id: 101,
             version: 1,
             schema_name: 'Account',
             schema_type: 'AVRO',
             subject_id: 10,
-            subject: 'stream-weaver.accounts-value',
           },
         ],
-        'stream-weaver.orders-value': [
+        '20': [
           {
             schema_id: 202,
-            id: 202,
             version: 1,
             schema_name: 'Order',
             schema_type: 'AVRO',
             subject_id: 20,
-            subject: 'stream-weaver.orders-value',
           },
         ],
       },
       schemas: [
-        { schema_id: 101, id: 101, version: 1, schema_name: 'Account', schema_type: 'AVRO' },
-        { schema_id: 202, id: 202, version: 1, schema_name: 'Order', schema_type: 'AVRO' },
+        { schema_id: 101, version: 1, schema_name: 'Account', schema_type: 'AVRO' },
+        { schema_id: 202, version: 1, schema_name: 'Order', schema_type: 'AVRO' },
       ],
     },
   });
