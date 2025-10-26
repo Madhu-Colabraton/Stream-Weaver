@@ -549,7 +549,10 @@
       if (!targetId || !Array.isArray(details)) {
         return null;
       }
-      if (safeRegistryState.schemasById instanceof Map && safeRegistryState.schemasById.has(targetId)) {
+      if (
+        safeRegistryState.schemasById instanceof Map &&
+        safeRegistryState.schemasById.has(targetId)
+      ) {
         const cached = safeRegistryState.schemasById.get(targetId);
         if (cached && typeof cached === 'object') {
           return cached;
@@ -714,7 +717,8 @@
         const option = document.createElement('option');
         option.value = schemaId;
 
-        const hasVersion = versionValue !== undefined && versionValue !== null && versionValue !== '';
+        const hasVersion =
+          versionValue !== undefined && versionValue !== null && versionValue !== '';
         const versionLabel = hasVersion ? String(versionValue) : '';
         const baseLabel = schemaName ? schemaName : `Schema ${schemaId}`;
         option.textContent =
@@ -912,7 +916,12 @@
           safeRegistryState.schemasById instanceof Map
             ? safeRegistryState.schemasById.get(desiredId)
             : null;
-        if (detail && detail.version !== undefined && detail.version !== null && detail.version !== '') {
+        if (
+          detail &&
+          detail.version !== undefined &&
+          detail.version !== null &&
+          detail.version !== ''
+        ) {
           safeRegistryState.selectedVersion = String(detail.version);
         } else {
           safeRegistryState.selectedVersion = '';
@@ -2350,7 +2359,8 @@
 
     async function hydrateSchemaVersionMetadata(subject, schemaIdentifier) {
       const normalizedSchemaId =
-        normalizeSchemaIdValue(schemaIdentifier) || normalizeSchemaIdValue(safeRegistryState.selectedSchemaId);
+        normalizeSchemaIdValue(schemaIdentifier) ||
+        normalizeSchemaIdValue(safeRegistryState.selectedSchemaId);
       if (!normalizedSchemaId) {
         return { ok: false, reason: 'missing-schema-id' };
       }
@@ -2367,10 +2377,14 @@
         return lookup || { ok: false };
       }
 
-      const detail =
-        lookup.detail || buildVersionDetailFromMetadata(lookup.payload) || { schemaId: normalizedSchemaId };
+      const detail = lookup.detail ||
+        buildVersionDetailFromMetadata(lookup.payload) || { schemaId: normalizedSchemaId };
       if (detail) {
-        upsertVersionDetail({ ...detail, schemaId: normalizedSchemaId, schema_id: normalizedSchemaId });
+        upsertVersionDetail({
+          ...detail,
+          schemaId: normalizedSchemaId,
+          schema_id: normalizedSchemaId,
+        });
       }
 
       return { ok: true, detail };
@@ -2939,7 +2953,7 @@
           ? metadata.schema_id
           : metadata && metadata.id !== undefined
             ? metadata.id
-            : detailFromMetadata?.schemaId ?? detailFromMetadata?.schema_id
+            : (detailFromMetadata?.schemaId ?? detailFromMetadata?.schema_id)
       );
 
       const detailUpdates = [];
@@ -2969,7 +2983,12 @@
           safeRegistryState.schemasById instanceof Map
             ? safeRegistryState.schemasById.get(targetSchemaId)
             : null;
-        if (detail && detail.version !== undefined && detail.version !== null && detail.version !== '') {
+        if (
+          detail &&
+          detail.version !== undefined &&
+          detail.version !== null &&
+          detail.version !== ''
+        ) {
           safeRegistryState.selectedVersion = String(detail.version);
         }
       }
@@ -3033,7 +3052,9 @@
       const candidateSchemaId = normalizeSchemaIdValue(schemaId);
       const optionSchemaId = normalizeSchemaIdValue(optionData.schemaId);
       const resolvedSchemaId =
-        candidateSchemaId || optionSchemaId || normalizeSchemaIdValue(safeRegistryState.selectedSchemaId);
+        candidateSchemaId ||
+        optionSchemaId ||
+        normalizeSchemaIdValue(safeRegistryState.selectedSchemaId);
       if (!resolvedSchemaId) {
         setStatus('Select a schema to load.', 'err');
         return { ok: false };
@@ -3048,7 +3069,11 @@
           : null);
 
       if (schemaDetail) {
-        upsertVersionDetail({ ...schemaDetail, schemaId: resolvedSchemaId, schema_id: resolvedSchemaId });
+        upsertVersionDetail({
+          ...schemaDetail,
+          schemaId: resolvedSchemaId,
+          schema_id: resolvedSchemaId,
+        });
       }
 
       clearUI();
@@ -3120,7 +3145,11 @@
           safeRegistryState.schemasById instanceof Map
             ? safeRegistryState.schemasById.get(resolvedSchemaId)
             : null;
-        if (updatedDetail && updatedDetail.version !== undefined && updatedDetail.version !== null) {
+        if (
+          updatedDetail &&
+          updatedDetail.version !== undefined &&
+          updatedDetail.version !== null
+        ) {
           safeRegistryState.selectedVersion = String(updatedDetail.version);
         }
         return outcome;
@@ -3303,7 +3332,8 @@
           if (
             schemaValue === safeRegistryState.selectedSchemaId &&
             CURRENT?.metadata &&
-            normalizeSchemaIdValue(CURRENT.metadata.schema_id ?? CURRENT.metadata.id) === schemaValue
+            normalizeSchemaIdValue(CURRENT.metadata.schema_id ?? CURRENT.metadata.id) ===
+              schemaValue
           ) {
             return;
           }
