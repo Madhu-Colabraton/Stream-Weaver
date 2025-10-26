@@ -1,7 +1,7 @@
 """WSGI entry point for Stream-Weaver."""
 
 from __future__ import annotations
-
+from build.js_bundle import build_bundle
 from stream_weaver import create_app
 from stream_weaver.core.sw_server_core import (
     initialize_backend,
@@ -100,6 +100,7 @@ def main() -> None:
     try:
         print(f"Initializing Backend .......... ")
         start = time.perf_counter()
+        build_bundle()
         setup_global_shutdown_handler()
         initialize_backend(args.client_properties, args.cache_dir)
         end = time.perf_counter()
