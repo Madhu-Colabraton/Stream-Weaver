@@ -1257,7 +1257,6 @@ function syncConsumerControls() {
     return;
   }
 
-  const sessionReady = hasRegistrySession();
   const topicValue = getSelectedKafkaTopic();
   consumerState.selectedTopic = topicValue;
   const partitionValue = getSelectedKafkaPartition();
@@ -1268,7 +1267,6 @@ function syncConsumerControls() {
 
   if (kafkaTopicInput) {
     const disableTopic =
-      !sessionReady ||
       consumerState.fetchingTopics ||
       consumerState.subscribed ||
       consumerState.pendingRequest ||
@@ -1284,7 +1282,6 @@ function syncConsumerControls() {
 
   if (kafkaPartitionInput) {
     const disablePartition =
-      !sessionReady ||
       consumerState.fetchingTopics ||
       !topicValue ||
       consumerState.subscribed ||
@@ -1310,7 +1307,7 @@ function syncConsumerControls() {
 
   if (btnSubscribe) {
     const disableSubscribe =
-      !sessionReady || consumerState.fetchingTopics || !topicValue || consumerState.pendingRequest;
+      consumerState.fetchingTopics || !topicValue || consumerState.pendingRequest;
     btnSubscribe.disabled = disableSubscribe;
     btnSubscribe.setAttribute('aria-pressed', consumerState.subscribed ? 'true' : 'false');
     const label = consumerState.subscribed ? 'Unsubscribe' : 'Subscribe';
@@ -1323,7 +1320,6 @@ function syncConsumerControls() {
 
   if (btnNext) {
     const disableNext =
-      !sessionReady ||
       !consumerState.subscribed ||
       consumerState.isAdvancing ||
       consumerState.pendingRequest ||
@@ -1689,10 +1685,6 @@ async function ensureConsumerSchemaForMessage(options = {}) {
     CURRENT.ast !== null
   ) {
     return { ok: true, reason: 'current-schema' };
-  }
-
-  if (!hasRegistrySession()) {
-    return { ok: false, reason: 'missing-session' };
   }
 
   if (options.sessionId && !registryState.sessionId) {
@@ -6780,14 +6772,6 @@ async function handleLoadResponse(res) {
   return { ok: true, data };
 }
 
-function hasRegistrySession() {
-  const sessionId =
-    registryState && typeof registryState.sessionId === 'string'
-      ? registryState.sessionId.trim()
-      : '';
-  return Boolean(sessionId);
-}
-
 function buildUrlWithParams(base, params) {
   if (!base) return '';
   const supportsSearchParams = typeof URLSearchParams === 'function';
@@ -6864,7 +6848,6 @@ const {
   helpers: {
     setStatus,
     removeAttributeIfPossible,
-    hasRegistrySession,
     buildUrlWithParams,
     clearUI,
     resetKafkaTopicSuggestions,
