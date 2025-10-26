@@ -2392,7 +2392,8 @@
       const effectiveSessionActive = sessionActive || viewerActive;
       const allowWhenInactive = Boolean(options && options.allowWhenInactive);
       const skipTopicSuggestions = Boolean(options && options.skipTopicSuggestions);
-      const canShowInactive = !effectiveSessionActive && allowWhenInactive && subjectNames.length > 0;
+      const canShowInactive =
+        !effectiveSessionActive && allowWhenInactive && subjectNames.length > 0;
       const allowInactiveSelection = canShowInactive && viewerActive;
       const showInactiveSubjects = canShowInactive && !viewerActive;
 
@@ -2441,8 +2442,7 @@
       }
 
       const allowManualSelection = !isKafkaConsumer;
-      const canSelect =
-        effectiveSessionActive && uniqueRecords.length > 0 && allowManualSelection;
+      const canSelect = effectiveSessionActive && uniqueRecords.length > 0 && allowManualSelection;
       const shouldEnable = canSelect || showInactiveSubjects || allowInactiveSelection;
       registrySubjectSelect.disabled = !shouldEnable;
       if (registrySubjectSelect.disabled) {
