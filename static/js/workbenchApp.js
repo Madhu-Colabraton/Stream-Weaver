@@ -4980,17 +4980,7 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = '', autoSelect
     }
   };
 
-  if (!topicKey) {
-    disablePartitionSelect();
-    return;
-  }
-
-  if (!(Number.isInteger(partitionCount) && partitionCount > 0)) {
-    disablePartitionSelect();
-    return;
-  }
-
-  if (partitionCount === 1) {
+  if (!topicKey || !Number.isInteger(partitionCount) || partitionCount <= 1) {
     disablePartitionSelect();
     return;
   }
