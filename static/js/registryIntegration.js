@@ -2197,6 +2197,9 @@
               allowWhenInactive: true,
             });
           }
+          populateRegistrySubjects(fallbackSubjects, {
+            allowWhenInactive: true,
+          });
         }
         return null;
       }
