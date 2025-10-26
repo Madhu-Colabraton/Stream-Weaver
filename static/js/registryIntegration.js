@@ -2186,16 +2186,16 @@
 
       if (!topicKey) {
         if (!options.preserveList) {
-          await refreshRegistrySubjects();
-          let fallbackSubjects = Array.isArray(safeRegistryState.availableSubjects)
-            ? safeRegistryState.availableSubjects.slice()
-            : [];
-          if (fallbackSubjects.length === 0 && initialRegistrySubjects.length) {
-            fallbackSubjects = initialRegistrySubjects.slice();
-          }
           safeRegistryState.subjectFilterText = '';
           if (registrySubjectFilterInput) {
             registrySubjectFilterInput.value = '';
+          }
+          if (usesRegistryIntegration && apiEndpoints.subjects) {
+            await refreshRegistrySubjects();
+          } else {
+            populateRegistrySubjects([], {
+              allowWhenInactive: true,
+            });
           }
           populateRegistrySubjects(fallbackSubjects, {
             allowWhenInactive: true,
@@ -2228,32 +2228,6 @@
       subjectList = subjectList
         .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
         .filter((entry) => entry.length > 0);
-
-      let availableSubjectsSet = new Set(
-        Array.isArray(safeRegistryState.availableSubjects)
-          ? safeRegistryState.availableSubjects.map((subject) => subject)
-          : []
-      );
-
-      if (!availableSubjectsSet.size) {
-        await refreshRegistrySubjects();
-        availableSubjectsSet = new Set(
-          Array.isArray(safeRegistryState.availableSubjects)
-            ? safeRegistryState.availableSubjects
-            : []
-        );
-      }
-
-      if (availableSubjectsSet.size) {
-        if (subjectList.length > 0) {
-          subjectList = subjectList.filter((subject) => availableSubjectsSet.has(subject));
-        }
-        if (subjectList.length === 0) {
-          subjectList = Array.from(availableSubjectsSet.values());
-        }
-      } else if (subjectList.length === 0 && initialRegistrySubjects.length > 0) {
-        subjectList = initialRegistrySubjects.slice();
-      }
 
       subjectList.sort((a, b) => a.localeCompare(b));
 
