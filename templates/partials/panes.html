@@ -49,8 +49,6 @@ include_bulk_action_input=True) -%}
     </button>
   </div>
 </section>
-{%- endmacro %} {% macro tree_pane(hidden=False) -%}
-<div id="treePane" class="pane" {% if hidden %} hidden{% endif %}></div>
 {%- endmacro %} {% macro kafka_preview(section_id_prefix='kafka',
 tooltip_disabled=True, preview_placeholder='// Kafka payload preview will appear
 here.') -%}

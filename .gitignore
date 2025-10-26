@@ -5,4 +5,5 @@ __pycache__/
 .static_cache/
 .DS_Store
 node_modules/
-build/
+build/**
+!build/js_bundle.py
