@@ -2190,7 +2190,14 @@
           if (registrySubjectFilterInput) {
             registrySubjectFilterInput.value = '';
           }
-          populateRegistrySubjects([], {
+          if (usesRegistryIntegration && apiEndpoints.subjects) {
+            await refreshRegistrySubjects();
+          } else {
+            populateRegistrySubjects([], {
+              allowWhenInactive: true,
+            });
+          }
+          populateRegistrySubjects(fallbackSubjects, {
             allowWhenInactive: true,
             skipTopicSuggestions,
           });
