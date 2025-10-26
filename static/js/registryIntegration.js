@@ -49,7 +49,6 @@
     const {
       setStatus = noop,
       removeAttributeIfPossible = noop,
-      hasRegistrySession = () => false,
       buildUrlWithParams = () => '',
       clearUI = noop,
       resetKafkaTopicSuggestions = noop,
@@ -968,14 +967,6 @@
           error: 'Select a subject to list versions.',
         };
       }
-      if (!hasRegistrySession() && !isRegistryViewer) {
-        return {
-          ok: false,
-          versions: [],
-          details: [],
-          error: 'Connect to the Schema Registry before listing versions.',
-        };
-      }
       const displaySubject = (() => {
         if (providedLabel) {
           return providedLabel;
@@ -1130,13 +1121,6 @@
       if (!normalizedId) {
         return { ok: false, reason: 'missing-schema-id' };
       }
-      if (!hasRegistrySession()) {
-        const cacheSessionAllowed =
-          Boolean(safeRegistryState.cacheSessionActive) || Boolean(isRegistryViewer);
-        if (!cacheSessionAllowed) {
-          return { ok: false, reason: 'missing-session' };
-        }
-      }
       const endpointBase = buildSchemaByIdEndpoint(normalizedId);
       if (!endpointBase) {
         return { ok: false, reason: 'missing-endpoint' };
@@ -1144,9 +1128,6 @@
       const endpoint = buildUrlWithParams(endpointBase, {
         session: safeRegistryState.sessionId,
       });
-      if (!endpoint) {
-        return { ok: false, reason: 'missing-session' };
-      }
       try {
         const res = await fetch(endpoint, {
           headers: { Accept: 'application/json' },
@@ -1331,13 +1312,7 @@
       safeRegistryState.schemasById = new Map();
       safeRegistryState.schemaDetails = [];
       safeRegistryState.selectedSchemaId = '';
-      const resolvedPlaceholder =
-        placeholderText ||
-        (isRegistryViewer
-          ? 'Select schema'
-          : hasRegistrySession()
-            ? 'Select schema…'
-            : 'Connect to load schema…');
+      const resolvedPlaceholder = placeholderText || 'Select schema';
       registrySchemaSelect.innerHTML = '';
       const option = document.createElement('option');
       option.value = '';
@@ -1692,9 +1667,6 @@
       if (!apiEndpoints.topicSubjects) {
         return { ok: false, reason: 'missing-endpoint' };
       }
-      if (!hasRegistrySession()) {
-        return { ok: false, reason: 'missing-session' };
-      }
 
       const params = { session: safeRegistryState.sessionId, topic: topicKey };
       const endpoint = buildUrlWithParams(apiEndpoints.topicSubjects, params);
@@ -1963,18 +1935,12 @@
         return { ok: false, reason: 'missing-endpoint' };
       }
 
-      if (!hasRegistrySession()) {
-        return { ok: false, reason: 'missing-session' };
-      }
-
       try {
         const res = await fetch(apiEndpoints.topicBundle, {
           method: 'POST',
           headers: {
-            'Content-Type': 'application/json',
             Accept: 'application/json',
           },
-          body: JSON.stringify({ session: safeRegistryState.sessionId }),
         });
 
         let payload = null;
@@ -2039,26 +2005,23 @@
         return { ok: false, reason: 'missing-endpoint' };
       }
 
-      const candidateText = (() => {
-        if (typeof overrideProperties === 'string' && overrideProperties.trim()) {
-          return overrideProperties;
-        }
-        if (typeof safeRegistryState.propertiesText === 'string') {
-          return safeRegistryState.propertiesText;
-        }
-        return '';
-      })();
+      const candidateText =
+        typeof overrideProperties === 'string' && overrideProperties.trim()
+          ? overrideProperties.trim()
+          : '';
 
-      if (!candidateText || !candidateText.trim()) {
-        return { ok: false, reason: 'missing-properties' };
+      const requestInit = {
+        method: candidateText ? 'POST' : 'GET',
+        headers: { Accept: 'application/json' },
+      };
+
+      if (candidateText) {
+        requestInit.headers['Content-Type'] = 'application/json';
+        requestInit.body = JSON.stringify({ properties: candidateText });
       }
 
       try {
-        const res = await fetch(apiEndpoints.topics, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ properties: candidateText }),
-        });
+        const res = await fetch(apiEndpoints.topics, requestInit);
 
         let responseText = '';
         try {
@@ -2103,11 +2066,6 @@
     async function refreshKafkaTopics({ resetTopics = false, forceBundle = false } = {}) {
       if (!usesKafkaWorkflow) {
         return { ok: false, reason: 'unsupported' };
-      }
-
-      if (!hasRegistrySession()) {
-        resetKafkaTopicSuggestions({ clearInput: true });
-        return { ok: false, reason: 'no-session' };
       }
 
       if (resetTopics) {
@@ -2159,10 +2117,6 @@
         return { ok: true, data: existing };
       }
 
-      if (!hasRegistrySession()) {
-        return { ok: false, reason: 'no-session' };
-      }
-
       const endpoint = buildTopicDetailsEndpoint(topicKey);
       if (!endpoint) {
         return { ok: false, reason: 'missing-endpoint' };
@@ -2171,9 +2125,6 @@
       const url = buildUrlWithParams(endpoint, {
         session: safeRegistryState.sessionId,
       });
-      if (!url) {
-        return { ok: false, reason: 'missing-session' };
-      }
 
       try {
         const res = await fetch(url, {
@@ -2235,20 +2186,14 @@
 
       if (!topicKey) {
         if (!options.preserveList) {
-          if (hasRegistrySession()) {
-            await refreshRegistrySubjects();
-          } else {
-            const fallbackSubjects = initialRegistrySubjects.length
-              ? initialRegistrySubjects.slice()
-              : [];
-            safeRegistryState.subjectFilterText = '';
-            if (registrySubjectFilterInput) {
-              registrySubjectFilterInput.value = '';
-            }
-            populateRegistrySubjects(fallbackSubjects, {
-              allowWhenInactive: true,
-            });
+          safeRegistryState.subjectFilterText = '';
+          if (registrySubjectFilterInput) {
+            registrySubjectFilterInput.value = '';
           }
+          populateRegistrySubjects([], {
+            allowWhenInactive: true,
+            skipTopicSuggestions,
+          });
         }
         return null;
       }
@@ -2277,32 +2222,6 @@
       subjectList = subjectList
         .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
         .filter((entry) => entry.length > 0);
-
-      let availableSubjectsSet = new Set(
-        Array.isArray(safeRegistryState.availableSubjects)
-          ? safeRegistryState.availableSubjects.map((subject) => subject)
-          : []
-      );
-
-      if (!availableSubjectsSet.size && hasRegistrySession()) {
-        await refreshRegistrySubjects();
-        availableSubjectsSet = new Set(
-          Array.isArray(safeRegistryState.availableSubjects)
-            ? safeRegistryState.availableSubjects
-            : []
-        );
-      }
-
-      if (availableSubjectsSet.size) {
-        if (subjectList.length > 0) {
-          subjectList = subjectList.filter((subject) => availableSubjectsSet.has(subject));
-        }
-        if (subjectList.length === 0) {
-          subjectList = Array.from(availableSubjectsSet.values());
-        }
-      } else if (subjectList.length === 0 && initialRegistrySubjects.length > 0) {
-        subjectList = initialRegistrySubjects.slice();
-      }
 
       subjectList.sort((a, b) => a.localeCompare(b));
 
@@ -2364,14 +2283,6 @@
       if (!normalizedSchemaId) {
         return { ok: false, reason: 'missing-schema-id' };
       }
-      if (!hasRegistrySession()) {
-        const cacheSessionAllowed =
-          Boolean(safeRegistryState.cacheSessionActive) || Boolean(isRegistryViewer);
-        if (!cacheSessionAllowed) {
-          return { ok: false, reason: 'missing-session' };
-        }
-      }
-
       const lookup = await fetchSchemaById(normalizedSchemaId);
       if (!lookup || !lookup.ok) {
         return lookup || { ok: false };
@@ -2609,7 +2520,14 @@
           }
         }
 
-        populateRegistrySubjects(subjects);
+        if (isKafkaProducer || isKafkaConsumer) {
+          populateRegistrySubjects([], {
+            allowWhenInactive: true,
+            skipTopicSuggestions: true,
+          });
+        } else {
+          populateRegistrySubjects(subjects);
+        }
         resetRegistrySchemaSelect();
 
         if (safeRegistryState.sessionId) {
@@ -2765,15 +2683,8 @@
         .map((record) => record.name || record.label)
         .filter((label) => label.length > 0);
 
-      const sessionActive = hasRegistrySession();
-      const viewerActive = Boolean(isRegistryViewer);
-      const effectiveSessionActive = sessionActive || viewerActive;
       const allowWhenInactive = Boolean(options && options.allowWhenInactive);
       const skipTopicSuggestions = Boolean(options && options.skipTopicSuggestions);
-      const canShowInactive =
-        !effectiveSessionActive && allowWhenInactive && subjectNames.length > 0;
-      const allowInactiveSelection = canShowInactive && viewerActive;
-      const showInactiveSubjects = canShowInactive && !viewerActive;
 
       registrySubjectSelect.innerHTML = '';
       const placeholder = document.createElement('option');
@@ -2782,37 +2693,30 @@
       placeholder.selected = true;
       if (uniqueRecords.length === 0) {
         placeholder.textContent = 'No subjects available';
-      } else if (effectiveSessionActive || allowInactiveSelection) {
-        placeholder.textContent = 'Select subject';
       } else {
-        placeholder.textContent = 'Connect to list subjects…';
+        placeholder.textContent = 'Select subject';
       }
       registrySubjectSelect.appendChild(placeholder);
 
       let matched = '';
       let matchedRecord = null;
-      if (effectiveSessionActive || showInactiveSubjects || allowInactiveSelection) {
-        uniqueRecords.forEach((record) => {
-          const opt = document.createElement('option');
-          const optionValue = record.id || record.label;
-          opt.value = optionValue;
-          opt.textContent = record.label;
-          if (record.name) {
-            opt.dataset.name = record.name;
-          }
-          if (record.id) {
-            opt.dataset.subjectId = record.id;
-          }
-          if (showInactiveSubjects) {
-            opt.disabled = true;
-          }
-          registrySubjectSelect.appendChild(opt);
-          if (!matched && optionValue === previous) {
-            matched = optionValue;
-            matchedRecord = record;
-          }
-        });
-      }
+      uniqueRecords.forEach((record) => {
+        const opt = document.createElement('option');
+        const optionValue = record.id || record.label;
+        opt.value = optionValue;
+        opt.textContent = record.label;
+        if (record.name) {
+          opt.dataset.name = record.name;
+        }
+        if (record.id) {
+          opt.dataset.subjectId = record.id;
+        }
+        registrySubjectSelect.appendChild(opt);
+        if (!matched && optionValue === previous) {
+          matched = optionValue;
+          matchedRecord = record;
+        }
+      });
 
       if (matched) {
         placeholder.selected = false;
@@ -2820,22 +2724,15 @@
       }
 
       const allowManualSelection = !isKafkaConsumer;
-      const canSelect = effectiveSessionActive && uniqueRecords.length > 0 && allowManualSelection;
-      const shouldEnable = canSelect || showInactiveSubjects || allowInactiveSelection;
+      const canSelect = uniqueRecords.length > 0 && allowManualSelection;
+      const shouldEnable = canSelect || allowWhenInactive;
       registrySubjectSelect.disabled = !shouldEnable;
       if (registrySubjectSelect.disabled) {
-        registrySubjectSelect.setAttribute('aria-disabled', 'true');
-      } else if (showInactiveSubjects && !canSelect) {
         registrySubjectSelect.setAttribute('aria-disabled', 'true');
       } else {
         removeAttributeIfPossible(registrySubjectSelect, 'aria-disabled');
       }
-      if (!effectiveSessionActive && !allowInactiveSelection) {
-        resetRegistrySchemaSelect();
-        safeRegistryState.selectedSubject = '';
-        safeRegistryState.selectedSubjectId = '';
-        safeRegistryState.selectedSubjectLabel = '';
-      } else if (uniqueRecords.length === 0) {
+      if (uniqueRecords.length === 0) {
         resetRegistrySchemaSelect('No schema available');
         safeRegistryState.selectedSubject = '';
         safeRegistryState.selectedSubjectId = '';
@@ -2853,7 +2750,7 @@
       applySubjectFilter(safeRegistryState.subjectFilterText || '');
 
       if (usesKafkaWorkflow) {
-        if (!sessionActive || uniqueRecords.length === 0) {
+        if (uniqueRecords.length === 0) {
           resetKafkaTopicSuggestions({ clearInput: true });
           if (!skipTopicSuggestions) {
             if (isKafkaProducer) {
@@ -2875,17 +2772,12 @@
     }
 
     async function refreshRegistrySubjects() {
-      const sessionActive = hasRegistrySession();
-      const viewerActive = Boolean(isRegistryViewer);
       if (!usesRegistryIntegration || !apiEndpoints.subjects) {
-        return;
-      }
-      if (!sessionActive && !viewerActive) {
         return;
       }
       try {
         const endpoint = buildUrlWithParams(apiEndpoints.subjects, {
-          session: sessionActive ? safeRegistryState.sessionId : undefined,
+          session: safeRegistryState.sessionId,
         });
         const res = await fetch(endpoint, {
           headers: { Accept: 'application/json' },
@@ -3018,13 +2910,6 @@
         return { ok: false };
       }
 
-      const sessionActive = hasRegistrySession();
-      if (!sessionActive && !isRegistryViewer) {
-        setStatus('Connect to the Schema Registry before selecting a subject.', 'err');
-        resetRegistrySchemaSelect();
-        return { ok: false };
-      }
-
       const catalogLookup =
         safeRegistryState.subjectCatalogById instanceof Map
           ? safeRegistryState.subjectCatalogById
@@ -3092,9 +2977,10 @@
       })();
       setStatus(`Loading schema for “${subjectLabel || subjectId}”${versionLabel}…`, 'info');
       try {
-        const payload = {
-          session: safeRegistryState.sessionId,
-        };
+        const payload = {};
+        if (safeRegistryState.sessionId) {
+          payload.session = safeRegistryState.sessionId;
+        }
         if (subjectId) {
           payload.subject_id = subjectId;
         }
@@ -3178,13 +3064,21 @@
 
       resetRegistrySchemaSelect();
 
-      if (initialRegistrySubjectRecords.length > 0) {
-        populateRegistrySubjects(initialRegistrySubjectRecords, {
-          allowWhenInactive: !hasRegistrySession(),
+      const eagerLoadSubjects = !(isKafkaProducer || isKafkaConsumer);
+
+      if (eagerLoadSubjects) {
+        if (initialRegistrySubjectRecords.length > 0) {
+          populateRegistrySubjects(initialRegistrySubjectRecords, {
+            skipTopicSuggestions: true,
+          });
+        } else {
+          populateRegistrySubjects([]);
+        }
+      } else if (registrySubjectSelect) {
+        populateRegistrySubjects([], {
+          allowWhenInactive: true,
           skipTopicSuggestions: true,
         });
-      } else {
-        populateRegistrySubjects([]);
       }
       ensureRegistrySubjectFilter();
       updateClientLoadButtonState();
@@ -3199,9 +3093,15 @@
         btnConnect.addEventListener('click', handleRegistryConnectClick);
       }
 
-      if (isRegistryViewer || hasRegistrySession()) {
+      if (eagerLoadSubjects) {
         refreshRegistrySubjects().catch((err) => {
           console.error('Failed to refresh registry subjects during initialisation:', err);
+        });
+      }
+
+      if (usesKafkaWorkflow) {
+        refreshKafkaTopics({ resetTopics: true }).catch((err) => {
+          console.error('Failed to refresh Kafka topics during initialisation:', err);
         });
       }
 
@@ -3261,7 +3161,7 @@
           if (!subjectId) {
             clearUI();
             resetRegistrySchemaSelect();
-            if (!CURRENT?.kind && (hasRegistrySession() || isRegistryViewer)) {
+            if (!CURRENT?.kind) {
               setStatus('Select a subject to load its schema.', 'info');
             }
             return;
