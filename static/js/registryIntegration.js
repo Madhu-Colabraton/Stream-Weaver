@@ -1108,6 +1108,11 @@
         registrySubjectFilterInput.value = '';
       }
       populateRegistrySubjects([]);
+      if (initialRegistrySubjects.length > 0 && isRegistryViewer) {
+        populateRegistrySubjects(initialRegistrySubjects, {
+          allowWhenInactive: true,
+        });
+      }
       resetRegistrySchemaSelect();
       clearUI();
       resetKafkaTopicSuggestions({ clearInput: true });
@@ -2470,11 +2475,14 @@
         .filter((label) => label.length > 0);
 
       const sessionActive = hasRegistrySession();
+      const viewerActive = Boolean(isRegistryViewer);
+      const effectiveSessionActive = sessionActive || viewerActive;
       const allowWhenInactive = Boolean(options && options.allowWhenInactive);
       const skipTopicSuggestions = Boolean(options && options.skipTopicSuggestions);
-      const canShowInactive = !sessionActive && allowWhenInactive && subjectNames.length > 0;
-      const allowInactiveSelection = canShowInactive && isRegistryViewer;
-      const showInactiveSubjects = canShowInactive && !isRegistryViewer;
+      const canShowInactive =
+        !effectiveSessionActive && allowWhenInactive && subjectNames.length > 0;
+      const allowInactiveSelection = canShowInactive && viewerActive;
+      const showInactiveSubjects = canShowInactive && !viewerActive;
 
       registrySubjectSelect.innerHTML = '';
       const placeholder = document.createElement('option');
@@ -2483,7 +2491,7 @@
       placeholder.selected = true;
       if (uniqueRecords.length === 0) {
         placeholder.textContent = 'No subjects available';
-      } else if (sessionActive || allowInactiveSelection) {
+      } else if (effectiveSessionActive || allowInactiveSelection) {
         placeholder.textContent = 'Select subject';
       } else {
         placeholder.textContent = 'Connect to list subjects…';
@@ -2492,7 +2500,7 @@
 
       let matched = '';
       let matchedRecord = null;
-      if (sessionActive || showInactiveSubjects || allowInactiveSelection) {
+      if (effectiveSessionActive || showInactiveSubjects || allowInactiveSelection) {
         uniqueRecords.forEach((record) => {
           const opt = document.createElement('option');
           const optionValue = record.id || record.label;
@@ -2521,7 +2529,7 @@
       }
 
       const allowManualSelection = !isKafkaConsumer;
-      const canSelect = sessionActive && uniqueRecords.length > 0 && allowManualSelection;
+      const canSelect = effectiveSessionActive && uniqueRecords.length > 0 && allowManualSelection;
       const shouldEnable = canSelect || showInactiveSubjects || allowInactiveSelection;
       registrySubjectSelect.disabled = !shouldEnable;
       if (registrySubjectSelect.disabled) {
@@ -2531,7 +2539,7 @@
       } else {
         removeAttributeIfPossible(registrySubjectSelect, 'aria-disabled');
       }
-      if (!sessionActive && !allowInactiveSelection) {
+      if (!effectiveSessionActive && !allowInactiveSelection) {
         resetRegistrySchemaSelect();
         safeRegistryState.selectedSubject = '';
         safeRegistryState.selectedSubjectId = '';
@@ -2576,12 +2584,17 @@
     }
 
     async function refreshRegistrySubjects() {
-      if (!usesRegistryIntegration || !apiEndpoints.subjects || !hasRegistrySession()) {
+      const sessionActive = hasRegistrySession();
+      const viewerActive = Boolean(isRegistryViewer);
+      if (!usesRegistryIntegration || !apiEndpoints.subjects) {
+        return;
+      }
+      if (!sessionActive && !viewerActive) {
         return;
       }
       try {
         const endpoint = buildUrlWithParams(apiEndpoints.subjects, {
-          session: safeRegistryState.sessionId,
+          session: sessionActive ? safeRegistryState.sessionId : undefined,
         });
         const res = await fetch(endpoint, {
           headers: { Accept: 'application/json' },
@@ -2736,7 +2749,8 @@
         return { ok: false };
       }
 
-      if (!hasRegistrySession() && !isRegistryViewer) {
+      const sessionActive = hasRegistrySession();
+      if (!sessionActive && !isRegistryViewer) {
         setStatus('Connect to the Schema Registry before selecting a subject.', 'err');
         resetRegistrySchemaSelect();
         return { ok: false };
@@ -2867,11 +2881,14 @@
       if (!usesRegistryIntegration) return;
 
       resetRegistrySchemaSelect();
-      populateRegistrySubjects([]);
-      if (!hasRegistrySession() && initialRegistrySubjects.length > 0) {
-        populateRegistrySubjects(initialRegistrySubjects, {
-          allowWhenInactive: true,
+
+      if (initialRegistrySubjectRecords.length > 0) {
+        populateRegistrySubjects(initialRegistrySubjectRecords, {
+          allowWhenInactive: !hasRegistrySession(),
+          skipTopicSuggestions: true,
         });
+      } else {
+        populateRegistrySubjects([]);
       }
       ensureRegistrySubjectFilter();
       updateClientLoadButtonState();
@@ -2947,7 +2964,7 @@
           if (!subjectId) {
             clearUI();
             resetRegistrySchemaSelect();
-            if (!CURRENT?.kind && hasRegistrySession()) {
+            if (!CURRENT?.kind && (hasRegistrySession() || isRegistryViewer)) {
               setStatus('Select a subject to load its schema.', 'info');
             }
             return;
