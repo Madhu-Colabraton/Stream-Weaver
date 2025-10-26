@@ -825,10 +825,7 @@
         return { ok: true, versions, details };
       } catch (err) {
         console.error('Failed to fetch schema versions:', err);
-        setStatus(
-          `Network error while fetching schema metadata for “${displaySubject}”.`,
-          'err'
-        );
+        setStatus(`Network error while fetching schema metadata for “${displaySubject}”.`, 'err');
         if (typeof recordHttpDebugEntry === 'function') {
           const durationMs = performanceNow
             ? Math.round(Math.max(0, performanceNow() - startMark))
@@ -2778,7 +2775,10 @@
       }
 
       if (isKafkaProducer && apiEndpoints.subjectSchemaVersion) {
-        await hydrateSchemaVersionMetadata(subjectId || providedSubjectName || normalizedSubject, requestedVersion);
+        await hydrateSchemaVersionMetadata(
+          subjectId || providedSubjectName || normalizedSubject,
+          requestedVersion
+        );
       }
 
       clearUI();
