@@ -25,17 +25,16 @@ from stream_weaver.core.sw_server_core import (
     SubjectsSchemasMap,
 )
 
-from .registry_serializers import (
-    serialise_schema_metadata,
-    serialise_subject_entry,
-)
-
 from .registry import (
     SchemaRegistryConfigError,
     SchemaRegistrySessionProtocol,
     build_registry_settings,
     create_schema_registry_session,
     parse_properties,
+)
+from .registry_serializers import (
+    serialise_schema_metadata,
+    serialise_subject_entry,
 )
 from .topic_bundle import build_topic_bundle_payload
 from .utils import send_delivery
@@ -155,7 +154,9 @@ def list_subject_versions(subject_id: int):
     )
 
 
-@kafka_registry_schema_viewer.get("/api/subjects/<int:subject_id>/versions/<int:version>")
+@kafka_registry_schema_viewer.get(
+    "/api/subjects/<int:subject_id>/versions/<int:version>"
+)
 def fetch_subject_version(subject_id: int, version: int):
     try:
         subject_entry = SubjectsDictionary.get_subject(subject_id)
