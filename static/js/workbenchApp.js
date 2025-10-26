@@ -1725,19 +1725,26 @@ async function ensureConsumerSchemaForMessage(options = {}) {
     return { ok: false, reason: 'schema-subject-unresolved' };
   }
 
-  const metadataResult = await ensureSubjectSchemaMetadata(subjectCandidate);
-  if (!metadataResult || !metadataResult.ok) {
-    return (
-      metadataResult || {
-        ok: false,
-        reason: 'schema-metadata-unavailable',
-      }
-    );
+  if (!isRegistryViewer) {
+    /* JUNK-CODE-TO-BE-REVIEWED:start */
+    const metadataResult = await ensureSubjectSchemaMetadata(subjectCandidate);
+    if (!metadataResult || !metadataResult.ok) {
+      return (
+        metadataResult || {
+          ok: false,
+          reason: 'schema-metadata-unavailable',
+        }
+      );
+    }
+    /* JUNK-CODE-TO-BE-REVIEWED:end */
   }
 
-  let versionDetail = findVersionForSchemaId(schemaIdText, {
-    subject: subjectCandidate,
-  });
+  let versionDetail = null;
+  if (!isRegistryViewer) {
+    versionDetail = findVersionForSchemaId(schemaIdText, {
+      subject: subjectCandidate,
+    });
+  }
   if (!versionDetail && schemaLookup.detail) {
     versionDetail = schemaLookup.detail;
   }
