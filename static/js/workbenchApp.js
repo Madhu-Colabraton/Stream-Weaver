@@ -4976,14 +4976,19 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = '', autoSelect
   placeholder.selected = true;
   kafkaPartitionInput.appendChild(placeholder);
 
-  if (!(Number.isInteger(partitionCount) && partitionCount >= 0)) {
+  const disablePartitionSelect = () => {
     kafkaPartitionInput.disabled = true;
     kafkaPartitionInput.setAttribute('aria-disabled', 'true');
     kafkaPartitionInput.value = '';
+    placeholder.selected = true;
     if (isKafkaConsumer && consumerState) {
       consumerState.selectedPartition = '';
       consumerState.partitionManuallySelected = false;
     }
+  };
+
+  if (!topicKey || !Number.isInteger(partitionCount) || partitionCount <= 1) {
+    disablePartitionSelect();
     return;
   }
 
@@ -5003,14 +5008,6 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = '', autoSelect
     Array.from(kafkaPartitionInput.options || []).some((opt) => opt && opt.value === previousValue)
   ) {
     desiredValue = previousValue;
-  }
-
-  if (!desiredValue && autoSelect) {
-    if (partitionCount === 1) {
-      desiredValue = '0';
-    } else {
-      desiredValue = '';
-    }
   }
 
   if (desiredValue) {

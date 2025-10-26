@@ -2199,6 +2199,7 @@
           }
           populateRegistrySubjects(fallbackSubjects, {
             allowWhenInactive: true,
+            skipTopicSuggestions,
           });
         }
         return null;
@@ -2526,7 +2527,14 @@
           }
         }
 
-        populateRegistrySubjects(subjects);
+        if (isKafkaProducer || isKafkaConsumer) {
+          populateRegistrySubjects([], {
+            allowWhenInactive: true,
+            skipTopicSuggestions: true,
+          });
+        } else {
+          populateRegistrySubjects(subjects);
+        }
         resetRegistrySchemaSelect();
 
         if (safeRegistryState.sessionId) {
@@ -3063,12 +3071,21 @@
 
       resetRegistrySchemaSelect();
 
-      if (initialRegistrySubjectRecords.length > 0) {
-        populateRegistrySubjects(initialRegistrySubjectRecords, {
+      const eagerLoadSubjects = !(isKafkaProducer || isKafkaConsumer);
+
+      if (eagerLoadSubjects) {
+        if (initialRegistrySubjectRecords.length > 0) {
+          populateRegistrySubjects(initialRegistrySubjectRecords, {
+            skipTopicSuggestions: true,
+          });
+        } else {
+          populateRegistrySubjects([]);
+        }
+      } else if (registrySubjectSelect) {
+        populateRegistrySubjects([], {
+          allowWhenInactive: true,
           skipTopicSuggestions: true,
         });
-      } else {
-        populateRegistrySubjects([]);
       }
       ensureRegistrySubjectFilter();
       updateClientLoadButtonState();
@@ -3083,9 +3100,11 @@
         btnConnect.addEventListener('click', handleRegistryConnectClick);
       }
 
-      refreshRegistrySubjects().catch((err) => {
-        console.error('Failed to refresh registry subjects during initialisation:', err);
-      });
+      if (eagerLoadSubjects) {
+        refreshRegistrySubjects().catch((err) => {
+          console.error('Failed to refresh registry subjects during initialisation:', err);
+        });
+      }
 
       if (usesKafkaWorkflow) {
         refreshKafkaTopics({ resetTopics: true }).catch((err) => {
