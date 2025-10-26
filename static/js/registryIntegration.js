@@ -359,10 +359,25 @@
       }
     }
 
+    function toSubjectId(subject) {
+      if (subject === undefined || subject === null) {
+        return '';
+      }
+      return String(subject).trim();
+    }
+
     function buildSubjectVersionsEndpoint(subject) {
-      if (!subject || !apiEndpoints.subjectVersions) return '';
+      if (!apiEndpoints.subjectVersions) return '';
+      const subjectId = toSubjectId(subject);
+      if (!subjectId) return '';
       const template = apiEndpoints.subjectVersions;
-      const encoded = encodeURIComponent(subject);
+      const encoded = encodeURIComponent(subjectId);
+      if (template.includes('__SUBJECT_ID__')) {
+        return template.replace('__SUBJECT_ID__', encoded);
+      }
+      if (template.includes('{subject_id}')) {
+        return template.replace('{subject_id}', encoded);
+      }
       if (template.includes('__SUBJECT__')) {
         return template.replace('__SUBJECT__', encoded);
       }
@@ -374,9 +389,17 @@
     }
 
     function buildSubjectSchemasEndpoint(subject) {
-      if (!subject || !apiEndpoints.subjectSchemas) return '';
+      if (!apiEndpoints.subjectSchemas) return '';
+      const subjectId = toSubjectId(subject);
+      if (!subjectId) return '';
       const template = apiEndpoints.subjectSchemas;
-      const encoded = encodeURIComponent(subject);
+      const encoded = encodeURIComponent(subjectId);
+      if (template.includes('__SUBJECT_ID__')) {
+        return template.replace('__SUBJECT_ID__', encoded);
+      }
+      if (template.includes('{subject_id}')) {
+        return template.replace('{subject_id}', encoded);
+      }
       if (template.includes('__SUBJECT__')) {
         return template.replace('__SUBJECT__', encoded);
       }
@@ -388,13 +411,20 @@
     }
 
     function buildSubjectSchemaVersionEndpoint(subject, version) {
-      if (!subject || !version || !apiEndpoints.subjectSchemaVersion) return '';
+      if (!apiEndpoints.subjectSchemaVersion) return '';
+      const subjectId = toSubjectId(subject);
+      const versionValue = version === undefined || version === null ? '' : String(version).trim();
+      if (!subjectId || !versionValue) return '';
       const template = apiEndpoints.subjectSchemaVersion;
-      const encodedSubject = encodeURIComponent(subject);
-      const encodedVersion = encodeURIComponent(String(version));
+      const encodedSubject = encodeURIComponent(subjectId);
+      const encodedVersion = encodeURIComponent(versionValue);
       let result = template;
-      if (result.includes('__SUBJECT__')) {
+      if (result.includes('__SUBJECT_ID__')) {
+        result = result.replace('__SUBJECT_ID__', encodedSubject);
+      } else if (result.includes('__SUBJECT__')) {
         result = result.replace('__SUBJECT__', encodedSubject);
+      } else if (result.includes('{subject_id}')) {
+        result = result.replace('{subject_id}', encodedSubject);
       } else if (result.includes('{subject}')) {
         result = result.replace('{subject}', encodedSubject);
       }
@@ -402,6 +432,9 @@
         result = result.replace('__VERSION__', encodedVersion);
       } else if (result.includes('{version}')) {
         result = result.replace('{version}', encodedVersion);
+      } else {
+        const trimmed = result.endsWith('/') ? result.slice(0, -1) : result;
+        return `${trimmed}/${encodedSubject}/versions/${encodedVersion}`;
       }
       return result;
     }
@@ -411,7 +444,7 @@
       const base = apiEndpoints.schema.endsWith('/')
         ? apiEndpoints.schema.slice(0, -1)
         : apiEndpoints.schema;
-      return `${base}/${encodeURIComponent(String(schemaId))}`;
+      return `${base}/${encodeURIComponent(String(schemaId).trim())}`;
     }
 
     function buildTopicDetailsEndpoint(topic) {
@@ -540,17 +573,30 @@
       return null;
     }
 
-    function ensureSelectHasOption(selectEl, value) {
-      if (!selectEl || !value) {
+    function addSubjectOptionIfMissing(selectEl, value, label) {
+      if (selectEl == null || value === undefined || value === null) {
+        return;
+      }
+      const stringValue = String(value);
+      const trimmedValue = stringValue.trim();
+      if (!trimmedValue) {
         return;
       }
       const options = Array.from(selectEl.options || []);
-      if (options.some((opt) => opt.value === value)) {
+      if (options.some((opt) => opt && opt.value === trimmedValue)) {
         return;
       }
+      const optionLabel = label !== undefined && label !== null ? String(label) : stringValue;
+      const trimmedLabel = optionLabel.trim();
       const option = document.createElement('option');
-      option.value = value;
-      option.textContent = value;
+      option.value = trimmedValue;
+      option.textContent = trimmedLabel || trimmedValue;
+      if (option.dataset) {
+        option.dataset.name = trimmedLabel || trimmedValue;
+      }
+      if (trimmedLabel && trimmedLabel !== trimmedValue) {
+        option.setAttribute('data-name', trimmedLabel);
+      }
       selectEl.appendChild(option);
     }
 
@@ -692,13 +738,30 @@
 
     async function fetchRegistrySubjectVersions(subject, options = {}) {
       const optionData = options && typeof options === 'object' ? options : {};
-      const providedSubjectId =
-        optionData.subjectId !== undefined && optionData.subjectId !== null
-          ? String(optionData.subjectId).trim()
+      const catalogLookup =
+        safeRegistryState.subjectCatalogById instanceof Map
+          ? safeRegistryState.subjectCatalogById
+          : new Map();
+      const nameLookup =
+        safeRegistryState.subjectIdByName instanceof Map
+          ? safeRegistryState.subjectIdByName
+          : new Map();
+
+      const providedLabel =
+        optionData.displayLabel !== undefined && optionData.displayLabel !== null
+          ? String(optionData.displayLabel).trim()
           : '';
-      const normalizedSubject = typeof subject === 'string' ? subject.trim() : '';
-      const requestSubject = providedSubjectId || normalizedSubject;
-      if (!requestSubject) {
+
+      const candidateIds = [optionData.subjectId, subject]
+        .map((value) => toSubjectId(value))
+        .filter((value) => value);
+
+      let subjectId = candidateIds.length > 0 ? candidateIds[0] : '';
+      if (!subjectId && providedLabel && nameLookup.has(providedLabel)) {
+        subjectId = toSubjectId(nameLookup.get(providedLabel));
+      }
+
+      if (!subjectId) {
         return {
           ok: false,
           versions: [],
@@ -714,32 +777,24 @@
           error: 'Connect to the Schema Registry before listing versions.',
         };
       }
-      const catalogLookup =
-        safeRegistryState.subjectCatalogById instanceof Map
-          ? safeRegistryState.subjectCatalogById
-          : new Map();
-      const nameLookup =
-        safeRegistryState.subjectIdByName instanceof Map
-          ? safeRegistryState.subjectIdByName
-          : new Map();
       const displaySubject = (() => {
-        if (typeof optionData.displayLabel === 'string' && optionData.displayLabel.trim()) {
-          return optionData.displayLabel.trim();
+        if (providedLabel) {
+          return providedLabel;
         }
-        if (providedSubjectId && catalogLookup.has(providedSubjectId)) {
-          return catalogLookup.get(providedSubjectId) || providedSubjectId;
+        if (subjectId && catalogLookup.has(subjectId)) {
+          return catalogLookup.get(subjectId) || subjectId;
         }
-        if (normalizedSubject && nameLookup.has(normalizedSubject)) {
-          return normalizedSubject;
+        if (typeof subject === 'string' && subject.trim()) {
+          return subject.trim();
         }
-        return providedSubjectId || normalizedSubject;
+        return subjectId;
       })();
       let endpointBase = '';
       if (isKafkaProducer && apiEndpoints.subjectSchemas) {
-        endpointBase = buildSubjectSchemasEndpoint(requestSubject);
+        endpointBase = buildSubjectSchemasEndpoint(subjectId);
       }
       if (!endpointBase) {
-        endpointBase = buildSubjectVersionsEndpoint(requestSubject);
+        endpointBase = buildSubjectVersionsEndpoint(subjectId);
       }
       if (!endpointBase) {
         return {
@@ -784,7 +839,7 @@
               responseStatus: res.status,
               responseBody: null,
               durationMs,
-              notes: [`subject_id=${requestSubject}`],
+              notes: [`subject_id=${subjectId}`],
             });
           }
           return { ok: false, versions: [], details: [], error: err };
@@ -802,7 +857,7 @@
               responseStatus: res.status,
               responseBody: data,
               durationMs,
-              notes: [`subject_id=${requestSubject}`],
+              notes: [`subject_id=${subjectId}`],
             });
           }
           return { ok: false, versions: [], details: [], error: message };
@@ -810,6 +865,29 @@
 
         const versions = Array.isArray(data?.versions) ? data.versions : [];
         const details = Array.isArray(data?.version_details) ? data.version_details : [];
+        const payloadSubjectId =
+          data && data.subject_id !== undefined && data.subject_id !== null
+            ? toSubjectId(data.subject_id)
+            : subjectId;
+        const payloadSubjectName =
+          data && typeof data.subject === 'string' && data.subject.trim()
+            ? data.subject.trim()
+            : catalogLookup.get(payloadSubjectId) || displaySubject || payloadSubjectId;
+        if (payloadSubjectId) {
+          if (!(safeRegistryState.subjectCatalogById instanceof Map)) {
+            safeRegistryState.subjectCatalogById = new Map();
+          }
+          safeRegistryState.subjectCatalogById.set(
+            payloadSubjectId,
+            payloadSubjectName || payloadSubjectId
+          );
+          if (payloadSubjectName) {
+            if (!(safeRegistryState.subjectIdByName instanceof Map)) {
+              safeRegistryState.subjectIdByName = new Map();
+            }
+            safeRegistryState.subjectIdByName.set(payloadSubjectName, payloadSubjectId);
+          }
+        }
         if (versions.length === 0 && details.length === 0) {
           setStatus(`No schemas available for “${displaySubject}”.`, 'info');
         }
@@ -819,10 +897,16 @@
             responseStatus: res.status,
             responseBody: data,
             durationMs,
-            notes: [`subject_id=${requestSubject}`],
+            notes: [`subject_id=${subjectId}`],
           });
         }
-        return { ok: true, versions, details };
+        return {
+          ok: true,
+          versions,
+          details,
+          subjectId: payloadSubjectId,
+          subject: payloadSubjectName,
+        };
       } catch (err) {
         console.error('Failed to fetch schema versions:', err);
         setStatus(`Network error while fetching schema metadata for “${displaySubject}”.`, 'err');
@@ -835,7 +919,7 @@
             responseStatus: 0,
             responseBody: null,
             durationMs,
-            notes: [`subject_id=${requestSubject}`, 'network-error'],
+            notes: [`subject_id=${subjectId}`, 'network-error'],
           });
         }
         return { ok: false, versions: [], details: [], error: err };
@@ -924,8 +1008,46 @@
     }
 
     async function ensureSubjectSchemaMetadata(subject, options = {}) {
-      const normalizedSubject = typeof subject === 'string' && subject.trim() ? subject.trim() : '';
-      if (!normalizedSubject) {
+      const optionData = options && typeof options === 'object' ? options : {};
+      const nameLookup =
+        safeRegistryState.subjectIdByName instanceof Map
+          ? safeRegistryState.subjectIdByName
+          : new Map();
+      const catalogLookup =
+        safeRegistryState.subjectCatalogById instanceof Map
+          ? safeRegistryState.subjectCatalogById
+          : new Map();
+
+      const providedLabel =
+        optionData.subjectLabel !== undefined && optionData.subjectLabel !== null
+          ? String(optionData.subjectLabel).trim()
+          : '';
+
+      const typedSubject =
+        subject === undefined || subject === null
+          ? ''
+          : typeof subject === 'string'
+            ? subject.trim()
+            : String(subject).trim();
+
+      const candidateIds = [optionData.subjectId, typedSubject]
+        .map((value) => toSubjectId(value))
+        .filter((value) => value);
+
+      let resolvedSubjectId = candidateIds.length > 0 ? candidateIds[0] : '';
+      if (!resolvedSubjectId) {
+        const labelMatches = [providedLabel, typedSubject].filter((value) => value);
+        for (const label of labelMatches) {
+          if (nameLookup.has(label)) {
+            resolvedSubjectId = toSubjectId(nameLookup.get(label));
+            if (resolvedSubjectId) {
+              break;
+            }
+          }
+        }
+      }
+
+      if (!resolvedSubjectId && !typedSubject) {
         return {
           ok: false,
           versions: [],
@@ -933,9 +1055,10 @@
           error: 'Provide a schema subject to load metadata.',
         };
       }
-      const selectedSubject =
-        typeof safeRegistryState.selectedSubject === 'string'
-          ? safeRegistryState.selectedSubject.trim()
+
+      const selectedSubjectId =
+        typeof safeRegistryState.selectedSubjectId === 'string'
+          ? safeRegistryState.selectedSubjectId.trim()
           : '';
       const versionDetails = Array.isArray(safeRegistryState.versionDetails)
         ? safeRegistryState.versionDetails
@@ -943,18 +1066,38 @@
       const hasSchemaMetadata = versionDetails.some((detail) =>
         Boolean(detail && normalizeSchemaIdValue(detail.schemaId ?? detail.schema_id ?? detail.id))
       );
-      if (normalizedSubject === selectedSubject && versionDetails.length > 0 && hasSchemaMetadata) {
+      if (
+        resolvedSubjectId &&
+        resolvedSubjectId === selectedSubjectId &&
+        versionDetails.length > 0 &&
+        hasSchemaMetadata
+      ) {
         return {
           ok: true,
           versions: safeRegistryState.availableVersions.slice(),
           details: versionDetails.slice(),
+          subjectId: resolvedSubjectId,
+          subject:
+            safeRegistryState.selectedSubjectLabel ||
+            safeRegistryState.selectedSubject ||
+            resolvedSubjectId,
         };
       }
 
-      const result = await fetchRegistrySubjectVersions(normalizedSubject);
-      if (!result || !result.ok) {
+      const displayLabel =
+        providedLabel ||
+        catalogLookup.get(resolvedSubjectId) ||
+        typedSubject ||
+        resolvedSubjectId ||
+        '';
+
+      const lookupResult = await fetchRegistrySubjectVersions(resolvedSubjectId || typedSubject, {
+        subjectId: resolvedSubjectId,
+        displayLabel,
+      });
+      if (!lookupResult || !lookupResult.ok) {
         return (
-          result || {
+          lookupResult || {
             ok: false,
             versions: [],
             details: [],
@@ -963,24 +1106,38 @@
         );
       }
 
-      const updateSelect = options && options.updateSelect !== false;
-      safeRegistryState.selectedSubject = normalizedSubject;
-      if (updateSelect && registrySubjectSelect) {
-        ensureSelectHasOption(registrySubjectSelect, normalizedSubject);
-        populateRegistrySchemaSelectWithVersions(result.versions, {
-          details: result.details,
+      const resolvedId =
+        lookupResult.subjectId !== undefined && lookupResult.subjectId !== null
+          ? toSubjectId(lookupResult.subjectId)
+          : resolvedSubjectId || '';
+      const resolvedLabel =
+        lookupResult.subject && String(lookupResult.subject).trim()
+          ? String(lookupResult.subject).trim()
+          : displayLabel || resolvedId;
+
+      safeRegistryState.selectedSubjectId = resolvedId;
+      safeRegistryState.selectedSubject = resolvedLabel;
+      safeRegistryState.selectedSubjectLabel = resolvedLabel;
+
+      if (optionData.updateSelect !== false && registrySubjectSelect) {
+        addSubjectOptionIfMissing(registrySubjectSelect, resolvedId, resolvedLabel);
+        registrySubjectSelect.value = resolvedId;
+        populateRegistrySchemaSelectWithVersions(lookupResult.versions, {
+          details: lookupResult.details,
         });
       } else {
-        const versions = Array.isArray(result.versions) ? result.versions.slice() : [];
-        const details = Array.isArray(result.details) ? result.details.slice() : [];
+        const versions = Array.isArray(lookupResult.versions) ? lookupResult.versions.slice() : [];
+        const details = Array.isArray(lookupResult.details) ? lookupResult.details.slice() : [];
         safeRegistryState.availableVersions = versions;
         safeRegistryState.versionDetails = details;
       }
 
       return {
         ok: true,
-        versions: safeRegistryState.availableVersions.slice(),
-        details: safeRegistryState.versionDetails.slice(),
+        versions: Array.isArray(lookupResult.versions) ? lookupResult.versions.slice() : [],
+        details: Array.isArray(lookupResult.details) ? lookupResult.details.slice() : [],
+        subjectId: resolvedId,
+        subject: resolvedLabel,
       };
     }
 

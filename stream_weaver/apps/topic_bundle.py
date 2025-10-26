@@ -12,39 +12,11 @@ from stream_weaver.core.sw_server_core import (
     TopicsDictionary,
 )
 
-
-def serialise_topic_entry(topic: TopicsDictionary) -> Dict[str, Any]:
-    return {
-        "id": topic.id,
-        "name": topic.topic_name,
-        "partitions": topic.partitions_count,
-    }
-
-
-def serialise_subject_entry(subject: SubjectsDictionary) -> Dict[str, Any]:
-    return {
-        "id": subject.id,
-        "name": subject.subject_name,
-    }
-
-
-def serialise_schema_metadata(
-    schema: SchemasDictionary, *, subject_id: int | None = None
-) -> Dict[str, Any]:
-    payload: Dict[str, Any] = {
-        "schema_id": schema.schema_id,
-        "id": schema.schema_id,
-        "version": schema.version,
-        "schema_name": schema.schema_name,
-        "schema_type": schema.schema_type,
-    }
-    if subject_id is not None:
-        payload["subject_id"] = subject_id
-        try:
-            payload["subject"] = SubjectsDictionary.get_subject_name(subject_id)
-        except KeyError:
-            pass
-    return payload
+from .registry_serializers import (
+    serialise_schema_metadata,
+    serialise_subject_entry,
+    serialise_topic_entry,
+)
 
 
 def build_topic_bundle_payload() -> Dict[str, Any]:
@@ -85,7 +57,7 @@ def build_topic_bundle_payload() -> Dict[str, Any]:
             )
         except Exception:
             schema_entries = []
-        subject_schemas[subject.subject_name] = [
+        subject_schemas[str(subject.id)] = [
             serialise_schema_metadata(schema_entry, subject_id=subject.id)
             for schema_entry in schema_entries
         ]
@@ -107,9 +79,4 @@ def build_topic_bundle_payload() -> Dict[str, Any]:
     }
 
 
-__all__ = [
-    "serialise_topic_entry",
-    "serialise_subject_entry",
-    "serialise_schema_metadata",
-    "build_topic_bundle_payload",
-]
+__all__ = ["build_topic_bundle_payload"]

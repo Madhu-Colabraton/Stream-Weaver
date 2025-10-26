@@ -7,7 +7,7 @@ dictionary caches maintained by :mod:`stream_weaver.core.sw_server_core`.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Iterable, List
+from typing import Any, Dict, List
 from uuid import uuid4
 
 from flask import Blueprint, jsonify, render_template, request, url_for
@@ -32,6 +32,10 @@ from .registry import (
     create_schema_registry_session,
     parse_properties,
 )
+from .registry_serializers import (
+    serialise_schema_metadata,
+    serialise_subject_entry,
+)
 from .topic_bundle import build_topic_bundle_payload
 from .utils import send_delivery
 
@@ -42,73 +46,6 @@ workflow = SchemaWorkflow()
 logger = logging.getLogger(__name__)
 
 
-def _serialise_subjects(subjects: Iterable[SubjectsDictionary]) -> List[Dict[str, Any]]:
-    return [
-        {
-            "id": subject.id,
-            "name": subject.subject_name,
-        }
-        for subject in subjects
-    ]
-
-
-def _serialise_schema_metadata(
-    schema: SchemasDictionary,
-    *,
-    subject: str | None = None,
-    subject_id: int | None = None,
-) -> Dict[str, Any]:
-    payload: Dict[str, Any] = {
-        "schema_id": schema.schema_id,
-        "version": schema.version,
-        "schema_name": schema.schema_name,
-        "schema_type": schema.schema_type,
-    }
-    if subject_id is not None:
-        payload["subject_id"] = subject_id
-    if subject is not None:
-        payload["subject"] = subject
-    return payload
-
-
-def _resolve_subject(
-    subject: str | None = None, subject_id: int | None = None
-) -> tuple[str, int]:
-    """Resolve the canonical subject name and ID from either input form."""
-
-    if subject_id is not None:
-        try:
-            subject_name = SubjectsDictionary.get_subject_name(subject_id)
-        except KeyError as exc:  # pragma: no cover - defensive
-            raise KeyError("Unknown subject.") from exc
-        return subject_name, subject_id
-
-    if subject is None:
-        raise KeyError("Unknown subject.")
-
-    candidate = subject.strip()
-    if not candidate:
-        raise KeyError("Unknown subject.")
-
-    try:
-        numeric_id = int(candidate)
-    except (TypeError, ValueError):
-        numeric_id = None
-    else:
-        try:
-            subject_name = SubjectsDictionary.get_subject_name(numeric_id)
-        except KeyError:
-            numeric_id = None
-        else:
-            return subject_name, numeric_id
-
-    try:
-        resolved_id = SubjectsDictionary.get_subject_id(candidate)
-    except KeyError as exc:
-        raise KeyError("Unknown subject.") from exc
-    return candidate, resolved_id
-
-
 @kafka_registry_schema_viewer.get("/")
 def index():
     schema_endpoint = url_for(
@@ -116,12 +53,21 @@ def index():
     )
     if schema_endpoint.endswith("/0"):
         schema_endpoint = schema_endpoint[:-2]
-    subject_catalog = _serialise_subjects(SubjectsDictionary.get_all())
+    subject_versions_endpoint = url_for(
+        "kafka_registry_schema_viewer.list_subject_versions", subject_id=0
+    )
+    subject_versions_endpoint = subject_versions_endpoint.replace(
+        "/0/versions", "/__SUBJECT_ID__/versions"
+    )
+    subject_catalog = [
+        serialise_subject_entry(subject) for subject in SubjectsDictionary.get_all()
+    ]
     return render_template(
         "apps/kafka_registry_schema_viewer.html",
         app_title="Stream-Weaver Kafka-Schema-Registry-Viewer",
         subjects=subject_catalog,
         schema_endpoint=schema_endpoint,
+        subject_versions_endpoint=subject_versions_endpoint,
     )
 
 
@@ -161,7 +107,9 @@ def create_session():
         "mode": "cache",
     }
 
-    subject_catalog = _serialise_subjects(SubjectsDictionary.get_all())
+    subject_catalog = [
+        serialise_subject_entry(subject) for subject in SubjectsDictionary.get_all()
+    ]
     subjects = [entry["name"] for entry in subject_catalog]
     topic_bundle = build_topic_bundle_payload()
 
@@ -178,60 +126,52 @@ def create_session():
 @kafka_registry_schema_viewer.get("/api/subjects")
 def list_subjects():
     subjects = SubjectsDictionary.get_all()
-    catalog = _serialise_subjects(subjects)
-    return jsonify(
-        subjects=[entry["name"] for entry in catalog],
-        catalog=catalog,
-    )
+    catalog = [serialise_subject_entry(subject) for subject in subjects]
+    return jsonify(subjects=[entry["name"] for entry in catalog], catalog=catalog)
 
 
-@kafka_registry_schema_viewer.get("/api/subjects/<path:subject>/versions")
-def list_subject_versions(subject: str):
+@kafka_registry_schema_viewer.get("/api/subjects/<int:subject_id>/versions")
+def list_subject_versions(subject_id: int):
     try:
-        subject_name, subject_id = _resolve_subject(subject)
+        subject_entry = SubjectsDictionary.get_subject(subject_id)
     except KeyError:
         return jsonify(error="Unknown subject."), 404
 
     schemas = SubjectsSchemasMap.get_schemas_metadata_for_subject(subject_id)
     version_details = [
         {
-            **_serialise_schema_metadata(
-                schema, subject=subject_name, subject_id=subject_id
-            ),
+            **serialise_schema_metadata(schema, subject_id=subject_entry.id),
+            "subject": subject_entry.subject_name,
         }
         for schema in schemas
     ]
     versions = [detail["version"] for detail in version_details]
     return jsonify(
-        subject=subject_name,
-        subject_id=subject_id,
+        subject=subject_entry.subject_name,
+        subject_id=subject_entry.id,
         versions=versions,
         version_details=version_details,
     )
 
 
-@kafka_registry_schema_viewer.get("/api/subjects/<path:subject>/versions/<version>")
-def fetch_subject_version(subject: str, version: str):
+@kafka_registry_schema_viewer.get(
+    "/api/subjects/<int:subject_id>/versions/<int:version>"
+)
+def fetch_subject_version(subject_id: int, version: int):
     try:
-        subject_name, subject_id = _resolve_subject(subject)
+        subject_entry = SubjectsDictionary.get_subject(subject_id)
     except KeyError:
         return jsonify(error="Unknown subject."), 404
 
     try:
-        version_number = int(version)
-    except (TypeError, ValueError):
-        return jsonify(error="Invalid version."), 400
-
-    try:
         schema = SubjectsSchemasMap.get_schema_metadata_for_subject_version(
-            subject_id, version_number
+            subject_id, version
         )
     except KeyError:
         return jsonify(error="Schema version not found."), 404
 
-    payload = _serialise_schema_metadata(
-        schema, subject=subject_name, subject_id=subject_id
-    )
+    payload = serialise_schema_metadata(schema, subject_id=subject_entry.id)
+    payload["subject"] = subject_entry.subject_name
     return jsonify(payload)
 
 
@@ -244,16 +184,15 @@ def fetch_schema_by_id(schema_id: int):
 
     schema_text = SchemasDictionary.get_schema(schema_id)
     subjects = SubjectsSchemasMap.get_subjects_for_schema(schema_id)
+    serialised_subjects = [serialise_subject_entry(subject) for subject in subjects]
+    primary_subject = serialised_subjects[0] if serialised_subjects else None
     return jsonify(
-        id=schema.schema_id,
+        schema_id=schema.schema_id,
         schema=schema_text,
-        metadata={
-            "schema_id": schema.schema_id,
-            "version": schema.version,
-            "schema_name": schema.schema_name,
-            "schema_type": schema.schema_type,
-        },
-        subjects=_serialise_subjects(subjects),
+        metadata=serialise_schema_metadata(schema),
+        subjects=serialised_subjects,
+        subject_id=(primary_subject["id"] if primary_subject else None),
+        subject=(primary_subject["name"] if primary_subject else None),
     )
 
 
@@ -287,6 +226,7 @@ def api_load():
                 "schema_id": schema.schema_id,
                 "version": schema.version,
                 "schema_type": schema.schema_type,
+                "schema_name": schema.schema_name,
                 "name": schema.schema_name,
             }
         )
@@ -298,6 +238,7 @@ def api_load():
             ]
 
     elif subject or subject_id_value is not None:
+        subject_entry = None
         resolved_subject_id: int | None = None
         if subject_id_value is not None:
             try:
@@ -305,13 +246,35 @@ def api_load():
             except (TypeError, ValueError):
                 return jsonify(error="Invalid subject id."), 400
             try:
-                SubjectsDictionary.get_subject_name(resolved_subject_id)
+                subject_entry = SubjectsDictionary.get_subject(resolved_subject_id)
             except KeyError:
                 return jsonify(error="Unknown subject."), 404
-        try:
-            subject_name, subject_id = _resolve_subject(subject, resolved_subject_id)
-        except KeyError:
+        else:
+            candidate = subject.strip() if isinstance(subject, str) else ""
+            if not candidate:
+                return jsonify(error="Unknown subject."), 404
+            try:
+                resolved_subject_id = int(candidate)
+            except (TypeError, ValueError):
+                resolved_subject_id = None
+            if resolved_subject_id is not None:
+                try:
+                    subject_entry = SubjectsDictionary.get_subject(resolved_subject_id)
+                except KeyError:
+                    subject_entry = None
+                    resolved_subject_id = None
+            if subject_entry is None:
+                try:
+                    resolved_subject_id = SubjectsDictionary.get_subject_id(candidate)
+                    subject_entry = SubjectsDictionary.get_subject(resolved_subject_id)
+                except KeyError:
+                    return jsonify(error="Unknown subject."), 404
+
+        if subject_entry is None or resolved_subject_id is None:
             return jsonify(error="Unknown subject."), 404
+
+        subject_id = resolved_subject_id
+        subject_name = subject_entry.subject_name
 
         if version is None:
             try:
@@ -340,6 +303,7 @@ def api_load():
                 "schema_id": schema.schema_id,
                 "version": schema.version,
                 "schema_type": schema.schema_type,
+                "schema_name": schema.schema_name,
                 "name": schema.schema_name,
             }
         )

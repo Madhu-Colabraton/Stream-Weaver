@@ -18,7 +18,7 @@
     data-endpoint-load="{{ url_for('kafka_registry_schema_viewer.api_load') }}"
     data-endpoint-export="{{ url_for('kafka_registry_schema_viewer.api_export') }}"
     data-endpoint-subjects="{{ url_for('kafka_registry_schema_viewer.list_subjects') }}"
-    data-endpoint-versions="{{ url_for('kafka_registry_schema_viewer.list_subject_versions', subject='__SUBJECT__') }}"
+    data-endpoint-versions="{{ subject_versions_endpoint }}"
     data-endpoint-schema="{{ schema_endpoint }}"
   >
     <header class="app-header">
