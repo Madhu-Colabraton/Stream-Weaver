@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -10,11 +11,38 @@ from flask import Flask, current_app
 from .apps import BLUEPRINT_NAMES, load_blueprint
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+_BUNDLE_BUILT = False
+_LOGGER = logging.getLogger(__name__)
+
+
+def _ensure_frontend_bundle() -> None:
+    """Compile the aggregated front-end bundle if it is missing."""
+
+    global _BUNDLE_BUILT
+
+    if _BUNDLE_BUILT:
+        return
+
+    try:
+        from build.js_bundle import build_bundle
+    except Exception as exc:  # pragma: no cover - defensive fallback
+        _LOGGER.warning("Unable to import front-end bundler: %s", exc)
+        _BUNDLE_BUILT = True
+        return
+
+    try:
+        build_bundle()
+    except Exception as exc:  # pragma: no cover - defensive fallback
+        _LOGGER.warning("Failed to build front-end bundle: %s", exc)
+    else:
+        _BUNDLE_BUILT = True
 
 
 def create_app(
     config: Optional[dict] = None, *, enable: Optional[Iterable[str]] = None
 ) -> Flask:
+    _ensure_frontend_bundle()
+
     app = Flask(
         __name__,
         static_folder=str(BASE_DIR / "static"),

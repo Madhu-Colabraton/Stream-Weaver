@@ -1,9 +1,11 @@
 __pycache__/
 *.py[cod]
 *.egg-info/
+.coverage
 .pytest_cache/
 .static_cache/
 .DS_Store
 node_modules/
 build/**
 !build/js_bundle.py
+static/app.js
