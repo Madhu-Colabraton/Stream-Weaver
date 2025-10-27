@@ -1309,6 +1309,53 @@ function syncConsumerControls() {
   }
 }
 
+function normalizeConsumerSubscriptionInput(value) {
+  if (value === undefined || value === null) {
+    return '';
+  }
+  if (typeof value === 'string') {
+    return value.trim();
+  }
+  try {
+    return String(value).trim();
+  } catch {
+    return '';
+  }
+}
+
+function resolveConsumerSubscriptionId(createIfMissing = false) {
+  const current =
+    consumerState && typeof consumerState.subscriptionId === 'string'
+      ? consumerState.subscriptionId.trim()
+      : '';
+  if (current) {
+    return current;
+  }
+  if (!createIfMissing) {
+    return '';
+  }
+
+  let identifier = '';
+  if (typeof crypto === 'object' && crypto !== null && typeof crypto.randomUUID === 'function') {
+    try {
+      identifier = crypto.randomUUID();
+    } catch (err) {
+      console.warn('Failed to generate subscription id with crypto.randomUUID()', err);
+    }
+  }
+
+  if (!identifier) {
+    const timestampComponent = Date.now().toString(36);
+    const sequenceComponent = Number.isFinite(consumerState?.nextRequestSequence)
+      ? consumerState.nextRequestSequence.toString(36)
+      : Math.floor(Math.random() * 1e9).toString(36);
+    identifier = `sub-${timestampComponent}-${sequenceComponent}`;
+  }
+
+  consumerState.subscriptionId = identifier;
+  return identifier;
+}
+
 function collectConsumerDispatchDetail(overrides = {}) {
   const topicSource = overrides.topic !== undefined ? overrides.topic : getSelectedKafkaTopic();
   const partitionSource =
@@ -1338,6 +1385,13 @@ function collectConsumerDispatchDetail(overrides = {}) {
           : '');
   const keyValue =
     kafkaKeyInput && typeof kafkaKeyInput.value === 'string' ? kafkaKeyInput.value.trim() : '';
+  const subscriptionSource =
+    overrides.subscription !== undefined
+      ? overrides.subscription
+      : overrides.subscription_id !== undefined
+        ? overrides.subscription_id
+        : resolveConsumerSubscriptionId(false);
+  const subscriptionId = normalizeConsumerSubscriptionInput(subscriptionSource);
 
   const detail = {
     topic: typeof topicSource === 'string' ? topicSource.trim() : '',
@@ -1350,6 +1404,10 @@ function collectConsumerDispatchDetail(overrides = {}) {
       : false,
     partitionProvided: false,
   };
+  if (subscriptionId) {
+    detail.subscription = subscriptionId;
+    consumerState.subscriptionId = subscriptionId;
+  }
   const partitionText = typeof partitionSource === 'string' ? partitionSource.trim() : '';
   if (partitionText) {
     detail.partition = partitionText;
@@ -1756,6 +1814,21 @@ async function handleConsumerMessageEvent(event) {
     return;
   }
 
+  const subscriptionFromPayload = (() => {
+    const payloadSubscription = normalizeConsumerSubscriptionInput(
+      payload.subscription ?? payload.subscription_id
+    );
+    if (payloadSubscription) {
+      return payloadSubscription;
+    }
+    return normalizeConsumerSubscriptionInput(
+      messageDetail.subscription ?? messageDetail.subscription_id
+    );
+  })();
+  if (subscriptionFromPayload) {
+    consumerState.subscriptionId = subscriptionFromPayload;
+  }
+
   const responseSequence = normalizeConsumerSequence(
     Object.prototype.hasOwnProperty.call(messageDetail, 'requestSequence')
       ? messageDetail.requestSequence
@@ -1851,6 +1924,7 @@ async function handleConsumerMessageEvent(event) {
     consumerState.partitionManuallySelected = false;
     consumerState.awaitingNextRecord = false;
     consumerState.msgNotifiedToJS = Boolean(notifiedFlag);
+    consumerState.subscriptionId = '';
     clearConsumerRenderedMessage({ preserveMetadata: false });
     markConsumerSequenceHandled(responseSequence);
     syncConsumerControls();
@@ -2188,11 +2262,7 @@ function processConsumerSchemaOnlyAcknowledgement({ payload, eventDetail }) {
   if (kafkaPartitionInput) {
     if (partitionCandidate) {
       populateKafkaPartitionOptionsForTopic(
-        topicCandidate || (kafkaTopicInput && kafkaTopicInput.value) || '',
-        {
-          subject,
-          autoSelect: false,
-        }
+        topicCandidate || (kafkaTopicInput && kafkaTopicInput.value) || ''
       );
       kafkaPartitionInput.value = partitionCandidate;
     } else {
@@ -2629,14 +2699,15 @@ async function renderKafkaConsumerRecord(entry) {
     if (transportInfo && typeof transportInfo.topic === 'string') {
       return transportInfo.topic.trim();
     }
-    const ackTransport =
-      transportAck && typeof transportAck === 'object' ? transportAck.transport : null;
-    if (
-      ackTransport &&
-      typeof ackTransport === 'object' &&
-      typeof ackTransport.topic === 'string'
-    ) {
-      return ackTransport.topic.trim();
+    if (transportAck && typeof transportAck === 'object') {
+      if (typeof transportAck.topic === 'string' && transportAck.topic.trim()) {
+        return transportAck.topic.trim();
+      }
+      const ackTransport =
+        typeof transportAck.transport === 'object' ? transportAck.transport : null;
+      if (ackTransport && typeof ackTransport.topic === 'string' && ackTransport.topic.trim()) {
+        return ackTransport.topic.trim();
+      }
     }
     return '';
   })();
@@ -2656,10 +2727,15 @@ async function renderKafkaConsumerRecord(entry) {
     ) {
       return String(transportInfo.partition).trim();
     }
-    const ackTransport =
-      transportAck && typeof transportAck === 'object' ? transportAck.transport : null;
-    if (ackTransport && ackTransport.partition !== undefined && ackTransport.partition !== null) {
-      return String(ackTransport.partition).trim();
+    if (transportAck && typeof transportAck === 'object') {
+      if (transportAck.partition !== undefined && transportAck.partition !== null) {
+        return String(transportAck.partition).trim();
+      }
+      const ackTransport =
+        typeof transportAck.transport === 'object' ? transportAck.transport : null;
+      if (ackTransport && ackTransport.partition !== undefined && ackTransport.partition !== null) {
+        return String(ackTransport.partition).trim();
+      }
     }
     return '';
   })();
@@ -2718,10 +2794,7 @@ async function renderKafkaConsumerRecord(entry) {
   }
 
   if (partitionCandidate && kafkaPartitionInput) {
-    populateKafkaPartitionOptionsForTopic(topicCandidate || kafkaTopicInput?.value || '', {
-      subject,
-      autoSelect: false,
-    });
+    populateKafkaPartitionOptionsForTopic(topicCandidate || kafkaTopicInput?.value || '');
     kafkaPartitionInput.value = partitionCandidate;
     consumerState.selectedPartition = partitionCandidate;
     consumerState.partitionManuallySelected = false;
@@ -2969,6 +3042,16 @@ async function deliverNextBufferedConsumerMessage() {
 function normalizeConsumerRequestDetail(rawDetail) {
   const detail = rawDetail && typeof rawDetail === 'object' ? rawDetail : {};
   const partitionExplicit = Boolean(detail && detail.partitionProvided === true);
+  const subscriptionCandidate =
+    detail.subscription !== undefined && detail.subscription !== null
+      ? detail.subscription
+      : detail.subscription_id !== undefined && detail.subscription_id !== null
+        ? detail.subscription_id
+        : undefined;
+  const subscriptionText = normalizeConsumerSubscriptionInput(subscriptionCandidate);
+  const subscriptionExplicit =
+    Object.prototype.hasOwnProperty.call(detail, 'subscription') ||
+    Object.prototype.hasOwnProperty.call(detail, 'subscription_id');
   const schemaIdCandidate =
     detail.schemaId !== undefined && detail.schemaId !== null
       ? detail.schemaId
@@ -2991,6 +3074,8 @@ function normalizeConsumerRequestDetail(rawDetail) {
     partitionProvided: partitionExplicit,
     schemaId: schemaIdText,
     schemaIdProvided: Boolean(schemaIdExplicit && schemaIdText),
+    subscription: subscriptionText,
+    subscriptionProvided: Boolean(subscriptionExplicit && subscriptionText),
   };
 
   if (detail.partition !== undefined && detail.partition !== null) {
@@ -3014,6 +3099,17 @@ function normalizeConsumerRequestDetail(rawDetail) {
 
   if (Object.prototype.hasOwnProperty.call(detail, 'subject')) {
     normalized.subjectProvided = normalized.subjectProvided || Boolean(normalized.subject);
+  }
+
+  if (!normalized.subscription) {
+    const storedId = resolveConsumerSubscriptionId(false);
+    if (storedId) {
+      normalized.subscription = storedId;
+    }
+  }
+
+  if (normalized.subscription) {
+    consumerState.subscriptionId = normalized.subscription;
   }
 
   return normalized;
@@ -3173,6 +3269,15 @@ function resolveConsumerRequestDetail(rawDetail) {
     consumerState.selectedSchemaId = normalized.schemaId;
   }
 
+  if (!normalized.subscription) {
+    const storedSubscription = resolveConsumerSubscriptionId(false);
+    if (storedSubscription) {
+      normalized.subscription = storedSubscription;
+    }
+  } else if (!consumerState.subscriptionId) {
+    consumerState.subscriptionId = normalized.subscription;
+  }
+
   normalized.subjectProvided = Boolean(normalized.subjectProvided && normalized.subject);
   normalized.partitionProvided = Boolean(
     normalized.partitionProvided &&
@@ -3223,7 +3328,18 @@ function formatPartitionStatusText(baseText, topic, partition, options = {}) {
 }
 
 function buildConsumerRequestPayload(detail) {
-  const payload = {};
+  const subscriptionInput =
+    detail && typeof detail === 'object'
+      ? (detail.subscription ?? detail.subscription_id ?? resolveConsumerSubscriptionId(false))
+      : resolveConsumerSubscriptionId(false);
+  const subscriptionId = normalizeConsumerSubscriptionInput(subscriptionInput);
+  if (subscriptionId) {
+    consumerState.subscriptionId = subscriptionId;
+  }
+  const payload = {
+    subscription: subscriptionId,
+    subscription_id: subscriptionId,
+  };
   if (detail && typeof detail === 'object') {
     if (detail.session) {
       payload.session = detail.session;
@@ -3949,6 +4065,13 @@ async function handleConsumerSubscribeEvent(event) {
       return;
     }
 
+    const providedSubscription = normalizeConsumerSubscriptionInput(
+      detail.subscription ?? detail.subscription_id
+    );
+    const subscriptionId = providedSubscription || resolveConsumerSubscriptionId(true);
+    consumerState.subscriptionId = subscriptionId;
+    detail.subscription = subscriptionId;
+
     const requestSequence = consumerState.nextRequestSequence++;
     setStatus(
       formatPartitionStatusText('Subscribing to', detail.topic, detail.partition, {
@@ -4053,6 +4176,14 @@ async function handleConsumerUnsubscribeEvent(event) {
       return;
     }
 
+    const subscriptionId =
+      normalizeConsumerSubscriptionInput(detail.subscription ?? detail.subscription_id) ||
+      resolveConsumerSubscriptionId(false);
+    if (subscriptionId) {
+      detail.subscription = subscriptionId;
+      consumerState.subscriptionId = subscriptionId;
+    }
+
     detail.topic = topic;
     detail.partition = currentPartition || detail.partition;
     setStatus(
@@ -4078,6 +4209,7 @@ async function handleConsumerUnsubscribeEvent(event) {
     consumerState.awaitingNextRecord = false;
     consumerState.msgNotifiedToJS = false;
     consumerState.topicMetadataPending = false;
+    consumerState.subscriptionId = '';
     clearConsumerMessageBuffer();
 
     if (kafkaPartitionInput && typeof kafkaPartitionInput.value === 'string') {
@@ -4143,6 +4275,14 @@ async function handleConsumerNextEvent(event) {
     if (!API_ENDPOINTS.next) {
       setStatus('Next endpoint is unavailable.', 'err');
       return;
+    }
+
+    const subscriptionId =
+      normalizeConsumerSubscriptionInput(detail.subscription ?? detail.subscription_id) ||
+      resolveConsumerSubscriptionId(false);
+    if (subscriptionId) {
+      detail.subscription = subscriptionId;
+      consumerState.subscriptionId = subscriptionId;
     }
 
     requestSequence = consumerState.nextRequestSequence++;
@@ -4340,6 +4480,7 @@ consumerState = {
   renderedPreviewTip: '',
   renderedMessageValue: null,
   renderedMessageId: null,
+  subscriptionId: '',
 };
 
 if (typeof globalThis === 'object' && globalThis !== null) {
@@ -4635,13 +4776,21 @@ function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
     return;
   }
 
-  populateKafkaTopicDatalist([]);
+  const topics = Array.isArray(registryState.availableTopics) ? registryState.availableTopics : [];
+  const hasTopics = topics.length > 0;
+
+  if (!hasTopics) {
+    populateKafkaTopicDatalist([]);
+    resetKafkaPartitionSelect();
+  } else if (clearInput && kafkaPartitionInput) {
+    kafkaPartitionInput.value = '';
+    kafkaPartitionInput.disabled = true;
+    kafkaPartitionInput.setAttribute('aria-disabled', 'true');
+  }
 
   if (kafkaTopicInput.dataset) {
     kafkaTopicInput.dataset.autoTopic = '';
   }
-
-  resetKafkaPartitionSelect();
 
   if (kafkaTopicIsSelect) {
     if (clearInput) {
@@ -4658,7 +4807,7 @@ function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
   }
 }
 
-function populateKafkaPartitionOptionsForTopic(topic, { subject = '', autoSelect = true } = {}) {
+function populateKafkaPartitionOptionsForTopic(topic, { partitionCount = null } = {}) {
   if (!kafkaPartitionInput) {
     return;
   }
@@ -4668,8 +4817,11 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = '', autoSelect
     registryState && registryState.topicPartitions instanceof Map
       ? registryState.topicPartitions
       : null;
-  const partitionCount =
-    topicKey && partitionsMap && partitionsMap.has(topicKey) ? partitionsMap.get(topicKey) : null;
+  const resolvedPartitionCount = Number.isInteger(partitionCount)
+    ? partitionCount
+    : topicKey && partitionsMap && partitionsMap.has(topicKey)
+      ? partitionsMap.get(topicKey)
+      : null;
 
   const previousValue =
     typeof kafkaPartitionInput.value === 'string' ? kafkaPartitionInput.value : '';
@@ -4692,12 +4844,12 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = '', autoSelect
     }
   };
 
-  if (!topicKey || !Number.isInteger(partitionCount) || partitionCount <= 1) {
+  if (!topicKey || !Number.isInteger(resolvedPartitionCount) || resolvedPartitionCount <= 1) {
     disablePartitionSelect();
     return;
   }
 
-  for (let index = 0; index < partitionCount; index += 1) {
+  for (let index = 0; index < resolvedPartitionCount; index += 1) {
     const opt = document.createElement('option');
     opt.value = String(index);
     opt.textContent = `Partition ${index}`;
@@ -4731,157 +4883,12 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = '', autoSelect
   }
 }
 
-function refreshKafkaPartitionForTopicInput(options = {}) {
+function refreshKafkaPartitionForTopicInput() {
   if (!kafkaPartitionInput) {
     return;
   }
-  const explicitSubject = typeof options.subject === 'string' ? options.subject.trim() : '';
-  const resolvedSubject =
-    explicitSubject ||
-    (typeof registryState.selectedSubject === 'string' ? registryState.selectedSubject.trim() : '');
   const topicValue = getSelectedKafkaTopic();
-  const allowAutoSelect = !isKafkaConsumer || !consumerState?.partitionManuallySelected;
-  populateKafkaPartitionOptionsForTopic(topicValue, {
-    subject: resolvedSubject,
-    autoSelect: allowAutoSelect,
-  });
-}
-
-function applyKafkaTopicSuggestionForSubject(subject) {
-  if (!kafkaTopicInput) {
-    return;
-  }
-
-  const subjectKey = typeof subject === 'string' ? subject.trim() : '';
-  let suggestion = '';
-  if (subjectKey) {
-    const topicRecordsMap =
-      registryState && registryState.topicSubjectsByTopic instanceof Map
-        ? registryState.topicSubjectsByTopic
-        : null;
-    if (topicRecordsMap && topicRecordsMap.size > 0) {
-      const findSuggestion = (picker) => {
-        for (const [topicName, records] of topicRecordsMap.entries()) {
-          const entries = Array.isArray(records) ? records : [];
-          const value = picker(topicName, entries);
-          if (value) {
-            return value;
-          }
-        }
-        return '';
-      };
-
-      suggestion = findSuggestion((_topicName, entries) => {
-        for (const record of entries) {
-          if (!record || typeof record !== 'object') continue;
-          const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
-          if (recordSubject !== subjectKey) continue;
-          const candidates = Array.isArray(record.candidates) ? record.candidates : [];
-          const candidate = candidates.find((item) => {
-            if (!item || typeof item.topic !== 'string') return false;
-            return item.topic.trim().length > 0;
-          });
-          if (candidate) {
-            return candidate.topic.trim();
-          }
-        }
-        return '';
-      });
-
-      if (!suggestion) {
-        suggestion = findSuggestion((topicName, entries) => {
-          const match = entries.find((record) => {
-            if (!record || typeof record !== 'object') return false;
-            const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
-            if (recordSubject !== subjectKey) return false;
-            const qualifier =
-              typeof record.qualifier === 'string' ? record.qualifier.trim().toLowerCase() : '';
-            return qualifier === 'topic-found';
-          });
-          return match ? topicName : '';
-        });
-      }
-
-      if (!suggestion) {
-        suggestion = findSuggestion((topicName, entries) => {
-          const match = entries.find((record) => {
-            if (!record || typeof record !== 'object') return false;
-            const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
-            return recordSubject === subjectKey;
-          });
-          return match ? topicName : '';
-        });
-      }
-    }
-  }
-
-  if (kafkaTopicIsSelect) {
-    if (!suggestion) {
-      if (isKafkaConsumer && consumerState) {
-        consumerState.selectedTopic = '';
-      }
-      resetKafkaPartitionSelect();
-      return;
-    }
-    ensureSelectHasOption(kafkaTopicInput, suggestion);
-    kafkaTopicInput.value = suggestion;
-    if (isKafkaConsumer && consumerState) {
-      consumerState.selectedTopic = suggestion;
-    }
-    populateKafkaPartitionOptionsForTopic(suggestion, {
-      subject: subjectKey,
-      autoSelect: false,
-    });
-    if (isKafkaProducer) {
-      updateSubjectsForTopic(suggestion, { autoSelect: true }).catch((err) => {
-        console.error('Failed to prepare subjects for topic:', err);
-      });
-    }
-    return;
-  }
-
-  const dataset = kafkaTopicInput.dataset || {};
-  const previousAuto = dataset.autoTopic || '';
-
-  if (!suggestion) {
-    if (previousAuto && (!kafkaTopicInput.value || kafkaTopicInput.value.trim() === previousAuto)) {
-      kafkaTopicInput.value = '';
-      resetKafkaPartitionSelect();
-    }
-    dataset.autoTopic = '';
-    return;
-  }
-
-  dataset.autoTopic = suggestion;
-  const currentValue =
-    typeof kafkaTopicInput.value === 'string' ? kafkaTopicInput.value.trim() : '';
-  if (!currentValue || currentValue === previousAuto || currentValue === suggestion) {
-    kafkaTopicInput.value = suggestion;
-    refreshKafkaPartitionForTopicInput({ subject: subjectKey });
-    if (isKafkaProducer) {
-      updateSubjectsForTopic(suggestion, { autoSelect: true }).catch((err) => {
-        console.error('Failed to prepare subjects for topic:', err);
-      });
-    }
-  } else {
-    refreshKafkaPartitionForTopicInput({ subject: subjectKey });
-    if (isKafkaProducer) {
-      updateSubjectsForTopic(suggestion, { autoSelect: true }).catch((err) => {
-        console.error('Failed to prepare subjects for topic:', err);
-      });
-    }
-  }
-
-  if (kafkaTopicList) {
-    const exists = Array.from(kafkaTopicList.options || []).some(
-      (opt) => opt && typeof opt.value === 'string' && opt.value === suggestion
-    );
-    if (!exists) {
-      const opt = document.createElement('option');
-      opt.value = suggestion;
-      kafkaTopicList.appendChild(opt);
-    }
-  }
+  populateKafkaPartitionOptionsForTopic(topicValue);
 }
 
 const appPropsState = {
@@ -5004,16 +5011,29 @@ if (kafkaTopicInput && typeof kafkaTopicInput.addEventListener === 'function') {
     });
   }
   kafkaTopicInput.addEventListener('change', async () => {
-    refreshKafkaPartitionForTopicInput();
-    if (isKafkaProducer) {
-      const nextTopic = getSelectedKafkaTopic();
-      updateSubjectsForTopic(nextTopic || '', { autoSelect: true }).catch((err) => {
-        console.error('Failed to prepare subjects for topic:', err);
-      });
+    const nextTopic = getSelectedKafkaTopic();
+    let topicDetail = null;
+    try {
+      topicDetail = await updateSubjectsForTopic(nextTopic || '');
+    } catch (err) {
+      console.error('Failed to prepare subjects for topic:', err);
+      const topicLabel = nextTopic ? ` “${nextTopic}”` : '';
+      setStatus(`Failed to load topic metadata${topicLabel}.`, 'err');
     }
+
+    const resolvedPartitionCount = (() => {
+      if (topicDetail && topicDetail.partitionCount !== undefined) {
+        const numeric = Number(topicDetail.partitionCount);
+        return Number.isInteger(numeric) ? numeric : null;
+      }
+      return null;
+    })();
+
+    populateKafkaPartitionOptionsForTopic(nextTopic || '', {
+      partitionCount: resolvedPartitionCount,
+    });
     if (isKafkaConsumer) {
       consumerState.awaitingNextRecord = false;
-      const nextTopic = getSelectedKafkaTopic();
       if (!consumerState.subscribed) {
         consumerState.selectedTopic = nextTopic;
       }
@@ -5051,27 +5071,6 @@ if (kafkaPartitionInput && typeof kafkaPartitionInput.addEventListener === 'func
       syncConsumerControls();
     }
   });
-}
-
-function buildMemoryAckMessage(ack) {
-  if (!ack || typeof ack !== 'object') return '';
-
-  if (Number.isInteger(ack.message_id)) {
-    const total = Number.isInteger(ack.stored) ? Math.trunc(ack.stored) : null;
-    if (total !== null) {
-      const plural = total === 1 ? '' : 's';
-      return `Stored in in-memory transport as message #${ack.message_id} (${total} message${plural} queued).`;
-    }
-    return `Stored in in-memory transport as message #${ack.message_id}.`;
-  }
-
-  if (Number.isInteger(ack.stored)) {
-    const count = Math.trunc(ack.stored);
-    const plural = count === 1 ? '' : 's';
-    return `Stored in in-memory transport (${count} message${plural} queued).`;
-  }
-
-  return '';
 }
 
 function summarizeKafkaAck(kafkaAck) {
@@ -5121,11 +5120,7 @@ function buildAckMessages(ack) {
   const messages = [];
   if (!ack || typeof ack !== 'object') return messages;
 
-  const memoryMessage = buildMemoryAckMessage(ack);
-  if (memoryMessage) messages.push(memoryMessage);
-
-  const kafkaAck = ack && typeof ack === 'object' ? ack.kafka : null;
-  const kafkaMessage = summarizeKafkaAck(kafkaAck);
+  const kafkaMessage = summarizeKafkaAck(ack);
   if (kafkaMessage) messages.push(kafkaMessage);
 
   return messages;
@@ -6400,11 +6395,11 @@ async function handleLoadResponse(res) {
       if (!outcome || !outcome.ok) {
         console.warn('Kafka topic bundle was not available for refresh.');
       }
-      if (metadataSubject) {
-        applyKafkaTopicSuggestionForSubject(metadataSubject);
+      if (metadataSubject && kafkaTopicInput) {
+        refreshKafkaPartitionForTopicInput();
       }
-    } else if (metadataSubject) {
-      applyKafkaTopicSuggestionForSubject(metadataSubject);
+    } else if (metadataSubject && kafkaTopicInput) {
+      refreshKafkaPartitionForTopicInput();
     }
   }
   const seedSource = CURRENT.effective_schema || CURRENT.flattened_schema;
@@ -6550,7 +6545,6 @@ const {
     buildUrlWithParams,
     clearUI,
     resetKafkaTopicSuggestions,
-    applyKafkaTopicSuggestionForSubject,
     syncConsumerControls,
     populateKafkaTopicDatalist,
     normalisePartitionCount,

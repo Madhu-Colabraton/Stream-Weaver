@@ -18,6 +18,7 @@ from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, field
 from io import BytesIO
+from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -32,6 +33,16 @@ from typing import (
     Tuple,
 )
 
+from confluent_kafka import (
+    OFFSET_BEGINNING,
+    OFFSET_END,
+)
+from confluent_kafka import Consumer as ConfluentConsumer
+from confluent_kafka import (
+    KafkaError,
+    KafkaException,
+    TopicPartition,
+)
 from fastavro import parse_schema, schemaless_reader
 from fastavro.read import SchemaResolutionError
 from fastavro.schema import SchemaParseException
@@ -55,44 +66,8 @@ from stream_weaver.core.sw_server_core import (
 
 from .json_utils import json_safe_data
 from .registry import extract_schema_display_name
-from .transports import KAFKA_TRANSPORT, TRANSPORT
+from .transports import KAFKA_TRANSPORT
 from .workflows import ConsumerWorkflow
-
-try:  # pragma: no cover - optional dependency
-    from confluent_kafka import (
-        OFFSET_BEGINNING,
-        OFFSET_END,
-    )
-    from confluent_kafka import Consumer as ConfluentConsumer
-    from confluent_kafka import (
-        KafkaError,
-        KafkaException,
-        TopicPartition,
-    )
-except ImportError:  # pragma: no cover - optional dependency
-    ConfluentConsumer = None  # type: ignore[assignment]
-    KafkaException = None  # type: ignore[assignment]
-    KafkaError = None  # type: ignore[assignment]
-
-    class TopicPartition:  # type: ignore[override]
-        """Lightweight substitute for :class:`confluent_kafka.TopicPartition`."""
-
-        def __init__(
-            self, topic: str, partition: int, offset: int | None = None
-        ) -> None:
-            self.topic = topic
-            self.partition = partition
-            self.offset = offset if offset is not None else -1
-
-        def __repr__(self) -> str:  # pragma: no cover - debugging helper
-            return (
-                f"TopicPartition(topic={self.topic!r}, partition={self.partition}, "
-                f"offset={self.offset})"
-            )
-
-    OFFSET_BEGINNING = -2  # type: ignore[assignment]
-    OFFSET_END = -1  # type: ignore[assignment]
-
 
 _SCHEMA_REGISTRY_CONNECTION_ERROR = (
     "Unable to reach the Schema Registry. Check the connection details and try again."
@@ -102,6 +77,9 @@ _SCHEMA_REGISTRY_CONNECTION_ERROR = (
 _CLONE_COMMIT_MARKER = "_clone_commit_on_delivery"
 _CLONE_INDEX_KEY = "_clone_index"
 _CLONE_COUNT_KEY = "_clone_count"
+
+
+_DEFAULT_GROUP_ID: Optional[str] = None
 
 
 def _log_consumer_warning(message: str) -> None:
@@ -164,238 +142,6 @@ def _coerce_schema_text(value: Any) -> str:
     return text
 
 
-class _InMemoryKafkaMessage:
-    """Lightweight message wrapper used by the in-memory consumer."""
-
-    def __init__(
-        self,
-        *,
-        topic: str,
-        partition: int,
-        offset: int,
-        value: bytes,
-        headers: Sequence[Tuple[str, Optional[bytes]]],
-        key: Optional[bytes],
-    ) -> None:
-        self._topic = topic
-        self._partition = partition
-        self._offset = offset
-        self._value = value
-        self._headers = list(headers)
-        self._key = key
-
-    @staticmethod
-    def error() -> None:  # pragma: no cover - compat shim
-        return None
-
-    def topic(self) -> str:
-        return self._topic
-
-    def partition(self) -> int:
-        return self._partition
-
-    def offset(self) -> int:
-        return self._offset
-
-    def value(self) -> bytes:
-        return self._value
-
-    def headers(self) -> List[Tuple[str, Optional[bytes]]]:
-        return list(self._headers)
-
-    def key(self) -> Optional[bytes]:
-        return self._key
-
-    @staticmethod
-    def timestamp() -> Tuple[int, int]:  # pragma: no cover - compat shim
-        return (0, int(time.time() * 1000))
-
-
-class _InMemoryKafkaConsumer:
-    """Fallback consumer used when a Kafka backend is not available."""
-
-    def __init__(self, config: Dict[str, Any]) -> None:
-        self.config = dict(config)
-        self._assignment: List[TopicPartition] = []
-        self._positions: Dict[tuple[str, int], int] = {}
-        self._closed = False
-
-    def assign(self, partitions: Iterable[TopicPartition]) -> None:
-        self._assignment = [
-            TopicPartition(tp.topic, tp.partition, getattr(tp, "offset", -1))
-            for tp in partitions
-        ]
-
-    def seek(self, topic_partition: TopicPartition) -> None:
-        key = (topic_partition.topic, topic_partition.partition)
-        offset = getattr(topic_partition, "offset", -1)
-        if offset == OFFSET_BEGINNING:
-            self._positions[key] = 0
-            return
-        if offset == OFFSET_END:
-            latest = self._latest_transport_message_id(key)
-            self._positions[key] = max(latest + 1, 0)
-            return
-        try:
-            self._positions[key] = max(int(offset), 0)
-        except (TypeError, ValueError):
-            self._positions[key] = 0
-
-    def committed(
-        self, partitions: Iterable[TopicPartition], timeout: float | None = None
-    ) -> List[TopicPartition]:
-        results: List[TopicPartition] = []
-        for entry in partitions:
-            key = (entry.topic, entry.partition)
-            offset = self._positions.get(key, -1)
-            results.append(TopicPartition(entry.topic, entry.partition, offset))
-        return results
-
-    def poll(self, timeout: float | None = None) -> Optional[_InMemoryKafkaMessage]:
-        if self._closed:
-            return None
-
-        assigned = {
-            (tp.topic, tp.partition)
-            for tp in self._assignment
-            if isinstance(tp.partition, int)
-        }
-        if not assigned:
-            return None
-
-        for entry in TRANSPORT.messages:
-            payload = entry.get("payload") if isinstance(entry, dict) else None
-            if not isinstance(payload, dict):
-                continue
-            transport = payload.get("transport")
-            if not isinstance(transport, dict):
-                continue
-            topic = transport.get("topic")
-            partition = transport.get("partition")
-            if not isinstance(topic, str):
-                continue
-            try:
-                partition_value = int(partition) if partition is not None else 0
-            except (TypeError, ValueError):
-                partition_value = 0
-            key = (topic, partition_value)
-            if key not in assigned:
-                continue
-            offset = int(entry.get("id", 0))
-            next_offset = self._positions.get(key, 0)
-            if offset < next_offset:
-                continue
-
-            headers_mapping = {}
-            headers_container = payload.get("headers")
-            if isinstance(headers_container, dict):
-                kafka_headers = headers_container.get("kafka")
-                if isinstance(kafka_headers, dict):
-                    headers_mapping = dict(kafka_headers)
-
-            header_items: List[Tuple[str, Optional[bytes]]] = []
-            for header_key, header_value in headers_mapping.items():
-                if not isinstance(header_key, str):
-                    continue
-                if header_value is None:
-                    header_items.append((header_key, None))
-                    continue
-                if isinstance(header_value, bytes):
-                    header_items.append((header_key, header_value))
-                    continue
-                if isinstance(header_value, str):
-                    header_items.append((header_key, header_value.encode("utf-8")))
-                    continue
-                try:
-                    encoded = json.dumps(header_value).encode("utf-8")
-                except (TypeError, ValueError):
-                    encoded = str(header_value).encode("utf-8")
-                header_items.append((header_key, encoded))
-
-            key_value = transport.get("key")
-            if isinstance(key_value, bytes):
-                key_bytes = key_value
-            elif isinstance(key_value, str):
-                key_bytes = key_value.encode("utf-8")
-            elif key_value is None:
-                key_bytes = None
-            else:
-                key_bytes = str(key_value).encode("utf-8")
-
-            value_bytes = json.dumps(payload).encode("utf-8")
-
-            message = _InMemoryKafkaMessage(
-                topic=topic,
-                partition=partition_value,
-                offset=offset,
-                value=value_bytes,
-                headers=header_items,
-                key=key_bytes,
-            )
-            self._positions[key] = offset + 1
-            return message
-
-        return None
-
-    def commit(
-        self,
-        message: Optional[_InMemoryKafkaMessage] = None,
-        offsets: Optional[Iterable[TopicPartition]] = None,
-        asynchronous: bool = False,
-    ) -> None:  # pragma: no cover - behaviour mirrors confluent
-        if message is not None:
-            key = (message.topic(), message.partition())
-            try:
-                message_offset = int(message.offset())
-            except Exception:
-                message_offset = None
-            if message_offset is not None:
-                current = self._positions.get(key, 0)
-                self._positions[key] = max(current, message_offset + 1)
-            return
-
-        if offsets is None:
-            return
-
-        for entry in offsets:
-            if not isinstance(entry, TopicPartition):
-                continue
-            key = (entry.topic, entry.partition)
-            try:
-                offset_value = int(getattr(entry, "offset", 0))
-            except (TypeError, ValueError):
-                offset_value = 0
-            if offset_value >= 0:
-                current = self._positions.get(key, 0)
-                self._positions[key] = max(current, offset_value)
-
-    def close(self) -> None:  # pragma: no cover - compatibility shim
-        self._closed = True
-
-    @staticmethod
-    def _latest_transport_message_id(key: tuple[str, int]) -> int:
-        topic, partition = key
-        highest = -1
-        for entry in TRANSPORT.messages:
-            payload = entry.get("payload") if isinstance(entry, dict) else None
-            if not isinstance(payload, dict):
-                continue
-            transport = payload.get("transport")
-            if not isinstance(transport, dict):
-                continue
-            topic_candidate = transport.get("topic")
-            partition_candidate = transport.get("partition")
-            try:
-                partition_value = (
-                    int(partition_candidate) if partition_candidate is not None else 0
-                )
-            except (TypeError, ValueError):
-                partition_value = 0
-            if topic_candidate == topic and partition_value == partition:
-                highest = max(highest, int(entry.get("id", 0)))
-        return highest
-
-
 kafka_consumer = Blueprint("kafka_consumer", __name__, url_prefix="/kafka-consumer")
 workflow = ConsumerWorkflow()
 
@@ -409,6 +155,10 @@ def _teardown_consumer(
     if not _ALLOW_SUBSCRIPTION_TEARDOWN:
         return
     SUBSCRIPTIONS.clear()
+    try:
+        _CONSUMER_SINGLETON.close()
+    except NameError:  # pragma: no cover - defensive
+        return
 
 
 def _force_consumer_cleanup() -> None:  # pragma: no cover - process exit hook
@@ -572,10 +322,6 @@ class SubscriptionStore:
             subscriptions = list(self._items.values())
             self._items.clear()
         for subscription in subscriptions:
-            _close_subscription_consumer(subscription)
-            _clear_subscription_queue(subscription)
-
-        for subscription in subscriptions:
             _close_subscription(subscription)
 
 
@@ -601,7 +347,20 @@ def _close_subscription_consumer(
     consumer = getattr(subscription, "consumer", None)
     if consumer is None:
         return
+    subscription.consumer = None
+
+    try:
+        singleton = _CONSUMER_SINGLETON
+    except NameError:  # pragma: no cover - defensive
+        singleton = None
+
+    if singleton is not None:
+        singleton.release(subscription.subscription_id, consumer)
+
     if replacement is not None and getattr(replacement, "consumer", None) is consumer:
+        return
+
+    if singleton is not None and consumer is singleton.consumer:
         return
 
     close_fn = getattr(consumer, "close", None)
@@ -707,6 +466,8 @@ def _build_consumer_config(
             ) or effective_properties.get("group_id")
         if candidate:
             config["group.id"] = str(candidate).strip()
+        elif _DEFAULT_GROUP_ID:
+            config["group.id"] = _DEFAULT_GROUP_ID
         else:
             config["group.id"] = f"stream-weaver-{subscription_id}"
 
@@ -723,20 +484,137 @@ def _build_consumer_config(
     return config
 
 
-def _create_consumer_instance(config: Dict[str, Any]) -> Any:
-    """Instantiate a Kafka consumer for the provided configuration."""
-
-    if ConfluentConsumer is None:
-        return _InMemoryKafkaConsumer(config)
+def _construct_consumer(config: Mapping[str, Any]) -> Any:
+    """Create a Kafka consumer instance from the provided configuration."""
 
     bootstrap = str(config.get("bootstrap.servers", "")).strip()
     if not bootstrap:
-        return _InMemoryKafkaConsumer(config)
+        raise RuntimeError("Kafka bootstrap servers not configured.")
 
     try:
         return ConfluentConsumer(dict(config))
     except Exception as exc:  # pragma: no cover - backend error guard
         raise RuntimeError(f"Failed to initialise Kafka consumer: {exc}") from exc
+
+
+def _resolve_shared_group_id() -> str:
+    """Determine the default group.id for the shared Kafka consumer."""
+
+    properties = get_kafka_client_properties()
+    candidate = properties.get("group.id") or properties.get("group_id")
+    if isinstance(candidate, str):
+        candidate_text = candidate.strip()
+    elif candidate is None:
+        candidate_text = ""
+    else:
+        candidate_text = str(candidate).strip()
+
+    return candidate_text or "stream-weaver-shared"
+
+
+class _ConsumerSingleton:
+    """Eagerly instantiated Kafka consumer shared across subscriptions."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self.group_id = _resolve_shared_group_id()
+
+        global _DEFAULT_GROUP_ID
+        _DEFAULT_GROUP_ID = self.group_id
+
+        config = _build_consumer_config(
+            "stream-weaver-shared-bootstrap",
+            offset_mode="latest",
+            group_id=self.group_id,
+            consumer_properties=None,
+        )
+
+        self._config_dict = self._normalise_config(config)
+        self._config = MappingProxyType(dict(self._config_dict))
+        self._consumer = _construct_consumer(self._config_dict)
+        self._active_counts: Dict[str, int] = {}
+        self._closed = False
+
+    @staticmethod
+    def _normalise_config(config: Mapping[str, Any]) -> Dict[str, Any]:
+        return {str(key): value for key, value in dict(config).items()}
+
+    @property
+    def config(self) -> Mapping[str, Any]:
+        return self._config
+
+    @property
+    def consumer(self) -> Any:
+        return self._consumer
+
+    def acquire(self, config: Mapping[str, Any], subscription_id: str) -> Any:
+        normalized = self._normalise_config(config)
+
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("Kafka consumer has been shut down.")
+
+            if normalized != self._config_dict:
+                mismatch_keys = sorted(
+                    key
+                    for key in set(normalized) | set(self._config_dict)
+                    if normalized.get(key) != self._config_dict.get(key)
+                )
+
+                details = "; ".join(
+                    f"{key!r} requested={normalized.get(key)!r} expected={self._config_dict.get(key)!r}"
+                    for key in mismatch_keys
+                )
+                if not details:
+                    details = "configuration differs from the shared singleton"
+
+                raise RuntimeError(
+                    "Kafka consumer configuration mismatch for subscription "
+                    f"{subscription_id!r}: {details}."
+                )
+
+            key = str(subscription_id)
+            self._active_counts[key] = self._active_counts.get(key, 0) + 1
+            return self._consumer
+
+    def release(self, subscription_id: str, consumer: Any) -> None:
+        if consumer is None:
+            return
+
+        if consumer is self._consumer:
+            key = str(subscription_id)
+            with self._lock:
+                count = self._active_counts.get(key, 0)
+                if count <= 1:
+                    self._active_counts.pop(key, None)
+                else:
+                    self._active_counts[key] = count - 1
+            return
+
+        close_fn = getattr(consumer, "close", None)
+        if callable(close_fn):
+            with suppress(Exception):  # pragma: no cover - defensive cleanup
+                close_fn()
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            close_fn = getattr(self._consumer, "close", None)
+            if callable(close_fn):
+                with suppress(Exception):  # pragma: no cover - defensive cleanup
+                    close_fn()
+            self._active_counts.clear()
+            self._closed = True
+
+
+_CONSUMER_SINGLETON = _ConsumerSingleton()
+
+
+def _create_consumer_instance(config: Dict[str, Any], *, subscription_id: str) -> Any:
+    """Return the shared Kafka consumer for the requested configuration."""
+
+    return _CONSUMER_SINGLETON.acquire(config, subscription_id)
 
 
 def _resolve_requested_partitions(
@@ -760,9 +638,6 @@ def _prime_consumer_assignment(
     consumer: Any, expected_assignment: Iterable[Any] | None = None
 ) -> None:
     """Trigger enough polling so backend consumers activate assignments."""
-
-    if consumer.__class__.__name__ == "_InMemoryKafkaConsumer":
-        return
 
     poll_fn = getattr(consumer, "poll", None)
     assignment_fn = getattr(consumer, "assignment", None)
@@ -1812,18 +1687,9 @@ def _close_subscription(subscription: Optional[SubscriptionState]) -> None:
     if subscription is None:
         return
 
+    _close_subscription_consumer(subscription)
     _persist_subscription_offsets(subscription)
     _clear_subscription_queue(subscription)
-
-    consumer = getattr(subscription, "consumer", None)
-    subscription.consumer = None
-    if consumer is None:
-        return
-
-    close_fn = getattr(consumer, "close", None)
-    if callable(close_fn):
-        with suppress(Exception):  # pragma: no cover - defensive cleanup
-            close_fn()
 
 
 @kafka_consumer.get("/")
@@ -2060,7 +1926,9 @@ def api_subscribe():
         enriched_metadata["group_id"] = resolved_group_id.strip()
 
     try:
-        consumer = _create_consumer_instance(consumer_config)
+        consumer = _create_consumer_instance(
+            consumer_config, subscription_id=subscription_id
+        )
     except RuntimeError as exc:
         return jsonify(error=str(exc)), 502
 
@@ -2351,5 +2219,7 @@ def api_consume():
         return jsonify(error=str(exc)), 400
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
+    except RuntimeError as exc:
+        return jsonify(error=str(exc)), 502
 
     return jsonify(json_safe_data(result))

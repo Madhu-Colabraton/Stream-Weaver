@@ -52,7 +52,6 @@
       buildUrlWithParams = () => '',
       clearUI = noop,
       resetKafkaTopicSuggestions = noop,
-      applyKafkaTopicSuggestionForSubject = noop,
       syncConsumerControls = noop,
       populateKafkaTopicDatalist = noop,
       clearConsumerNextAutoPollTimer = noop,
@@ -68,6 +67,7 @@
       registryState && typeof registryState === 'object' ? registryState : {};
 
     const pendingSubjectVersionRequests = new Map();
+    let inflightTopicSubjectUpdate = null;
 
     if (!(safeRegistryState.subjectByTopic instanceof Map)) {
       safeRegistryState.subjectByTopic = new Map();
@@ -965,7 +965,7 @@
           ok: false,
           versions: [],
           details: [],
-          error: 'Select a subject to list versions.',
+          error: 'Select a subject to view schemas.',
         };
       }
       const displaySubject = (() => {
@@ -1716,26 +1716,101 @@
       }
     }
 
+    const resolveTopicName = (entry) => {
+      if (!entry) {
+        return '';
+      }
+      if (typeof entry === 'string') {
+        return entry.trim();
+      }
+      if (typeof entry === 'object') {
+        const candidates = ['name', 'topic', 'topic_name', 'topicName'];
+        for (const key of candidates) {
+          if (Object.prototype.hasOwnProperty.call(entry, key)) {
+            const value = entry[key];
+            if (typeof value === 'string' && value.trim()) {
+              return value.trim();
+            }
+          }
+        }
+      }
+      return '';
+    };
+
+    const resolvePartitionCount = (entry) => {
+      if (!entry || typeof entry !== 'object') {
+        return null;
+      }
+      const candidates = ['partitions', 'partition_count', 'partitionCount'];
+      for (const key of candidates) {
+        if (Object.prototype.hasOwnProperty.call(entry, key)) {
+          const rawValue = entry[key];
+          const parsed =
+            typeof rawValue === 'number' && Number.isFinite(rawValue)
+              ? rawValue
+              : Number.parseInt(rawValue, 10);
+          if (Number.isFinite(parsed) && parsed >= 0) {
+            return parsed;
+          }
+        }
+      }
+      return null;
+    };
+
     function storeRegistryTopicsFromResponse(payload, _options = {}) {
       if (!usesKafkaWorkflow) return;
 
       const topicsSource =
-        payload && typeof payload === 'object'
-          ? payload.topics || payload.topic_list || payload.topicList
-          : null;
+        payload && typeof payload === 'object' && Array.isArray(payload.topics)
+          ? payload.topics
+          : [];
 
-      const normalisedTopics = Array.isArray(topicsSource)
-        ? Array.from(
-            new Set(
-              topicsSource
-                .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
-                .filter((entry) => entry.length > 0)
-            )
-          ).sort((a, b) => a.localeCompare(b))
-        : [];
+      const partitionCounts =
+        safeRegistryState.topicPartitions instanceof Map
+          ? new Map(safeRegistryState.topicPartitions)
+          : new Map();
 
-      safeRegistryState.availableTopics = normalisedTopics;
-      populateKafkaTopicDatalist(normalisedTopics);
+      const sanitizedEntries = [];
+
+      topicsSource.forEach((entry) => {
+        if (!entry) {
+          return;
+        }
+
+        if (typeof entry === 'object') {
+          const copy = { ...entry };
+          const topicName = resolveTopicName(copy);
+          if (topicName) {
+            copy.name = topicName;
+          }
+          const partitionCount = resolvePartitionCount(copy);
+          if (Number.isFinite(partitionCount)) {
+            copy.partitions = partitionCount;
+            const partitionKey = resolveTopicName(copy);
+            if (partitionKey) {
+              partitionCounts.set(partitionKey, partitionCount);
+            }
+          }
+          sanitizedEntries.push(copy);
+          return;
+        }
+
+        if (typeof entry === 'string') {
+          const topicName = entry.trim();
+          if (topicName) {
+            sanitizedEntries.push({ name: topicName });
+          }
+        }
+      });
+
+      safeRegistryState.availableTopics = sanitizedEntries;
+      safeRegistryState.topicPartitions = partitionCounts;
+
+      const topicNames = sanitizedEntries
+        .map((entry) => resolveTopicName(entry))
+        .filter((name) => name.length > 0);
+
+      populateKafkaTopicDatalist(topicNames);
 
       if (typeof recordHttpDebugEntry === 'function') {
         recordHttpDebugEntry({
@@ -1829,14 +1904,28 @@
       }
     }
 
-    async function refreshKafkaTopics() {
+    async function refreshKafkaTopics(options = {}) {
       if (!usesKafkaWorkflow) {
         return { ok: false, reason: 'unsupported' };
       }
 
+      const force = options && options.force === true;
+
+      const existingTopics = Array.isArray(safeRegistryState.availableTopics)
+        ? safeRegistryState.availableTopics
+        : [];
+
+      if (!force && existingTopics.length > 0) {
+        const topicNames = existingTopics
+          .map((entry) => resolveTopicName(entry))
+          .filter((name) => name.length > 0);
+        populateKafkaTopicDatalist(topicNames);
+        return { ok: true, data: { topics: existingTopics } };
+      }
+
       let payload = null;
 
-      const catalogue = await fetchKafkaTopicCatalogue();
+      const catalogue = await fetchKafkaTopicCatalogue(options);
       if (catalogue?.ok && catalogue.data) {
         payload = catalogue.data;
       } else if (catalogue) {
@@ -1929,114 +2018,73 @@
       }
     }
 
-    async function updateSubjectsForTopic(topic, options = {}) {
+    async function updateSubjectsForTopic(topic) {
       if (!usesKafkaWorkflow || !registrySubjectSelect) {
         return null;
       }
 
       const topicKey = typeof topic === 'string' ? topic.trim() : '';
-      const skipTopicSuggestions = options.skipTopicSuggestions !== false;
 
-      if (!topicKey) {
-        if (!options.preserveList) {
-          safeRegistryState.subjectFilterText = '';
-          if (registrySubjectFilterInput) {
-            registrySubjectFilterInput.value = '';
-          }
-          if (usesRegistryIntegration && apiEndpoints.subjects) {
-            await refreshRegistrySubjects();
-          } else {
-            populateRegistrySubjects([], {
-              allowWhenInactive: true,
-            });
-          }
-          const fallbackSubjects = Array.isArray(safeRegistryState.availableSubjects)
-            ? safeRegistryState.availableSubjects.slice()
-            : [];
-          populateRegistrySubjects(fallbackSubjects, {
-            allowWhenInactive: true,
-            skipTopicSuggestions,
-          });
-        }
-        return null;
+      if (
+        topicKey &&
+        inflightTopicSubjectUpdate &&
+        inflightTopicSubjectUpdate.topic === topicKey &&
+        inflightTopicSubjectUpdate.promise
+      ) {
+        return inflightTopicSubjectUpdate.promise;
       }
 
       ensureRegistrySubjectFilter();
 
-      const detailMap =
-        safeRegistryState.topicDetailsByTopic instanceof Map
-          ? safeRegistryState.topicDetailsByTopic
-          : new Map();
-      let detail = detailMap.get(topicKey) || null;
+      safeRegistryState.subjectFilterText = '';
+      if (registrySubjectFilterInput) {
+        registrySubjectFilterInput.value = '';
+      }
 
-      if (!detail || options.forceFetch) {
-        const outcome = await fetchTopicDetails(topicKey, {
-          force: Boolean(options.forceFetch),
-        });
-        if (outcome && outcome.ok && outcome.data) {
-          detail = outcome.data;
-        } else if (!detail) {
-          detail = outcome && outcome.data ? outcome.data : null;
+      if (!topicKey) {
+        inflightTopicSubjectUpdate = null;
+        const fallbackSubjects = Array.isArray(safeRegistryState.availableSubjects)
+          ? safeRegistryState.availableSubjects.slice()
+          : [];
+        populateRegistrySubjects(fallbackSubjects, { allowWhenInactive: true });
+        return null;
+      }
+
+      const updatePromise = (async () => {
+        const outcome = await fetchTopicDetails(topicKey, { force: true });
+        if (!outcome || !outcome.ok || !outcome.data) {
+          populateRegistrySubjects([], { allowWhenInactive: true });
+          const error =
+            outcome && outcome.error
+              ? outcome.error instanceof Error
+                ? outcome.error
+                : new Error(String(outcome.error))
+              : new Error('Failed to load topic details.');
+          throw error;
+        }
+
+        const detail = outcome.data || { subjects: [] };
+        const subjectList = Array.isArray(detail.subjects)
+          ? detail.subjects
+              .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
+              .filter((entry) => entry.length > 0)
+              .sort((a, b) => a.localeCompare(b))
+          : [];
+
+        populateRegistrySubjects(subjectList, { allowWhenInactive: true });
+
+        return detail;
+      })();
+
+      inflightTopicSubjectUpdate = { topic: topicKey, promise: updatePromise };
+
+      try {
+        return await updatePromise;
+      } finally {
+        if (inflightTopicSubjectUpdate?.promise === updatePromise) {
+          inflightTopicSubjectUpdate = null;
         }
       }
-
-      let subjectList = Array.isArray(detail?.subjects) ? detail.subjects.slice() : [];
-
-      subjectList = subjectList
-        .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
-        .filter((entry) => entry.length > 0);
-
-      subjectList.sort((a, b) => a.localeCompare(b));
-
-      if (!options.keepFilter) {
-        safeRegistryState.subjectFilterText = '';
-        if (registrySubjectFilterInput) {
-          registrySubjectFilterInput.value = '';
-        }
-      }
-
-      const previousSubject =
-        typeof safeRegistryState.selectedSubject === 'string'
-          ? safeRegistryState.selectedSubject.trim()
-          : '';
-      const subjectIdLookup =
-        safeRegistryState.subjectIdByName instanceof Map
-          ? safeRegistryState.subjectIdByName
-          : new Map();
-
-      populateRegistrySubjects(subjectList, {
-        allowWhenInactive: true,
-        skipTopicSuggestions,
-      });
-
-      let targetSubject = '';
-      if (options.autoSelect !== false && subjectList.length === 1) {
-        [targetSubject] = subjectList;
-      } else if (previousSubject && subjectList.includes(previousSubject)) {
-        targetSubject = previousSubject;
-      }
-
-      if (registrySubjectSelect) {
-        if (targetSubject) {
-          const targetId = subjectIdLookup.get(targetSubject) || '';
-          const desiredValue = targetId ? String(targetId) : targetSubject;
-          const alreadySelected =
-            registrySubjectSelect.value === desiredValue && previousSubject === targetSubject;
-          registrySubjectSelect.value = desiredValue;
-          safeRegistryState.selectedSubject = targetSubject;
-          safeRegistryState.selectedSubjectId = targetId ? String(targetId) : desiredValue;
-          safeRegistryState.subjectManuallySelected = false;
-          if (!alreadySelected) {
-            const changeEvent = new Event('change', { bubbles: true });
-            registrySubjectSelect.dispatchEvent(changeEvent);
-          }
-        } else {
-          registrySubjectSelect.value = '';
-          safeRegistryState.selectedSubjectId = '';
-        }
-      }
-
-      return detail;
     }
 
     async function hydrateSchemaVersionMetadata(subject, schemaIdentifier) {
@@ -2260,7 +2308,6 @@
         if (isKafkaProducer || isKafkaConsumer) {
           populateRegistrySubjects([], {
             allowWhenInactive: true,
-            skipTopicSuggestions: true,
           });
         } else {
           populateRegistrySubjects(subjects);
@@ -2281,7 +2328,7 @@
             );
           } else {
             setStatus(
-              `Connected to ${label}${clientLabel}. Select a subject to load its schema.`,
+              `Connected to ${label}${clientLabel}. Select a subject to view schemas.`,
               'ok'
             );
           }
@@ -2289,28 +2336,17 @@
           setStatus(
             isKafkaConsumer
               ? 'Connected. Select a topic to subscribe when ready.'
-              : 'Connected. Select a subject to load its schema.',
+              : 'Connected. Select a subject to view schemas.',
             'ok'
           );
         }
 
-        if (usesKafkaWorkflow) {
-          if (isKafkaProducer && kafkaTopicInput) {
-            const currentTopic =
-              typeof kafkaTopicInput.value === 'string' ? kafkaTopicInput.value.trim() : '';
-            if (currentTopic) {
-              updateSubjectsForTopic(currentTopic, {
-                autoSelect: true,
-                keepFilter: false,
-              }).catch((err) => {
-                console.error('Failed to prepare subjects for topic:', err);
-              });
-            } else {
-              updateSubjectsForTopic('', { preserveList: false }).catch((err) => {
-                console.error('Failed to reset subject list:', err);
-              });
-            }
-          }
+        if (usesKafkaWorkflow && isKafkaProducer && kafkaTopicInput) {
+          const currentTopic =
+            typeof kafkaTopicInput.value === 'string' ? kafkaTopicInput.value.trim() : '';
+          updateSubjectsForTopic(currentTopic || '').catch((err) => {
+            console.error('Failed to prepare subjects for topic:', err);
+          });
         }
       } catch (err) {
         console.error('Failed to create Schema Registry session:', err);
@@ -2421,7 +2457,6 @@
         .filter((label) => label.length > 0);
 
       const allowWhenInactive = Boolean(options && options.allowWhenInactive);
-      const skipTopicSuggestions = Boolean(options && options.skipTopicSuggestions);
 
       registrySubjectSelect.innerHTML = '';
       const placeholder = document.createElement('option');
@@ -2489,21 +2524,11 @@
       if (usesKafkaWorkflow) {
         if (uniqueRecords.length === 0) {
           resetKafkaTopicSuggestions({ clearInput: true });
-          if (!skipTopicSuggestions) {
-            if (isKafkaProducer) {
-              applyKafkaTopicSuggestionForSubject('');
-            } else if (isKafkaConsumer) {
-              syncConsumerControls();
-            }
-          } else if (isKafkaConsumer) {
+          if (isKafkaConsumer) {
             syncConsumerControls();
           }
-        } else {
-          if (isKafkaProducer) {
-            applyKafkaTopicSuggestionForSubject(safeRegistryState.selectedSubject);
-          } else if (isKafkaConsumer) {
-            syncConsumerControls();
-          }
+        } else if (isKafkaConsumer) {
+          syncConsumerControls();
         }
       }
     }
@@ -2638,7 +2663,7 @@
       if (!subjectId && !normalizedSubject && !providedSubjectName) {
         clearUI();
         if (!CURRENT?.kind) {
-          setStatus('Select a subject to load its schema.', 'info');
+          setStatus('Select a subject to view schemas.', 'info');
         }
         resetRegistrySchemaSelect();
         safeRegistryState.selectedSubject = '';
@@ -2805,16 +2830,13 @@
 
       if (eagerLoadSubjects) {
         if (initialRegistrySubjectRecords.length > 0) {
-          populateRegistrySubjects(initialRegistrySubjectRecords, {
-            skipTopicSuggestions: true,
-          });
+          populateRegistrySubjects(initialRegistrySubjectRecords);
         } else {
           populateRegistrySubjects([]);
         }
       } else if (registrySubjectSelect) {
         populateRegistrySubjects([], {
           allowWhenInactive: true,
-          skipTopicSuggestions: true,
         });
       }
       ensureRegistrySubjectFilter();
@@ -2848,10 +2870,6 @@
             typeof safeRegistryState.selectedSubjectId === 'string'
               ? safeRegistryState.selectedSubjectId.trim()
               : '';
-          const previousSubjectName =
-            typeof safeRegistryState.selectedSubject === 'string'
-              ? safeRegistryState.selectedSubject.trim()
-              : '';
           const subjectId = event.target?.value ? event.target.value.trim() : '';
           const selectedOption =
             event.target?.selectedOptions && event.target.selectedOptions.length > 0
@@ -2875,40 +2893,21 @@
           safeRegistryState.selectedVersion = '';
           safeRegistryState.subjectManuallySelected = Boolean(subjectId);
 
-          if (isKafkaProducer) {
-            if (subjectId !== previousSubjectId) {
-              if (kafkaTopicInput) {
-                kafkaTopicInput.value = '';
-                if (kafkaTopicInput.dataset) {
-                  kafkaTopicInput.dataset.autoTopic = '';
-                }
-              }
-              if (kafkaPartitionInput) {
-                resetKafkaPartitionSelect();
-              }
-              if (kafkaKeyInput) {
-                kafkaKeyInput.value = '';
-              }
-            }
-            applyKafkaTopicSuggestionForSubject(subjectName || previousSubjectName || subjectId);
-          }
           if (isKafkaConsumer && subjectId && consumerState) {
             consumerState.partitionManuallySelected = false;
           }
           if (!subjectId) {
             clearUI();
             resetRegistrySchemaSelect();
-            if (!CURRENT?.kind) {
-              setStatus('Select a subject to load its schema.', 'info');
-            }
+            setStatus('Select a subject to view schemas.', 'info');
             return;
           }
 
           clearUI();
-          resetRegistrySchemaSelect('Loading schema versions…');
+          resetRegistrySchemaSelect('Loading schema list…');
           const subjectLabel = subjectName || subjectId;
           safeRegistryState.selectedSubjectLabel = subjectLabel;
-          setStatus(`Loading schema versions for “${subjectLabel}”…`, 'info');
+          setStatus(`Loading schema list for “${subjectLabel}”…`, 'info');
 
           const result = await fetchRegistrySubjectVersions(subjectId, {
             subjectId,
@@ -2920,6 +2919,7 @@
                 ? result.error.trim()
                 : '') || `Failed to load schemas for “${subjectLabel}”.`;
             resetRegistrySchemaSelect();
+            setStatus(errorMessage, 'err');
             return;
           }
 
@@ -2934,6 +2934,7 @@
 
           const selectedSchemaId = normalizeSchemaIdValue(registrySchemaSelect.value);
           if (!selectedSchemaId) {
+            setStatus('Select a schema to load its details.', 'info');
             return;
           }
 
@@ -2962,18 +2963,6 @@
           if (!schemaValue) {
             return;
           }
-          if (!safeRegistryState.selectedSubjectId && !safeRegistryState.selectedSubject) {
-            setStatus('Select a subject to load its schema.', 'err');
-            return;
-          }
-          if (
-            schemaValue === safeRegistryState.selectedSchemaId &&
-            CURRENT?.metadata &&
-            normalizeSchemaIdValue(CURRENT.metadata.schema_id ?? CURRENT.metadata.id) ===
-              schemaValue
-          ) {
-            return;
-          }
           safeRegistryState.selectedSchemaId = schemaValue;
           const schemaDetail =
             safeRegistryState.schemasById instanceof Map
@@ -2984,20 +2973,22 @@
           } else {
             safeRegistryState.selectedVersion = '';
           }
-          await loadRegistrySubject(
-            safeRegistryState.selectedSubjectId || safeRegistryState.selectedSubject,
-            schemaValue,
-            {
-              subjectId: safeRegistryState.selectedSubjectId,
-              subjectName: safeRegistryState.selectedSubject,
-              subjectLabel:
-                safeRegistryState.selectedSubjectLabel ||
-                safeRegistryState.selectedSubject ||
-                safeRegistryState.selectedSubjectId,
-              schemaId: schemaValue,
-              schemaDetail,
-            }
-          );
+          const subjectKey =
+            safeRegistryState.selectedSubjectId || safeRegistryState.selectedSubject;
+          if (!subjectKey) {
+            setStatus('Select a subject to view schemas.', 'info');
+            return;
+          }
+          await loadRegistrySubject(subjectKey, schemaValue, {
+            subjectId: safeRegistryState.selectedSubjectId,
+            subjectName: safeRegistryState.selectedSubject,
+            subjectLabel:
+              safeRegistryState.selectedSubjectLabel ||
+              safeRegistryState.selectedSubject ||
+              safeRegistryState.selectedSubjectId,
+            schemaId: schemaValue,
+            schemaDetail,
+          });
         });
       }
 

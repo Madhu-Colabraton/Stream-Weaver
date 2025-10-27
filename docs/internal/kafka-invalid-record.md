@@ -18,8 +18,8 @@ returned by the client library in the acknowledgement payload.
 
 A `KafkaError{code=INVALID_RECORD,...}` response therefore indicates that the broker’s
 own validation (for example, Confluent Schema Validation) refused the record. The
-in-memory store still records the message, but the Kafka acknowledgement carries the
-failure reason.
+Kafka acknowledgement carries the failure reason so it can be surfaced directly in the
+UI.
 
 ## Investigation checklist
 

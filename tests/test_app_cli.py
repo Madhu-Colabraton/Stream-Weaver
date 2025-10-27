@@ -1,59 +1,8 @@
-import importlib.machinery
 import runpy
 import sys
-import types
 from pathlib import Path
 
 import pytest
-
-if "confluent_kafka" not in sys.modules:
-    confluent_stub = types.ModuleType("confluent_kafka")
-    confluent_stub.__spec__ = importlib.machinery.ModuleSpec(
-        "confluent_kafka", loader=None, is_package=True
-    )
-    confluent_stub.__path__ = []
-    confluent_stub.Producer = type("Producer", (), {})
-
-    admin_stub = types.ModuleType("confluent_kafka.admin")
-    admin_stub.__spec__ = importlib.machinery.ModuleSpec(
-        "confluent_kafka.admin", loader=None, is_package=True
-    )
-    admin_stub.__path__ = []
-
-    class DummyAdminClient:
-        def __init__(self, *_args, **_kwargs):
-            pass
-
-        def list_topics(self, timeout=None):  # pragma: no cover - test stub
-            return None
-
-    class DummyClusterMetadata:
-        pass
-
-    admin_stub.AdminClient = DummyAdminClient
-    admin_stub.ClusterMetadata = DummyClusterMetadata
-
-    schema_registry_stub = types.ModuleType("confluent_kafka.schema_registry")
-    schema_registry_stub.__spec__ = importlib.machinery.ModuleSpec(
-        "confluent_kafka.schema_registry", loader=None, is_package=True
-    )
-    schema_registry_stub.__path__ = []
-    schema_registry_stub.SchemaRegistryClient = type(
-        "SchemaRegistryClient",
-        (),
-        {},
-    )
-    error_stub = types.ModuleType("confluent_kafka.schema_registry.error")
-    error_stub.__spec__ = importlib.machinery.ModuleSpec(
-        "confluent_kafka.schema_registry.error", loader=None
-    )
-    error_stub.SchemaRegistryError = type("SchemaRegistryError", (Exception,), {})
-    confluent_stub.schema_registry = schema_registry_stub
-    confluent_stub.admin = admin_stub
-    sys.modules["confluent_kafka"] = confluent_stub
-    sys.modules["confluent_kafka.admin"] = admin_stub
-    sys.modules["confluent_kafka.schema_registry"] = schema_registry_stub
-    sys.modules["confluent_kafka.schema_registry.error"] = error_stub
 
 import stream_weaver
 

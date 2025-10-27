@@ -92,6 +92,7 @@ test('handleRegistryConnectClick preloads Kafka topics before session mapping', 
     subjects: [],
   });
   sandbox.__installFetchStub(fetchStub);
+  await Promise.resolve();
 
   vm.runInContext(
     "registryState.propertiesText = 'bootstrap.servers=broker:9092';",
@@ -112,17 +113,40 @@ test('handleRegistryConnectClick preloads Kafka topics before session mapping', 
   const newCalls = fetchCalls.slice(initialCallCount);
   assert.equal(
     newCalls.length,
-    4,
-    'expected topics (POST + GET), session, and subjects requests after connect',
+    3,
+    'expected topics (POST), session, and subjects requests after connect',
   );
   assert.equal(newCalls[0].url, '/topics');
   assert.equal((newCalls[0].options.method || 'GET').toUpperCase(), 'POST');
-  assert.equal(newCalls[1].url, '/topics');
-  assert.equal((newCalls[1].options.method || 'GET').toUpperCase(), 'GET');
-  assert.equal(newCalls[2].url, '/session');
-  assert.ok(newCalls[3].url.startsWith('/subjects'));
+  assert.equal(newCalls[1].url, '/session');
+  assert.ok(newCalls[2].url.startsWith('/subjects'));
   assert.ok(sessionSnapshot, 'session snapshot should capture topic catalogue');
-  assert.deepEqual(sessionSnapshot.availableTopics, ['accounts', 'orders']);
+  const availableTopicNames = sessionSnapshot.availableTopics.map((entry) => {
+    if (!entry) {
+      return '';
+    }
+    if (typeof entry === 'string') {
+      return entry;
+    }
+    if (typeof entry === 'object') {
+      if (typeof entry.name === 'string') {
+        return entry.name;
+      }
+      if (typeof entry.topic === 'string') {
+        return entry.topic;
+      }
+      if (typeof entry.topic_name === 'string') {
+        return entry.topic_name;
+      }
+    }
+    return '';
+  });
+  assert.deepEqual(availableTopicNames, ['accounts', 'orders']);
+  assert.deepEqual(
+    sessionSnapshot.availableTopics.map((entry) => entry?.partitions ?? null),
+    [2, 3],
+    'partition counts should persist on the stored topic entries',
+  );
   assert.deepEqual(sessionSnapshot.topicPartitions, [
     ['accounts', 2],
     ['orders', 3],

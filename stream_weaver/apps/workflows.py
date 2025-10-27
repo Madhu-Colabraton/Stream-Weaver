@@ -30,7 +30,7 @@ from stream_weaver.core.sw_server_core import (
 from stream_weaver.core.types import WorkflowLoadResult
 
 from .registry import extract_schema_display_name
-from .transports import KAFKA_TRANSPORT, TRANSPORT, InMemoryTransport, KafkaTransport
+from .transports import KAFKA_TRANSPORT, KafkaTransport
 
 
 def _interpret_app_properties_payload(
@@ -330,11 +330,9 @@ class ProducerWorkflow(RegistryWorkflow):
 
     def __init__(
         self,
-        transport: InMemoryTransport | None = None,
         kafka_transport: KafkaTransport | None = None,
     ):
         super().__init__()
-        self.transport = transport or TRANSPORT
         self.kafka_transport = kafka_transport or KAFKA_TRANSPORT
 
         ensure_startup = getattr(self.kafka_transport, "ensure_startup_producer", None)
@@ -450,12 +448,6 @@ class ProducerWorkflow(RegistryWorkflow):
             },
         }
 
-        ack: Dict[str, Any] = {}
-
-        memory_ack = self.transport.send(record)
-        if isinstance(memory_ack, dict):
-            ack.update(memory_ack)
-
         client_properties = producer_properties
 
         kafka_ack = None
@@ -472,8 +464,6 @@ class ProducerWorkflow(RegistryWorkflow):
                 payload=payload_bytes,
                 mimetype=payload_mimetype,
             )
-        if kafka_ack:
-            ack["kafka"] = kafka_ack
 
         headers_metadata["kafka"] = _serialise_header_metadata(kafka_headers)
 
@@ -500,7 +490,7 @@ class ProducerWorkflow(RegistryWorkflow):
             metadata={
                 **payload_metadata,
                 "status": status_value,
-                "ack": ack,
+                "ack": kafka_ack,
                 "headers": headers_metadata,
                 "transport": transport_metadata,
             },
