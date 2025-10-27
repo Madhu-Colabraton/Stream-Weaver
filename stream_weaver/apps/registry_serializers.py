@@ -51,3 +51,14 @@ __all__ = [
     "serialise_subject_entry",
     "serialise_schema_metadata",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    """Provide a clear error for the removed lookup helper."""
+
+    if name == "serialise_schema_metadata_lookup":
+        raise AttributeError(
+            "'serialise_schema_metadata_lookup' has been removed; use "
+            "'serialise_schema_metadata' instead."
+        )
+    raise AttributeError(name)
