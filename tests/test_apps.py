@@ -119,6 +119,21 @@ def _prepare_catalog(builder: SchemaCatalogBuilder) -> Dict[str, Any]:
     return {"topic": topic, "subject": subject, "schema_id": schema_id}
 
 
+def test_topics_api_returns_minimal_payload(client, schema_catalog):
+    schema_catalog.add_topic("orders", partitions=3)
+    schema_catalog.add_topic("accounts", partitions=2)
+
+    response = client.get("/kafka-producer/api/topics")
+
+    assert response.status_code == 200
+    payload = response.get_json()
+
+    assert set(payload.keys()) == {"topics", "topic_partitions", "generated_at"}
+    assert payload["topics"] == ["accounts", "orders"]
+    assert payload["topic_partitions"] == {"accounts": 2, "orders": 3}
+    assert isinstance(payload["generated_at"], str) and payload["generated_at"]
+
+
 def test_build_consumer_config_defaults(schema_catalog):
     identifiers = _prepare_catalog(schema_catalog)
 

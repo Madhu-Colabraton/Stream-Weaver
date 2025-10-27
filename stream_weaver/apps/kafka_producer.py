@@ -353,9 +353,7 @@ def list_topics_catalogue():
     bundle = build_topic_bundle_payload()
     payload = {
         "topics": bundle["topics"],
-        "catalog": bundle["catalog"],
         "topic_partitions": bundle["topic_partitions"],
-        "topic_ids": bundle["topic_ids"],
         "generated_at": bundle["generated_at"],
     }
 
