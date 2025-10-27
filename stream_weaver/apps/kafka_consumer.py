@@ -18,6 +18,7 @@ from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, field
 from io import BytesIO
+from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -76,6 +77,9 @@ _SCHEMA_REGISTRY_CONNECTION_ERROR = (
 _CLONE_COMMIT_MARKER = "_clone_commit_on_delivery"
 _CLONE_INDEX_KEY = "_clone_index"
 _CLONE_COUNT_KEY = "_clone_count"
+
+
+_DEFAULT_GROUP_ID: Optional[str] = None
 
 
 def _log_consumer_warning(message: str) -> None:
@@ -151,6 +155,10 @@ def _teardown_consumer(
     if not _ALLOW_SUBSCRIPTION_TEARDOWN:
         return
     SUBSCRIPTIONS.clear()
+    try:
+        _CONSUMER_SINGLETON.close()
+    except NameError:  # pragma: no cover - defensive
+        return
 
 
 def _force_consumer_cleanup() -> None:  # pragma: no cover - process exit hook
@@ -314,10 +322,6 @@ class SubscriptionStore:
             subscriptions = list(self._items.values())
             self._items.clear()
         for subscription in subscriptions:
-            _close_subscription_consumer(subscription)
-            _clear_subscription_queue(subscription)
-
-        for subscription in subscriptions:
             _close_subscription(subscription)
 
 
@@ -343,7 +347,20 @@ def _close_subscription_consumer(
     consumer = getattr(subscription, "consumer", None)
     if consumer is None:
         return
+    subscription.consumer = None
+
+    try:
+        singleton = _CONSUMER_SINGLETON
+    except NameError:  # pragma: no cover - defensive
+        singleton = None
+
+    if singleton is not None:
+        singleton.release(subscription.subscription_id, consumer)
+
     if replacement is not None and getattr(replacement, "consumer", None) is consumer:
+        return
+
+    if singleton is not None and consumer is singleton.consumer:
         return
 
     close_fn = getattr(consumer, "close", None)
@@ -449,6 +466,8 @@ def _build_consumer_config(
             ) or effective_properties.get("group_id")
         if candidate:
             config["group.id"] = str(candidate).strip()
+        elif _DEFAULT_GROUP_ID:
+            config["group.id"] = _DEFAULT_GROUP_ID
         else:
             config["group.id"] = f"stream-weaver-{subscription_id}"
 
@@ -465,8 +484,8 @@ def _build_consumer_config(
     return config
 
 
-def _create_consumer_instance(config: Dict[str, Any]) -> Any:
-    """Instantiate a Kafka consumer for the provided configuration."""
+def _construct_consumer(config: Mapping[str, Any]) -> Any:
+    """Create a Kafka consumer instance from the provided configuration."""
 
     bootstrap = str(config.get("bootstrap.servers", "")).strip()
     if not bootstrap:
@@ -476,6 +495,126 @@ def _create_consumer_instance(config: Dict[str, Any]) -> Any:
         return ConfluentConsumer(dict(config))
     except Exception as exc:  # pragma: no cover - backend error guard
         raise RuntimeError(f"Failed to initialise Kafka consumer: {exc}") from exc
+
+
+def _resolve_shared_group_id() -> str:
+    """Determine the default group.id for the shared Kafka consumer."""
+
+    properties = get_kafka_client_properties()
+    candidate = properties.get("group.id") or properties.get("group_id")
+    if isinstance(candidate, str):
+        candidate_text = candidate.strip()
+    elif candidate is None:
+        candidate_text = ""
+    else:
+        candidate_text = str(candidate).strip()
+
+    return candidate_text or "stream-weaver-shared"
+
+
+class _ConsumerSingleton:
+    """Eagerly instantiated Kafka consumer shared across subscriptions."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self.group_id = _resolve_shared_group_id()
+
+        global _DEFAULT_GROUP_ID
+        _DEFAULT_GROUP_ID = self.group_id
+
+        config = _build_consumer_config(
+            "stream-weaver-shared-bootstrap",
+            offset_mode="latest",
+            group_id=self.group_id,
+            consumer_properties=None,
+        )
+
+        self._config_dict = self._normalise_config(config)
+        self._config = MappingProxyType(dict(self._config_dict))
+        self._consumer = _construct_consumer(self._config_dict)
+        self._active_counts: Dict[str, int] = {}
+        self._closed = False
+
+    @staticmethod
+    def _normalise_config(config: Mapping[str, Any]) -> Dict[str, Any]:
+        return {str(key): value for key, value in dict(config).items()}
+
+    @property
+    def config(self) -> Mapping[str, Any]:
+        return self._config
+
+    @property
+    def consumer(self) -> Any:
+        return self._consumer
+
+    def acquire(self, config: Mapping[str, Any], subscription_id: str) -> Any:
+        normalized = self._normalise_config(config)
+
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("Kafka consumer has been shut down.")
+
+            if normalized != self._config_dict:
+                mismatch_keys = sorted(
+                    key
+                    for key in set(normalized) | set(self._config_dict)
+                    if normalized.get(key) != self._config_dict.get(key)
+                )
+
+                details = "; ".join(
+                    f"{key!r} requested={normalized.get(key)!r} expected={self._config_dict.get(key)!r}"
+                    for key in mismatch_keys
+                )
+                if not details:
+                    details = "configuration differs from the shared singleton"
+
+                raise RuntimeError(
+                    "Kafka consumer configuration mismatch for subscription "
+                    f"{subscription_id!r}: {details}."
+                )
+
+            key = str(subscription_id)
+            self._active_counts[key] = self._active_counts.get(key, 0) + 1
+            return self._consumer
+
+    def release(self, subscription_id: str, consumer: Any) -> None:
+        if consumer is None:
+            return
+
+        if consumer is self._consumer:
+            key = str(subscription_id)
+            with self._lock:
+                count = self._active_counts.get(key, 0)
+                if count <= 1:
+                    self._active_counts.pop(key, None)
+                else:
+                    self._active_counts[key] = count - 1
+            return
+
+        close_fn = getattr(consumer, "close", None)
+        if callable(close_fn):
+            with suppress(Exception):  # pragma: no cover - defensive cleanup
+                close_fn()
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            close_fn = getattr(self._consumer, "close", None)
+            if callable(close_fn):
+                with suppress(Exception):  # pragma: no cover - defensive cleanup
+                    close_fn()
+            self._active_counts.clear()
+            self._closed = True
+
+
+_CONSUMER_SINGLETON = _ConsumerSingleton()
+
+
+def _create_consumer_instance(config: Dict[str, Any], *, subscription_id: str) -> Any:
+    """Return the shared Kafka consumer for the requested configuration."""
+
+    return _CONSUMER_SINGLETON.acquire(config, subscription_id)
 
 
 def _resolve_requested_partitions(
@@ -1548,18 +1687,9 @@ def _close_subscription(subscription: Optional[SubscriptionState]) -> None:
     if subscription is None:
         return
 
+    _close_subscription_consumer(subscription)
     _persist_subscription_offsets(subscription)
     _clear_subscription_queue(subscription)
-
-    consumer = getattr(subscription, "consumer", None)
-    subscription.consumer = None
-    if consumer is None:
-        return
-
-    close_fn = getattr(consumer, "close", None)
-    if callable(close_fn):
-        with suppress(Exception):  # pragma: no cover - defensive cleanup
-            close_fn()
 
 
 @kafka_consumer.get("/")
@@ -1796,7 +1926,9 @@ def api_subscribe():
         enriched_metadata["group_id"] = resolved_group_id.strip()
 
     try:
-        consumer = _create_consumer_instance(consumer_config)
+        consumer = _create_consumer_instance(
+            consumer_config, subscription_id=subscription_id
+        )
     except RuntimeError as exc:
         return jsonify(error=str(exc)), 502
 
