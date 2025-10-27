@@ -4635,9 +4635,7 @@ function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
     return;
   }
 
-  const topics = Array.isArray(registryState.availableTopics)
-    ? registryState.availableTopics
-    : [];
+  const topics = Array.isArray(registryState.availableTopics) ? registryState.availableTopics : [];
   const hasTopics = topics.length > 0;
 
   if (!hasTopics) {
