@@ -68,6 +68,8 @@
     const safeRegistryState =
       registryState && typeof registryState === 'object' ? registryState : {};
 
+    const pendingSubjectVersionRequests = new Map();
+
     if (!(safeRegistryState.subjectByTopic instanceof Map)) {
       safeRegistryState.subjectByTopic = new Map();
     }
@@ -979,68 +981,128 @@
         }
         return subjectId;
       })();
-      let endpointBase = '';
-      if (isKafkaProducer && apiEndpoints.subjectSchemas) {
-        endpointBase = buildSubjectSchemasEndpoint(subjectId);
-      }
-      if (!endpointBase) {
-        endpointBase = buildSubjectVersionsEndpoint(subjectId);
-      }
-      if (!endpointBase) {
-        return {
-          ok: false,
-          versions: [],
-          details: [],
-          error: 'Schema versions endpoint is unavailable.',
-        };
-      }
-      const endpoint = buildUrlWithParams(endpointBase, {
-        session: safeRegistryState.sessionId,
-      });
-      const timestamp = new Date();
-      const performanceNow =
-        typeof performance !== 'undefined' && typeof performance.now === 'function'
-          ? () => performance.now()
-          : null;
-      const startMark = performanceNow ? performanceNow() : Date.now();
-      const baseDebugEntry = {
-        method: 'GET',
-        url: endpoint,
-        requestBody: null,
-        requestContentType: '',
-        timestamp,
-      };
-      try {
-        const res = await fetch(endpoint, {
-          headers: { Accept: 'application/json' },
-        });
-        const durationMs = performanceNow
-          ? Math.round(Math.max(0, performanceNow() - startMark))
-          : Math.max(0, Date.now() - startMark);
-        let data = null;
-        try {
-          data = await res.json();
-        } catch (err) {
-          console.error('Failed to parse schema versions response:', err);
-          setStatus('Invalid response while listing schema versions.', 'err');
-          if (typeof recordHttpDebugEntry === 'function') {
-            recordHttpDebugEntry({
-              ...baseDebugEntry,
-              responseStatus: res.status,
-              responseBody: null,
-              durationMs,
-              notes: [`subject_id=${subjectId}`],
-            });
-          }
-          return { ok: false, versions: [], details: [], error: err };
+      const requestKey = (() => {
+        if (subjectId) {
+          return subjectId;
         }
+        if (providedLabel) {
+          return providedLabel;
+        }
+        if (typeof subject === 'string' && subject.trim()) {
+          return subject.trim();
+        }
+        return '';
+      })();
 
-        if (!res.ok) {
-          const message =
-            data && typeof data === 'object' && data.error
-              ? data.error
-              : `Failed to list schema metadata for “${displaySubject}”.`;
-          setStatus(message, 'err');
+      if (requestKey && pendingSubjectVersionRequests.has(requestKey)) {
+        return pendingSubjectVersionRequests.get(requestKey);
+      }
+
+      const performFetch = async () => {
+        let endpointBase = '';
+        if (isKafkaProducer && apiEndpoints.subjectSchemas) {
+          endpointBase = buildSubjectSchemasEndpoint(subjectId);
+        }
+        if (!endpointBase) {
+          endpointBase = buildSubjectVersionsEndpoint(subjectId);
+        }
+        if (!endpointBase) {
+          return {
+            ok: false,
+            versions: [],
+            details: [],
+            error: 'Schema versions endpoint is unavailable.',
+          };
+        }
+        const endpoint = buildUrlWithParams(endpointBase, {
+          session: safeRegistryState.sessionId,
+        });
+
+        const timestamp = new Date();
+        const performanceNow =
+          typeof performance !== 'undefined' && typeof performance.now === 'function'
+            ? () => performance.now()
+            : null;
+        const startMark = performanceNow ? performanceNow() : Date.now();
+        const baseDebugEntry = {
+          method: 'GET',
+          url: endpoint,
+          requestBody: null,
+          requestContentType: '',
+          timestamp,
+        };
+
+        try {
+          const res = await fetch(endpoint, {
+            headers: { Accept: 'application/json' },
+          });
+          const durationMs = performanceNow
+            ? Math.round(Math.max(0, performanceNow() - startMark))
+            : Math.max(0, Date.now() - startMark);
+          let data = null;
+          try {
+            data = await res.json();
+          } catch (err) {
+            console.error('Failed to parse schema versions response:', err);
+            setStatus('Invalid response while listing schema versions.', 'err');
+            if (typeof recordHttpDebugEntry === 'function') {
+              recordHttpDebugEntry({
+                ...baseDebugEntry,
+                responseStatus: res.status,
+                responseBody: null,
+                durationMs,
+                notes: [`subject_id=${subjectId}`],
+              });
+            }
+            return { ok: false, versions: [], details: [], error: err };
+          }
+
+          if (!res.ok) {
+            const message =
+              data && typeof data === 'object' && data.error
+                ? data.error
+                : `Failed to list schema metadata for “${displaySubject}”.`;
+            setStatus(message, 'err');
+            if (typeof recordHttpDebugEntry === 'function') {
+              recordHttpDebugEntry({
+                ...baseDebugEntry,
+                responseStatus: res.status,
+                responseBody: data,
+                durationMs,
+                notes: [`subject_id=${subjectId}`],
+              });
+            }
+            return { ok: false, versions: [], details: [], error: message };
+          }
+
+          const versions = Array.isArray(data?.versions) ? data.versions : [];
+          const details = Array.isArray(data?.version_details) ? data.version_details : [];
+          const payloadSubjectId =
+            data && data.subject_id !== undefined && data.subject_id !== null
+              ? toSubjectId(data.subject_id)
+              : subjectId;
+          const payloadSubjectName =
+            data && typeof data.subject === 'string' && data.subject.trim()
+              ? data.subject.trim()
+              : catalogLookup.get(payloadSubjectId) || displaySubject || payloadSubjectId;
+          if (payloadSubjectId) {
+            if (!(safeRegistryState.subjectCatalogById instanceof Map)) {
+              safeRegistryState.subjectCatalogById = new Map();
+            }
+            safeRegistryState.subjectCatalogById.set(
+              payloadSubjectId,
+              payloadSubjectName || payloadSubjectId
+            );
+            if (payloadSubjectName) {
+              if (!(safeRegistryState.subjectIdByName instanceof Map)) {
+                safeRegistryState.subjectIdByName = new Map();
+              }
+              safeRegistryState.subjectIdByName.set(payloadSubjectName, payloadSubjectId);
+            }
+          }
+          if (versions.length === 0 && details.length === 0) {
+            setStatus(`No schemas available for “${displaySubject}”.`, 'info');
+          }
           if (typeof recordHttpDebugEntry === 'function') {
             recordHttpDebugEntry({
               ...baseDebugEntry,
@@ -1050,69 +1112,42 @@
               notes: [`subject_id=${subjectId}`],
             });
           }
-          return { ok: false, versions: [], details: [], error: message };
+          return {
+            ok: true,
+            versions,
+            details,
+            subjectId: payloadSubjectId,
+            subject: payloadSubjectName,
+          };
+        } catch (err) {
+          console.error('Failed to fetch schema versions:', err);
+          setStatus(`Network error while fetching schema metadata for “${displaySubject}”.`, 'err');
+          if (typeof recordHttpDebugEntry === 'function') {
+            const durationMs = performanceNow
+              ? Math.round(Math.max(0, performanceNow() - startMark))
+              : Math.max(0, Date.now() - startMark);
+            recordHttpDebugEntry({
+              ...baseDebugEntry,
+              responseStatus: 0,
+              responseBody: null,
+              durationMs,
+              notes: [`subject_id=${subjectId}`, 'network-error'],
+            });
+          }
+          return { ok: false, versions: [], details: [], error: err };
         }
+      };
 
-        const versions = Array.isArray(data?.versions) ? data.versions : [];
-        const details = Array.isArray(data?.version_details) ? data.version_details : [];
-        const payloadSubjectId =
-          data && data.subject_id !== undefined && data.subject_id !== null
-            ? toSubjectId(data.subject_id)
-            : subjectId;
-        const payloadSubjectName =
-          data && typeof data.subject === 'string' && data.subject.trim()
-            ? data.subject.trim()
-            : catalogLookup.get(payloadSubjectId) || displaySubject || payloadSubjectId;
-        if (payloadSubjectId) {
-          if (!(safeRegistryState.subjectCatalogById instanceof Map)) {
-            safeRegistryState.subjectCatalogById = new Map();
-          }
-          safeRegistryState.subjectCatalogById.set(
-            payloadSubjectId,
-            payloadSubjectName || payloadSubjectId
-          );
-          if (payloadSubjectName) {
-            if (!(safeRegistryState.subjectIdByName instanceof Map)) {
-              safeRegistryState.subjectIdByName = new Map();
-            }
-            safeRegistryState.subjectIdByName.set(payloadSubjectName, payloadSubjectId);
-          }
+      const requestPromise = performFetch();
+      if (requestKey) {
+        pendingSubjectVersionRequests.set(requestKey, requestPromise);
+      }
+      try {
+        return await requestPromise;
+      } finally {
+        if (requestKey && pendingSubjectVersionRequests.get(requestKey) === requestPromise) {
+          pendingSubjectVersionRequests.delete(requestKey);
         }
-        if (versions.length === 0 && details.length === 0) {
-          setStatus(`No schemas available for “${displaySubject}”.`, 'info');
-        }
-        if (typeof recordHttpDebugEntry === 'function') {
-          recordHttpDebugEntry({
-            ...baseDebugEntry,
-            responseStatus: res.status,
-            responseBody: data,
-            durationMs,
-            notes: [`subject_id=${subjectId}`],
-          });
-        }
-        return {
-          ok: true,
-          versions,
-          details,
-          subjectId: payloadSubjectId,
-          subject: payloadSubjectName,
-        };
-      } catch (err) {
-        console.error('Failed to fetch schema versions:', err);
-        setStatus(`Network error while fetching schema metadata for “${displaySubject}”.`, 'err');
-        if (typeof recordHttpDebugEntry === 'function') {
-          const durationMs = performanceNow
-            ? Math.round(Math.max(0, performanceNow() - startMark))
-            : Math.max(0, Date.now() - startMark);
-          recordHttpDebugEntry({
-            ...baseDebugEntry,
-            responseStatus: 0,
-            responseBody: null,
-            durationMs,
-            notes: [`subject_id=${subjectId}`, 'network-error'],
-          });
-        }
-        return { ok: false, versions: [], details: [], error: err };
       }
     }
 
@@ -1404,6 +1439,7 @@
     function resetRegistryWorkflow({ keepProperties = false } = {}) {
       safeRegistryState.sessionId = null;
       safeRegistryState.sessionMeta = null;
+      pendingSubjectVersionRequests.clear();
       if (!keepProperties) {
         safeRegistryState.propertiesText = null;
         safeRegistryState.lastLoadedFileName = '';
