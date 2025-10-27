@@ -68,6 +68,7 @@
       registryState && typeof registryState === 'object' ? registryState : {};
 
     const pendingSubjectVersionRequests = new Map();
+    let inflightTopicSubjectUpdate = null;
 
     if (!(safeRegistryState.subjectByTopic instanceof Map)) {
       safeRegistryState.subjectByTopic = new Map();
@@ -2018,114 +2019,73 @@
       }
     }
 
-    async function updateSubjectsForTopic(topic, options = {}) {
+    async function updateSubjectsForTopic(topic) {
       if (!usesKafkaWorkflow || !registrySubjectSelect) {
         return null;
       }
 
       const topicKey = typeof topic === 'string' ? topic.trim() : '';
-      const skipTopicSuggestions = options.skipTopicSuggestions !== false;
 
-      if (!topicKey) {
-        if (!options.preserveList) {
-          safeRegistryState.subjectFilterText = '';
-          if (registrySubjectFilterInput) {
-            registrySubjectFilterInput.value = '';
-          }
-          if (usesRegistryIntegration && apiEndpoints.subjects) {
-            await refreshRegistrySubjects();
-          } else {
-            populateRegistrySubjects([], {
-              allowWhenInactive: true,
-            });
-          }
-          const fallbackSubjects = Array.isArray(safeRegistryState.availableSubjects)
-            ? safeRegistryState.availableSubjects.slice()
-            : [];
-          populateRegistrySubjects(fallbackSubjects, {
-            allowWhenInactive: true,
-            skipTopicSuggestions,
-          });
-        }
-        return null;
+      if (
+        topicKey &&
+        inflightTopicSubjectUpdate &&
+        inflightTopicSubjectUpdate.topic === topicKey &&
+        inflightTopicSubjectUpdate.promise
+      ) {
+        return inflightTopicSubjectUpdate.promise;
       }
 
       ensureRegistrySubjectFilter();
 
-      const detailMap =
-        safeRegistryState.topicDetailsByTopic instanceof Map
-          ? safeRegistryState.topicDetailsByTopic
-          : new Map();
-      let detail = detailMap.get(topicKey) || null;
+      safeRegistryState.subjectFilterText = '';
+      if (registrySubjectFilterInput) {
+        registrySubjectFilterInput.value = '';
+      }
 
-      if (!detail || options.forceFetch) {
-        const outcome = await fetchTopicDetails(topicKey, {
-          force: Boolean(options.forceFetch),
-        });
-        if (outcome && outcome.ok && outcome.data) {
-          detail = outcome.data;
-        } else if (!detail) {
-          detail = outcome && outcome.data ? outcome.data : null;
+      if (!topicKey) {
+        inflightTopicSubjectUpdate = null;
+        const fallbackSubjects = Array.isArray(safeRegistryState.availableSubjects)
+          ? safeRegistryState.availableSubjects.slice()
+          : [];
+        populateRegistrySubjects(fallbackSubjects, { allowWhenInactive: true });
+        return null;
+      }
+
+      const updatePromise = (async () => {
+        const outcome = await fetchTopicDetails(topicKey, { force: true });
+        if (!outcome || !outcome.ok || !outcome.data) {
+          populateRegistrySubjects([], { allowWhenInactive: true });
+          const error =
+            outcome && outcome.error
+              ? outcome.error instanceof Error
+                ? outcome.error
+                : new Error(String(outcome.error))
+              : new Error('Failed to load topic details.');
+          throw error;
+        }
+
+        const detail = outcome.data || { subjects: [] };
+        const subjectList = Array.isArray(detail.subjects)
+          ? detail.subjects
+              .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
+              .filter((entry) => entry.length > 0)
+              .sort((a, b) => a.localeCompare(b))
+          : [];
+
+        populateRegistrySubjects(subjectList, { allowWhenInactive: true });
+
+        return detail;
+      })();
+
+      inflightTopicSubjectUpdate = { topic: topicKey, promise: updatePromise };
+
+      try {
+        return await updatePromise;
+      } finally {
+        if (inflightTopicSubjectUpdate?.promise === updatePromise) {
+          inflightTopicSubjectUpdate = null;
         }
       }
-
-      let subjectList = Array.isArray(detail?.subjects) ? detail.subjects.slice() : [];
-
-      subjectList = subjectList
-        .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
-        .filter((entry) => entry.length > 0);
-
-      subjectList.sort((a, b) => a.localeCompare(b));
-
-      if (!options.keepFilter) {
-        safeRegistryState.subjectFilterText = '';
-        if (registrySubjectFilterInput) {
-          registrySubjectFilterInput.value = '';
-        }
-      }
-
-      const previousSubject =
-        typeof safeRegistryState.selectedSubject === 'string'
-          ? safeRegistryState.selectedSubject.trim()
-          : '';
-      const subjectIdLookup =
-        safeRegistryState.subjectIdByName instanceof Map
-          ? safeRegistryState.subjectIdByName
-          : new Map();
-
-      populateRegistrySubjects(subjectList, {
-        allowWhenInactive: true,
-        skipTopicSuggestions,
-      });
-
-      let targetSubject = '';
-      if (options.autoSelect !== false && subjectList.length === 1) {
-        [targetSubject] = subjectList;
-      } else if (previousSubject && subjectList.includes(previousSubject)) {
-        targetSubject = previousSubject;
-      }
-
-      if (registrySubjectSelect) {
-        if (targetSubject) {
-          const targetId = subjectIdLookup.get(targetSubject) || '';
-          const desiredValue = targetId ? String(targetId) : targetSubject;
-          const alreadySelected =
-            registrySubjectSelect.value === desiredValue && previousSubject === targetSubject;
-          registrySubjectSelect.value = desiredValue;
-          safeRegistryState.selectedSubject = targetSubject;
-          safeRegistryState.selectedSubjectId = targetId ? String(targetId) : desiredValue;
-          safeRegistryState.subjectManuallySelected = false;
-          if (!alreadySelected) {
-            const changeEvent = new Event('change', { bubbles: true });
-            registrySubjectSelect.dispatchEvent(changeEvent);
-          }
-        } else {
-          registrySubjectSelect.value = '';
-          safeRegistryState.selectedSubjectId = '';
-        }
-      }
-
-      return detail;
     }
 
     async function hydrateSchemaVersionMetadata(subject, schemaIdentifier) {
@@ -2349,7 +2309,6 @@
         if (isKafkaProducer || isKafkaConsumer) {
           populateRegistrySubjects([], {
             allowWhenInactive: true,
-            skipTopicSuggestions: true,
           });
         } else {
           populateRegistrySubjects(subjects);
@@ -2383,23 +2342,12 @@
           );
         }
 
-        if (usesKafkaWorkflow) {
-          if (isKafkaProducer && kafkaTopicInput) {
-            const currentTopic =
-              typeof kafkaTopicInput.value === 'string' ? kafkaTopicInput.value.trim() : '';
-            if (currentTopic) {
-              updateSubjectsForTopic(currentTopic, {
-                autoSelect: true,
-                keepFilter: false,
-              }).catch((err) => {
-                console.error('Failed to prepare subjects for topic:', err);
-              });
-            } else {
-              updateSubjectsForTopic('', { preserveList: false }).catch((err) => {
-                console.error('Failed to reset subject list:', err);
-              });
-            }
-          }
+        if (usesKafkaWorkflow && isKafkaProducer && kafkaTopicInput) {
+          const currentTopic =
+            typeof kafkaTopicInput.value === 'string' ? kafkaTopicInput.value.trim() : '';
+          updateSubjectsForTopic(currentTopic || '').catch((err) => {
+            console.error('Failed to prepare subjects for topic:', err);
+          });
         }
       } catch (err) {
         console.error('Failed to create Schema Registry session:', err);
@@ -2510,7 +2458,6 @@
         .filter((label) => label.length > 0);
 
       const allowWhenInactive = Boolean(options && options.allowWhenInactive);
-      const skipTopicSuggestions = Boolean(options && options.skipTopicSuggestions);
 
       registrySubjectSelect.innerHTML = '';
       const placeholder = document.createElement('option');
@@ -2578,21 +2525,15 @@
       if (usesKafkaWorkflow) {
         if (uniqueRecords.length === 0) {
           resetKafkaTopicSuggestions({ clearInput: true });
-          if (!skipTopicSuggestions) {
-            if (isKafkaProducer) {
-              applyKafkaTopicSuggestionForSubject('');
-            } else if (isKafkaConsumer) {
-              syncConsumerControls();
-            }
-          } else if (isKafkaConsumer) {
-            syncConsumerControls();
-          }
-        } else {
           if (isKafkaProducer) {
-            applyKafkaTopicSuggestionForSubject(safeRegistryState.selectedSubject);
+            applyKafkaTopicSuggestionForSubject('');
           } else if (isKafkaConsumer) {
             syncConsumerControls();
           }
+        } else if (isKafkaProducer) {
+          applyKafkaTopicSuggestionForSubject(safeRegistryState.selectedSubject);
+        } else if (isKafkaConsumer) {
+          syncConsumerControls();
         }
       }
     }
@@ -2894,16 +2835,13 @@
 
       if (eagerLoadSubjects) {
         if (initialRegistrySubjectRecords.length > 0) {
-          populateRegistrySubjects(initialRegistrySubjectRecords, {
-            skipTopicSuggestions: true,
-          });
+          populateRegistrySubjects(initialRegistrySubjectRecords);
         } else {
           populateRegistrySubjects([]);
         }
       } else if (registrySubjectSelect) {
         populateRegistrySubjects([], {
           allowWhenInactive: true,
-          skipTopicSuggestions: true,
         });
       }
       ensureRegistrySubjectFilter();
