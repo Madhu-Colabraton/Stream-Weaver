@@ -192,129 +192,6 @@
       safeRegistryState.subjectIdByName = nameToId;
     }
 
-    let registrySubjectFilterInput = null;
-
-    function applySubjectFilter(text) {
-      if (!registrySubjectSelect) return;
-      const normalizedText = typeof text === 'string' ? text.trim().toLowerCase() : '';
-      safeRegistryState.subjectFilterText = normalizedText;
-      const options = Array.from(registrySubjectSelect.options || []);
-      const showOption = (option) => {
-        if (!option) return;
-        option.hidden = false;
-        option.setAttribute('aria-hidden', 'false');
-        if (option.dataset && option.dataset.filteredOut) {
-          delete option.dataset.filteredOut;
-        }
-        if (option.style && typeof option.style.display === 'string') {
-          option.style.display = '';
-        }
-      };
-      const hideOption = (option) => {
-        if (!option) return;
-        option.hidden = true;
-        option.setAttribute('aria-hidden', 'true');
-        if (option.dataset) {
-          option.dataset.filteredOut = 'true';
-        }
-        if (option.style && typeof option.style.display === 'string') {
-          option.style.display = 'none';
-        }
-      };
-      options.forEach((option, index) => {
-        if (!option) return;
-        if (index === 0) {
-          showOption(option);
-          return;
-        }
-        const label = option.textContent || option.value || '';
-        const matches = !normalizedText || label.toLowerCase().includes(normalizedText);
-        if (matches || option.selected) {
-          showOption(option);
-        } else {
-          hideOption(option);
-        }
-      });
-    }
-
-    function ensureRegistrySubjectFilter() {
-      if (!registrySubjectSelect) return null;
-      if (
-        registrySubjectFilterInput &&
-        typeof registrySubjectFilterInput === 'object' &&
-        registrySubjectFilterInput !== null &&
-        (typeof registrySubjectFilterInput.isConnected === 'boolean'
-          ? registrySubjectFilterInput.isConnected
-          : !!registrySubjectFilterInput.parentNode)
-      ) {
-        return registrySubjectFilterInput;
-      }
-
-      if (
-        typeof document !== 'object' ||
-        document === null ||
-        typeof document.createElement !== 'function'
-      ) {
-        return null;
-      }
-
-      const input = document.createElement('input');
-      input.type = 'search';
-      input.id =
-        registrySubjectSelect.id && registrySubjectSelect.id !== ''
-          ? `${registrySubjectSelect.id}Filter`
-          : 'registrySubjectFilter';
-      input.className = 'subject-filter-input';
-      input.placeholder = 'Filter subjects…';
-      input.setAttribute('aria-label', 'Filter subjects');
-      input.setAttribute('autocomplete', 'off');
-      input.setAttribute('role', 'combobox');
-      input.setAttribute('aria-autocomplete', 'list');
-      input.setAttribute('aria-controls', registrySubjectSelect.id || '');
-
-      input.addEventListener('input', (event) => {
-        applySubjectFilter(event.target?.value || '');
-      });
-      input.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape') {
-          event.stopPropagation();
-          event.preventDefault();
-          input.value = '';
-          applySubjectFilter('');
-          return;
-        }
-        if (event.key === 'Enter') {
-          const options = Array.from(registrySubjectSelect.options || []);
-          const firstMatch = options.find((option, index) => {
-            if (!option || index === 0 || option.hidden || option.disabled) {
-              return false;
-            }
-            const label = option.textContent || option.value || '';
-            return label.toLowerCase().includes((input.value || '').trim().toLowerCase());
-          });
-          if (firstMatch) {
-            registrySubjectSelect.value = firstMatch.value;
-            const changeEvent = new Event('change', { bubbles: true });
-            registrySubjectSelect.dispatchEvent(changeEvent);
-          }
-        }
-      });
-
-      const parent = registrySubjectSelect.parentElement;
-      if (parent) {
-        parent.insertBefore(input, registrySubjectSelect);
-      } else if (registrySubjectSelect.previousSibling) {
-        registrySubjectSelect.parentNode?.insertBefore(input, registrySubjectSelect);
-      }
-
-      registrySubjectFilterInput = input;
-      if (safeRegistryState.subjectFilterText) {
-        input.value = safeRegistryState.subjectFilterText;
-        applySubjectFilter(safeRegistryState.subjectFilterText);
-      }
-      return input;
-    }
-
     function updateSchemaMetadataDisplay(metadata) {
       if (!registrySchemaMeta) return;
       const meta = metadata && typeof metadata === 'object' ? metadata : null;
@@ -1432,10 +1309,6 @@
       safeRegistryState.availableTopics = [];
       safeRegistryState.topicPartitions = new Map();
       safeRegistryState.topicDetailsByTopic = new Map();
-      safeRegistryState.subjectFilterText = '';
-      if (registrySubjectFilterInput) {
-        registrySubjectFilterInput.value = '';
-      }
       populateRegistrySubjects([]);
       if (initialRegistrySubjects.length > 0 && isRegistryViewer) {
         populateRegistrySubjects(initialRegistrySubjects, {
@@ -2004,13 +1877,6 @@
         detailMap.set(topicKey, detail);
         safeRegistryState.topicDetailsByTopic = detailMap;
 
-        if (Number.isFinite(detail.partitionCount)) {
-          if (!(safeRegistryState.topicPartitions instanceof Map)) {
-            safeRegistryState.topicPartitions = new Map();
-          }
-          safeRegistryState.topicPartitions.set(topicKey, detail.partitionCount);
-        }
-
         return { ok: true, data: detail };
       } catch (err) {
         console.error('Failed to fetch topic details:', err);
@@ -2032,13 +1898,6 @@
         inflightTopicSubjectUpdate.promise
       ) {
         return inflightTopicSubjectUpdate.promise;
-      }
-
-      ensureRegistrySubjectFilter();
-
-      safeRegistryState.subjectFilterText = '';
-      if (registrySubjectFilterInput) {
-        registrySubjectFilterInput.value = '';
       }
 
       if (!topicKey) {
@@ -2360,7 +2219,6 @@
 
     function populateRegistrySubjects(subjects, options = {}) {
       if (!registrySubjectSelect) return;
-      ensureRegistrySubjectFilter();
       const previous = registrySubjectSelect.value;
       const rawSubjects = Array.isArray(subjects) ? subjects.slice() : [];
       const labelToRecord = new Map();
@@ -2518,8 +2376,6 @@
         safeRegistryState.selectedSubjectId = '';
         safeRegistryState.selectedSubjectLabel = '';
       }
-
-      applySubjectFilter(safeRegistryState.subjectFilterText || '');
 
       if (usesKafkaWorkflow) {
         if (uniqueRecords.length === 0) {
@@ -2839,7 +2695,6 @@
           allowWhenInactive: true,
         });
       }
-      ensureRegistrySubjectFilter();
       updateClientLoadButtonState();
 
       if (clientPropsInput) {
