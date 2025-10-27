@@ -8,8 +8,8 @@ from stream_weaver.core.sw_server_core import (
     SchemasDictionary,
     SubjectsDictionary,
     SubjectsSchemasMap,
-    TopicSubjectsMap,
     TopicsDictionary,
+    TopicSubjectsMap,
 )
 
 
@@ -60,8 +60,7 @@ def serialise_schema_metadata_for_subject(subject_id: int) -> List[Dict[str, Any
 
     schemas = SubjectsSchemasMap.get_schemas_metadata_for_subject(subject_id)
     return [
-        serialise_schema_metadata(schema, subject_id=subject_id)
-        for schema in schemas
+        serialise_schema_metadata(schema, subject_id=subject_id) for schema in schemas
     ]
 
 
