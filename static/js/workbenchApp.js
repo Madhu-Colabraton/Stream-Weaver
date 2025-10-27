@@ -4425,7 +4425,6 @@ const registryState = {
   availableTopics: [],
   topicPartitions: new Map(),
   topicDetailsByTopic: new Map(),
-  subjectFilterText: '',
   clientProperties: {},
   subjectManuallySelected: false,
 };
@@ -4665,7 +4664,7 @@ function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
   }
 }
 
-function populateKafkaPartitionOptionsForTopic(topic, { partitionCount = null } = {}) {
+function populateKafkaPartitionOptionsForTopic(topic) {
   if (!kafkaPartitionInput) {
     return;
   }
@@ -4675,11 +4674,17 @@ function populateKafkaPartitionOptionsForTopic(topic, { partitionCount = null } 
     registryState && registryState.topicPartitions instanceof Map
       ? registryState.topicPartitions
       : null;
-  const resolvedPartitionCount = Number.isInteger(partitionCount)
-    ? partitionCount
-    : topicKey && partitionsMap && partitionsMap.has(topicKey)
-      ? partitionsMap.get(topicKey)
-      : null;
+  const resolvedPartitionCount = (() => {
+    if (!topicKey || !partitionsMap || !partitionsMap.has(topicKey)) {
+      return null;
+    }
+    const rawCount = partitionsMap.get(topicKey);
+    if (Number.isInteger(rawCount)) {
+      return rawCount;
+    }
+    const parsed = Number(rawCount);
+    return Number.isInteger(parsed) ? parsed : null;
+  })();
 
   const previousValue =
     typeof kafkaPartitionInput.value === 'string' ? kafkaPartitionInput.value : '';
@@ -4870,26 +4875,15 @@ if (kafkaTopicInput && typeof kafkaTopicInput.addEventListener === 'function') {
   }
   kafkaTopicInput.addEventListener('change', async () => {
     const nextTopic = getSelectedKafkaTopic();
-    let topicDetail = null;
     try {
-      topicDetail = await updateSubjectsForTopic(nextTopic || '');
+      await updateSubjectsForTopic(nextTopic || '');
     } catch (err) {
       console.error('Failed to prepare subjects for topic:', err);
       const topicLabel = nextTopic ? ` “${nextTopic}”` : '';
       setStatus(`Failed to load topic metadata${topicLabel}.`, 'err');
     }
 
-    const resolvedPartitionCount = (() => {
-      if (topicDetail && topicDetail.partitionCount !== undefined) {
-        const numeric = Number(topicDetail.partitionCount);
-        return Number.isInteger(numeric) ? numeric : null;
-      }
-      return null;
-    })();
-
-    populateKafkaPartitionOptionsForTopic(nextTopic || '', {
-      partitionCount: resolvedPartitionCount,
-    });
+    populateKafkaPartitionOptionsForTopic(nextTopic || '');
     if (isKafkaConsumer) {
       consumerState.awaitingNextRecord = false;
       if (!consumerState.subscribed) {
