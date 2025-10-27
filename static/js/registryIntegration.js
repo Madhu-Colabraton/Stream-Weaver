@@ -997,6 +997,7 @@
       const endpoint = buildUrlWithParams(endpointBase, {
         session: safeRegistryState.sessionId,
       });
+
       const timestamp = new Date();
       const performanceNow =
         typeof performance !== 'undefined' && typeof performance.now === 'function'
@@ -1010,6 +1011,7 @@
         requestContentType: '',
         timestamp,
       };
+
       try {
         const res = await fetch(endpoint, {
           headers: { Accept: 'application/json' },
