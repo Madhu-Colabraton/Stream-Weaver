@@ -153,7 +153,7 @@ def test_build_consumer_config_defaults(schema_catalog):
         consumer_properties=None,
     )
 
-    assert config["group.id"] == "stream-weaver-sub-123"
+    assert config["group.id"] == "stream-weaver-shared"
     assert config["enable.auto.commit"] is False
     assert config["enable.auto.offset.store"] is False
     assert config["auto.offset.reset"] == "latest"
