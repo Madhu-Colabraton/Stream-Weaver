@@ -271,10 +271,7 @@
           };
         } catch (err) {
           console.error('Failed to fetch schema versions:', err);
-          setStatus(
-            `Network error while fetching schema metadata for “${displaySubject}”.`,
-            'err'
-          );
+          setStatus(`Network error while fetching schema metadata for “${displaySubject}”.`, 'err');
           if (typeof recordHttpDebugEntry === 'function') {
             const durationMs = performanceNow
               ? Math.round(Math.max(0, performanceNow() - startMark))
@@ -604,7 +601,7 @@
           ? metadata.schema_id
           : metadata && metadata.id !== undefined
             ? metadata.id
-            : detailFromMetadata?.schemaId ?? detailFromMetadata?.schema_id
+            : (detailFromMetadata?.schemaId ?? detailFromMetadata?.schema_id)
       );
 
       const detailUpdates = [];
