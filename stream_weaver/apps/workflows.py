@@ -335,6 +335,10 @@ class ProducerWorkflow(RegistryWorkflow):
         super().__init__()
         self.kafka_transport = kafka_transport or KAFKA_TRANSPORT
 
+        ensure_startup = getattr(self.kafka_transport, "ensure_startup_producer", None)
+        if callable(ensure_startup):
+            ensure_startup()
+
     def deliver(
         self,
         kind: str,

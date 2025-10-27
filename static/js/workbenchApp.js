@@ -4641,13 +4641,21 @@ function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
     return;
   }
 
-  populateKafkaTopicDatalist([]);
+  const topics = Array.isArray(registryState.availableTopics) ? registryState.availableTopics : [];
+  const hasTopics = topics.length > 0;
+
+  if (!hasTopics) {
+    populateKafkaTopicDatalist([]);
+    resetKafkaPartitionSelect();
+  } else if (clearInput && kafkaPartitionInput) {
+    kafkaPartitionInput.value = '';
+    kafkaPartitionInput.disabled = true;
+    kafkaPartitionInput.setAttribute('aria-disabled', 'true');
+  }
 
   if (kafkaTopicInput.dataset) {
     kafkaTopicInput.dataset.autoTopic = '';
   }
-
-  resetKafkaPartitionSelect();
 
   if (kafkaTopicIsSelect) {
     if (clearInput) {

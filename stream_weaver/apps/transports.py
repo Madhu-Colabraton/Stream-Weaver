@@ -21,6 +21,10 @@ from typing import (
 )
 
 from confluent_kafka import Producer as ConfluentProducer
+from stream_weaver.core.sw_server_core import (
+    TopicsDictionary,
+    get_kafka_client_properties,
+)
 
 from stream_weaver.core.sw_server_core import TopicsDictionary
 
@@ -62,10 +66,15 @@ class KafkaTransport:
         self._producer_lock = threading.RLock()
         self._backend_name: Optional[str] = "confluent-kafka"
         self._load_error: Optional[str] = None
+        self._external_factory_provided = producer_factory is not None
+        self._startup_config_key: Optional[Tuple[Tuple[str, str], ...]] = None
+        self._startup_producer: Any | None = None
+        self._startup_initialised = False
 
         # Surface missing dependencies early so they can be reported in the UI
         # before any Kafka-specific endpoints are exercised.
         self.perform_startup_check()
+        self._initialise_startup_producer()
 
     # ------------------------------------------------------------------
     # Startup helpers
@@ -184,6 +193,57 @@ class KafkaTransport:
         LOGGER.debug("Kafka client properties error during %s", context, exc_info=True)
         return message
 
+    def _initialise_startup_producer(self) -> None:
+        """Attempt to create a producer during initialisation."""
+
+        if self._startup_initialised:
+            return
+
+        self._startup_initialised = True
+
+        if self._external_factory_provided:
+            return
+
+        try:
+            client_properties = get_kafka_client_properties()
+        except Exception:  # pragma: no cover - defensive
+            LOGGER.debug("Failed to read Kafka client properties during startup", exc_info=True)
+            return
+
+        try:
+            config = self._build_producer_config(client_properties)
+        except (TypeError, ValueError, KeyError, AttributeError) as exc:
+            message = self._record_client_property_error(exc, context="startup")
+            raise RuntimeError(message) from exc
+
+        if not config:
+            return
+
+        config_key = tuple(sorted((k, v) for k, v in config.items()))
+        self._startup_config_key = config_key
+
+        try:  # pragma: no cover - import guarded for optional dependency
+            from confluent_kafka import Producer as ConfluentProducer  # type: ignore
+        except ImportError:
+            LOGGER.debug(
+                "confluent-kafka is unavailable; skipping eager producer initialisation"
+            )
+            return
+
+        try:
+            producer = ConfluentProducer(dict(config))
+        except Exception as exc:
+            message = (
+                "Kafka producer initialisation failed during startup: "
+                f"{str(exc).strip() or exc.__class__.__name__}"
+            )
+            self._load_error = message
+            raise RuntimeError(message) from exc
+
+        self._backend_name = "confluent-kafka"
+        self._startup_producer = producer
+        self._producer_cache[config_key] = producer
+
     @staticmethod
     def _parse_jaas_credentials(text: str) -> Tuple[Optional[str], Optional[str]]:
         username: Optional[str] = None
@@ -269,6 +329,9 @@ class KafkaTransport:
     def _get_producer(self, config: Mapping[str, str]) -> Any:
         key = tuple(sorted((k, v) for k, v in config.items()))
         with self._producer_lock:
+            if self._startup_config_key == key and self._startup_producer is not None:
+                return self._startup_producer
+
             producer = self._producer_cache.get(key)
             if producer is not None:
                 return producer
@@ -279,12 +342,74 @@ class KafkaTransport:
             try:
                 producer = self._producer_factory(dict(config))
             except Exception as exc:  # pragma: no cover - defensive
-                self._load_error = str(exc) or exc.__class__.__name__
-                LOGGER.debug("Kafka producer factory failed: %s", exc)
-                raise RuntimeError(f"Failed to create Kafka producer: {exc}") from exc
+                message = (
+                    "Kafka producer initialisation failed during send: "
+                    f"{str(exc).strip() or exc.__class__.__name__}"
+                )
+                self._load_error = message
+                LOGGER.debug("Kafka producer factory failed", exc_info=True)
+                raise RuntimeError(message) from exc
 
             self._producer_cache[key] = producer
             return producer
+
+    def ensure_startup_producer(self) -> None:
+        """Re-run startup initialisation when required."""
+
+        if self._startup_producer is not None or self._external_factory_provided:
+            return
+
+        if not self._startup_initialised:
+            self._initialise_startup_producer()
+
+        if self._startup_producer is None and self._startup_config_key is not None:
+            raise RuntimeError(self._load_error or "Kafka producer unavailable.")
+
+    def _load_default_factory(self) -> Callable[[Mapping[str, Any]], Any] | None:
+        if self._producer_factory is not None:
+            return self._producer_factory
+
+        kafka_error: BaseException | None = None
+        try:  # pragma: no cover - optional dependency
+            from kafka import KafkaProducer as KafkaPythonProducer  # type: ignore
+
+            def factory(config: Mapping[str, Any]) -> Any:
+                self._backend_name = "kafka-python"
+                kwargs = self._translate_for_kafka_python(config)
+                return KafkaPythonProducer(**kwargs)
+
+            self._producer_factory = factory
+            return factory
+        except SyntaxError as exc:  # pragma: no cover - optional dependency
+            self._load_error = _KAFKA_PYTHON_UNAVAILABLE_MESSAGE
+            LOGGER.info(
+                "Kafka transport disabled: no producer backend available (%s)",
+                exc.__class__.__name__,
+            )
+            return None
+        except ImportError as exc:  # pragma: no cover - optional dependency
+            kafka_error = exc
+
+        try:  # pragma: no cover - import guarded for optional dependency
+            from confluent_kafka import Producer as ConfluentProducer  # type: ignore
+
+            def factory(config: Mapping[str, Any]) -> Any:
+                self._backend_name = "confluent-kafka"
+                return ConfluentProducer(dict(config))
+
+            self._producer_factory = factory
+            return factory
+        except (
+            ImportError,
+            SyntaxError,
+        ) as exc:  # pragma: no cover - optional dependency
+            failure = exc if kafka_error is None else kafka_error
+            self._load_error = _KAFKA_PYTHON_UNAVAILABLE_MESSAGE
+            LOGGER.info(
+                "Kafka transport disabled: no producer backend available (%s)",
+                failure.__class__.__name__,
+            )
+            return None
 
     @staticmethod
     def _create_default_producer(config: Mapping[str, Any]) -> Any:
@@ -351,7 +476,20 @@ class KafkaTransport:
             )
             return base_ack
 
-        producer = self._get_producer(config)
+        try:
+            producer = self._get_producer(config)
+        except RuntimeError as exc:
+            base_ack.update({"status": "skipped", "reason": str(exc)})
+            return base_ack
+
+        if producer is None:
+            base_ack.update(
+                {
+                    "status": "skipped",
+                    "reason": self._load_error or "Kafka producer unavailable.",
+                }
+            )
+            return base_ack
 
         headers = self._normalise_headers(record)
         partition_value = self._coerce_partition(partition)

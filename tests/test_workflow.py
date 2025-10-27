@@ -1,9 +1,11 @@
 import base64
+import importlib.machinery
 import io
 import json
 import pathlib
 import struct
 import sys
+import types
 import zipfile
 from typing import Any
 
@@ -11,6 +13,23 @@ import pytest
 import requests
 from fastavro import parse_schema, reader as avro_reader, schemaless_reader
 from fastavro import writer as avro_writer
+
+if "confluent_kafka" not in sys.modules:
+    confluent_stub = types.ModuleType("confluent_kafka")
+    confluent_stub.__spec__ = importlib.machinery.ModuleSpec(
+        "confluent_kafka", loader=None, is_package=True
+    )
+
+    class DummyProducer:
+        def __init__(self, *_args, **_kwargs) -> None:
+            pass
+
+    confluent_stub.Producer = DummyProducer  # type: ignore[attr-defined]
+    sys.modules["confluent_kafka"] = confluent_stub
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from stream_weaver.apps.workflows import ProducerWorkflow
 from stream_weaver.core import (
@@ -20,9 +39,29 @@ from stream_weaver.core import (
     SchemaWorkflow,
 )
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+def test_producer_workflow_invokes_startup_producer() -> None:
+    class StubKafkaTransport:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def ensure_startup_producer(self) -> None:
+            self.calls += 1
+
+    transport = StubKafkaTransport()
+    workflow = ProducerWorkflow(kafka_transport=transport)
+    assert isinstance(workflow, ProducerWorkflow)
+    assert transport.calls == 1
+
+
+def test_producer_workflow_bubbles_startup_errors() -> None:
+    class FailingTransport:
+        def ensure_startup_producer(self) -> None:
+            raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError) as excinfo:
+        ProducerWorkflow(kafka_transport=FailingTransport())
+
+    assert "boom" in str(excinfo.value)
 
 
 def test_workflow_load_and_export_json():
