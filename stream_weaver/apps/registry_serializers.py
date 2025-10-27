@@ -8,8 +8,8 @@ from stream_weaver.core.sw_server_core import (
     SchemasDictionary,
     SubjectsDictionary,
     SubjectsSchemasMap,
-    TopicSubjectsMap,
     TopicsDictionary,
+    TopicSubjectsMap,
 )
 
 
