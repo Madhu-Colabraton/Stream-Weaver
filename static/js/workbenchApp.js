@@ -2188,11 +2188,7 @@ function processConsumerSchemaOnlyAcknowledgement({ payload, eventDetail }) {
   if (kafkaPartitionInput) {
     if (partitionCandidate) {
       populateKafkaPartitionOptionsForTopic(
-        topicCandidate || (kafkaTopicInput && kafkaTopicInput.value) || '',
-        {
-          subject,
-          autoSelect: false,
-        }
+        topicCandidate || (kafkaTopicInput && kafkaTopicInput.value) || ''
       );
       kafkaPartitionInput.value = partitionCandidate;
     } else {
@@ -2718,10 +2714,7 @@ async function renderKafkaConsumerRecord(entry) {
   }
 
   if (partitionCandidate && kafkaPartitionInput) {
-    populateKafkaPartitionOptionsForTopic(topicCandidate || kafkaTopicInput?.value || '', {
-      subject,
-      autoSelect: false,
-    });
+    populateKafkaPartitionOptionsForTopic(topicCandidate || kafkaTopicInput?.value || '');
     kafkaPartitionInput.value = partitionCandidate;
     consumerState.selectedPartition = partitionCandidate;
     consumerState.partitionManuallySelected = false;
@@ -4666,7 +4659,7 @@ function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
   }
 }
 
-function populateKafkaPartitionOptionsForTopic(topic, { subject = '', autoSelect = true } = {}) {
+function populateKafkaPartitionOptionsForTopic(topic, { partitionCount = null } = {}) {
   if (!kafkaPartitionInput) {
     return;
   }
@@ -4676,8 +4669,11 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = '', autoSelect
     registryState && registryState.topicPartitions instanceof Map
       ? registryState.topicPartitions
       : null;
-  const partitionCount =
-    topicKey && partitionsMap && partitionsMap.has(topicKey) ? partitionsMap.get(topicKey) : null;
+  const resolvedPartitionCount = Number.isInteger(partitionCount)
+    ? partitionCount
+    : topicKey && partitionsMap && partitionsMap.has(topicKey)
+      ? partitionsMap.get(topicKey)
+      : null;
 
   const previousValue =
     typeof kafkaPartitionInput.value === 'string' ? kafkaPartitionInput.value : '';
@@ -4700,12 +4696,12 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = '', autoSelect
     }
   };
 
-  if (!topicKey || !Number.isInteger(partitionCount) || partitionCount <= 1) {
+  if (!topicKey || !Number.isInteger(resolvedPartitionCount) || resolvedPartitionCount <= 1) {
     disablePartitionSelect();
     return;
   }
 
-  for (let index = 0; index < partitionCount; index += 1) {
+  for (let index = 0; index < resolvedPartitionCount; index += 1) {
     const opt = document.createElement('option');
     opt.value = String(index);
     opt.textContent = `Partition ${index}`;
@@ -4739,20 +4735,12 @@ function populateKafkaPartitionOptionsForTopic(topic, { subject = '', autoSelect
   }
 }
 
-function refreshKafkaPartitionForTopicInput(options = {}) {
+function refreshKafkaPartitionForTopicInput() {
   if (!kafkaPartitionInput) {
     return;
   }
-  const explicitSubject = typeof options.subject === 'string' ? options.subject.trim() : '';
-  const resolvedSubject =
-    explicitSubject ||
-    (typeof registryState.selectedSubject === 'string' ? registryState.selectedSubject.trim() : '');
   const topicValue = getSelectedKafkaTopic();
-  const allowAutoSelect = !isKafkaConsumer || !consumerState?.partitionManuallySelected;
-  populateKafkaPartitionOptionsForTopic(topicValue, {
-    subject: resolvedSubject,
-    autoSelect: allowAutoSelect,
-  });
+  populateKafkaPartitionOptionsForTopic(topicValue);
 }
 
 function applyKafkaTopicSuggestionForSubject(subject) {
@@ -4836,12 +4824,9 @@ function applyKafkaTopicSuggestionForSubject(subject) {
     if (isKafkaConsumer && consumerState) {
       consumerState.selectedTopic = suggestion;
     }
-    populateKafkaPartitionOptionsForTopic(suggestion, {
-      subject: subjectKey,
-      autoSelect: false,
-    });
+    populateKafkaPartitionOptionsForTopic(suggestion);
     if (isKafkaProducer) {
-      updateSubjectsForTopic(suggestion, { autoSelect: true }).catch((err) => {
+      updateSubjectsForTopic(suggestion).catch((err) => {
         console.error('Failed to prepare subjects for topic:', err);
       });
     }
@@ -4865,16 +4850,16 @@ function applyKafkaTopicSuggestionForSubject(subject) {
     typeof kafkaTopicInput.value === 'string' ? kafkaTopicInput.value.trim() : '';
   if (!currentValue || currentValue === previousAuto || currentValue === suggestion) {
     kafkaTopicInput.value = suggestion;
-    refreshKafkaPartitionForTopicInput({ subject: subjectKey });
+    refreshKafkaPartitionForTopicInput();
     if (isKafkaProducer) {
-      updateSubjectsForTopic(suggestion, { autoSelect: true }).catch((err) => {
+      updateSubjectsForTopic(suggestion).catch((err) => {
         console.error('Failed to prepare subjects for topic:', err);
       });
     }
   } else {
-    refreshKafkaPartitionForTopicInput({ subject: subjectKey });
+    refreshKafkaPartitionForTopicInput();
     if (isKafkaProducer) {
-      updateSubjectsForTopic(suggestion, { autoSelect: true }).catch((err) => {
+      updateSubjectsForTopic(suggestion).catch((err) => {
         console.error('Failed to prepare subjects for topic:', err);
       });
     }
@@ -5012,16 +4997,29 @@ if (kafkaTopicInput && typeof kafkaTopicInput.addEventListener === 'function') {
     });
   }
   kafkaTopicInput.addEventListener('change', async () => {
-    refreshKafkaPartitionForTopicInput();
-    if (isKafkaProducer) {
-      const nextTopic = getSelectedKafkaTopic();
-      updateSubjectsForTopic(nextTopic || '', { autoSelect: true }).catch((err) => {
-        console.error('Failed to prepare subjects for topic:', err);
-      });
+    const nextTopic = getSelectedKafkaTopic();
+    let topicDetail = null;
+    try {
+      topicDetail = await updateSubjectsForTopic(nextTopic || '');
+    } catch (err) {
+      console.error('Failed to prepare subjects for topic:', err);
+      const topicLabel = nextTopic ? ` “${nextTopic}”` : '';
+      setStatus(`Failed to load topic metadata${topicLabel}.`, 'err');
     }
+
+    const resolvedPartitionCount = (() => {
+      if (topicDetail && topicDetail.partitionCount !== undefined) {
+        const numeric = Number(topicDetail.partitionCount);
+        return Number.isInteger(numeric) ? numeric : null;
+      }
+      return null;
+    })();
+
+    populateKafkaPartitionOptionsForTopic(nextTopic || '', {
+      partitionCount: resolvedPartitionCount,
+    });
     if (isKafkaConsumer) {
       consumerState.awaitingNextRecord = false;
-      const nextTopic = getSelectedKafkaTopic();
       if (!consumerState.subscribed) {
         consumerState.selectedTopic = nextTopic;
       }
