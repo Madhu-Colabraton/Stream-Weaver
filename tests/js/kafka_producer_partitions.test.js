@@ -114,7 +114,6 @@ function loadAppSandbox() {
         const init = {};
         if (id === 'kafkaTopic') {
           init.tagName = 'INPUT';
-          init.dataset = { autoTopic: '' };
         }
         if (id === 'kafkaPartition') {
           init.tagName = 'SELECT';
@@ -401,7 +400,6 @@ test('producer retains topic, partition, and key when subject changes', () => {
 
   registryState.selectedSubject = 'orders-value';
   kafkaTopicInput.value = 'orders';
-  kafkaTopicInput.dataset.autoTopic = 'orders';
   kafkaPartitionInput.disabled = false;
   kafkaPartitionInput.appendChild(document.createElement('option'));
   kafkaPartitionInput.value = '2';
@@ -411,7 +409,6 @@ test('producer retains topic, partition, and key when subject changes', () => {
   registrySubject.dispatchEvent('change', { target: registrySubject });
 
   assert.equal(kafkaTopicInput.value, 'orders');
-  assert.equal(kafkaTopicInput.dataset.autoTopic, 'orders');
   assert.equal(kafkaPartitionInput.value, '2');
   assert.equal(kafkaPartitionInput.disabled, false);
   assert.equal(kafkaKeyInput.value, 'key-123');

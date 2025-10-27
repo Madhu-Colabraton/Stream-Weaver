@@ -114,7 +114,6 @@ function loadAppSandbox() {
         const init = {};
         if (id === 'kafkaTopic') {
           init.tagName = 'INPUT';
-          init.dataset = { autoTopic: '' };
         }
         if (id === 'kafkaPartition') {
           init.tagName = 'SELECT';
