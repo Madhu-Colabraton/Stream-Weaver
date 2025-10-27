@@ -20,10 +20,10 @@ from stream_weaver.core.sw_server_core import (
 )
 
 from .json_utils import json_safe_data
-from .topic_bundle import (
-    build_topic_bundle_payload,
+from .registry_serializers import (
     serialise_schema_metadata,
     serialise_subject_entry,
+    serialise_topic_entry,
 )
 from .utils import convert_app_properties_payload
 from .workflows import ProducerWorkflow
@@ -335,7 +335,6 @@ def index():
         "subjects": url_for("kafka_registry_schema_viewer.list_subjects"),
         "versions": subject_versions_endpoint,
         "topics": url_for("kafka_producer.list_topics_catalogue"),
-        "topic_bundle": url_for("kafka_producer.api_topic_bundle"),
         "send": url_for("kafka_producer.api_send"),
         "schema": schema_endpoint,
     }
@@ -350,22 +349,18 @@ def index():
 
 @kafka_producer.route("/api/topics", methods=["GET", "POST"])
 def list_topics_catalogue():
-    bundle = build_topic_bundle_payload()
+    timestamp = datetime.now(timezone.utc).isoformat()
+
+    topics = sorted(
+        TopicsDictionary.get_all(), key=lambda entry: entry.topic_name.lower()
+    )
+
     payload = {
-        "topics": bundle["topics"],
-        "catalog": bundle["catalog"],
-        "topic_partitions": bundle["topic_partitions"],
-        "topic_ids": bundle["topic_ids"],
-        "generated_at": bundle["generated_at"],
+        "generated_at": timestamp,
+        "topics": [serialise_topic_entry(topic) for topic in topics],
     }
 
     return jsonify(payload)
-
-
-@kafka_producer.post("/api/topic-bundle")
-def api_topic_bundle():
-    bundle = build_topic_bundle_payload()
-    return jsonify(topic_bundle=bundle)
 
 
 @kafka_producer.post("/api/app-properties")
