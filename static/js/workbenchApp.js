@@ -595,11 +595,6 @@ function refreshKafkaPreview() {
     session: sessionId,
   };
 
-  const versionSource = CURRENT.metadata?.version ?? registryState.selectedVersion;
-  if (versionSource !== undefined && versionSource !== null && versionSource !== '') {
-    payload.version = versionSource;
-  }
-
   const kafkaOptions = {};
   const topicValue =
     kafkaTopicInput && typeof kafkaTopicInput.value === 'string'
@@ -888,23 +883,6 @@ function buildPayloadForTransport(previewPayload) {
       return '';
     };
 
-    const resolveConsumerVersion = (...values) => {
-      for (const value of values) {
-        if (value === undefined || value === null) {
-          continue;
-        }
-        if (typeof value === 'string') {
-          const trimmed = value.trim();
-          if (!trimmed) {
-            continue;
-          }
-          return trimmed;
-        }
-        return value;
-      }
-      return undefined;
-    };
-
     const subjectCandidate = resolveConsumerString(
       payload.subject,
       previewSchemaMetadata?.subject,
@@ -933,16 +911,6 @@ function buildPayloadForTransport(previewPayload) {
       delete payload.session;
     }
 
-    const versionCandidate = resolveConsumerVersion(
-      payload.version,
-      previewSchemaMetadata?.version,
-      metadata?.version,
-      registryState?.selectedVersion
-    );
-    if (versionCandidate !== undefined) {
-      payload.version = versionCandidate;
-    } else {
-      delete payload.version;
     }
   }
 
@@ -1506,13 +1474,6 @@ function ensureSelectHasOption(selectEl, value) {
   const isRegistrySubjectSelect = selectEl === registrySubjectSelect;
   if (isRegistrySubjectSelect) {
     const trimmedLabel = rawValue.trim();
-    const knownId =
-      registryState && registryState.subjectIdByName instanceof Map
-        ? registryState.subjectIdByName.get(trimmedLabel)
-        : null;
-    if (knownId) {
-      optionValue = String(knownId);
-    }
     optionLabel = trimmedLabel || optionValue;
   }
 
@@ -1658,37 +1619,12 @@ async function ensureConsumerSchemaForMessage(options = {}) {
 
   const schemaPayload = options.schemaPayload || null;
   if (consumerSchemaPayloadHasAst(schemaPayload)) {
-    return { ok: true, reason: 'schema-present' };
+    return { ok: true, reason: 'schema-present', data: schemaPayload };
   }
 
   const schemaIdText = normalizeSchemaIdValue(options.schemaId);
   if (!schemaIdText) {
     return { ok: false, reason: 'missing-schema-id' };
-  }
-
-  if (options.sessionId) {
-    const normalizedSessionId =
-      typeof options.sessionId === 'string' ? options.sessionId.trim() : options.sessionId;
-    if (normalizedSessionId && !registryState.sessionId) {
-      registryState.sessionId = normalizedSessionId;
-    }
-  }
-
-  const currentSchemaId = normalizeSchemaIdValue(
-    CURRENT?.metadata?.schema_id ?? CURRENT?.metadata?.schemaId ?? CURRENT?.metadata?.id
-  );
-  if (
-    currentSchemaId &&
-    currentSchemaId === schemaIdText &&
-    CURRENT &&
-    typeof CURRENT.ast === 'object' &&
-    CURRENT.ast !== null
-  ) {
-    return { ok: true, reason: 'current-schema' };
-  }
-
-  if (options.sessionId && !registryState.sessionId) {
-    registryState.sessionId = options.sessionId;
   }
 
   const schemaLookup = await fetchSchemaById(schemaIdText);
@@ -1703,106 +1639,11 @@ async function ensureConsumerSchemaForMessage(options = {}) {
 
   const lookupPayload =
     schemaLookup.payload && typeof schemaLookup.payload === 'object' ? schemaLookup.payload : null;
-  const lookupMetadata =
-    lookupPayload && typeof lookupPayload.metadata === 'object' ? lookupPayload.metadata : null;
-
-  let subjectCandidate = '';
-  const subjectSources = [
-    schemaLookup.subject,
-    lookupMetadata?.subject,
-    lookupPayload?.subject,
-    options.subject,
-    registryState.selectedSubject,
-  ];
-  for (const candidate of subjectSources) {
-    if (typeof candidate === 'string' && candidate.trim()) {
-      subjectCandidate = candidate.trim();
-      break;
-    }
+  if (!lookupPayload) {
+    return { ok: false, reason: 'schema-payload-unavailable' };
   }
 
-  if (!subjectCandidate) {
-    return { ok: false, reason: 'schema-subject-unresolved' };
-  }
-
-  if (!isRegistryViewer) {
-    /* JUNK-CODE-TO-BE-REVIEWED:start */
-    const metadataResult = await ensureSubjectSchemaMetadata(subjectCandidate);
-    if (!metadataResult || !metadataResult.ok) {
-      return (
-        metadataResult || {
-          ok: false,
-          reason: 'schema-metadata-unavailable',
-        }
-      );
-    }
-    /* JUNK-CODE-TO-BE-REVIEWED:end */
-  }
-
-  let versionDetail = null;
-  if (!isRegistryViewer) {
-    versionDetail = findVersionForSchemaId(schemaIdText, {
-      subject: subjectCandidate,
-    });
-  }
-  if (!versionDetail && schemaLookup.detail) {
-    versionDetail = schemaLookup.detail;
-  }
-
-  let versionToLoad = null;
-  const versionCandidates = [];
-  if (
-    versionDetail &&
-    versionDetail.version !== undefined &&
-    versionDetail.version !== null &&
-    versionDetail.version !== ''
-  ) {
-    versionCandidates.push(versionDetail.version);
-  }
-  versionCandidates.push(
-    schemaLookup.version,
-    lookupPayload?.version,
-    lookupPayload?.schema_version,
-    lookupPayload?.schemaVersion,
-    options.versionHint
-  );
-  for (const candidate of versionCandidates) {
-    if (candidate !== undefined && candidate !== null && candidate !== '') {
-      versionToLoad = candidate;
-      break;
-    }
-  }
-
-  if (
-    (versionToLoad === null || versionToLoad === undefined || versionToLoad === '') &&
-    schemaLookup.version !== undefined &&
-    schemaLookup.version !== null &&
-    schemaLookup.version !== ''
-  ) {
-    versionToLoad = schemaLookup.version;
-  }
-
-  if (versionToLoad === null || versionToLoad === undefined || versionToLoad === '') {
-    return { ok: false, reason: 'schema-version-unresolved' };
-  }
-
-  const versionText = String(versionToLoad);
-
-  if (registrySubjectSelect) {
-    ensureSelectHasOption(registrySubjectSelect, subjectCandidate);
-    registrySubjectSelect.value = subjectCandidate;
-  }
-  registryState.selectedSubject = subjectCandidate;
-  registryState.subjectManuallySelected = false;
-
-  const loadResult = await loadRegistrySubject(subjectCandidate, versionText);
-  if (!loadResult || !loadResult.ok) {
-    return loadResult || { ok: false, reason: 'schema-load-failed' };
-  }
-
-  setRegistrySchemaSelectValue(versionText);
-
-  return { ok: true, reason: 'schema-loaded', data: loadResult.data };
+  return { ok: true, reason: 'schema-fetched', data: lookupPayload };
 }
 
 function resolveConsumerMessageContext(detail, payload) {
@@ -1970,8 +1811,7 @@ async function handleConsumerMessageEvent(event) {
     }
     if (typeof payload.subject === 'string' && payload.subject.trim()) {
       registryState.selectedSubject = payload.subject.trim();
-      registryState.subjectManuallySelected = false;
-    }
+      }
     consumerState.subscribed = true;
     consumerState.awaitingNextRecord = false;
     consumerState.awaitingNextPollMs = CONSUMER_NEXT_AUTO_POLL_DELAY_MS;
@@ -2185,51 +2025,6 @@ function processConsumerSchemaOnlyAcknowledgement({ payload, eventDetail }) {
     return '';
   })();
 
-  const versionCandidate = (() => {
-    const fromPayload =
-      payload && Object.prototype.hasOwnProperty.call(payload, 'version')
-        ? payload.version
-        : undefined;
-    if (fromPayload !== undefined && fromPayload !== null && fromPayload !== '') {
-      return fromPayload;
-    }
-    const fromDetail =
-      detail && Object.prototype.hasOwnProperty.call(detail, 'version')
-        ? detail.version
-        : undefined;
-    if (fromDetail !== undefined && fromDetail !== null && fromDetail !== '') {
-      return fromDetail;
-    }
-    if (
-      metadata &&
-      Object.prototype.hasOwnProperty.call(metadata, 'version') &&
-      metadata.version !== undefined &&
-      metadata.version !== null &&
-      metadata.version !== ''
-    ) {
-      return metadata.version;
-    }
-    if (
-      metadata &&
-      Object.prototype.hasOwnProperty.call(metadata, 'schema_version') &&
-      metadata.schema_version !== undefined &&
-      metadata.schema_version !== null &&
-      metadata.schema_version !== ''
-    ) {
-      return metadata.schema_version;
-    }
-    if (
-      metadata &&
-      Object.prototype.hasOwnProperty.call(metadata, 'schemaVersion') &&
-      metadata.schemaVersion !== undefined &&
-      metadata.schemaVersion !== null &&
-      metadata.schemaVersion !== ''
-    ) {
-      return metadata.schemaVersion;
-    }
-    return undefined;
-  })();
-
   const offsetModeCandidate = (() => {
     if (typeof payload?.offset_mode === 'string') {
       return payload.offset_mode;
@@ -2342,10 +2137,6 @@ function processConsumerSchemaOnlyAcknowledgement({ payload, eventDetail }) {
   if (groupId) {
     metadata.group_id = groupId;
   }
-  if (versionCandidate !== undefined && versionCandidate !== null && versionCandidate !== '') {
-    metadata.version = versionCandidate;
-  }
-
   CURRENT.metadata = { ...metadata };
 
   if (
@@ -2369,21 +2160,6 @@ function processConsumerSchemaOnlyAcknowledgement({ payload, eventDetail }) {
 
   if (subject) {
     registryState.selectedSubject = subject;
-    registryState.subjectManuallySelected = false;
-    if (registrySubjectSelect) {
-      ensureSelectHasOption(registrySubjectSelect, subject);
-      registrySubjectSelect.value = subject;
-    }
-  }
-
-  if (
-    versionCandidate !== undefined &&
-    versionCandidate !== null &&
-    versionCandidate !== '' &&
-    registrySchemaSelect
-  ) {
-    ensureSelectHasOption(registrySchemaSelect, String(versionCandidate));
-    setRegistrySchemaSelectValue(versionCandidate);
   }
 
   if (normalizedOffsetMode && kafkaOffsetModeInput) {
@@ -2719,27 +2495,17 @@ async function renderKafkaConsumerRecord(entry) {
     }
     return activeSession;
   })();
-  let versionValue =
-    metadata.version ??
-    payload.version ??
-    eventDetail.version ??
-    metadata.schema_version ??
-    metadata.schemaVersion ??
-    schemaMetadata?.version;
   const ensureSchemaResult = await ensureConsumerSchemaForMessage({
     schemaPayload,
     schemaId: schemaIdValue,
     subject,
     sessionId,
-    versionHint: versionValue,
   });
 
-  if (ensureSchemaResult && ensureSchemaResult.ok) {
-    const updatedSchema = buildSchemaPayloadFromCurrent();
-    if (updatedSchema) {
-      schemaPayload = updatedSchema;
-      schemaMetadata =
-        updatedSchema && typeof updatedSchema.metadata === 'object' ? updatedSchema.metadata : null;
+  if (ensureSchemaResult && ensureSchemaResult.ok && ensureSchemaResult.data) {
+    schemaPayload = ensureSchemaResult.data;
+    if (ensureSchemaResult.data && typeof ensureSchemaResult.data.metadata === 'object') {
+      schemaMetadata = ensureSchemaResult.data.metadata;
     }
   } else if (!consumerSchemaPayloadHasAst(schemaPayload)) {
     const currentSchemaId = normalizeSchemaIdValue(
@@ -2769,25 +2535,6 @@ async function renderKafkaConsumerRecord(entry) {
   if (!subject && typeof metadata.subject === 'string' && metadata.subject.trim()) {
     subject = metadata.subject.trim();
   }
-  if (
-    (versionValue === undefined || versionValue === null || versionValue === '') &&
-    schemaMetadata &&
-    schemaMetadata.version !== undefined &&
-    schemaMetadata.version !== null &&
-    schemaMetadata.version !== ''
-  ) {
-    versionValue = schemaMetadata.version;
-  }
-  if (
-    (versionValue === undefined || versionValue === null || versionValue === '') &&
-    CURRENT.metadata &&
-    CURRENT.metadata.version !== undefined &&
-    CURRENT.metadata.version !== null &&
-    CURRENT.metadata.version !== ''
-  ) {
-    versionValue = CURRENT.metadata.version;
-  }
-
   if (
     schemaIdValue &&
     !Object.prototype.hasOwnProperty.call(metadata, 'schema_id') &&
@@ -2956,16 +2703,6 @@ async function renderKafkaConsumerRecord(entry) {
 
   if (subject) {
     registryState.selectedSubject = subject;
-    registryState.subjectManuallySelected = false;
-    if (registrySubjectSelect) {
-      ensureSelectHasOption(registrySubjectSelect, subject);
-      registrySubjectSelect.value = subject;
-    }
-  }
-
-  if (versionValue !== undefined && registrySchemaSelect) {
-    ensureSelectHasOption(registrySchemaSelect, String(versionValue));
-    setRegistrySchemaSelectValue(versionValue);
   }
 
   if (kafkaTopicInput && topicCandidate) {
@@ -3046,9 +2783,6 @@ async function renderKafkaConsumerRecord(entry) {
   if (sessionId) {
     CURRENT.metadata.session = sessionId;
   }
-  if (versionValue !== undefined && versionValue !== null && versionValue !== '') {
-    CURRENT.metadata.version = versionValue;
-  }
   if (payloadGroupId) {
     CURRENT.metadata.group_id = payloadGroupId;
   }
@@ -3066,25 +2800,28 @@ async function renderKafkaConsumerRecord(entry) {
   const hasInstance = Boolean(instance && typeof instance === 'object');
   const instanceValueMap = buildPopulatedValueMap(instance);
   const hasPopulatedInstance = instanceValueMap instanceof Map && instanceValueMap.size > 0;
+  const shouldRenderTree = Boolean(registryState.subjectManuallySelected);
 
-  if (hasInstance || hasPopulatedInstance) {
-    const renderOptions = {};
-    if (hasInstance) {
-      renderOptions.disablePrefill = true;
+  if (shouldRenderTree) {
+    if (hasInstance || hasPopulatedInstance) {
+      const renderOptions = {};
+      if (hasInstance) {
+        renderOptions.disablePrefill = true;
+      }
+      if (hasPopulatedInstance) {
+        renderOptions.skipPrefill = true;
+        renderOptions.prefillMode = 'skip';
+      }
+      renderMergedFormTree(renderOptions);
+    } else {
+      // Schema-only acknowledgements (for example "subscribed") should have been
+      // short-circuited by the caller. Keep this guard so future edits do not
+      // accidentally revive auto-prefill when no payload data is present.
+      renderMergedFormTree({
+        skipPrefill: true,
+        prefillMode: 'skip',
+      });
     }
-    if (hasPopulatedInstance) {
-      renderOptions.skipPrefill = true;
-      renderOptions.prefillMode = 'skip';
-    }
-    renderMergedFormTree(renderOptions);
-  } else {
-    // Schema-only acknowledgements (for example "subscribed") should have been
-    // short-circuited by the caller. Keep this guard so future edits do not
-    // accidentally revive auto-prefill when no payload data is present.
-    renderMergedFormTree({
-      skipPrefill: true,
-      prefillMode: 'skip',
-    });
   }
 
   if (hasInstance) {
@@ -4253,10 +3990,6 @@ async function handleConsumerSubscribeEvent(event) {
       return '';
     })();
 
-    if (subscribeSubject) {
-      await ensureSubjectSchemaMetadata(subscribeSubject);
-    }
-
     if (body && typeof body === 'object') {
       const schemaIdCandidate = normalizeSchemaIdValue(
         body.schema_id ?? body.schemaId ?? body.schema?.metadata?.schema_id ?? null
@@ -4690,9 +4423,6 @@ const registryState = {
   lastLoadedFileName: '',
   selectedSubject: '',
   selectedSubjectId: '',
-  selectedVersion: '',
-  availableVersions: [],
-  versionDetails: [],
   subjectByTopic: new Map(),
   topicSubjectsByTopic: new Map(),
   availableTopics: [],
@@ -4701,9 +4431,6 @@ const registryState = {
   subjectFilterText: '',
   clientProperties: {},
   subjectManuallySelected: false,
-  subjectCatalogById: new Map(),
-  subjectIdByName: new Map(),
-  availableSubjectIds: [],
 };
 
 // ---------- Kafka topic & partition helpers ----------
@@ -5312,29 +5039,19 @@ if (kafkaTopicInput && typeof kafkaTopicInput.addEventListener === 'function') {
         consumerState.selectedTopic = nextTopic;
       }
 
-      if (!resolvedSubject) {
-        const inferredSubject = inferRegistrySubjectForTopic(nextTopic);
-        resolvedSubject = inferredSubject || '';
-      }
-
-      if (resolvedSubject) {
-        registryState.selectedSubject = resolvedSubject;
-        registryState.subjectManuallySelected = false;
-        if (registrySubjectSelect) {
-          ensureSelectHasOption(registrySubjectSelect, resolvedSubject);
-          registrySubjectSelect.value = resolvedSubject;
-        }
-      } else if (registryState.subjectManuallySelected) {
+      if (registryState.subjectManuallySelected) {
         if (!registrySubjectMatchesTopic(registryState.selectedSubject, nextTopic)) {
           registryState.selectedSubject = '';
           if (registrySubjectSelect) {
             registrySubjectSelect.value = '';
           }
         }
-        registryState.subjectManuallySelected = false;
       }
     } else if (registryState.subjectManuallySelected) {
-      registryState.subjectManuallySelected = false;
+      registryState.selectedSubject = '';
+      if (registrySubjectSelect) {
+        registrySubjectSelect.value = '';
+      }
     }
 
     syncConsumerControls();
