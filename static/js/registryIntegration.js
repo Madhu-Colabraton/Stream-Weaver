@@ -14,6 +14,24 @@
   const identity = (value) => value;
   const asyncNoop = async () => ({ ok: false });
 
+  const topicsPaneModule =
+    typeof globalTarget.StreamWeaverTopicsPane === 'object' &&
+    globalTarget.StreamWeaverTopicsPane !== null
+      ? globalTarget.StreamWeaverTopicsPane
+      : null;
+
+  const createTopicsPane =
+    topicsPaneModule && typeof topicsPaneModule.createTopicsPane === 'function'
+      ? topicsPaneModule.createTopicsPane
+      : () => ({
+          storeRegistryTopicsFromResponse: noop,
+          applyKafkaTopics: () => ({ ok: false, reason: 'unsupported' }),
+          fetchKafkaTopicCatalogue: async () => ({ ok: false, reason: 'unsupported' }),
+          refreshKafkaTopics: async () => ({ ok: false, reason: 'unsupported' }),
+          fetchTopicDetails: async () => ({ ok: false, reason: 'unsupported' }),
+          updateSubjectsForTopic: async () => null,
+        });
+
   function createRegistryIntegration(options = {}) {
     const {
       apiEndpoints = {},
@@ -67,7 +85,6 @@
       registryState && typeof registryState === 'object' ? registryState : {};
 
     const pendingSubjectVersionRequests = new Map();
-    let inflightTopicSubjectUpdate = null;
 
     if (!(safeRegistryState.subjectByTopic instanceof Map)) {
       safeRegistryState.subjectByTopic = new Map();
@@ -121,6 +138,26 @@
     if (typeof safeRegistryState.selectedSchemaId === 'number') {
       safeRegistryState.selectedSchemaId = String(safeRegistryState.selectedSchemaId);
     }
+
+    const {
+      storeRegistryTopicsFromResponse,
+      applyKafkaTopics,
+      fetchKafkaTopicCatalogue,
+      refreshKafkaTopics,
+      fetchTopicDetails,
+      updateSubjectsForTopic,
+    } = createTopicsPane({
+      safeRegistryState,
+      apiEndpoints,
+      flags: { usesKafkaWorkflow },
+      elements: { registrySubjectSelect },
+      helpers: {
+        populateKafkaTopicDatalist,
+        recordHttpDebugEntry,
+        buildUrlWithParams,
+        populateRegistrySubjects,
+      },
+    });
 
     const initialRegistrySubjectRecords = (() => {
       if (!registrySubjectSelect) return [];
@@ -340,20 +377,6 @@
         ? apiEndpoints.schema.slice(0, -1)
         : apiEndpoints.schema;
       return `${base}/${encodeURIComponent(String(schemaId).trim())}`;
-    }
-
-    function buildTopicDetailsEndpoint(topic) {
-      if (!topic || !apiEndpoints.topicDetails) return '';
-      const template = apiEndpoints.topicDetails;
-      const encoded = encodeURIComponent(topic);
-      if (template.includes('__TOPIC__')) {
-        return template.replace('__TOPIC__', encoded);
-      }
-      if (template.includes('{topic}')) {
-        return template.replace('{topic}', encoded);
-      }
-      const trimmed = template.endsWith('/') ? template.slice(0, -1) : template;
-      return `${trimmed}/${encoded}`;
     }
 
     function normalizeSchemaIdValue(candidate) {
@@ -1586,642 +1609,6 @@
       } catch (err) {
         console.error('Failed to fetch topic metadata:', err);
         return { ok: false, reason: 'network', error: err };
-      }
-    }
-
-    const resolveTopicName = (entry) => {
-      if (!entry) {
-        return '';
-      }
-      if (typeof entry === 'string') {
-        return entry.trim();
-      }
-      if (typeof entry === 'object') {
-        const candidates = ['name', 'topic', 'topic_name', 'topicName'];
-        for (const key of candidates) {
-          if (Object.prototype.hasOwnProperty.call(entry, key)) {
-            const value = entry[key];
-            if (typeof value === 'string' && value.trim()) {
-              return value.trim();
-            }
-          }
-        }
-      }
-      return '';
-    };
-
-    const resolvePartitionCount = (entry) => {
-      if (!entry || typeof entry !== 'object') {
-        return null;
-      }
-      const candidates = ['partitions', 'partition_count', 'partitionCount'];
-      for (const key of candidates) {
-        if (Object.prototype.hasOwnProperty.call(entry, key)) {
-          const rawValue = entry[key];
-          const parsed =
-            typeof rawValue === 'number' && Number.isFinite(rawValue)
-              ? rawValue
-              : Number.parseInt(rawValue, 10);
-          if (Number.isFinite(parsed) && parsed >= 0) {
-            return parsed;
-          }
-        }
-      }
-      return null;
-    };
-
-    function storeRegistryTopicsFromResponse(payload, _options = {}) {
-      if (!usesKafkaWorkflow) return;
-
-      const topicsSource =
-        payload && typeof payload === 'object' && Array.isArray(payload.topics)
-          ? payload.topics
-          : [];
-
-      const entryByTopic = new Map();
-      const partitionCounts =
-        safeRegistryState.topicPartitions instanceof Map
-          ? new Map(safeRegistryState.topicPartitions)
-          : new Map();
-      const detailMap =
-        safeRegistryState.topicDetailsByTopic instanceof Map
-          ? new Map(safeRegistryState.topicDetailsByTopic)
-          : new Map();
-      const topicSubjectsMap =
-        safeRegistryState.topicSubjectsByTopic instanceof Map
-          ? new Map(safeRegistryState.topicSubjectsByTopic)
-          : new Map();
-      const subjectByTopic =
-        safeRegistryState.subjectByTopic instanceof Map
-          ? new Map(safeRegistryState.subjectByTopic)
-          : new Map();
-
-      const ensureEntry = (topicName) => {
-        if (!topicName) {
-          return null;
-        }
-        if (!entryByTopic.has(topicName)) {
-          entryByTopic.set(topicName, { name: topicName });
-        }
-        return entryByTopic.get(topicName);
-      };
-
-      topicsSource.forEach((entry) => {
-        if (!entry) {
-          return;
-        }
-
-        if (typeof entry === 'object') {
-          const copy = { ...entry };
-          const topicName = resolveTopicName(copy);
-          if (!topicName) {
-            return;
-          }
-          copy.name = topicName;
-          const merged = ensureEntry(topicName);
-          if (!merged) {
-            return;
-          }
-          Object.assign(merged, copy);
-          const partitionCount = resolvePartitionCount(copy);
-          if (Number.isFinite(partitionCount)) {
-            partitionCounts.set(topicName, partitionCount);
-          }
-          return;
-        }
-
-        if (typeof entry === 'string') {
-          const topicName = entry.trim();
-          if (topicName) {
-            ensureEntry(topicName);
-          }
-        }
-      });
-
-      const partitionSource =
-        payload &&
-        typeof payload === 'object' &&
-        payload.topic_partitions &&
-        typeof payload.topic_partitions === 'object'
-          ? payload.topic_partitions
-          : null;
-      if (partitionSource) {
-        Object.entries(partitionSource).forEach(([key, value]) => {
-          const topicName = typeof key === 'string' ? key.trim() : '';
-          if (!topicName) {
-            return;
-          }
-          const parsed =
-            typeof value === 'number' && Number.isFinite(value)
-              ? Math.trunc(value)
-              : Number.parseInt(value, 10);
-          if (!Number.isFinite(parsed) || parsed < 0) {
-            return;
-          }
-          partitionCounts.set(topicName, parsed);
-          const merged = ensureEntry(topicName);
-          if (merged) {
-            merged.partitions = parsed;
-          }
-        });
-      }
-
-      const subjectsSource =
-        payload &&
-        typeof payload === 'object' &&
-        payload.topic_subjects &&
-        typeof payload.topic_subjects === 'object'
-          ? payload.topic_subjects
-          : null;
-      if (subjectsSource) {
-        Object.entries(subjectsSource).forEach(([key, entries]) => {
-          const topicName = typeof key === 'string' ? key.trim() : '';
-          if (!topicName) {
-            return;
-          }
-          const records = normalizeTopicSubjectRecords(entries);
-          if (records.length > 0) {
-            topicSubjectsMap.set(topicName, records);
-            const subjectSet = new Set();
-            records.forEach((record) => {
-              const subject =
-                record && typeof record.subject === 'string' ? record.subject.trim() : '';
-              if (subject) {
-                subjectSet.add(subject);
-              }
-            });
-            if (subjectSet.size > 0) {
-              subjectByTopic.set(topicName, subjectSet);
-            } else {
-              subjectByTopic.delete(topicName);
-            }
-            const detail = detailMap.get(topicName) || { topic: topicName };
-            detail.subjects = Array.from(subjectSet).sort((a, b) => a.localeCompare(b));
-            detail.hydrated = true;
-            detailMap.set(topicName, detail);
-          } else {
-            topicSubjectsMap.delete(topicName);
-            subjectByTopic.delete(topicName);
-          }
-          ensureEntry(topicName);
-        });
-      }
-
-      partitionCounts.forEach((count, topicName) => {
-        const detail = detailMap.get(topicName) || { topic: topicName };
-        detail.partitionCount = count;
-        if (Array.isArray(detail.subjects) && detail.subjects.length > 0) {
-          detail.hydrated = true;
-        }
-        detailMap.set(topicName, detail);
-        ensureEntry(topicName);
-      });
-
-      const activeTopics = new Set(entryByTopic.keys());
-
-      partitionCounts.forEach((_, topicName) => {
-        if (!activeTopics.has(topicName)) {
-          partitionCounts.delete(topicName);
-        }
-      });
-      topicSubjectsMap.forEach((_, topicName) => {
-        if (!activeTopics.has(topicName)) {
-          topicSubjectsMap.delete(topicName);
-          subjectByTopic.delete(topicName);
-        }
-      });
-      detailMap.forEach((_, topicName) => {
-        if (!activeTopics.has(topicName)) {
-          detailMap.delete(topicName);
-        }
-      });
-
-      const sanitizedEntries = Array.from(entryByTopic.values());
-
-      safeRegistryState.availableTopics = sanitizedEntries;
-      safeRegistryState.topicPartitions = partitionCounts;
-      safeRegistryState.topicDetailsByTopic = detailMap;
-      safeRegistryState.topicSubjectsByTopic = topicSubjectsMap;
-      safeRegistryState.subjectByTopic = subjectByTopic;
-
-      const topicNames = sanitizedEntries
-        .map((entry) => resolveTopicName(entry))
-        .filter((name) => name.length > 0);
-
-      populateKafkaTopicDatalist(topicNames);
-
-      if (typeof recordHttpDebugEntry === 'function') {
-        recordHttpDebugEntry({
-          method: 'NOTE',
-          url: apiEndpoints.topics || '/kafka-producer/api/topics',
-          requestBody: null,
-          requestContentType: '',
-          responseBody: 'Kafka topics loaded.',
-          responseContentType: 'text/plain',
-          ok: true,
-          status: null,
-          statusText: '',
-          timestamp: new Date(),
-        });
-      }
-    }
-
-    function applyKafkaTopics(payload, options = {}) {
-      if (!usesKafkaWorkflow) {
-        return { ok: false, reason: 'unsupported' };
-      }
-
-      storeRegistryTopicsFromResponse(payload, options);
-      return { ok: true, data: payload };
-    }
-
-    async function fetchKafkaTopicCatalogue({ propertiesText: overrideProperties } = {}) {
-      if (!usesKafkaWorkflow) {
-        return { ok: false, reason: 'unsupported' };
-      }
-
-      if (!apiEndpoints.topics) {
-        return { ok: false, reason: 'missing-endpoint' };
-      }
-
-      const candidateText =
-        typeof overrideProperties === 'string' && overrideProperties.trim()
-          ? overrideProperties.trim()
-          : '';
-
-      const requestInit = {
-        method: candidateText ? 'POST' : 'GET',
-        headers: { Accept: 'application/json' },
-      };
-
-      if (candidateText) {
-        requestInit.headers['Content-Type'] = 'application/json';
-        requestInit.body = JSON.stringify({ properties: candidateText });
-      }
-
-      try {
-        const res = await fetch(apiEndpoints.topics, requestInit);
-
-        let responseText = '';
-        try {
-          responseText = await res.text();
-        } catch (err) {
-          console.error('Failed to read Kafka topics response body:', err);
-          return { ok: false, reason: 'read-error', error: err };
-        }
-
-        let payload = {};
-        const trimmed = typeof responseText === 'string' ? responseText.trim() : '';
-        if (trimmed) {
-          try {
-            payload = JSON.parse(trimmed);
-          } catch (err) {
-            console.error('Failed to parse Kafka topics response JSON:', err);
-            console.error('Kafka topics response text:', responseText);
-            return { ok: false, reason: 'invalid-json', error: err };
-          }
-        }
-
-        if (!res.ok) {
-          const message =
-            payload && typeof payload === 'object' && payload.error
-              ? payload.error
-              : 'Failed to load Kafka topics.';
-          console.error(message);
-          return { ok: false, reason: 'http', status: res.status, message };
-        }
-
-        if (!payload || typeof payload !== 'object') {
-          return { ok: false, reason: 'invalid-payload' };
-        }
-
-        return { ok: true, data: payload };
-      } catch (err) {
-        console.error('Failed to fetch Kafka topics:', err);
-        return { ok: false, reason: 'network', error: err };
-      }
-    }
-
-    async function refreshKafkaTopics(options = {}) {
-      if (!usesKafkaWorkflow) {
-        return { ok: false, reason: 'unsupported' };
-      }
-
-      const force = options && options.force === true;
-
-      const existingTopics = Array.isArray(safeRegistryState.availableTopics)
-        ? safeRegistryState.availableTopics
-        : [];
-
-      if (!force && existingTopics.length > 0) {
-        const topicNames = existingTopics
-          .map((entry) => resolveTopicName(entry))
-          .filter((name) => name.length > 0);
-        populateKafkaTopicDatalist(topicNames);
-        return { ok: true, data: { topics: existingTopics } };
-      }
-
-      let payload = null;
-
-      const catalogue = await fetchKafkaTopicCatalogue(options);
-      if (catalogue?.ok && catalogue.data) {
-        payload = catalogue.data;
-      } else if (catalogue) {
-        return catalogue;
-      }
-
-      if (!payload) {
-        return { ok: false, reason: 'no-topics' };
-      }
-
-      storeRegistryTopicsFromResponse(payload);
-      return { ok: true, data: payload };
-    }
-
-    async function fetchTopicDetails(topic, { force = false } = {}) {
-      if (!usesKafkaWorkflow || !apiEndpoints.topicDetails) {
-        return { ok: false, reason: 'unsupported' };
-      }
-
-      const topicKey = typeof topic === 'string' ? topic.trim() : '';
-      if (!topicKey) {
-        return { ok: false, reason: 'missing-topic' };
-      }
-
-      const detailMap =
-        safeRegistryState.topicDetailsByTopic instanceof Map
-          ? safeRegistryState.topicDetailsByTopic
-          : new Map();
-      const existing = detailMap.get(topicKey);
-      if (existing && existing.hydrated && !force) {
-        return { ok: true, data: existing };
-      }
-
-      const endpoint = buildTopicDetailsEndpoint(topicKey);
-      if (!endpoint) {
-        return { ok: false, reason: 'missing-endpoint' };
-      }
-
-      const url = buildUrlWithParams(endpoint, {
-        session: safeRegistryState.sessionId,
-      });
-
-      try {
-        const res = await fetch(url, {
-          headers: { Accept: 'application/json' },
-        });
-        let payload = null;
-        try {
-          payload = await res.json();
-        } catch (err) {
-          console.error('Failed to parse topic details response JSON:', err);
-          return { ok: false, error: err };
-        }
-
-        if (!res.ok) {
-          const message =
-            payload && typeof payload === 'object' && payload.error
-              ? payload.error
-              : 'Failed to load topic details.';
-          console.error(message);
-          return { ok: false, error: message };
-        }
-
-        const subjects = Array.isArray(payload.subjects)
-          ? payload.subjects
-              .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
-              .filter((entry) => entry.length > 0)
-          : [];
-        const resolvedPartitionCount = (() => {
-          const raw =
-            payload.partition_count !== undefined && payload.partition_count !== null
-              ? payload.partition_count
-              : payload.partitionCount;
-          if (typeof raw === 'number' && Number.isFinite(raw)) {
-            return Math.trunc(raw);
-          }
-          if (raw !== undefined && raw !== null) {
-            const parsed = Number.parseInt(raw, 10);
-            if (Number.isFinite(parsed)) {
-              return parsed;
-            }
-          }
-          return null;
-        })();
-
-        const detail = {
-          topic: topicKey,
-          subjects,
-          partitionCount: resolvedPartitionCount,
-          hydrated: true,
-        };
-
-        if (resolvedPartitionCount !== null) {
-          const partitionsMap =
-            safeRegistryState.topicPartitions instanceof Map
-              ? safeRegistryState.topicPartitions
-              : new Map();
-          partitionsMap.set(topicKey, resolvedPartitionCount);
-          safeRegistryState.topicPartitions = partitionsMap;
-        }
-
-        if (safeRegistryState.subjectByTopic instanceof Map) {
-          if (subjects.length > 0) {
-            safeRegistryState.subjectByTopic.set(topicKey, new Set(subjects));
-          } else {
-            safeRegistryState.subjectByTopic.delete(topicKey);
-          }
-        }
-
-        detailMap.set(topicKey, detail);
-        safeRegistryState.topicDetailsByTopic = detailMap;
-
-        return { ok: true, data: detail };
-      } catch (err) {
-        console.error('Failed to fetch topic details:', err);
-        return { ok: false, error: err };
-      }
-    }
-
-    async function updateSubjectsForTopic(topic) {
-      if (!usesKafkaWorkflow || !registrySubjectSelect) {
-        return null;
-      }
-
-      const topicKey = typeof topic === 'string' ? topic.trim() : '';
-
-      if (
-        topicKey &&
-        inflightTopicSubjectUpdate &&
-        inflightTopicSubjectUpdate.topic === topicKey &&
-        inflightTopicSubjectUpdate.promise
-      ) {
-        return inflightTopicSubjectUpdate.promise;
-      }
-
-      if (!topicKey) {
-        inflightTopicSubjectUpdate = null;
-        const fallbackSubjects = Array.isArray(safeRegistryState.availableSubjects)
-          ? safeRegistryState.availableSubjects.slice()
-          : [];
-        populateRegistrySubjects(fallbackSubjects, { allowWhenInactive: true });
-        return null;
-      }
-
-      const prepareCachedDetail = () => {
-        const detailMap =
-          safeRegistryState.topicDetailsByTopic instanceof Map
-            ? new Map(safeRegistryState.topicDetailsByTopic)
-            : new Map();
-        const existingDetail = detailMap.get(topicKey);
-        const cachedSubjects = [];
-        if (existingDetail && Array.isArray(existingDetail.subjects)) {
-          existingDetail.subjects.forEach((entry) => {
-            if (typeof entry === 'string') {
-              const trimmed = entry.trim();
-              if (trimmed) {
-                cachedSubjects.push(trimmed);
-              }
-            }
-          });
-        }
-        if (
-          safeRegistryState.topicSubjectsByTopic instanceof Map &&
-          safeRegistryState.topicSubjectsByTopic.has(topicKey)
-        ) {
-          const records = safeRegistryState.topicSubjectsByTopic.get(topicKey) || [];
-          records.forEach((record) => {
-            if (!record) return;
-            if (typeof record === 'string') {
-              const trimmed = record.trim();
-              if (trimmed) {
-                cachedSubjects.push(trimmed);
-              }
-              return;
-            }
-            if (typeof record === 'object') {
-              const subject =
-                typeof record.subject === 'string'
-                  ? record.subject.trim()
-                  : typeof record.name === 'string'
-                    ? record.name.trim()
-                    : '';
-              if (subject) {
-                cachedSubjects.push(subject);
-              }
-            }
-          });
-        }
-        const uniqueSubjects = Array.from(new Set(cachedSubjects)).filter(
-          (entry) => entry.length > 0
-        );
-        if (uniqueSubjects.length === 0) {
-          return null;
-        }
-        uniqueSubjects.sort((a, b) => a.localeCompare(b));
-        const partitionsMap =
-          safeRegistryState.topicPartitions instanceof Map
-            ? safeRegistryState.topicPartitions
-            : null;
-        let partitionCount = null;
-        if (partitionsMap && partitionsMap.has(topicKey)) {
-          const raw = partitionsMap.get(topicKey);
-          if (Number.isInteger(raw)) {
-            partitionCount = raw;
-          } else {
-            const parsed = Number(raw);
-            if (Number.isInteger(parsed)) {
-              partitionCount = parsed;
-            }
-          }
-        }
-        const detail = {
-          ...(existingDetail || {}),
-          topic: topicKey,
-          subjects: uniqueSubjects,
-          partitionCount,
-          hydrated: true,
-        };
-        detailMap.set(topicKey, detail);
-        safeRegistryState.topicDetailsByTopic = detailMap;
-        populateRegistrySubjects(uniqueSubjects, { allowWhenInactive: true });
-        if (safeRegistryState.subjectByTopic instanceof Map) {
-          safeRegistryState.subjectByTopic.set(topicKey, new Set(uniqueSubjects));
-        }
-        return detail;
-      };
-
-      const cachedDetail = prepareCachedDetail();
-      if (cachedDetail) {
-        inflightTopicSubjectUpdate = null;
-        return cachedDetail;
-      }
-
-      if (!apiEndpoints.topicDetails) {
-        const fallbackSubjects = Array.isArray(safeRegistryState.availableSubjects)
-          ? safeRegistryState.availableSubjects.slice()
-          : [];
-        populateRegistrySubjects(fallbackSubjects, { allowWhenInactive: true });
-        return null;
-      }
-
-      const updatePromise = (async () => {
-        const outcome = await fetchTopicDetails(topicKey, { force: true });
-        if (!outcome || !outcome.ok || !outcome.data) {
-          if (
-            outcome &&
-            ['unsupported', 'missing-endpoint', 'missing-topic'].includes(outcome.reason)
-          ) {
-            populateRegistrySubjects([], { allowWhenInactive: true });
-            return null;
-          }
-          populateRegistrySubjects([], { allowWhenInactive: true });
-          const error =
-            outcome && outcome.error
-              ? outcome.error instanceof Error
-                ? outcome.error
-                : new Error(String(outcome.error))
-              : new Error('Failed to load topic details.');
-          throw error;
-        }
-
-        const detail = outcome.data || { subjects: [] };
-        const subjectList = Array.isArray(detail.subjects)
-          ? detail.subjects
-              .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
-              .filter((entry) => entry.length > 0)
-              .sort((a, b) => a.localeCompare(b))
-          : [];
-
-        const normalizedDetail = { ...detail, subjects: subjectList, hydrated: true };
-        const detailMap =
-          safeRegistryState.topicDetailsByTopic instanceof Map
-            ? new Map(safeRegistryState.topicDetailsByTopic)
-            : new Map();
-        detailMap.set(topicKey, normalizedDetail);
-        safeRegistryState.topicDetailsByTopic = detailMap;
-
-        if (safeRegistryState.subjectByTopic instanceof Map) {
-          if (subjectList.length > 0) {
-            safeRegistryState.subjectByTopic.set(topicKey, new Set(subjectList));
-          } else {
-            safeRegistryState.subjectByTopic.delete(topicKey);
-          }
-        }
-
-        populateRegistrySubjects(subjectList, { allowWhenInactive: true });
-
-        return normalizedDetail;
-      })();
-
-      inflightTopicSubjectUpdate = { topic: topicKey, promise: updatePromise };
-
-      try {
-        return await updatePromise;
-      } finally {
-        if (inflightTopicSubjectUpdate?.promise === updatePromise) {
-          inflightTopicSubjectUpdate = null;
-        }
       }
     }
 
