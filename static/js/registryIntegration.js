@@ -981,23 +981,6 @@
         }
         return subjectId;
       })();
-      const requestKey = (() => {
-        if (subjectId) {
-          return subjectId;
-        }
-        if (providedLabel) {
-          return providedLabel;
-        }
-        if (typeof subject === 'string' && subject.trim()) {
-          return subject.trim();
-        }
-        return '';
-      })();
-
-      if (requestKey && pendingSubjectVersionRequests.has(requestKey)) {
-        return pendingSubjectVersionRequests.get(requestKey);
-      }
-
       const performFetch = async () => {
         let endpointBase = '';
         if (isKafkaProducer && apiEndpoints.subjectSchemas) {
@@ -1138,17 +1121,7 @@
         }
       };
 
-      const requestPromise = performFetch();
-      if (requestKey) {
-        pendingSubjectVersionRequests.set(requestKey, requestPromise);
-      }
-      try {
-        return await requestPromise;
-      } finally {
-        if (requestKey && pendingSubjectVersionRequests.get(requestKey) === requestPromise) {
-          pendingSubjectVersionRequests.delete(requestKey);
-        }
-      }
+      return performFetch();
     }
 
     async function fetchSchemaById(schemaId) {
