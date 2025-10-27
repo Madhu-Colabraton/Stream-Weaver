@@ -21,12 +21,11 @@ from typing import (
 )
 
 from confluent_kafka import Producer as ConfluentProducer
+
 from stream_weaver.core.sw_server_core import (
     TopicsDictionary,
     get_kafka_client_properties,
 )
-
-from stream_weaver.core.sw_server_core import TopicsDictionary
 
 LOGGER = logging.getLogger(__name__)
 
@@ -207,7 +206,9 @@ class KafkaTransport:
         try:
             client_properties = get_kafka_client_properties()
         except Exception:  # pragma: no cover - defensive
-            LOGGER.debug("Failed to read Kafka client properties during startup", exc_info=True)
+            LOGGER.debug(
+                "Failed to read Kafka client properties during startup", exc_info=True
+            )
             return
 
         try:
