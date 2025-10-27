@@ -52,7 +52,6 @@
       buildUrlWithParams = () => '',
       clearUI = noop,
       resetKafkaTopicSuggestions = noop,
-      applyKafkaTopicSuggestionForSubject = noop,
       syncConsumerControls = noop,
       populateKafkaTopicDatalist = noop,
       clearConsumerNextAutoPollTimer = noop,
@@ -966,7 +965,7 @@
           ok: false,
           versions: [],
           details: [],
-          error: 'Select a subject to list versions.',
+          error: 'Select a subject to view schemas.',
         };
       }
       const displaySubject = (() => {
@@ -2329,7 +2328,7 @@
             );
           } else {
             setStatus(
-              `Connected to ${label}${clientLabel}. Select a subject to load its schema.`,
+              `Connected to ${label}${clientLabel}. Select a subject to view schemas.`,
               'ok'
             );
           }
@@ -2337,7 +2336,7 @@
           setStatus(
             isKafkaConsumer
               ? 'Connected. Select a topic to subscribe when ready.'
-              : 'Connected. Select a subject to load its schema.',
+              : 'Connected. Select a subject to view schemas.',
             'ok'
           );
         }
@@ -2525,13 +2524,9 @@
       if (usesKafkaWorkflow) {
         if (uniqueRecords.length === 0) {
           resetKafkaTopicSuggestions({ clearInput: true });
-          if (isKafkaProducer) {
-            applyKafkaTopicSuggestionForSubject('');
-          } else if (isKafkaConsumer) {
+          if (isKafkaConsumer) {
             syncConsumerControls();
           }
-        } else if (isKafkaProducer) {
-          applyKafkaTopicSuggestionForSubject(safeRegistryState.selectedSubject);
         } else if (isKafkaConsumer) {
           syncConsumerControls();
         }
@@ -2668,7 +2663,7 @@
       if (!subjectId && !normalizedSubject && !providedSubjectName) {
         clearUI();
         if (!CURRENT?.kind) {
-          setStatus('Select a subject to load its schema.', 'info');
+          setStatus('Select a subject to view schemas.', 'info');
         }
         resetRegistrySchemaSelect();
         safeRegistryState.selectedSubject = '';
@@ -2875,10 +2870,6 @@
             typeof safeRegistryState.selectedSubjectId === 'string'
               ? safeRegistryState.selectedSubjectId.trim()
               : '';
-          const previousSubjectName =
-            typeof safeRegistryState.selectedSubject === 'string'
-              ? safeRegistryState.selectedSubject.trim()
-              : '';
           const subjectId = event.target?.value ? event.target.value.trim() : '';
           const selectedOption =
             event.target?.selectedOptions && event.target.selectedOptions.length > 0
@@ -2902,40 +2893,21 @@
           safeRegistryState.selectedVersion = '';
           safeRegistryState.subjectManuallySelected = Boolean(subjectId);
 
-          if (isKafkaProducer) {
-            if (subjectId !== previousSubjectId) {
-              if (kafkaTopicInput) {
-                kafkaTopicInput.value = '';
-                if (kafkaTopicInput.dataset) {
-                  kafkaTopicInput.dataset.autoTopic = '';
-                }
-              }
-              if (kafkaPartitionInput) {
-                resetKafkaPartitionSelect();
-              }
-              if (kafkaKeyInput) {
-                kafkaKeyInput.value = '';
-              }
-            }
-            applyKafkaTopicSuggestionForSubject(subjectName || previousSubjectName || subjectId);
-          }
           if (isKafkaConsumer && subjectId && consumerState) {
             consumerState.partitionManuallySelected = false;
           }
           if (!subjectId) {
             clearUI();
             resetRegistrySchemaSelect();
-            if (!CURRENT?.kind) {
-              setStatus('Select a subject to load its schema.', 'info');
-            }
+            setStatus('Select a subject to view schemas.', 'info');
             return;
           }
 
           clearUI();
-          resetRegistrySchemaSelect('Loading schema versions…');
+          resetRegistrySchemaSelect('Loading schema list…');
           const subjectLabel = subjectName || subjectId;
           safeRegistryState.selectedSubjectLabel = subjectLabel;
-          setStatus(`Loading schema versions for “${subjectLabel}”…`, 'info');
+          setStatus(`Loading schema list for “${subjectLabel}”…`, 'info');
 
           const result = await fetchRegistrySubjectVersions(subjectId, {
             subjectId,
@@ -2947,6 +2919,7 @@
                 ? result.error.trim()
                 : '') || `Failed to load schemas for “${subjectLabel}”.`;
             resetRegistrySchemaSelect();
+            setStatus(errorMessage, 'err');
             return;
           }
 
@@ -2961,6 +2934,7 @@
 
           const selectedSchemaId = normalizeSchemaIdValue(registrySchemaSelect.value);
           if (!selectedSchemaId) {
+            setStatus('Select a schema to load its details.', 'info');
             return;
           }
 
@@ -2989,18 +2963,6 @@
           if (!schemaValue) {
             return;
           }
-          if (!safeRegistryState.selectedSubjectId && !safeRegistryState.selectedSubject) {
-            setStatus('Select a subject to load its schema.', 'err');
-            return;
-          }
-          if (
-            schemaValue === safeRegistryState.selectedSchemaId &&
-            CURRENT?.metadata &&
-            normalizeSchemaIdValue(CURRENT.metadata.schema_id ?? CURRENT.metadata.id) ===
-              schemaValue
-          ) {
-            return;
-          }
           safeRegistryState.selectedSchemaId = schemaValue;
           const schemaDetail =
             safeRegistryState.schemasById instanceof Map
@@ -3011,20 +2973,22 @@
           } else {
             safeRegistryState.selectedVersion = '';
           }
-          await loadRegistrySubject(
-            safeRegistryState.selectedSubjectId || safeRegistryState.selectedSubject,
-            schemaValue,
-            {
-              subjectId: safeRegistryState.selectedSubjectId,
-              subjectName: safeRegistryState.selectedSubject,
-              subjectLabel:
-                safeRegistryState.selectedSubjectLabel ||
-                safeRegistryState.selectedSubject ||
-                safeRegistryState.selectedSubjectId,
-              schemaId: schemaValue,
-              schemaDetail,
-            }
-          );
+          const subjectKey =
+            safeRegistryState.selectedSubjectId || safeRegistryState.selectedSubject;
+          if (!subjectKey) {
+            setStatus('Select a subject to view schemas.', 'info');
+            return;
+          }
+          await loadRegistrySubject(subjectKey, schemaValue, {
+            subjectId: safeRegistryState.selectedSubjectId,
+            subjectName: safeRegistryState.selectedSubject,
+            subjectLabel:
+              safeRegistryState.selectedSubjectLabel ||
+              safeRegistryState.selectedSubject ||
+              safeRegistryState.selectedSubjectId,
+            schemaId: schemaValue,
+            schemaDetail,
+          });
         });
       }
 
