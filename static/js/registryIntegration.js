@@ -2112,7 +2112,9 @@
             }
           });
         }
-        const uniqueSubjects = Array.from(new Set(cachedSubjects)).filter((entry) => entry.length > 0);
+        const uniqueSubjects = Array.from(new Set(cachedSubjects)).filter(
+          (entry) => entry.length > 0
+        );
         if (uniqueSubjects.length === 0) {
           return null;
         }
@@ -2166,7 +2168,10 @@
       const updatePromise = (async () => {
         const outcome = await fetchTopicDetails(topicKey, { force: true });
         if (!outcome || !outcome.ok || !outcome.data) {
-          if (outcome && ['unsupported', 'missing-endpoint', 'missing-topic'].includes(outcome.reason)) {
+          if (
+            outcome &&
+            ['unsupported', 'missing-endpoint', 'missing-topic'].includes(outcome.reason)
+          ) {
             populateRegistrySubjects([], { allowWhenInactive: true });
             return null;
           }
