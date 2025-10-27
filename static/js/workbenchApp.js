@@ -4635,43 +4635,24 @@ function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
     return;
   }
 
-  if (registryState && typeof registryState === 'object') {
-    if (Array.isArray(registryState.availableTopics)) {
-      registryState.availableTopics = [];
-    }
-    if (registryState.subjectByTopic instanceof Map) {
-      registryState.subjectByTopic.clear();
-    } else {
-      registryState.subjectByTopic = new Map();
-    }
-    if (registryState.topicPartitions instanceof Map) {
-      registryState.topicPartitions.clear();
-    } else {
-      registryState.topicPartitions = new Map();
-    }
-    if (registryState.topicDetailsByTopic instanceof Map) {
-      registryState.topicDetailsByTopic.clear();
-    } else {
-      registryState.topicDetailsByTopic = new Map();
-    }
-  }
+  populateKafkaTopicDatalist([]);
 
-  if (kafkaTopicIsSelect) {
-    populateKafkaTopicDatalist([]);
-    if (isKafkaConsumer && consumerState) {
-      consumerState.selectedTopic = '';
-    }
-    resetKafkaPartitionSelect();
-    return;
-  }
-
-  if (kafkaTopicList) {
-    kafkaTopicList.innerHTML = '';
-  }
   if (kafkaTopicInput.dataset) {
     kafkaTopicInput.dataset.autoTopic = '';
   }
+
   resetKafkaPartitionSelect();
+
+  if (kafkaTopicIsSelect) {
+    if (clearInput) {
+      kafkaTopicInput.value = '';
+    }
+    if (isKafkaConsumer && consumerState) {
+      consumerState.selectedTopic = '';
+    }
+    return;
+  }
+
   if (clearInput) {
     kafkaTopicInput.value = '';
   }
@@ -6415,7 +6396,7 @@ async function handleLoadResponse(res) {
     );
 
     if (shouldRefreshTopics) {
-      const outcome = await refreshKafkaTopics({ resetTopics: false });
+      const outcome = await refreshKafkaTopics();
       if (!outcome || !outcome.ok) {
         console.warn('Kafka topic bundle was not available for refresh.');
       }
