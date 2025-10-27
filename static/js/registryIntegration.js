@@ -68,6 +68,8 @@
     const safeRegistryState =
       registryState && typeof registryState === 'object' ? registryState : {};
 
+    const pendingSubjectVersionRequests = new Map();
+
     if (!(safeRegistryState.subjectByTopic instanceof Map)) {
       safeRegistryState.subjectByTopic = new Map();
     }
@@ -92,9 +94,6 @@
     }
     if (!(safeRegistryState.schemasById instanceof Map)) {
       safeRegistryState.schemasById = new Map();
-    }
-    if (!(safeRegistryState.pendingSubjectVersionRequests instanceof Map)) {
-      safeRegistryState.pendingSubjectVersionRequests = new Map();
     }
     if (!Array.isArray(safeRegistryState.availableSchemaIds)) {
       safeRegistryState.availableSchemaIds = [];
@@ -995,13 +994,8 @@
         return '';
       })();
 
-      let pendingRequests = safeRegistryState.pendingSubjectVersionRequests;
-      if (!(pendingRequests instanceof Map)) {
-        pendingRequests = new Map();
-        safeRegistryState.pendingSubjectVersionRequests = pendingRequests;
-      }
-      if (requestKey && pendingRequests.has(requestKey)) {
-        return pendingRequests.get(requestKey);
+      if (requestKey && pendingSubjectVersionRequests.has(requestKey)) {
+        return pendingSubjectVersionRequests.get(requestKey);
       }
 
       const performFetch = async () => {
@@ -1146,13 +1140,16 @@
 
       const requestPromise = performFetch();
       if (requestKey) {
-        pendingRequests.set(requestKey, requestPromise);
+        pendingSubjectVersionRequests.set(requestKey, requestPromise);
       }
       try {
         return await requestPromise;
       } finally {
-        if (requestKey && pendingRequests.get(requestKey) === requestPromise) {
-          pendingRequests.delete(requestKey);
+        if (
+          requestKey &&
+          pendingSubjectVersionRequests.get(requestKey) === requestPromise
+        ) {
+          pendingSubjectVersionRequests.delete(requestKey);
         }
       }
     }
@@ -1445,6 +1442,7 @@
     function resetRegistryWorkflow({ keepProperties = false } = {}) {
       safeRegistryState.sessionId = null;
       safeRegistryState.sessionMeta = null;
+      pendingSubjectVersionRequests.clear();
       if (!keepProperties) {
         safeRegistryState.propertiesText = null;
         safeRegistryState.lastLoadedFileName = '';
