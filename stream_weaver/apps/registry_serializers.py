@@ -12,6 +12,7 @@ from stream_weaver.core.sw_server_core import (
     TopicSubjectsMap,
 )
 
+
 def serialise_topic_entry() -> List[Dict[str, Any]]:
     topics = TopicsDictionary.get_all()
     return [{
