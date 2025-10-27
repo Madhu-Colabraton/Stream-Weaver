@@ -1725,25 +1725,43 @@ async function ensureConsumerSchemaForMessage(options = {}) {
     return { ok: false, reason: 'schema-subject-unresolved' };
   }
 
-  if (!isRegistryViewer) {
-    /* JUNK-CODE-TO-BE-REVIEWED:start */
-    const metadataResult = await ensureSubjectSchemaMetadata(subjectCandidate);
-    if (!metadataResult || !metadataResult.ok) {
-      return (
-        metadataResult || {
-          ok: false,
-          reason: 'schema-metadata-unavailable',
-        }
-      );
-    }
-    /* JUNK-CODE-TO-BE-REVIEWED:end */
-  }
-
   let versionDetail = null;
   if (!isRegistryViewer) {
     versionDetail = findVersionForSchemaId(schemaIdText, {
       subject: subjectCandidate,
     });
+    if (!versionDetail) {
+      /* JUNK-CODE-TO-BE-REVIEWED:start */
+      const metadataResult = await ensureSubjectSchemaMetadata(subjectCandidate);
+      if (!metadataResult || !metadataResult.ok) {
+        return (
+          metadataResult || {
+            ok: false,
+            reason: 'schema-metadata-unavailable',
+          }
+        );
+      }
+      if (Array.isArray(metadataResult.details)) {
+        for (const detail of metadataResult.details) {
+          if (!detail || typeof detail !== 'object') {
+            continue;
+          }
+          const detailId = normalizeSchemaIdValue(
+            detail.schemaId ?? detail.schema_id ?? detail.id
+          );
+          if (detailId && detailId === schemaIdText) {
+            versionDetail = detail;
+            break;
+          }
+        }
+      }
+      if (!versionDetail) {
+        versionDetail = findVersionForSchemaId(schemaIdText, {
+          subject: subjectCandidate,
+        });
+      }
+      /* JUNK-CODE-TO-BE-REVIEWED:end */
+    }
   }
   if (!versionDetail && schemaLookup.detail) {
     versionDetail = schemaLookup.detail;
