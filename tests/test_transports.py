@@ -1,4 +1,3 @@
-import importlib.util
 import sys
 import types
 from pathlib import Path
@@ -6,88 +5,69 @@ from typing import Any, Dict
 
 import pytest
 
-MODULE_NAME = "stream_weaver.apps.transports"
 BASE_DIR = Path(__file__).resolve().parents[1]
-MODULE_PATH = BASE_DIR / "stream_weaver" / "apps" / "transports.py"
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
 
-if "stream_weaver" not in sys.modules:
-    stream_weaver_pkg = types.ModuleType("stream_weaver")
-    # type: ignore[attr-defined]
-    stream_weaver_pkg.__path__ = [str(BASE_DIR / "stream_weaver")]
-    sys.modules["stream_weaver"] = stream_weaver_pkg
+_ORIGINAL_CONFLUENT = sys.modules.get("confluent_kafka")
+_ORIGINAL_CONFLUENT_ADMIN = sys.modules.get("confluent_kafka.admin")
+_ORIGINAL_CONFLUENT_SCHEMA = sys.modules.get("confluent_kafka.schema_registry")
 
-if "stream_weaver.apps" not in sys.modules:
-    apps_pkg = types.ModuleType("stream_weaver.apps")
-    # type: ignore[attr-defined]
-    apps_pkg.__path__ = [str(BASE_DIR / "stream_weaver" / "apps")]
-    sys.modules["stream_weaver.apps"] = apps_pkg
+if "confluent_kafka" not in sys.modules:
+    confluent_stub = types.ModuleType("confluent_kafka")
+    confluent_stub.__path__ = []
 
-if "stream_weaver.core" not in sys.modules:
-    core_pkg = types.ModuleType("stream_weaver.core")
-    # type: ignore[attr-defined]
-    core_pkg.__path__ = [str(BASE_DIR / "stream_weaver" / "core")]
-    sys.modules["stream_weaver.core"] = core_pkg
+    class DummyProducer:
+        def __init__(self, *_args, **_kwargs) -> None:
+            pass
 
-if "stream_weaver.core.sw_server_core" not in sys.modules:
-    sw_module = types.ModuleType("stream_weaver.core.sw_server_core")
+    confluent_stub.Producer = DummyProducer  # type: ignore[attr-defined]
+    admin_stub = types.ModuleType("confluent_kafka.admin")
 
-    class _StubTopicsDictionary:
-        _topics_store: Dict[str, "_StubTopicsDictionary"] = {}
-        _id_to_topic: Dict[int, "_StubTopicsDictionary"] = {}
-        _id_counter: int = 1
+    class DummyAdminClient:
+        def __init__(self, *_args, **_kwargs) -> None:
+            pass
 
-        def __init__(self, identifier: int, topic_name: str, partitions_count: int) -> None:
-            self.id = identifier
-            self.topic_name = topic_name
-            self.partitions_count = partitions_count
+        def list_topics(self, *_args, **_kwargs) -> None:  # pragma: no cover - stub
+            return None
 
-        @classmethod
-        def get_or_create(
-            cls, topic_name: str, partitions_count: int
-        ) -> tuple["_StubTopicsDictionary", bool]:
-            if topic_name in cls._topics_store:
-                return cls._topics_store[topic_name], False
-            instance = cls(cls._id_counter, topic_name, partitions_count)
-            cls._topics_store[topic_name] = instance
-            cls._id_to_topic[cls._id_counter] = instance
-            cls._id_counter += 1
-            return instance, True
+    class DummyClusterMetadata:
+        pass
 
-        @classmethod
-        def get_all(cls) -> list["_StubTopicsDictionary"]:
-            return list(cls._topics_store.values())
+    admin_stub.AdminClient = DummyAdminClient
+    admin_stub.ClusterMetadata = DummyClusterMetadata
 
-        @classmethod
-        def get_topic(cls, topic_id: int) -> "_StubTopicsDictionary":
-            return cls._id_to_topic[topic_id]
+    schema_stub = types.ModuleType("confluent_kafka.schema_registry")
 
-        @classmethod
-        def get_topic_id(cls, topic_name: str) -> int:
-            return cls._topics_store[topic_name].id
+    class DummySchemaRegistryClient:
+        def __init__(self, *_args, **_kwargs) -> None:
+            pass
 
-        @classmethod
-        def get_topic_partitions_count_by_name(cls, topic_name: str) -> int:
-            return cls._topics_store[topic_name].partitions_count
+    schema_stub.SchemaRegistryClient = DummySchemaRegistryClient
 
-    sw_module.TopicsDictionary = _StubTopicsDictionary
-    sys.modules["stream_weaver.core.sw_server_core"] = sw_module
+    sys.modules["confluent_kafka"] = confluent_stub
+    sys.modules["confluent_kafka.admin"] = admin_stub
+    sys.modules["confluent_kafka.schema_registry"] = schema_stub
 
-spec = importlib.util.spec_from_file_location(MODULE_NAME, MODULE_PATH)
-if spec is None or spec.loader is None:  # pragma: no cover - defensive guard
-    raise ImportError(
-        f"Unable to load module spec for {MODULE_NAME} from {MODULE_PATH}"
-    )
+from stream_weaver.apps.transports import KafkaTransport
+from stream_weaver.core.sw_server_core import TopicsDictionary
 
-transports = importlib.util.module_from_spec(spec)
-sys.modules[MODULE_NAME] = transports
-spec.loader.exec_module(transports)
-# type: ignore[attr-defined]
-sys.modules["stream_weaver.apps"].transports = transports
-# type: ignore[attr-defined]
-sys.modules["stream_weaver"].apps = sys.modules["stream_weaver.apps"]
 
-KafkaTransport = transports.KafkaTransport
-TopicsDictionary = sys.modules["stream_weaver.core.sw_server_core"].TopicsDictionary
+@pytest.fixture(scope="module", autouse=True)
+def restore_confluent_module() -> None:
+    yield
+    if _ORIGINAL_CONFLUENT is None:
+        sys.modules.pop("confluent_kafka", None)
+    else:
+        sys.modules["confluent_kafka"] = _ORIGINAL_CONFLUENT
+    if _ORIGINAL_CONFLUENT_ADMIN is None:
+        sys.modules.pop("confluent_kafka.admin", None)
+    else:
+        sys.modules["confluent_kafka.admin"] = _ORIGINAL_CONFLUENT_ADMIN
+    if _ORIGINAL_CONFLUENT_SCHEMA is None:
+        sys.modules.pop("confluent_kafka.schema_registry", None)
+    else:
+        sys.modules["confluent_kafka.schema_registry"] = _ORIGINAL_CONFLUENT_SCHEMA
 
 
 @pytest.fixture(autouse=True)
@@ -102,8 +82,8 @@ def kafka_transport() -> KafkaTransport:
     return KafkaTransport(env={}, producer_factory=lambda _: object())
 
 
-def _patch_dispatch(transport: KafkaTransport) -> dict[str, Any]:
-    captured: dict[str, Any] = {}
+def _patch_dispatch(transport: KafkaTransport) -> Dict[str, Any]:
+    captured: Dict[str, Any] = {}
 
     def fake_dispatch(
         self,
@@ -129,6 +109,62 @@ def _patch_dispatch(transport: KafkaTransport) -> dict[str, Any]:
 
     transport._dispatch = types.MethodType(fake_dispatch, transport)  # type: ignore[attr-defined]
     return captured
+
+
+def test_startup_producer_initialisation_reuses_cached_instance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_client_properties() -> Dict[str, str]:
+        return {"bootstrap.servers": "kafka:9092"}
+
+    class CountingProducer:
+        calls = 0
+
+        def __init__(self, config: Dict[str, str]) -> None:
+            CountingProducer.calls += 1
+            self.config = dict(config)
+
+    monkeypatch.setattr(
+        "stream_weaver.apps.transports.get_kafka_client_properties",
+        fake_client_properties,
+    )
+    monkeypatch.setattr("confluent_kafka.Producer", CountingProducer)
+
+    transport = KafkaTransport(env={})
+    assert CountingProducer.calls == 1
+
+    config = transport._build_producer_config({"bootstrap.servers": "kafka:9092"})
+    assert config is not None
+
+    producer = transport._get_producer(config)
+    assert producer is transport._startup_producer
+    assert CountingProducer.calls == 1
+
+
+def test_startup_producer_failure_raises_runtime_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_client_properties() -> Dict[str, str]:
+        return {"bootstrap.servers": "kafka:9092"}
+
+    class Boom(Exception):
+        pass
+
+    def failing_producer(_config: Dict[str, str]) -> None:
+        raise Boom("cannot connect")
+
+    monkeypatch.setattr(
+        "stream_weaver.apps.transports.get_kafka_client_properties",
+        fake_client_properties,
+    )
+    monkeypatch.setattr("confluent_kafka.Producer", failing_producer)
+
+    with pytest.raises(RuntimeError) as excinfo:
+        KafkaTransport(env={})
+
+    message = str(excinfo.value)
+    assert "startup" in message.lower()
+    assert "cannot connect" in message
 
 
 def test_send_skips_when_topic_missing(kafka_transport: KafkaTransport) -> None:
