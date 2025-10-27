@@ -8,7 +8,6 @@ import os
 import re
 import threading
 import time
-from dataclasses import dataclass, field
 from typing import (
     Any,
     Callable,
@@ -21,35 +20,14 @@ from typing import (
     Tuple,
 )
 
+from confluent_kafka import Producer as ConfluentProducer
+
 from stream_weaver.core.sw_server_core import (
     TopicsDictionary,
     get_kafka_client_properties,
 )
 
-_KAFKA_PYTHON_UNAVAILABLE_MESSAGE = (
-    "Kafka python backend could not be loaded. Install confluent-kafka "
-    "or a kafka-python distribution compatible with this Python version."
-)
-
 LOGGER = logging.getLogger(__name__)
-
-
-@dataclass
-class InMemoryTransport:
-    """Stores messages that would otherwise be handed off to Kafka."""
-
-    messages: List[Dict[str, Any]] = field(default_factory=list)
-
-    def send(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        message_id = len(self.messages) + 1
-        record = {"id": message_id, "payload": payload}
-        self.messages.append(record)
-        return {"message_id": message_id, "stored": len(self.messages)}
-
-    def drain(self) -> List[Dict[str, Any]]:
-        drained = list(self.messages)
-        self.messages.clear()
-        return drained
 
 
 class KafkaTransport:
@@ -81,21 +59,19 @@ class KafkaTransport:
         delivery_timeout: float = 5.0,
     ) -> None:
         self._env = env or os.environ
-        self._producer_factory = producer_factory
+        self._producer_factory = producer_factory or self._create_default_producer
         self._delivery_timeout = max(0.5, float(delivery_timeout))
         self._producer_cache: Dict[Tuple[Tuple[str, str], ...], Any] = {}
         self._producer_lock = threading.RLock()
-        self._backend_name: Optional[str] = None
+        self._backend_name: Optional[str] = "confluent-kafka"
         self._load_error: Optional[str] = None
         self._external_factory_provided = producer_factory is not None
         self._startup_config_key: Optional[Tuple[Tuple[str, str], ...]] = None
         self._startup_producer: Any | None = None
         self._startup_initialised = False
 
-        # Surface missing optional dependencies early so they can be reported in
-        # the UI before any Kafka-specific endpoints are exercised. This keeps
-        # startup behaviour predictable even when kafka-python is incompatible
-        # with the running interpreter.
+        # Surface missing dependencies early so they can be reported in the UI
+        # before any Kafka-specific endpoints are exercised.
         self.perform_startup_check()
         self._initialise_startup_producer()
 
@@ -106,7 +82,7 @@ class KafkaTransport:
         """Eagerly load optional Kafka backends to expose import failures."""
 
         if self._producer_factory is None:
-            self._load_default_factory()
+            self._producer_factory = self._create_default_producer
 
     # ------------------------------------------------------------------
     # Configuration helpers
@@ -230,7 +206,9 @@ class KafkaTransport:
         try:
             client_properties = get_kafka_client_properties()
         except Exception:  # pragma: no cover - defensive
-            LOGGER.debug("Failed to read Kafka client properties during startup", exc_info=True)
+            LOGGER.debug(
+                "Failed to read Kafka client properties during startup", exc_info=True
+            )
             return
 
         try:
@@ -349,7 +327,7 @@ class KafkaTransport:
 
         return partition_counts
 
-    def _get_producer(self, config: Mapping[str, str]) -> Any | None:
+    def _get_producer(self, config: Mapping[str, str]) -> Any:
         key = tuple(sorted((k, v) for k, v in config.items()))
         with self._producer_lock:
             if self._startup_config_key == key and self._startup_producer is not None:
@@ -359,12 +337,11 @@ class KafkaTransport:
             if producer is not None:
                 return producer
 
-            factory = self._producer_factory or self._load_default_factory()
-            if factory is None:
-                return None
+            if self._producer_factory is None:
+                self._producer_factory = self._create_default_producer
 
             try:
-                producer = factory(dict(config))
+                producer = self._producer_factory(dict(config))
             except Exception as exc:  # pragma: no cover - defensive
                 message = (
                     "Kafka producer initialisation failed during send: "
@@ -436,24 +413,8 @@ class KafkaTransport:
             return None
 
     @staticmethod
-    def _translate_for_kafka_python(config: Mapping[str, Any]) -> Dict[str, Any]:
-        kwargs: Dict[str, Any] = {}
-        if config.get("bootstrap.servers"):
-            kwargs["bootstrap_servers"] = config["bootstrap.servers"]
-        if config.get("security.protocol"):
-            kwargs["security_protocol"] = config["security.protocol"]
-        mechanism = config.get("sasl.mechanisms") or config.get("sasl.mechanism")
-        if mechanism:
-            kwargs["sasl_mechanism"] = mechanism
-        if config.get("sasl.username"):
-            kwargs["sasl_plain_username"] = config["sasl.username"]
-        if config.get("sasl.password"):
-            kwargs["sasl_plain_password"] = config["sasl.password"]
-        if config.get("ssl.ca.location"):
-            kwargs["ssl_cafile"] = config["ssl.ca.location"]
-        if config.get("client.id"):
-            kwargs["client_id"] = config["client.id"]
-        return kwargs
+    def _create_default_producer(config: Mapping[str, Any]) -> Any:
+        return ConfluentProducer(dict(config))
 
     # ------------------------------------------------------------------
     # Delivery helpers
@@ -650,30 +611,22 @@ class KafkaTransport:
         partition: Optional[int],
         key: Optional[bytes],
     ) -> Dict[str, Any]:
-        if hasattr(producer, "produce"):
-            return self._dispatch_confluent(
-                producer,
-                topic=topic,
-                value=value,
-                headers=headers,
-                partition=partition,
-                key=key,
-            )
-        if hasattr(producer, "send"):
-            return self._dispatch_kafka_python(
-                producer,
-                topic=topic,
-                value=value,
-                headers=headers,
-                partition=partition,
-                key=key,
-            )
-        return {
-            "status": "skipped",
-            "reason": "Unsupported Kafka producer implementation.",
-            "topic": topic,
-            "partition": partition,
-        }
+        if not hasattr(producer, "produce"):
+            return {
+                "status": "skipped",
+                "reason": "Unsupported Kafka producer implementation.",
+                "topic": topic,
+                "partition": partition,
+            }
+
+        return self._dispatch_confluent(
+            producer,
+            topic=topic,
+            value=value,
+            headers=headers,
+            partition=partition,
+            key=key,
+        )
 
     def _dispatch_confluent(
         self,
@@ -788,72 +741,5 @@ class KafkaTransport:
 
         return result
 
-    def _dispatch_kafka_python(
-        self,
-        producer: Any,
-        *,
-        topic: str,
-        value: bytes,
-        headers: Sequence[Tuple[str, Optional[bytes]]],
-        partition: Optional[int],
-        key: Optional[bytes],
-    ) -> Dict[str, Any]:
-        send_kwargs: Dict[str, Any] = {"value": value}
-        if headers:
-            send_kwargs["headers"] = list(headers)
-        if partition is not None:
-            send_kwargs["partition"] = partition
-        if key is not None:
-            send_kwargs["key"] = key
 
-        try:
-            future = producer.send(topic, **send_kwargs)
-        except Exception as exc:  # pragma: no cover - defensive
-            return {
-                "status": "error",
-                "reason": str(exc),
-                "topic": topic,
-                "partition": partition,
-            }
-
-        try:
-            metadata = future.get(timeout=self._delivery_timeout)
-        except Exception as exc:  # pragma: no cover - defensive
-            return {
-                "status": "error",
-                "reason": str(exc),
-                "topic": topic,
-                "partition": partition,
-            }
-
-        topic_accessor = getattr(metadata, "topic", None)
-        partition_accessor = getattr(metadata, "partition", None)
-        offset_accessor = getattr(metadata, "offset", None)
-        timestamp_accessor = getattr(metadata, "timestamp", None)
-
-        ack_topic = topic_accessor() if callable(topic_accessor) else topic
-        ack_partition = (
-            partition_accessor() if callable(partition_accessor) else partition
-        )
-        ack_offset = offset_accessor() if callable(offset_accessor) else None
-
-        result: Dict[str, Any] = {
-            "status": "delivered",
-            "topic": ack_topic,
-            "partition": ack_partition,
-            "offset": ack_offset,
-        }
-
-        if callable(timestamp_accessor):
-            try:
-                result["timestamp"] = timestamp_accessor()
-            except Exception:  # pragma: no cover - defensive
-                LOGGER.debug(
-                    "Kafka metadata timestamp extraction failed", exc_info=True
-                )
-
-        return result
-
-
-TRANSPORT = InMemoryTransport()
 KAFKA_TRANSPORT = KafkaTransport()

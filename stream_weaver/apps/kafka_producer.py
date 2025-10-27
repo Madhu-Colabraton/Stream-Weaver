@@ -613,6 +613,8 @@ def api_send():
         )
     except SchemaProcessingError as exc:
         return jsonify(error=str(exc)), 400
+    except RuntimeError as exc:
+        return jsonify(error=str(exc)), 502
 
     metadata = delivery.metadata if isinstance(delivery.metadata, dict) else {}
     ack_payload = metadata.get("ack")

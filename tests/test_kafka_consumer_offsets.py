@@ -6,7 +6,6 @@ import pytest
 from stream_weaver.apps.kafka_consumer import (
     SubscriptionState,
     TopicPartition,
-    _InMemoryKafkaConsumer,
     _find_next_message,
     _record_subscription_progress,
     _resolve_requested_partitions,
@@ -33,15 +32,6 @@ def _create_subscription(**kwargs: Any) -> SubscriptionState:
     )
     defaults.update(kwargs)
     return SubscriptionState(**defaults)
-
-
-@pytest.fixture(autouse=True)
-def reset_transport():
-    from stream_weaver.apps.transports import TRANSPORT
-
-    TRANSPORT.drain()
-    yield
-    TRANSPORT.drain()
 
 
 def test_record_subscription_progress_tracks_offsets() -> None:
