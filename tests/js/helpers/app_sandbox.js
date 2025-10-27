@@ -127,6 +127,7 @@ function loadAppSandbox(options = {}) {
     dataset = {},
     initialElements = {},
     documentOverrides = {},
+    fetchImplementation = null,
   } = options;
 
   const elementCache = {};
@@ -217,6 +218,28 @@ function loadAppSandbox(options = {}) {
     sandbox.URL.createObjectURL = () => "blob:mock";
     sandbox.URL.revokeObjectURL = () => {};
   }
+
+  const pendingFetchCalls = [];
+  const queueingFetch = (...args) =>
+    new Promise((resolve, reject) => {
+      pendingFetchCalls.push({ args, resolve, reject });
+    });
+  const installFetch = (impl) => {
+    const handler = typeof impl === "function" ? impl : queueingFetch;
+    sandbox.fetch = handler;
+    sandbox.window.fetch = handler;
+    if (handler !== queueingFetch) {
+      while (pendingFetchCalls.length > 0) {
+        const { args, resolve, reject } = pendingFetchCalls.shift();
+        Promise.resolve()
+          .then(() => handler(...args))
+          .then(resolve, reject);
+      }
+    }
+  };
+
+  installFetch(fetchImplementation);
+  sandbox.__installFetchStub = installFetch;
 
   const appSource = fs.readFileSync(
     path.join(PROJECT_ROOT, "static", "app.js"),

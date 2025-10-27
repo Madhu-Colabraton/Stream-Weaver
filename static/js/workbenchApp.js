@@ -4543,7 +4543,6 @@ const API_ENDPOINTS = {
   subjects: dataset.endpointSubjects || '',
   session: dataset.endpointSession || '',
   topics: dataset.endpointTopics || '',
-  topicBundle: dataset.endpointTopicBundle || '',
   topicDetails: dataset.endpointTopicDetails || '',
   subjectSchemas: dataset.endpointSubjectSchemas || '',
   subjectSchemaVersion: dataset.endpointSubjectSchemaVersion || '',

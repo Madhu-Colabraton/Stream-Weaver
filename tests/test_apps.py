@@ -128,9 +128,15 @@ def test_topics_api_returns_minimal_payload(client, schema_catalog):
     assert response.status_code == 200
     payload = response.get_json()
 
-    assert set(payload.keys()) == {"topics", "topic_partitions", "generated_at"}
-    assert payload["topics"] == ["accounts", "orders"]
-    assert payload["topic_partitions"] == {"accounts": 2, "orders": 3}
+    assert set(payload.keys()) == {"topics", "generated_at"}
+    topics = payload["topics"]
+    assert isinstance(topics, list)
+    assert [entry["name"] for entry in topics] == ["accounts", "orders"]
+    partitions = {entry["name"]: entry["partitions"] for entry in topics}
+    assert partitions == {"accounts": 2, "orders": 3}
+    ids = [entry["id"] for entry in topics]
+    assert all(isinstance(item, int) and item > 0 for item in ids)
+    assert len(set(ids)) == len(ids)
     assert isinstance(payload["generated_at"], str) and payload["generated_at"]
 
 

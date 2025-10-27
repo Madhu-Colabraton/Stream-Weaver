@@ -36,7 +36,6 @@ from .registry_serializers import (
     serialise_schema_metadata,
     serialise_subject_entry,
 )
-from .topic_bundle import build_topic_bundle_payload
 from .utils import send_delivery
 
 kafka_registry_schema_viewer = Blueprint(
@@ -111,13 +110,10 @@ def create_session():
         serialise_subject_entry(subject) for subject in SubjectsDictionary.get_all()
     ]
     subjects = [entry["name"] for entry in subject_catalog]
-    topic_bundle = build_topic_bundle_payload()
-
     response_payload = {
         "session": session_payload,
         "subjects": subjects,
         "subjects_catalog": subject_catalog,
-        "topic_bundle": topic_bundle,
     }
 
     return jsonify(response_payload)
