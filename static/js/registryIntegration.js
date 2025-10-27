@@ -1638,12 +1638,33 @@
           ? payload.topics
           : [];
 
+      const entryByTopic = new Map();
       const partitionCounts =
         safeRegistryState.topicPartitions instanceof Map
           ? new Map(safeRegistryState.topicPartitions)
           : new Map();
+      const detailMap =
+        safeRegistryState.topicDetailsByTopic instanceof Map
+          ? new Map(safeRegistryState.topicDetailsByTopic)
+          : new Map();
+      const topicSubjectsMap =
+        safeRegistryState.topicSubjectsByTopic instanceof Map
+          ? new Map(safeRegistryState.topicSubjectsByTopic)
+          : new Map();
+      const subjectByTopic =
+        safeRegistryState.subjectByTopic instanceof Map
+          ? new Map(safeRegistryState.subjectByTopic)
+          : new Map();
 
-      const sanitizedEntries = [];
+      const ensureEntry = (topicName) => {
+        if (!topicName) {
+          return null;
+        }
+        if (!entryByTopic.has(topicName)) {
+          entryByTopic.set(topicName, { name: topicName });
+        }
+        return entryByTopic.get(topicName);
+      };
 
       topicsSource.forEach((entry) => {
         if (!entry) {
@@ -1653,31 +1674,135 @@
         if (typeof entry === 'object') {
           const copy = { ...entry };
           const topicName = resolveTopicName(copy);
-          if (topicName) {
-            copy.name = topicName;
+          if (!topicName) {
+            return;
           }
+          copy.name = topicName;
+          const merged = ensureEntry(topicName);
+          if (!merged) {
+            return;
+          }
+          Object.assign(merged, copy);
           const partitionCount = resolvePartitionCount(copy);
           if (Number.isFinite(partitionCount)) {
-            copy.partitions = partitionCount;
-            const partitionKey = resolveTopicName(copy);
-            if (partitionKey) {
-              partitionCounts.set(partitionKey, partitionCount);
-            }
+            partitionCounts.set(topicName, partitionCount);
           }
-          sanitizedEntries.push(copy);
           return;
         }
 
         if (typeof entry === 'string') {
           const topicName = entry.trim();
           if (topicName) {
-            sanitizedEntries.push({ name: topicName });
+            ensureEntry(topicName);
           }
         }
       });
 
+      const partitionSource =
+        payload &&
+        typeof payload === 'object' &&
+        payload.topic_partitions &&
+        typeof payload.topic_partitions === 'object'
+          ? payload.topic_partitions
+          : null;
+      if (partitionSource) {
+        Object.entries(partitionSource).forEach(([key, value]) => {
+          const topicName = typeof key === 'string' ? key.trim() : '';
+          if (!topicName) {
+            return;
+          }
+          const parsed =
+            typeof value === 'number' && Number.isFinite(value)
+              ? Math.trunc(value)
+              : Number.parseInt(value, 10);
+          if (!Number.isFinite(parsed) || parsed < 0) {
+            return;
+          }
+          partitionCounts.set(topicName, parsed);
+          const merged = ensureEntry(topicName);
+          if (merged) {
+            merged.partitions = parsed;
+          }
+        });
+      }
+
+      const subjectsSource =
+        payload &&
+        typeof payload === 'object' &&
+        payload.topic_subjects &&
+        typeof payload.topic_subjects === 'object'
+          ? payload.topic_subjects
+          : null;
+      if (subjectsSource) {
+        Object.entries(subjectsSource).forEach(([key, entries]) => {
+          const topicName = typeof key === 'string' ? key.trim() : '';
+          if (!topicName) {
+            return;
+          }
+          const records = normalizeTopicSubjectRecords(entries);
+          if (records.length > 0) {
+            topicSubjectsMap.set(topicName, records);
+            const subjectSet = new Set();
+            records.forEach((record) => {
+              const subject =
+                record && typeof record.subject === 'string' ? record.subject.trim() : '';
+              if (subject) {
+                subjectSet.add(subject);
+              }
+            });
+            if (subjectSet.size > 0) {
+              subjectByTopic.set(topicName, subjectSet);
+            } else {
+              subjectByTopic.delete(topicName);
+            }
+            const detail = detailMap.get(topicName) || { topic: topicName };
+            detail.subjects = Array.from(subjectSet).sort((a, b) => a.localeCompare(b));
+            detail.hydrated = true;
+            detailMap.set(topicName, detail);
+          } else {
+            topicSubjectsMap.delete(topicName);
+            subjectByTopic.delete(topicName);
+          }
+          ensureEntry(topicName);
+        });
+      }
+
+      partitionCounts.forEach((count, topicName) => {
+        const detail = detailMap.get(topicName) || { topic: topicName };
+        detail.partitionCount = count;
+        if (Array.isArray(detail.subjects) && detail.subjects.length > 0) {
+          detail.hydrated = true;
+        }
+        detailMap.set(topicName, detail);
+        ensureEntry(topicName);
+      });
+
+      const activeTopics = new Set(entryByTopic.keys());
+
+      partitionCounts.forEach((_, topicName) => {
+        if (!activeTopics.has(topicName)) {
+          partitionCounts.delete(topicName);
+        }
+      });
+      topicSubjectsMap.forEach((_, topicName) => {
+        if (!activeTopics.has(topicName)) {
+          topicSubjectsMap.delete(topicName);
+          subjectByTopic.delete(topicName);
+        }
+      });
+      detailMap.forEach((_, topicName) => {
+        if (!activeTopics.has(topicName)) {
+          detailMap.delete(topicName);
+        }
+      });
+
+      const sanitizedEntries = Array.from(entryByTopic.values());
+
       safeRegistryState.availableTopics = sanitizedEntries;
       safeRegistryState.topicPartitions = partitionCounts;
+      safeRegistryState.topicDetailsByTopic = detailMap;
+      safeRegistryState.topicSubjectsByTopic = topicSubjectsMap;
+      safeRegistryState.subjectByTopic = subjectByTopic;
 
       const topicNames = sanitizedEntries
         .map((entry) => resolveTopicName(entry))
@@ -1867,12 +1992,46 @@
               .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
               .filter((entry) => entry.length > 0)
           : [];
+        const resolvedPartitionCount = (() => {
+          const raw =
+            payload.partition_count !== undefined && payload.partition_count !== null
+              ? payload.partition_count
+              : payload.partitionCount;
+          if (typeof raw === 'number' && Number.isFinite(raw)) {
+            return Math.trunc(raw);
+          }
+          if (raw !== undefined && raw !== null) {
+            const parsed = Number.parseInt(raw, 10);
+            if (Number.isFinite(parsed)) {
+              return parsed;
+            }
+          }
+          return null;
+        })();
+
         const detail = {
           topic: topicKey,
           subjects,
-          partitionCount: payload.partition_count || payload.partitionCount || null,
+          partitionCount: resolvedPartitionCount,
           hydrated: true,
         };
+
+        if (resolvedPartitionCount !== null) {
+          const partitionsMap =
+            safeRegistryState.topicPartitions instanceof Map
+              ? safeRegistryState.topicPartitions
+              : new Map();
+          partitionsMap.set(topicKey, resolvedPartitionCount);
+          safeRegistryState.topicPartitions = partitionsMap;
+        }
+
+        if (safeRegistryState.subjectByTopic instanceof Map) {
+          if (subjects.length > 0) {
+            safeRegistryState.subjectByTopic.set(topicKey, new Set(subjects));
+          } else {
+            safeRegistryState.subjectByTopic.delete(topicKey);
+          }
+        }
 
         detailMap.set(topicKey, detail);
         safeRegistryState.topicDetailsByTopic = detailMap;
@@ -1909,9 +2068,108 @@
         return null;
       }
 
+      const prepareCachedDetail = () => {
+        const detailMap =
+          safeRegistryState.topicDetailsByTopic instanceof Map
+            ? new Map(safeRegistryState.topicDetailsByTopic)
+            : new Map();
+        const existingDetail = detailMap.get(topicKey);
+        const cachedSubjects = [];
+        if (existingDetail && Array.isArray(existingDetail.subjects)) {
+          existingDetail.subjects.forEach((entry) => {
+            if (typeof entry === 'string') {
+              const trimmed = entry.trim();
+              if (trimmed) {
+                cachedSubjects.push(trimmed);
+              }
+            }
+          });
+        }
+        if (
+          safeRegistryState.topicSubjectsByTopic instanceof Map &&
+          safeRegistryState.topicSubjectsByTopic.has(topicKey)
+        ) {
+          const records = safeRegistryState.topicSubjectsByTopic.get(topicKey) || [];
+          records.forEach((record) => {
+            if (!record) return;
+            if (typeof record === 'string') {
+              const trimmed = record.trim();
+              if (trimmed) {
+                cachedSubjects.push(trimmed);
+              }
+              return;
+            }
+            if (typeof record === 'object') {
+              const subject =
+                typeof record.subject === 'string'
+                  ? record.subject.trim()
+                  : typeof record.name === 'string'
+                    ? record.name.trim()
+                    : '';
+              if (subject) {
+                cachedSubjects.push(subject);
+              }
+            }
+          });
+        }
+        const uniqueSubjects = Array.from(new Set(cachedSubjects)).filter((entry) => entry.length > 0);
+        if (uniqueSubjects.length === 0) {
+          return null;
+        }
+        uniqueSubjects.sort((a, b) => a.localeCompare(b));
+        const partitionsMap =
+          safeRegistryState.topicPartitions instanceof Map
+            ? safeRegistryState.topicPartitions
+            : null;
+        let partitionCount = null;
+        if (partitionsMap && partitionsMap.has(topicKey)) {
+          const raw = partitionsMap.get(topicKey);
+          if (Number.isInteger(raw)) {
+            partitionCount = raw;
+          } else {
+            const parsed = Number(raw);
+            if (Number.isInteger(parsed)) {
+              partitionCount = parsed;
+            }
+          }
+        }
+        const detail = {
+          ...(existingDetail || {}),
+          topic: topicKey,
+          subjects: uniqueSubjects,
+          partitionCount,
+          hydrated: true,
+        };
+        detailMap.set(topicKey, detail);
+        safeRegistryState.topicDetailsByTopic = detailMap;
+        populateRegistrySubjects(uniqueSubjects, { allowWhenInactive: true });
+        if (safeRegistryState.subjectByTopic instanceof Map) {
+          safeRegistryState.subjectByTopic.set(topicKey, new Set(uniqueSubjects));
+        }
+        return detail;
+      };
+
+      const cachedDetail = prepareCachedDetail();
+      if (cachedDetail) {
+        inflightTopicSubjectUpdate = null;
+        return cachedDetail;
+      }
+
+      if (!apiEndpoints.topicDetails) {
+        const fallbackSubjects = Array.isArray(safeRegistryState.availableSubjects)
+          ? safeRegistryState.availableSubjects.slice()
+          : [];
+        populateRegistrySubjects(fallbackSubjects, { allowWhenInactive: true });
+        return null;
+      }
+
       const updatePromise = (async () => {
         const outcome = await fetchTopicDetails(topicKey, { force: true });
         if (!outcome || !outcome.ok || !outcome.data) {
+          if (outcome && ['unsupported', 'missing-endpoint', 'missing-topic'].includes(outcome.reason)) {
+            populateRegistrySubjects([], { allowWhenInactive: true });
+            return null;
+          }
           populateRegistrySubjects([], { allowWhenInactive: true });
           const error =
             outcome && outcome.error
@@ -1930,9 +2188,25 @@
               .sort((a, b) => a.localeCompare(b))
           : [];
 
+        const normalizedDetail = { ...detail, subjects: subjectList, hydrated: true };
+        const detailMap =
+          safeRegistryState.topicDetailsByTopic instanceof Map
+            ? new Map(safeRegistryState.topicDetailsByTopic)
+            : new Map();
+        detailMap.set(topicKey, normalizedDetail);
+        safeRegistryState.topicDetailsByTopic = detailMap;
+
+        if (safeRegistryState.subjectByTopic instanceof Map) {
+          if (subjectList.length > 0) {
+            safeRegistryState.subjectByTopic.set(topicKey, new Set(subjectList));
+          } else {
+            safeRegistryState.subjectByTopic.delete(topicKey);
+          }
+        }
+
         populateRegistrySubjects(subjectList, { allowWhenInactive: true });
 
-        return detail;
+        return normalizedDetail;
       })();
 
       inflightTopicSubjectUpdate = { topic: topicKey, promise: updatePromise };
