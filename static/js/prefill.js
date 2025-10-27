@@ -414,7 +414,7 @@ function num(v) {
   return Number.isFinite(n) ? n : undefined;
 }
 
-function logicalDurationByteLength(spec, logicalType) {
+function prefillLogicalDurationByteLength(spec, logicalType) {
   const lt = (logicalType || '').toLowerCase();
   if (lt !== 'duration') return undefined;
   const candidate =
@@ -1346,7 +1346,7 @@ function prefillValue(f, ctx) {
       (formatPatternInfo && regexSourceEquals(formatPatternInfo.regex, RX_DURATION)) ||
       (logicalPatternInfo && regexSourceEquals(logicalPatternInfo.regex, RX_DURATION));
 
-    const logicalByteLengthHint = logicalDurationByteLength(f, logicalType);
+    const logicalByteLengthHint = prefillLogicalDurationByteLength(f, logicalType);
 
     const regenerateMode = isRegenerateContext(context);
     const rawEnumValues = Array.isArray(f.enum) ? f.enum.slice() : [];
@@ -2313,7 +2313,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
     zeroFilledHexString,
     bytesToHexString,
     sampleDurationHexString,
-    logicalDurationByteLength,
+    logicalDurationByteLength: prefillLogicalDurationByteLength,
     sampleTemporalStringLiteral,
     sampleTemporalNumber,
     repeatSequence,
