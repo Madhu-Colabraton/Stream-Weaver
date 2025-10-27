@@ -13,6 +13,110 @@ const PREFILL_DEPENDENCIES = {
   validators: {},
 };
 
+const SAMPLE_TEMPORAL_LITERALS = Object.freeze({
+  date: "2024-01-01",
+  time: "12:34:56",
+  timeMillis: "12:34:56.789",
+  timeMicros: "12:34:56.789123",
+  dateTime: "2024-01-01T12:34:56Z",
+  dateTimeMillis: "2024-01-01T12:34:56.789Z",
+  dateTimeMicros: "2024-01-01T12:34:56.789123Z",
+  dateTimeNanos: "2024-01-01T12:34:56.789123456Z",
+});
+
+const SAMPLE_TEMPORAL_NUMBERS = Object.freeze({
+  date: 19723,
+  timeMillis: 45296789,
+  timeMicros: 45296789123,
+  timestampMillis: 1704112496789,
+  timestampMicros: 1704112496789123,
+  timestampNanos: 1704112496789123456,
+});
+
+const SAMPLE_FORMAT_VALUES = Object.freeze({
+  hostname: "example.com",
+  ipv4: "192.0.2.1",
+  ipv6: "2001:db8::1",
+});
+
+function temporalStringForFormat(fmt) {
+  switch (fmt) {
+    case "date":
+      return SAMPLE_TEMPORAL_LITERALS.date;
+    case "time":
+      return SAMPLE_TEMPORAL_LITERALS.time;
+    case "date-time":
+    case "datetime":
+      return SAMPLE_TEMPORAL_LITERALS.dateTime;
+    default:
+      return null;
+  }
+}
+
+function temporalStringForLogicalType(logicalType) {
+  switch (logicalType) {
+    case "date":
+      return SAMPLE_TEMPORAL_LITERALS.date;
+    case "time-millis":
+      return SAMPLE_TEMPORAL_LITERALS.timeMillis;
+    case "time-micros":
+      return SAMPLE_TEMPORAL_LITERALS.timeMicros;
+    case "timestamp-millis":
+    case "local-timestamp-millis":
+      return SAMPLE_TEMPORAL_LITERALS.dateTimeMillis;
+    case "timestamp-micros":
+    case "local-timestamp-micros":
+      return SAMPLE_TEMPORAL_LITERALS.dateTimeMicros;
+    case "timestamp-nanos":
+    case "local-timestamp-nanos":
+      return SAMPLE_TEMPORAL_LITERALS.dateTimeNanos;
+    default:
+      return null;
+  }
+}
+
+function sampleTemporalStringLiteral(fmt, logicalType) {
+  return temporalStringForFormat(fmt) ?? temporalStringForLogicalType(logicalType);
+}
+
+function sampleTemporalNumber(logicalType) {
+  switch (logicalType) {
+    case "date":
+      return SAMPLE_TEMPORAL_NUMBERS.date;
+    case "time-millis":
+      return SAMPLE_TEMPORAL_NUMBERS.timeMillis;
+    case "time-micros":
+      return SAMPLE_TEMPORAL_NUMBERS.timeMicros;
+    case "timestamp-millis":
+    case "local-timestamp-millis":
+      return SAMPLE_TEMPORAL_NUMBERS.timestampMillis;
+    case "timestamp-micros":
+    case "local-timestamp-micros":
+      return SAMPLE_TEMPORAL_NUMBERS.timestampMicros;
+    case "timestamp-nanos":
+    case "local-timestamp-nanos":
+      return SAMPLE_TEMPORAL_NUMBERS.timestampNanos;
+    default:
+      return null;
+  }
+}
+
+function repeatSequence(chars, targetLength) {
+  const length = Math.max(0, Math.trunc(Number(targetLength) || 0));
+  if (length === 0) return "";
+  const base = String(chars || "x");
+  const source = base.length > 0 ? base : "x";
+  const repeats = Math.ceil(length / source.length);
+  return source.repeat(repeats).slice(0, length);
+}
+
+function sanitizePatternKey(pattern) {
+  if (typeof pattern !== "string" || pattern === "") return "sample_key";
+  if (pattern === "^.*$") return "sample_key";
+  const trimmed = pattern.replace(/^[\^]+/, "").replace(/[\$]+$/, "");
+  return trimmed || "sample_key";
+}
+
 function bytesToHexString(bytes) {
   if (!bytes) return "";
   const iterable = Array.isArray(bytes)
@@ -2390,6 +2494,12 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === "object") {
     zeroFilledHexString,
     bytesToHexString,
     sampleDurationHexString,
+    logicalDurationByteLength,
+    sampleTemporalStringLiteral,
+    sampleTemporalNumber,
+    repeatSequence,
+    sanitizePatternKey,
+    SAMPLE_FORMAT_VALUES,
     prefillValue,
   });
   if (typeof PREFILL_GLOBAL_SCOPE.initializePrefillModule !== "function") {
