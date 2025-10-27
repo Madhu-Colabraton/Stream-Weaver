@@ -890,7 +890,8 @@
 
     function renderTreeNode(node, context) {
       try {
-        const { collapseState, autoCollapse, prefillContext, disablePrefill, prefillMode } = context;
+        const { collapseState, autoCollapse, prefillContext, disablePrefill, prefillMode } =
+          context;
         const li = document.createElement('li');
         li.className = 'merged-node';
         if (node.path) {
