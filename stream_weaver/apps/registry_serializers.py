@@ -13,7 +13,7 @@ from stream_weaver.core.sw_server_core import (
 )
 
 
-def serialise_topic_entry() -> List[Dict[str, Any]]:
+def serialise_topic_entries() -> List[Dict[str, Any]]:
     topics = TopicsDictionary.get_all()
     return [{
             "topic_id": topic.id,
