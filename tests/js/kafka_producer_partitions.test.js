@@ -389,7 +389,7 @@ test('producer auto-selects partition zero for single-partition topics', () => {
   assert.equal(preview.payload.kafka.partition, 0);
 });
 
-test('producer clears topic, partition, and key when subject changes', () => {
+test('producer retains topic, partition, and key when subject changes', () => {
   const sandbox = loadAppSandbox();
   const { document } = sandbox;
   const registryState = vm.runInContext('registryState', sandbox);
@@ -398,8 +398,6 @@ test('producer clears topic, partition, and key when subject changes', () => {
   const kafkaTopicInput = document.getElementById('kafkaTopic');
   const kafkaPartitionInput = document.getElementById('kafkaPartition');
   const kafkaKeyInput = document.getElementById('kafkaKey');
-
-  sandbox.applyKafkaTopicSuggestionForSubject = () => {};
 
   registryState.selectedSubject = 'orders-value';
   kafkaTopicInput.value = 'orders';
@@ -412,9 +410,9 @@ test('producer clears topic, partition, and key when subject changes', () => {
   registrySubject.value = 'payments-value';
   registrySubject.dispatchEvent('change', { target: registrySubject });
 
-  assert.equal(kafkaTopicInput.value, '');
-  assert.equal(kafkaTopicInput.dataset.autoTopic, '');
-  assert.equal(kafkaPartitionInput.value, '');
-  assert.equal(kafkaPartitionInput.disabled, true);
-  assert.equal(kafkaKeyInput.value, '');
+  assert.equal(kafkaTopicInput.value, 'orders');
+  assert.equal(kafkaTopicInput.dataset.autoTopic, 'orders');
+  assert.equal(kafkaPartitionInput.value, '2');
+  assert.equal(kafkaPartitionInput.disabled, false);
+  assert.equal(kafkaKeyInput.value, 'key-123');
 });

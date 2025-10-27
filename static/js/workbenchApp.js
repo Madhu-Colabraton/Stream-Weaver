@@ -4749,140 +4749,6 @@ function refreshKafkaPartitionForTopicInput() {
   populateKafkaPartitionOptionsForTopic(topicValue);
 }
 
-function applyKafkaTopicSuggestionForSubject(subject) {
-  if (!kafkaTopicInput) {
-    return;
-  }
-
-  const subjectKey = typeof subject === 'string' ? subject.trim() : '';
-  let suggestion = '';
-  if (subjectKey) {
-    const topicRecordsMap =
-      registryState && registryState.topicSubjectsByTopic instanceof Map
-        ? registryState.topicSubjectsByTopic
-        : null;
-    if (topicRecordsMap && topicRecordsMap.size > 0) {
-      const findSuggestion = (picker) => {
-        for (const [topicName, records] of topicRecordsMap.entries()) {
-          const entries = Array.isArray(records) ? records : [];
-          const value = picker(topicName, entries);
-          if (value) {
-            return value;
-          }
-        }
-        return '';
-      };
-
-      suggestion = findSuggestion((_topicName, entries) => {
-        for (const record of entries) {
-          if (!record || typeof record !== 'object') continue;
-          const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
-          if (recordSubject !== subjectKey) continue;
-          const candidates = Array.isArray(record.candidates) ? record.candidates : [];
-          const candidate = candidates.find((item) => {
-            if (!item || typeof item.topic !== 'string') return false;
-            return item.topic.trim().length > 0;
-          });
-          if (candidate) {
-            return candidate.topic.trim();
-          }
-        }
-        return '';
-      });
-
-      if (!suggestion) {
-        suggestion = findSuggestion((topicName, entries) => {
-          const match = entries.find((record) => {
-            if (!record || typeof record !== 'object') return false;
-            const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
-            if (recordSubject !== subjectKey) return false;
-            const qualifier =
-              typeof record.qualifier === 'string' ? record.qualifier.trim().toLowerCase() : '';
-            return qualifier === 'topic-found';
-          });
-          return match ? topicName : '';
-        });
-      }
-
-      if (!suggestion) {
-        suggestion = findSuggestion((topicName, entries) => {
-          const match = entries.find((record) => {
-            if (!record || typeof record !== 'object') return false;
-            const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
-            return recordSubject === subjectKey;
-          });
-          return match ? topicName : '';
-        });
-      }
-    }
-  }
-
-  if (kafkaTopicIsSelect) {
-    if (!suggestion) {
-      if (isKafkaConsumer && consumerState) {
-        consumerState.selectedTopic = '';
-      }
-      resetKafkaPartitionSelect();
-      return;
-    }
-    ensureSelectHasOption(kafkaTopicInput, suggestion);
-    kafkaTopicInput.value = suggestion;
-    if (isKafkaConsumer && consumerState) {
-      consumerState.selectedTopic = suggestion;
-    }
-    populateKafkaPartitionOptionsForTopic(suggestion);
-    if (isKafkaProducer) {
-      updateSubjectsForTopic(suggestion).catch((err) => {
-        console.error('Failed to prepare subjects for topic:', err);
-      });
-    }
-    return;
-  }
-
-  const dataset = kafkaTopicInput.dataset || {};
-  const previousAuto = dataset.autoTopic || '';
-
-  if (!suggestion) {
-    if (previousAuto && (!kafkaTopicInput.value || kafkaTopicInput.value.trim() === previousAuto)) {
-      kafkaTopicInput.value = '';
-      resetKafkaPartitionSelect();
-    }
-    dataset.autoTopic = '';
-    return;
-  }
-
-  dataset.autoTopic = suggestion;
-  const currentValue =
-    typeof kafkaTopicInput.value === 'string' ? kafkaTopicInput.value.trim() : '';
-  if (!currentValue || currentValue === previousAuto || currentValue === suggestion) {
-    kafkaTopicInput.value = suggestion;
-    refreshKafkaPartitionForTopicInput();
-    if (isKafkaProducer) {
-      updateSubjectsForTopic(suggestion).catch((err) => {
-        console.error('Failed to prepare subjects for topic:', err);
-      });
-    }
-  } else {
-    refreshKafkaPartitionForTopicInput();
-    if (isKafkaProducer) {
-      updateSubjectsForTopic(suggestion).catch((err) => {
-        console.error('Failed to prepare subjects for topic:', err);
-      });
-    }
-  }
-
-  if (kafkaTopicList) {
-    const exists = Array.from(kafkaTopicList.options || []).some(
-      (opt) => opt && typeof opt.value === 'string' && opt.value === suggestion
-    );
-    if (!exists) {
-      const opt = document.createElement('option');
-      opt.value = suggestion;
-      kafkaTopicList.appendChild(opt);
-    }
-  }
-}
-
 const appPropsState = {
   raw: null,
   json: null,
@@ -6387,11 +6253,11 @@ async function handleLoadResponse(res) {
       if (!outcome || !outcome.ok) {
         console.warn('Kafka topic bundle was not available for refresh.');
       }
-      if (metadataSubject) {
-        applyKafkaTopicSuggestionForSubject(metadataSubject);
+      if (metadataSubject && kafkaTopicInput) {
+        refreshKafkaPartitionForTopicInput();
       }
-    } else if (metadataSubject) {
-      applyKafkaTopicSuggestionForSubject(metadataSubject);
+    } else if (metadataSubject && kafkaTopicInput) {
+      refreshKafkaPartitionForTopicInput();
     }
   }
   const seedSource = CURRENT.effective_schema || CURRENT.flattened_schema;
@@ -6537,7 +6403,6 @@ const {
     buildUrlWithParams,
     clearUI,
     resetKafkaTopicSuggestions,
-    applyKafkaTopicSuggestionForSubject,
     syncConsumerControls,
     populateKafkaTopicDatalist,
     normalisePartitionCount,
