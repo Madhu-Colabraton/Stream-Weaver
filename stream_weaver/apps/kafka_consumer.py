@@ -357,10 +357,7 @@ def _close_subscription_consumer(
     if singleton is not None:
         singleton.release(subscription.subscription_id, consumer)
 
-    if (
-        replacement is not None
-        and getattr(replacement, "consumer", None) is consumer
-    ):
+    if replacement is not None and getattr(replacement, "consumer", None) is consumer:
         return
 
     if singleton is not None and consumer is singleton.consumer:
@@ -614,9 +611,7 @@ class _ConsumerSingleton:
 _CONSUMER_SINGLETON = _ConsumerSingleton()
 
 
-def _create_consumer_instance(
-    config: Dict[str, Any], *, subscription_id: str
-) -> Any:
+def _create_consumer_instance(config: Dict[str, Any], *, subscription_id: str) -> Any:
     """Return the shared Kafka consumer for the requested configuration."""
 
     return _CONSUMER_SINGLETON.acquire(config, subscription_id)
