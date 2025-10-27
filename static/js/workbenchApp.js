@@ -3330,7 +3330,7 @@ function formatPartitionStatusText(baseText, topic, partition, options = {}) {
 function buildConsumerRequestPayload(detail) {
   const subscriptionInput =
     detail && typeof detail === 'object'
-      ? detail.subscription ?? detail.subscription_id ?? resolveConsumerSubscriptionId(false)
+      ? (detail.subscription ?? detail.subscription_id ?? resolveConsumerSubscriptionId(false))
       : resolveConsumerSubscriptionId(false);
   const subscriptionId = normalizeConsumerSubscriptionInput(subscriptionInput);
   if (subscriptionId) {
