@@ -1857,12 +1857,7 @@
       const normaliseTopicRecord = (entry) => {
         if (!entry || typeof entry !== 'object') return null;
 
-        const nameCandidates = [
-          entry.name,
-          entry.topic,
-          entry.topic_name,
-          entry.topicName,
-        ];
+        const nameCandidates = [entry.name, entry.topic, entry.topic_name, entry.topicName];
         let topicName = '';
         for (const candidate of nameCandidates) {
           if (typeof candidate !== 'string') continue;
