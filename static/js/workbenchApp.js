@@ -4787,10 +4787,6 @@ function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
     kafkaPartitionInput.setAttribute('aria-disabled', 'true');
   }
 
-  if (kafkaTopicInput.dataset) {
-    kafkaTopicInput.dataset.autoTopic = '';
-  }
-
   if (kafkaTopicIsSelect) {
     if (clearInput) {
       kafkaTopicInput.value = '';
@@ -5000,18 +4996,8 @@ const STATUS_READY_TEXT = 'Ready.';
 const CONSUMER_LOCAL_EDIT_STATUS_TEXT = 'Message content altered locally';
 
 if (kafkaTopicInput && typeof kafkaTopicInput.addEventListener === 'function') {
-  if (isKafkaProducer && kafkaTopicInput.dataset) {
-    if (kafkaTopicInput.dataset.autoTopic === undefined) {
-      kafkaTopicInput.dataset.autoTopic = '';
-    }
+  if (isKafkaProducer) {
     kafkaTopicInput.addEventListener('input', () => {
-      const dataset = kafkaTopicInput.dataset || {};
-      const autoValue = dataset.autoTopic || '';
-      const currentValue =
-        typeof kafkaTopicInput.value === 'string' ? kafkaTopicInput.value.trim() : '';
-      if (autoValue && (!currentValue || currentValue !== autoValue)) {
-        dataset.autoTopic = '';
-      }
       refreshKafkaPartitionForTopicInput();
     });
   }

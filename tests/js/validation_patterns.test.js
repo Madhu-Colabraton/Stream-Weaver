@@ -834,7 +834,6 @@ test("resetAppForFreshNavigation clears cached registry state and UI", () => {
   btnConnect.disabled = false;
   btnSend.disabled = false;
   kafkaTopicInput.value = "orders";
-  kafkaTopicInput.dataset.autoTopic = "orders";
   kafkaKeyInput.value = "abc123";
   kafkaTopicList.innerHTML = '<option value="orders"></option>';
   kafkaPartitionInput.value = "3";
@@ -873,7 +872,6 @@ test("resetAppForFreshNavigation clears cached registry state and UI", () => {
   assert.equal(btnConnect.disabled, true);
   assert.equal(btnSend.disabled, true);
   assert.equal(kafkaTopicInput.value, "");
-  assert.equal(kafkaTopicInput.dataset.autoTopic, "");
   assert.equal(kafkaKeyInput.value, "");
   assert.equal(kafkaTopicList.innerHTML, "");
   assert.equal(kafkaPartitionInput.value, "");
