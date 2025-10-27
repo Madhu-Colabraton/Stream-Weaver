@@ -21,7 +21,7 @@ def serialise_topic_entries() -> List[Dict[str, Any]]:
             "partitions_count": topic.partitions_count,
         } for topic in topics ]
 
-def serialise_subject_entry() -> List[Dict[str, Any]]:
+def serialise_subject_entries() -> List[Dict[str, Any]]:
     subjects = SubjectsDictionary.get_all()
     return [ {
             "subject_id": subject.id,
