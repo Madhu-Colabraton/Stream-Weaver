@@ -910,8 +910,7 @@ function buildPayloadForTransport(previewPayload) {
     } else {
       delete payload.session;
     }
-
-    }
+  }
 
   if (CURRENT && typeof CURRENT.kind === 'string' && CURRENT.kind) {
     payload.kind = CURRENT.kind;
@@ -1810,7 +1809,7 @@ async function handleConsumerMessageEvent(event) {
     }
     if (typeof payload.subject === 'string' && payload.subject.trim()) {
       registryState.selectedSubject = payload.subject.trim();
-      }
+    }
     consumerState.subscribed = true;
     consumerState.awaitingNextRecord = false;
     consumerState.awaitingNextPollMs = CONSUMER_NEXT_AUTO_POLL_DELAY_MS;
