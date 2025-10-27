@@ -1309,6 +1309,53 @@ function syncConsumerControls() {
   }
 }
 
+function normalizeConsumerSubscriptionInput(value) {
+  if (value === undefined || value === null) {
+    return '';
+  }
+  if (typeof value === 'string') {
+    return value.trim();
+  }
+  try {
+    return String(value).trim();
+  } catch {
+    return '';
+  }
+}
+
+function resolveConsumerSubscriptionId(createIfMissing = false) {
+  const current =
+    consumerState && typeof consumerState.subscriptionId === 'string'
+      ? consumerState.subscriptionId.trim()
+      : '';
+  if (current) {
+    return current;
+  }
+  if (!createIfMissing) {
+    return '';
+  }
+
+  let identifier = '';
+  if (typeof crypto === 'object' && crypto !== null && typeof crypto.randomUUID === 'function') {
+    try {
+      identifier = crypto.randomUUID();
+    } catch (err) {
+      console.warn('Failed to generate subscription id with crypto.randomUUID()', err);
+    }
+  }
+
+  if (!identifier) {
+    const timestampComponent = Date.now().toString(36);
+    const sequenceComponent = Number.isFinite(consumerState?.nextRequestSequence)
+      ? consumerState.nextRequestSequence.toString(36)
+      : Math.floor(Math.random() * 1e9).toString(36);
+    identifier = `sub-${timestampComponent}-${sequenceComponent}`;
+  }
+
+  consumerState.subscriptionId = identifier;
+  return identifier;
+}
+
 function collectConsumerDispatchDetail(overrides = {}) {
   const topicSource = overrides.topic !== undefined ? overrides.topic : getSelectedKafkaTopic();
   const partitionSource =
@@ -1338,6 +1385,13 @@ function collectConsumerDispatchDetail(overrides = {}) {
           : '');
   const keyValue =
     kafkaKeyInput && typeof kafkaKeyInput.value === 'string' ? kafkaKeyInput.value.trim() : '';
+  const subscriptionSource =
+    overrides.subscription !== undefined
+      ? overrides.subscription
+      : overrides.subscription_id !== undefined
+        ? overrides.subscription_id
+        : resolveConsumerSubscriptionId(false);
+  const subscriptionId = normalizeConsumerSubscriptionInput(subscriptionSource);
 
   const detail = {
     topic: typeof topicSource === 'string' ? topicSource.trim() : '',
@@ -1350,6 +1404,10 @@ function collectConsumerDispatchDetail(overrides = {}) {
       : false,
     partitionProvided: false,
   };
+  if (subscriptionId) {
+    detail.subscription = subscriptionId;
+    consumerState.subscriptionId = subscriptionId;
+  }
   const partitionText = typeof partitionSource === 'string' ? partitionSource.trim() : '';
   if (partitionText) {
     detail.partition = partitionText;
@@ -1756,6 +1814,21 @@ async function handleConsumerMessageEvent(event) {
     return;
   }
 
+  const subscriptionFromPayload = (() => {
+    const payloadSubscription = normalizeConsumerSubscriptionInput(
+      payload.subscription ?? payload.subscription_id
+    );
+    if (payloadSubscription) {
+      return payloadSubscription;
+    }
+    return normalizeConsumerSubscriptionInput(
+      messageDetail.subscription ?? messageDetail.subscription_id
+    );
+  })();
+  if (subscriptionFromPayload) {
+    consumerState.subscriptionId = subscriptionFromPayload;
+  }
+
   const responseSequence = normalizeConsumerSequence(
     Object.prototype.hasOwnProperty.call(messageDetail, 'requestSequence')
       ? messageDetail.requestSequence
@@ -1851,6 +1924,7 @@ async function handleConsumerMessageEvent(event) {
     consumerState.partitionManuallySelected = false;
     consumerState.awaitingNextRecord = false;
     consumerState.msgNotifiedToJS = Boolean(notifiedFlag);
+    consumerState.subscriptionId = '';
     clearConsumerRenderedMessage({ preserveMetadata: false });
     markConsumerSequenceHandled(responseSequence);
     syncConsumerControls();
@@ -2968,6 +3042,16 @@ async function deliverNextBufferedConsumerMessage() {
 function normalizeConsumerRequestDetail(rawDetail) {
   const detail = rawDetail && typeof rawDetail === 'object' ? rawDetail : {};
   const partitionExplicit = Boolean(detail && detail.partitionProvided === true);
+  const subscriptionCandidate =
+    detail.subscription !== undefined && detail.subscription !== null
+      ? detail.subscription
+      : detail.subscription_id !== undefined && detail.subscription_id !== null
+        ? detail.subscription_id
+        : undefined;
+  const subscriptionText = normalizeConsumerSubscriptionInput(subscriptionCandidate);
+  const subscriptionExplicit =
+    Object.prototype.hasOwnProperty.call(detail, 'subscription') ||
+    Object.prototype.hasOwnProperty.call(detail, 'subscription_id');
   const schemaIdCandidate =
     detail.schemaId !== undefined && detail.schemaId !== null
       ? detail.schemaId
@@ -2990,6 +3074,8 @@ function normalizeConsumerRequestDetail(rawDetail) {
     partitionProvided: partitionExplicit,
     schemaId: schemaIdText,
     schemaIdProvided: Boolean(schemaIdExplicit && schemaIdText),
+    subscription: subscriptionText,
+    subscriptionProvided: Boolean(subscriptionExplicit && subscriptionText),
   };
 
   if (detail.partition !== undefined && detail.partition !== null) {
@@ -3013,6 +3099,17 @@ function normalizeConsumerRequestDetail(rawDetail) {
 
   if (Object.prototype.hasOwnProperty.call(detail, 'subject')) {
     normalized.subjectProvided = normalized.subjectProvided || Boolean(normalized.subject);
+  }
+
+  if (!normalized.subscription) {
+    const storedId = resolveConsumerSubscriptionId(false);
+    if (storedId) {
+      normalized.subscription = storedId;
+    }
+  }
+
+  if (normalized.subscription) {
+    consumerState.subscriptionId = normalized.subscription;
   }
 
   return normalized;
@@ -3172,6 +3269,15 @@ function resolveConsumerRequestDetail(rawDetail) {
     consumerState.selectedSchemaId = normalized.schemaId;
   }
 
+  if (!normalized.subscription) {
+    const storedSubscription = resolveConsumerSubscriptionId(false);
+    if (storedSubscription) {
+      normalized.subscription = storedSubscription;
+    }
+  } else if (!consumerState.subscriptionId) {
+    consumerState.subscriptionId = normalized.subscription;
+  }
+
   normalized.subjectProvided = Boolean(normalized.subjectProvided && normalized.subject);
   normalized.partitionProvided = Boolean(
     normalized.partitionProvided &&
@@ -3222,7 +3328,18 @@ function formatPartitionStatusText(baseText, topic, partition, options = {}) {
 }
 
 function buildConsumerRequestPayload(detail) {
-  const payload = {};
+  const subscriptionInput =
+    detail && typeof detail === 'object'
+      ? (detail.subscription ?? detail.subscription_id ?? resolveConsumerSubscriptionId(false))
+      : resolveConsumerSubscriptionId(false);
+  const subscriptionId = normalizeConsumerSubscriptionInput(subscriptionInput);
+  if (subscriptionId) {
+    consumerState.subscriptionId = subscriptionId;
+  }
+  const payload = {
+    subscription: subscriptionId,
+    subscription_id: subscriptionId,
+  };
   if (detail && typeof detail === 'object') {
     if (detail.session) {
       payload.session = detail.session;
@@ -3948,6 +4065,13 @@ async function handleConsumerSubscribeEvent(event) {
       return;
     }
 
+    const providedSubscription = normalizeConsumerSubscriptionInput(
+      detail.subscription ?? detail.subscription_id
+    );
+    const subscriptionId = providedSubscription || resolveConsumerSubscriptionId(true);
+    consumerState.subscriptionId = subscriptionId;
+    detail.subscription = subscriptionId;
+
     const requestSequence = consumerState.nextRequestSequence++;
     setStatus(
       formatPartitionStatusText('Subscribing to', detail.topic, detail.partition, {
@@ -4052,6 +4176,14 @@ async function handleConsumerUnsubscribeEvent(event) {
       return;
     }
 
+    const subscriptionId =
+      normalizeConsumerSubscriptionInput(detail.subscription ?? detail.subscription_id) ||
+      resolveConsumerSubscriptionId(false);
+    if (subscriptionId) {
+      detail.subscription = subscriptionId;
+      consumerState.subscriptionId = subscriptionId;
+    }
+
     detail.topic = topic;
     detail.partition = currentPartition || detail.partition;
     setStatus(
@@ -4077,6 +4209,7 @@ async function handleConsumerUnsubscribeEvent(event) {
     consumerState.awaitingNextRecord = false;
     consumerState.msgNotifiedToJS = false;
     consumerState.topicMetadataPending = false;
+    consumerState.subscriptionId = '';
     clearConsumerMessageBuffer();
 
     if (kafkaPartitionInput && typeof kafkaPartitionInput.value === 'string') {
@@ -4142,6 +4275,14 @@ async function handleConsumerNextEvent(event) {
     if (!API_ENDPOINTS.next) {
       setStatus('Next endpoint is unavailable.', 'err');
       return;
+    }
+
+    const subscriptionId =
+      normalizeConsumerSubscriptionInput(detail.subscription ?? detail.subscription_id) ||
+      resolveConsumerSubscriptionId(false);
+    if (subscriptionId) {
+      detail.subscription = subscriptionId;
+      consumerState.subscriptionId = subscriptionId;
     }
 
     requestSequence = consumerState.nextRequestSequence++;
@@ -4339,6 +4480,7 @@ consumerState = {
   renderedPreviewTip: '',
   renderedMessageValue: null,
   renderedMessageId: null,
+  subscriptionId: '',
 };
 
 if (typeof globalThis === 'object' && globalThis !== null) {
