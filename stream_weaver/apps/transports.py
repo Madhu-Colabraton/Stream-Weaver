@@ -230,7 +230,9 @@ class KafkaTransport:
         try:
             client_properties = get_kafka_client_properties()
         except Exception:  # pragma: no cover - defensive
-            LOGGER.debug("Failed to read Kafka client properties during startup", exc_info=True)
+            LOGGER.debug(
+                "Failed to read Kafka client properties during startup", exc_info=True
+            )
             return
 
         try:
