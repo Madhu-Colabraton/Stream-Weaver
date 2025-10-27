@@ -1145,10 +1145,7 @@
       try {
         return await requestPromise;
       } finally {
-        if (
-          requestKey &&
-          pendingSubjectVersionRequests.get(requestKey) === requestPromise
-        ) {
+        if (requestKey && pendingSubjectVersionRequests.get(requestKey) === requestPromise) {
           pendingSubjectVersionRequests.delete(requestKey);
         }
       }
