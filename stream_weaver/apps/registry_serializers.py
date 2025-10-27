@@ -84,8 +84,8 @@ def serialise_schema_content(schema_id: int) -> Dict[str, Any]:
     return {"schema_id": schema_id, "schema": schema_text}
 
 __all__ = [
-    "serialise_topic_entry",
-    "serialise_subject_entry",
+    "serialise_topic_entries",
+    "serialise_subject_entries",
     "serialise_schema_metadata",
     "serialise_subjects_for_topic",
     "serialise_schema_metadata_for_subject",
