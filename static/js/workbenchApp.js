@@ -2635,11 +2635,7 @@ async function renderKafkaConsumerRecord(entry) {
       }
       const ackTransport =
         typeof transportAck.transport === 'object' ? transportAck.transport : null;
-      if (
-        ackTransport &&
-        typeof ackTransport.topic === 'string' &&
-        ackTransport.topic.trim()
-      ) {
+      if (ackTransport && typeof ackTransport.topic === 'string' && ackTransport.topic.trim()) {
         return ackTransport.topic.trim();
       }
     }
@@ -2667,11 +2663,7 @@ async function renderKafkaConsumerRecord(entry) {
       }
       const ackTransport =
         typeof transportAck.transport === 'object' ? transportAck.transport : null;
-      if (
-        ackTransport &&
-        ackTransport.partition !== undefined &&
-        ackTransport.partition !== null
-      ) {
+      if (ackTransport && ackTransport.partition !== undefined && ackTransport.partition !== null) {
         return String(ackTransport.partition).trim();
       }
     }
