@@ -122,11 +122,114 @@
       setValidateValueAgainstSpec(validateValueAgainstSpec);
     }
 
-    function ensureCollapsedState() {
+    function ensureCollapsedState({ validPaths } = {}) {
       if (!(CURRENT.collapsedPaths instanceof Set)) {
         CURRENT.collapsedPaths = new Set();
       }
+
+      if (validPaths) {
+        const normalized = new Set();
+        try {
+          for (const value of validPaths) {
+            if (value === undefined || value === null) continue;
+            normalized.add(String(value));
+          }
+        } catch (err) {
+          console.warn('Failed to normalize collapse state paths', err);
+        }
+        if (normalized.size > 0) {
+          for (const entry of CURRENT.collapsedPaths) {
+            if (!normalized.has(entry)) {
+              CURRENT.collapsedPaths.delete(entry);
+            }
+          }
+        } else {
+          CURRENT.collapsedPaths.clear();
+        }
+      }
+
       return CURRENT.collapsedPaths;
+    }
+
+    const queueAppPropertiesRefresh = (() => {
+      let pending = null;
+      let scheduled = false;
+
+      const dispatch = () => {
+        scheduled = false;
+        const options = pending || { silent: true };
+        pending = null;
+        try {
+          const silent = options.silent !== false;
+          refreshAppPropertiesBindings({ silent });
+        } catch (err) {
+          console.error('Failed to refresh app-properties bindings', err);
+        }
+      };
+
+      function schedule() {
+        if (scheduled) return;
+        scheduled = true;
+        const run = () => {
+          dispatch();
+        };
+        if (typeof queueMicrotask === 'function') {
+          queueMicrotask(run);
+        } else if (typeof Promise === 'function' && Promise.resolve) {
+          Promise.resolve().then(run, (err) => {
+            scheduled = false;
+            console.error('Failed to refresh app-properties bindings', err);
+          });
+        } else {
+          setTimeout(run, 0);
+        }
+      }
+
+      return function queueRefresh(options = {}) {
+        const silent = options.silent !== false;
+        if (pending) {
+          pending.silent = pending.silent && silent;
+        } else {
+          pending = { silent };
+        }
+        schedule();
+      };
+    })();
+
+    function splitPathSegments(path) {
+      if (path === undefined || path === null) return [];
+      const raw = String(path);
+      const segments = [];
+      let current = '';
+      let escaping = false;
+      for (let i = 0; i < raw.length; i += 1) {
+        const ch = raw[i];
+        if (escaping) {
+          current += ch;
+          escaping = false;
+          continue;
+        }
+        if (ch === '\\') {
+          escaping = true;
+          continue;
+        }
+        if (ch === '.') {
+          segments.push(current);
+          current = '';
+          continue;
+        }
+        current += ch;
+      }
+      if (escaping) current += '\\';
+      segments.push(current);
+      return segments
+        .filter((segment) => segment !== '')
+        .map((segment) => segment.replace(/~1/g, '/').replace(/~0/g, '~'));
+    }
+
+    function escapePathSegment(segment) {
+      const value = segment === undefined || segment === null ? '' : String(segment);
+      return value.replace(/\\/g, '\\\\').replace(/\./g, '\\.');
     }
 
     function buildFieldTree(specMap) {
@@ -377,8 +480,18 @@
       return current;
     }
 
-    function selectAvroUnionBranch(node, fieldName) {
+    // Limit Avro union branch recursion to avoid runaway traversal on deeply nested unions.
+    const MAX_UNION_BRANCH_DEPTH = 5;
+
+    function selectAvroUnionBranch(node, fieldName, depth = 0) {
       if (!node || node.kind !== 'avro-union') return null;
+      if (depth >= MAX_UNION_BRANCH_DEPTH) {
+        console.warn(
+          'Reached Avro union branch selection depth limit while resolving field',
+          fieldName
+        );
+        return null;
+      }
       const options = Array.isArray(node.options) ? node.options : [];
       for (const option of options) {
         if (!option) continue;
@@ -388,7 +501,7 @@
             return option;
           }
         } else if (option.kind === 'avro-union') {
-          const nested = selectAvroUnionBranch(option, fieldName);
+          const nested = selectAvroUnionBranch(option, fieldName, depth + 1);
           if (nested) return nested;
         }
       }
@@ -776,69 +889,81 @@
     }
 
     function renderTreeNode(node, context) {
-      const { collapseState, autoCollapse, prefillContext, disablePrefill, prefillMode } = context;
-      const li = document.createElement('li');
-      li.className = 'merged-node';
-      if (node.path) {
-        li.dataset.nodePath = node.path;
-      }
+      try {
+        const { collapseState, autoCollapse, prefillContext, disablePrefill, prefillMode } =
+          context;
+        const li = document.createElement('li');
+        li.className = 'merged-node';
+        if (node.path) {
+          li.dataset.nodePath = node.path;
+        }
 
-      const astNode = findAstNodeForPath(node.path);
-      let rowInfo = null;
-      if (node.spec) {
-        rowInfo = createSpecRow(node, astNode, {
-          prefillContext,
-          disablePrefill,
-          prefillMode,
-        });
-      } else if (node.children.size > 0) {
-        rowInfo = createStructuralRow(node, astNode);
-        li.classList.add('structural-node');
-      }
+        const astNode = findAstNodeForPath(node.path);
+        let rowInfo = null;
+        if (node.spec) {
+          rowInfo = createSpecRow(node, astNode, {
+            prefillContext,
+            disablePrefill,
+            prefillMode,
+          });
+        } else if (node.children.size > 0) {
+          rowInfo = createStructuralRow(node, astNode);
+          li.classList.add('structural-node');
+        }
 
-      if (!rowInfo) {
-        return null;
-      }
+        if (!rowInfo) {
+          return null;
+        }
 
-      const { row, nameCell, isCompound } = rowInfo;
-      li.appendChild(row);
+        const { row, nameCell, isCompound } = rowInfo;
+        li.appendChild(row);
 
-      let hasChildren = false;
-      if (node.children.size > 0) {
-        const childList = document.createElement('ul');
-        childList.className = 'merged-list merged-children';
-        for (const child of node.children.values()) {
-          const childItem = renderTreeNode(child, context);
-          if (childItem) {
-            childList.appendChild(childItem);
+        let hasChildren = false;
+        if (node.children.size > 0) {
+          const childList = document.createElement('ul');
+          childList.className = 'merged-list merged-children';
+          for (const child of node.children.values()) {
+            const childItem = renderTreeNode(child, context);
+            if (childItem) {
+              childList.appendChild(childItem);
+            }
+          }
+          if (childList.children.length > 0) {
+            li.appendChild(childList);
+            hasChildren = true;
           }
         }
-        if (childList.children.length > 0) {
-          li.appendChild(childList);
-          hasChildren = true;
+
+        const pathKey = node.path;
+        const shouldToggle = hasChildren && (isCompound || !node.spec);
+        let initiallyCollapsed = Boolean(pathKey && collapseState.has(pathKey));
+        if (!initiallyCollapsed && shouldToggle && autoCollapse && pathKey) {
+          collapseState.add(pathKey);
+          initiallyCollapsed = true;
         }
-      }
-
-      const pathKey = node.path;
-      const shouldToggle = hasChildren && (isCompound || !node.spec);
-      let initiallyCollapsed = Boolean(pathKey && collapseState.has(pathKey));
-      if (!initiallyCollapsed && shouldToggle && autoCollapse && pathKey) {
-        collapseState.add(pathKey);
-        initiallyCollapsed = true;
-      }
-      if (initiallyCollapsed) {
-        li.classList.add('collapsed');
-      }
-
-      if (shouldToggle && nameCell) {
-        const toggle = createToggleButton(li, pathKey, collapseState, initiallyCollapsed);
-        if (toggle) {
-          nameCell.classList.add('has-toggle');
-          nameCell.prepend(toggle);
+        if (initiallyCollapsed) {
+          li.classList.add('collapsed');
         }
-      }
 
-      return li;
+        if (shouldToggle && nameCell) {
+          const toggle = createToggleButton(li, pathKey, collapseState, initiallyCollapsed);
+          if (toggle) {
+            nameCell.classList.add('has-toggle');
+            nameCell.prepend(toggle);
+          }
+        }
+
+        return li;
+      } catch (err) {
+        console.error('Failed to render merged form tree node', node?.path, err);
+        const fallback = document.createElement('li');
+        fallback.className = 'merged-node render-error';
+        const message = document.createElement('div');
+        message.className = 'merged-row error-row';
+        message.textContent = `Unable to render ${node?.path || 'field'}; see console for details.`;
+        fallback.appendChild(message);
+        return fallback;
+      }
     }
 
     function createStructuralRow(node, astNode) {
@@ -1124,10 +1249,10 @@
           const currentMode =
             mergedFormState.nullSelectionByPath?.get(path) === 'null' ? 'null' : 'object';
           toggle.value = currentMode;
-          toggle.addEventListener('change', () => {
+          toggle.onchange = () => {
             const nextMode = toggle.value === 'null' ? 'null' : 'object';
             applyRecordNullState(path, nextMode);
-          });
+          };
           registerRecordNullToggle(path, toggle);
           nullToggle = toggle;
         }
@@ -1363,7 +1488,7 @@
 
       mergedFormState.descendantIndex = buildFieldDescendantIndex(CURRENT.fields || []);
 
-      const collapseState = ensureCollapsedState();
+      const collapseState = ensureCollapsedState({ validPaths: specMap.keys() });
       const autoCollapse = collapseState.size === 0;
       const disablePrefillOption = Boolean(
         options && typeof options === 'object' && options.disablePrefill
@@ -1481,7 +1606,7 @@
       }
 
       attachPerFieldValidation();
-      refreshAppPropertiesBindings({ silent: true });
+      queueAppPropertiesRefresh({ silent: true });
 
       const controlsByPath = groupControlsByPath();
       const specByPath = buildSpecByPath();
