@@ -6,7 +6,6 @@ import pytest
 
 from stream_weaver import create_app
 from stream_weaver.apps.kafka_consumer import SUBSCRIPTIONS, _build_consumer_config
-from stream_weaver.apps.transports import TRANSPORT
 from stream_weaver.core.sw_server_core import (
     SchemasDictionary,
     SubjectsDictionary,
@@ -97,10 +96,15 @@ def clear_subscriptions():
 
 
 @pytest.fixture(autouse=True)
-def clear_transport():
-    TRANSPORT.drain()
+def stub_kafka_env(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("STREAM_WEAVER_KAFKA_BOOTSTRAP_SERVERS", "stub:9092")
+    from stream_weaver.core import sw_server_core
+
+    original_properties = dict(sw_server_core._KAFKA_CLIENT_PROPERTIES)
+    sw_server_core._KAFKA_CLIENT_PROPERTIES = {"bootstrap.servers": "stub:9092"}
     yield
-    TRANSPORT.drain()
+    monkeypatch.delenv("STREAM_WEAVER_KAFKA_BOOTSTRAP_SERVERS", raising=False)
+    sw_server_core._KAFKA_CLIENT_PROPERTIES = original_properties
 
 
 def _prepare_catalog(builder: SchemaCatalogBuilder) -> Dict[str, Any]:

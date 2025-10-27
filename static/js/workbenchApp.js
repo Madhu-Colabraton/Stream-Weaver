@@ -2629,14 +2629,19 @@ async function renderKafkaConsumerRecord(entry) {
     if (transportInfo && typeof transportInfo.topic === 'string') {
       return transportInfo.topic.trim();
     }
-    const ackTransport =
-      transportAck && typeof transportAck === 'object' ? transportAck.transport : null;
-    if (
-      ackTransport &&
-      typeof ackTransport === 'object' &&
-      typeof ackTransport.topic === 'string'
-    ) {
-      return ackTransport.topic.trim();
+    if (transportAck && typeof transportAck === 'object') {
+      if (typeof transportAck.topic === 'string' && transportAck.topic.trim()) {
+        return transportAck.topic.trim();
+      }
+      const ackTransport =
+        typeof transportAck.transport === 'object' ? transportAck.transport : null;
+      if (
+        ackTransport &&
+        typeof ackTransport.topic === 'string' &&
+        ackTransport.topic.trim()
+      ) {
+        return ackTransport.topic.trim();
+      }
     }
     return '';
   })();
@@ -2656,10 +2661,19 @@ async function renderKafkaConsumerRecord(entry) {
     ) {
       return String(transportInfo.partition).trim();
     }
-    const ackTransport =
-      transportAck && typeof transportAck === 'object' ? transportAck.transport : null;
-    if (ackTransport && ackTransport.partition !== undefined && ackTransport.partition !== null) {
-      return String(ackTransport.partition).trim();
+    if (transportAck && typeof transportAck === 'object') {
+      if (transportAck.partition !== undefined && transportAck.partition !== null) {
+        return String(transportAck.partition).trim();
+      }
+      const ackTransport =
+        typeof transportAck.transport === 'object' ? transportAck.transport : null;
+      if (
+        ackTransport &&
+        ackTransport.partition !== undefined &&
+        ackTransport.partition !== null
+      ) {
+        return String(ackTransport.partition).trim();
+      }
     }
     return '';
   })();
@@ -5053,27 +5067,6 @@ if (kafkaPartitionInput && typeof kafkaPartitionInput.addEventListener === 'func
   });
 }
 
-function buildMemoryAckMessage(ack) {
-  if (!ack || typeof ack !== 'object') return '';
-
-  if (Number.isInteger(ack.message_id)) {
-    const total = Number.isInteger(ack.stored) ? Math.trunc(ack.stored) : null;
-    if (total !== null) {
-      const plural = total === 1 ? '' : 's';
-      return `Stored in in-memory transport as message #${ack.message_id} (${total} message${plural} queued).`;
-    }
-    return `Stored in in-memory transport as message #${ack.message_id}.`;
-  }
-
-  if (Number.isInteger(ack.stored)) {
-    const count = Math.trunc(ack.stored);
-    const plural = count === 1 ? '' : 's';
-    return `Stored in in-memory transport (${count} message${plural} queued).`;
-  }
-
-  return '';
-}
-
 function summarizeKafkaAck(kafkaAck) {
   if (!kafkaAck || typeof kafkaAck !== 'object') return '';
 
@@ -5121,11 +5114,7 @@ function buildAckMessages(ack) {
   const messages = [];
   if (!ack || typeof ack !== 'object') return messages;
 
-  const memoryMessage = buildMemoryAckMessage(ack);
-  if (memoryMessage) messages.push(memoryMessage);
-
-  const kafkaAck = ack && typeof ack === 'object' ? ack.kafka : null;
-  const kafkaMessage = summarizeKafkaAck(kafkaAck);
+  const kafkaMessage = summarizeKafkaAck(ack);
   if (kafkaMessage) messages.push(kafkaMessage);
 
   return messages;
