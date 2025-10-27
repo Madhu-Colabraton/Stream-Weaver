@@ -1746,9 +1746,7 @@ async function ensureConsumerSchemaForMessage(options = {}) {
           if (!detail || typeof detail !== 'object') {
             continue;
           }
-          const detailId = normalizeSchemaIdValue(
-            detail.schemaId ?? detail.schema_id ?? detail.id
-          );
+          const detailId = normalizeSchemaIdValue(detail.schemaId ?? detail.schema_id ?? detail.id);
           if (detailId && detailId === schemaIdText) {
             versionDetail = detail;
             break;
