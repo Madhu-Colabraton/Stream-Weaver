@@ -13,6 +13,7 @@ OUTPUT_PATH = STATIC_DIR / "app.js"
 MODULES = [
     SOURCE_DIR / "kafkaPreview.js",
     SOURCE_DIR / "prefill.js",
+    SOURCE_DIR / "topicsPane.js",
     SOURCE_DIR / "registryIntegration.js",
     SOURCE_DIR / "validation.js",
     SOURCE_DIR / "treePane.js",
