@@ -29,6 +29,10 @@ from stream_weaver.core.sw_server_core import (
 
 LOGGER = logging.getLogger(__name__)
 
+_KAFKA_PYTHON_UNAVAILABLE_MESSAGE = (
+    "Kafka transport disabled: no producer backend available."
+)
+
 
 class KafkaTransport:
     """Thin wrapper around a Kafka producer implementation."""
