@@ -602,4 +602,5 @@ class KafkaTransport:
 
         return result
 
+
 KAFKA_TRANSPORT = KafkaTransport()

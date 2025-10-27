@@ -32,6 +32,16 @@ from typing import (
     Tuple,
 )
 
+from confluent_kafka import (
+    OFFSET_BEGINNING,
+    OFFSET_END,
+)
+from confluent_kafka import Consumer as ConfluentConsumer
+from confluent_kafka import (
+    KafkaError,
+    KafkaException,
+    TopicPartition,
+)
 from fastavro import parse_schema, schemaless_reader
 from fastavro.read import SchemaResolutionError
 from fastavro.schema import SchemaParseException
@@ -57,16 +67,6 @@ from .json_utils import json_safe_data
 from .registry import extract_schema_display_name
 from .transports import KAFKA_TRANSPORT
 from .workflows import ConsumerWorkflow
-
-from confluent_kafka import (
-    OFFSET_BEGINNING,
-    OFFSET_END,
-    Consumer as ConfluentConsumer,
-    KafkaError,
-    KafkaException,
-    TopicPartition,
-)
-
 
 _SCHEMA_REGISTRY_CONNECTION_ERROR = (
     "Unable to reach the Schema Registry. Check the connection details and try again."
