@@ -71,4 +71,3 @@ for _name in _BLUEPRINT_NAMES:
 
 
 del _name
-

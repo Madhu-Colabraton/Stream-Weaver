@@ -334,7 +334,9 @@ class ProducerWorkflow(RegistryWorkflow):
         transport: KafkaTransport | None = None,
     ):
         super().__init__()
-        selected_transport = kafka_transport if kafka_transport is not None else transport
+        selected_transport = (
+            kafka_transport if kafka_transport is not None else transport
+        )
         self.kafka_transport = selected_transport or KAFKA_TRANSPORT
         self.transport = transport
 
