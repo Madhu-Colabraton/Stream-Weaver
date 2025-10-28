@@ -1,16 +1,20 @@
-(function registerTopicsPaneModule(globalObject) {
-  const globalTarget =
-    typeof globalObject === 'object' && globalObject !== null
-      ? globalObject
-      : typeof globalThis === 'object' && globalThis !== null
-        ? globalThis
-        : typeof window === 'object' && window !== null
-          ? window
-          : {};
+(function attachTopicsPane(root) {
+  function resolveGlobalTarget(candidate) {
+    if (typeof candidate === 'object' && candidate) {
+      return candidate;
+    }
+    if (typeof globalThis === 'object' && globalThis) {
+      return globalThis;
+    }
+    if (typeof window === 'object' && window) {
+      return window;
+    }
+    return {};
+  }
 
-  const NAMESPACE = 'StreamWeaverTopicsPane';
+  const target = resolveGlobalTarget(root);
+  const namespace = 'StreamWeaverTopicsPane';
   const noop = () => {};
-
   function createTopicsPane(options = {}) {
     const {
       safeRegistryState = {},
@@ -19,389 +23,162 @@
       elements = {},
       helpers = {},
     } = options;
-
     const { usesKafkaWorkflow = false } = flags;
     const { registrySubjectSelect = null } = elements;
-
     const {
       populateKafkaTopicDatalist = noop,
-      recordHttpDebugEntry = null,
       buildUrlWithParams = (url) => url,
       populateRegistrySubjects = noop,
     } = helpers;
 
-    const resolveTopicName = (entry) => {
-      if (!entry) {
-        return '';
+    delete safeRegistryState.availableSubjects;
+    delete safeRegistryState.topicDetailsByTopic;
+    const ensurePartitionMap = () => {
+      if (!(safeRegistryState.topicPartitions instanceof Map)) {
+        safeRegistryState.topicPartitions = new Map();
       }
-      if (typeof entry === 'string') {
-        return entry.trim();
-      }
-      if (typeof entry === 'object') {
-        const candidates = ['name', 'topic', 'topic_name', 'topicName'];
-        for (const key of candidates) {
-          if (Object.prototype.hasOwnProperty.call(entry, key)) {
-            const value = entry[key];
-            if (typeof value === 'string' && value.trim()) {
-              return value.trim();
-            }
-          }
-        }
-      }
-      return '';
+      return safeRegistryState.topicPartitions;
     };
-
-    const resolvePartitionCount = (entry) => {
-      if (!entry || typeof entry !== 'object') {
-        return null;
+    const repopulate = (topics = []) =>
+      populateKafkaTopicDatalist(topics.flatMap((topic) => [topic.topic_name, topic.topic_id]));
+    const syncTopicPartitions = (topics) => {
+      const map = ensurePartitionMap();
+      if (typeof map.clear === 'function') {
+        map.clear();
       }
-      const candidates = ['partitions', 'partition_count', 'partitionCount'];
-      for (const key of candidates) {
-        if (Object.prototype.hasOwnProperty.call(entry, key)) {
-          const rawValue = entry[key];
-          const parsed =
-            typeof rawValue === 'number' && Number.isFinite(rawValue)
-              ? rawValue
-              : Number.parseInt(rawValue, 10);
-          if (Number.isFinite(parsed) && parsed >= 0) {
-            return parsed;
-          }
-        }
+      if (!Array.isArray(topics)) {
+        return;
       }
-      return null;
-    };
-
-    const buildTopicDetailsEndpoint = (topic) => {
-      if (!topic || !apiEndpoints.topicDetails) return '';
-      const template = apiEndpoints.topicDetails;
-      const encoded = encodeURIComponent(topic);
-      if (template.includes('__TOPIC__')) {
-        return template.replace('__TOPIC__', encoded);
-      }
-      if (template.includes('{topic}')) {
-        return template.replace('{topic}', encoded);
-      }
-      const trimmed = template.endsWith('/') ? template.slice(0, -1) : template;
-      return `${trimmed}/${encoded}`;
-    };
-
-    let inflightTopicSubjectUpdate = null;
-
-    function storeRegistryTopicsFromResponse(payload, _options = {}) {
-      if (!usesKafkaWorkflow) return;
-
-      const topicsSource =
-        payload && typeof payload === 'object' && Array.isArray(payload.topics)
-          ? payload.topics
-          : [];
-
-      const partitionCounts =
-        safeRegistryState.topicPartitions instanceof Map
-          ? new Map(safeRegistryState.topicPartitions)
-          : new Map();
-
-      const sanitizedEntries = [];
-
-      topicsSource.forEach((entry) => {
-        if (!entry) {
+      topics.forEach((entry) => {
+        if (!entry || entry.topic_id === undefined) {
           return;
         }
-
-        if (typeof entry === 'object') {
-          const copy = { ...entry };
-          const topicName = resolveTopicName(copy);
-          if (topicName) {
-            copy.name = topicName;
-          }
-          const partitionCount = resolvePartitionCount(copy);
-          if (Number.isFinite(partitionCount)) {
-            copy.partitions = partitionCount;
-            const partitionKey = resolveTopicName(copy);
-            if (partitionKey) {
-              partitionCounts.set(partitionKey, partitionCount);
-            }
-          }
-          sanitizedEntries.push(copy);
-          return;
-        }
-
-        if (typeof entry === 'string') {
-          const topicName = entry.trim();
-          if (topicName) {
-            sanitizedEntries.push({ name: topicName });
-          }
-        }
+        map.set(entry.topic_id, entry.partitions_count);
       });
-
-      safeRegistryState.availableTopics = sanitizedEntries;
-      safeRegistryState.topicPartitions = partitionCounts;
-
-      const topicNames = sanitizedEntries
-        .map((entry) => resolveTopicName(entry))
-        .filter((name) => name.length > 0);
-
-      populateKafkaTopicDatalist(topicNames);
-
-      if (typeof recordHttpDebugEntry === 'function') {
-        recordHttpDebugEntry({
-          method: 'NOTE',
-          url: apiEndpoints.topics || '/kafka-producer/api/topics',
-          requestBody: null,
-          requestContentType: '',
-          responseBody: 'Kafka topics loaded.',
-          responseContentType: 'text/plain',
-          ok: true,
-          status: null,
-          statusText: '',
-          timestamp: new Date(),
-        });
+    };
+    const storeRegistryTopicsFromResponse = (payload) => {
+      if (!usesKafkaWorkflow) return;
+      const list = Array.isArray(payload?.topics) ? payload.topics : [];
+      safeRegistryState.availableTopics = list;
+      syncTopicPartitions(list);
+      repopulate(list);
+    };
+    const fetchKafkaTopicCatalogue = async ({ propertiesText } = {}) => {
+      if (!usesKafkaWorkflow) return { ok: false, reason: 'unsupported' };
+      if (!apiEndpoints.topics) return { ok: false, reason: 'missing-endpoint' };
+      const properties =
+        typeof propertiesText === 'string' && propertiesText.trim() ? propertiesText.trim() : null;
+      const init = { method: properties ? 'POST' : 'GET', headers: { Accept: 'application/json' } };
+      if (properties) {
+        init.headers['Content-Type'] = 'application/json';
+        init.body = JSON.stringify({ properties });
       }
-    }
-
-    function applyKafkaTopics(payload, options = {}) {
-      if (!usesKafkaWorkflow) {
-        return { ok: false, reason: 'unsupported' };
-      }
-
-      storeRegistryTopicsFromResponse(payload, options);
-      return { ok: true, data: payload };
-    }
-
-    async function fetchKafkaTopicCatalogue({ propertiesText: overrideProperties } = {}) {
-      if (!usesKafkaWorkflow) {
-        return { ok: false, reason: 'unsupported' };
-      }
-
-      if (!apiEndpoints.topics) {
-        return { ok: false, reason: 'missing-endpoint' };
-      }
-
-      const candidateText =
-        typeof overrideProperties === 'string' && overrideProperties.trim()
-          ? overrideProperties.trim()
-          : '';
-
-      const requestInit = {
-        method: candidateText ? 'POST' : 'GET',
-        headers: { Accept: 'application/json' },
-      };
-
-      if (candidateText) {
-        requestInit.headers['Content-Type'] = 'application/json';
-        requestInit.body = JSON.stringify({ properties: candidateText });
-      }
-
       try {
-        const res = await fetch(apiEndpoints.topics, requestInit);
-
-        let responseText = '';
-        try {
-          responseText = await res.text();
-        } catch (err) {
-          console.error('Failed to read Kafka topics response body:', err);
-          return { ok: false, reason: 'read-error', error: err };
-        }
-
-        let payload = {};
-        const trimmed = typeof responseText === 'string' ? responseText.trim() : '';
-        if (trimmed) {
-          try {
-            payload = JSON.parse(trimmed);
-          } catch (err) {
-            console.error('Failed to parse Kafka topics response JSON:', err);
-            console.error('Kafka topics response text:', responseText);
-            return { ok: false, reason: 'invalid-json', error: err };
-          }
-        }
-
-        if (!res.ok) {
-          const message =
-            payload && typeof payload === 'object' && payload.error
-              ? payload.error
-              : 'Failed to load Kafka topics.';
-          console.error(message);
-          return { ok: false, reason: 'http', status: res.status, message };
-        }
-
-        if (!payload || typeof payload !== 'object') {
-          return { ok: false, reason: 'invalid-payload' };
-        }
-
-        return { ok: true, data: payload };
-      } catch (err) {
-        console.error('Failed to fetch Kafka topics:', err);
-        return { ok: false, reason: 'network', error: err };
+        const res = await fetch(apiEndpoints.topics, init);
+        const payload = await res.json();
+        if (!res.ok)
+          return { ok: false, reason: 'http', status: res.status, message: payload?.error };
+        return payload && typeof payload === 'object'
+          ? { ok: true, data: payload }
+          : { ok: false, reason: 'invalid-payload' };
+      } catch (error) {
+        return { ok: false, reason: 'network', error };
       }
-    }
-
-    async function refreshKafkaTopics(options = {}) {
-      if (!usesKafkaWorkflow) {
-        return { ok: false, reason: 'unsupported' };
-      }
-
-      const force = options && options.force === true;
-
-      const existingTopics = Array.isArray(safeRegistryState.availableTopics)
+    };
+    const refreshKafkaTopics = async ({ force = false, propertiesText } = {}) => {
+      if (!usesKafkaWorkflow) return { ok: false, reason: 'unsupported' };
+      const cached = Array.isArray(safeRegistryState.availableTopics)
         ? safeRegistryState.availableTopics
         : [];
-
-      if (!force && existingTopics.length > 0) {
-        const topicNames = existingTopics
-          .map((entry) => resolveTopicName(entry))
-          .filter((name) => name.length > 0);
-        populateKafkaTopicDatalist(topicNames);
-        return { ok: true, data: { topics: existingTopics } };
+      if (!force && cached.length) {
+        syncTopicPartitions(cached);
+        repopulate(cached);
+        return { ok: true, data: { topics: cached } };
       }
-
-      let payload = null;
-
-      const catalogue = await fetchKafkaTopicCatalogue(options);
-      if (catalogue?.ok && catalogue.data) {
-        payload = catalogue.data;
-      } else if (catalogue) {
-        return catalogue;
+      const response = await fetchKafkaTopicCatalogue({ propertiesText });
+      if (!response.ok || !response.data) return response;
+      storeRegistryTopicsFromResponse(response.data);
+      return response;
+    };
+    const buildTopicDetailsEndpoint = (template, id) => {
+      if (template.includes('__TOPIC__')) {
+        return template.replace('__TOPIC__', id);
       }
-
-      if (!payload) {
-        return { ok: false, reason: 'no-topics' };
+      if (template.includes('{topic}')) {
+        return template.replace('{topic}', id);
       }
+      if (template.endsWith('/')) {
+        return `${template}${id}`;
+      }
+      return `${template}/${id}`;
+    };
 
+    const fetchTopicDetails = async (topicId) => {
+      if (!usesKafkaWorkflow || !apiEndpoints.topicDetails)
+        return { ok: false, reason: 'unsupported' };
+      if (typeof topicId !== 'string' || !topicId) return { ok: false, reason: 'missing-topic' };
+      const template = apiEndpoints.topicDetails;
+      const encoded = encodeURIComponent(topicId);
+      const endpoint = buildTopicDetailsEndpoint(template, encoded);
+      if (!endpoint) return { ok: false, reason: 'missing-endpoint' };
+      const url = buildUrlWithParams(endpoint, { session: safeRegistryState.sessionId });
+      try {
+        const res = await fetch(url, { headers: { Accept: 'application/json' } });
+        const payload = await res.json();
+        if (!res.ok) return { ok: false, error: payload?.error };
+
+        const list = Array.isArray(safeRegistryState.availableTopics)
+          ? safeRegistryState.availableTopics
+          : (safeRegistryState.availableTopics = []);
+        const topicData = {
+          topic_id: payload.topic_id,
+          topic_name: payload.topic_name,
+          partitions_count: payload.partitions_count,
+        };
+        const index = list.findIndex((entry) => entry.topic_id === topicId);
+        if (index >= 0) list[index] = topicData;
+        else list.push(topicData);
+        const partitionMap = ensurePartitionMap();
+        partitionMap.set(topicId, topicData.partitions_count);
+        repopulate(list);
+        const subjects = Array.isArray(payload.subjects) ? payload.subjects : [];
+        return { ok: true, data: { ...topicData, subjects } };
+      } catch (error) {
+        return { ok: false, error };
+      }
+    };
+    let inflight = null;
+    const updateSubjectsForTopic = async (input) => {
+      if (!usesKafkaWorkflow || !registrySubjectSelect) return null;
+      const topicId = typeof input === 'string' ? input : input?.topic_id;
+      if (topicId && inflight && inflight.topic === topicId && inflight.promise)
+        return inflight.promise;
+      if (!topicId) {
+        inflight = null;
+        populateRegistrySubjects([], { allowWhenInactive: true });
+        return null;
+      }
+      const promise = fetchTopicDetails(topicId).then((outcome) => {
+        if (!outcome.ok || !outcome.data) {
+          populateRegistrySubjects([], { allowWhenInactive: true });
+          throw new Error(outcome.error ? String(outcome.error) : 'Failed to load topic details.');
+        }
+        const subjects = Array.isArray(outcome.data.subjects) ? outcome.data.subjects : [];
+        populateRegistrySubjects(subjects, { allowWhenInactive: true });
+        return { ...outcome.data, subjects };
+      });
+      inflight = { topic: topicId, promise };
+      try {
+        return await promise;
+      } finally {
+        if (inflight && inflight.promise === promise) inflight = null;
+      }
+    };
+    const applyKafkaTopics = (payload) => {
+      if (!usesKafkaWorkflow) return { ok: false, reason: 'unsupported' };
       storeRegistryTopicsFromResponse(payload);
       return { ok: true, data: payload };
-    }
-
-    async function fetchTopicDetails(topic, { force = false } = {}) {
-      if (!usesKafkaWorkflow || !apiEndpoints.topicDetails) {
-        return { ok: false, reason: 'unsupported' };
-      }
-
-      const topicKey = typeof topic === 'string' ? topic.trim() : '';
-      if (!topicKey) {
-        return { ok: false, reason: 'missing-topic' };
-      }
-
-      const detailMap =
-        safeRegistryState.topicDetailsByTopic instanceof Map
-          ? safeRegistryState.topicDetailsByTopic
-          : new Map();
-      const existing = detailMap.get(topicKey);
-      if (existing && existing.hydrated && !force) {
-        return { ok: true, data: existing };
-      }
-
-      const endpoint = buildTopicDetailsEndpoint(topicKey);
-      if (!endpoint) {
-        return { ok: false, reason: 'missing-endpoint' };
-      }
-
-      const url = buildUrlWithParams(endpoint, {
-        session: safeRegistryState.sessionId,
-      });
-
-      try {
-        const res = await fetch(url, {
-          headers: { Accept: 'application/json' },
-        });
-        let payload = null;
-        try {
-          payload = await res.json();
-        } catch (err) {
-          console.error('Failed to parse topic details response JSON:', err);
-          return { ok: false, error: err };
-        }
-
-        if (!res.ok) {
-          const message =
-            payload && typeof payload === 'object' && payload.error
-              ? payload.error
-              : 'Failed to load topic details.';
-          console.error(message);
-          return { ok: false, error: message };
-        }
-
-        const subjects = Array.isArray(payload.subjects)
-          ? payload.subjects
-              .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
-              .filter((entry) => entry.length > 0)
-          : [];
-        const detail = {
-          topic: topicKey,
-          subjects,
-          partitionCount: payload.partition_count || payload.partitionCount || null,
-          hydrated: true,
-        };
-
-        detailMap.set(topicKey, detail);
-        safeRegistryState.topicDetailsByTopic = detailMap;
-
-        return { ok: true, data: detail };
-      } catch (err) {
-        console.error('Failed to fetch topic details:', err);
-        return { ok: false, error: err };
-      }
-    }
-
-    async function updateSubjectsForTopic(topic) {
-      if (!usesKafkaWorkflow || !registrySubjectSelect) {
-        return null;
-      }
-
-      const topicKey = typeof topic === 'string' ? topic.trim() : '';
-
-      if (
-        topicKey &&
-        inflightTopicSubjectUpdate &&
-        inflightTopicSubjectUpdate.topic === topicKey &&
-        inflightTopicSubjectUpdate.promise
-      ) {
-        return inflightTopicSubjectUpdate.promise;
-      }
-
-      if (!topicKey) {
-        inflightTopicSubjectUpdate = null;
-        const fallbackSubjects = Array.isArray(safeRegistryState.availableSubjects)
-          ? safeRegistryState.availableSubjects.slice()
-          : [];
-        populateRegistrySubjects(fallbackSubjects, { allowWhenInactive: true });
-        return null;
-      }
-
-      const updatePromise = (async () => {
-        const outcome = await fetchTopicDetails(topicKey, { force: true });
-        if (!outcome || !outcome.ok || !outcome.data) {
-          populateRegistrySubjects([], { allowWhenInactive: true });
-          const error =
-            outcome && outcome.error
-              ? outcome.error instanceof Error
-                ? outcome.error
-                : new Error(String(outcome.error))
-              : new Error('Failed to load topic details.');
-          throw error;
-        }
-
-        const detail = outcome.data || { subjects: [] };
-        const subjectList = Array.isArray(detail.subjects)
-          ? detail.subjects
-              .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
-              .filter((entry) => entry.length > 0)
-              .sort((a, b) => a.localeCompare(b))
-          : [];
-
-        populateRegistrySubjects(subjectList, { allowWhenInactive: true });
-
-        return detail;
-      })();
-
-      inflightTopicSubjectUpdate = { topic: topicKey, promise: updatePromise };
-
-      try {
-        return await updatePromise;
-      } finally {
-        if (inflightTopicSubjectUpdate?.promise === updatePromise) {
-          inflightTopicSubjectUpdate = null;
-        }
-      }
-    }
+    };
 
     return {
       storeRegistryTopicsFromResponse,
@@ -412,16 +189,8 @@
       updateSubjectsForTopic,
     };
   }
-
   const existing =
-    typeof globalTarget[NAMESPACE] === 'object' && globalTarget[NAMESPACE] !== null
-      ? globalTarget[NAMESPACE]
-      : {};
-
-  const exported = { ...existing, createTopicsPane };
-  globalTarget[NAMESPACE] = exported;
-
-  if (typeof module === 'object' && module && module.exports) {
-    module.exports = exported;
-  }
+    typeof target[namespace] === 'object' && target[namespace] ? target[namespace] : {};
+  target[namespace] = { ...existing, createTopicsPane };
+  if (typeof module === 'object' && module && module.exports) module.exports = target[namespace];
 })(typeof globalThis !== 'undefined' ? globalThis : this);
