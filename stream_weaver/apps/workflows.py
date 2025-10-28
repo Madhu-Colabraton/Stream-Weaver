@@ -331,9 +331,14 @@ class ProducerWorkflow(RegistryWorkflow):
     def __init__(
         self,
         kafka_transport: KafkaTransport | None = None,
+        transport: KafkaTransport | None = None,
     ):
         super().__init__()
-        self.kafka_transport = kafka_transport or KAFKA_TRANSPORT
+        selected_transport = (
+            kafka_transport if kafka_transport is not None else transport
+        )
+        self.kafka_transport = selected_transport or KAFKA_TRANSPORT
+        self.transport = transport
 
         ensure_startup = getattr(self.kafka_transport, "ensure_startup_producer", None)
         if callable(ensure_startup):
@@ -465,6 +470,11 @@ class ProducerWorkflow(RegistryWorkflow):
                 mimetype=payload_mimetype,
             )
 
+            except Exception as exc:  # pragma: no cover - defensive
+                LOGGER.warning("Secondary transport failed to send record: %s", exc, exc_info=True)
+            except Exception:  # pragma: no cover - defensive
+                pass
+
         headers_metadata["kafka"] = _serialise_header_metadata(kafka_headers)
 
         transport_metadata = {
@@ -511,6 +521,7 @@ class ConsumerWorkflow(ProducerWorkflow):
         topic: Optional[str] = None,
     ):
         metadata: Dict[str, Any] = {}
+        subject_identifier = None
         if schema_id is not None:
             schema_entry = SchemasDictionary.get_schema_metadata(schema_id)
             schema_text = SchemasDictionary.get_schema(schema_entry.schema_id)
@@ -521,6 +532,9 @@ class ConsumerWorkflow(ProducerWorkflow):
                     "schema_type": schema_entry.schema_type,
                 }
             )
+            subject_identifier = getattr(schema_entry, "subject_id", None)
+            if subject_identifier is not None:
+                metadata["subject_id"] = subject_identifier
             if subject:
                 metadata["subject"] = subject
             if topic:
@@ -553,6 +567,8 @@ class ConsumerWorkflow(ProducerWorkflow):
         transport_options: Dict[str, Any] = {}
         if subject:
             transport_options["subject"] = subject
+        if subject_identifier is not None:
+            transport_options["subject_id"] = subject_identifier
         if schema_id is not None:
             transport_options["schema_id"] = schema_id
         delivery = super().deliver(

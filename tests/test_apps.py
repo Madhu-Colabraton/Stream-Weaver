@@ -47,7 +47,7 @@ class SchemaCatalogBuilder:
         version: int,
         schema_name: str,
         schema_type: str = "AVRO",
-    ) -> None:
+    ):
         subject_entry, _ = SubjectsDictionary.get_or_create(subject_name)
         cache_file = self.tmp_path / f"{schema_id}.{schema_type}.sch_cache"
         cache_file.write_text(schema_text, encoding="utf-8")
@@ -59,6 +59,7 @@ class SchemaCatalogBuilder:
             str(cache_file),
         )
         SubjectsSchemasMap.add_mapping(subject_entry.id, schema_entry.schema_id)
+        return subject_entry, schema_entry
 
 SAMPLE_AVRO_SCHEMA = json.dumps(
     {
@@ -112,7 +113,7 @@ def _prepare_catalog(builder: SchemaCatalogBuilder) -> Dict[str, Any]:
     subject = "customers-value"
     schema_id = 1
     builder.add_topic(topic, partitions=3)
-    builder.add_subject_schema(
+    subject_entry, schema_entry = builder.add_subject_schema(
         subject,
         SAMPLE_AVRO_SCHEMA,
         schema_id=schema_id,
@@ -120,7 +121,12 @@ def _prepare_catalog(builder: SchemaCatalogBuilder) -> Dict[str, Any]:
         schema_name="Customer",
         schema_type="AVRO",
     )
-    return {"topic": topic, "subject": subject, "schema_id": schema_id}
+    return {
+        "topic": topic,
+        "subject": subject,
+        "schema_id": schema_entry.schema_id,
+        "subject_id": subject_entry.id,
+    }
 
 
 def test_topics_api_returns_minimal_payload(client, schema_catalog):
@@ -135,10 +141,10 @@ def test_topics_api_returns_minimal_payload(client, schema_catalog):
     assert set(payload.keys()) == {"topics", "generated_at"}
     topics = payload["topics"]
     assert isinstance(topics, list)
-    assert [entry["name"] for entry in topics] == ["accounts", "orders"]
-    partitions = {entry["name"]: entry["partitions"] for entry in topics}
+    assert [entry["topic_name"] for entry in topics] == ["accounts", "orders"]
+    partitions = {entry["topic_name"]: entry["partitions_count"] for entry in topics}
     assert partitions == {"accounts": 2, "orders": 3}
-    ids = [entry["id"] for entry in topics]
+    ids = [entry["topic_id"] for entry in topics]
     assert all(isinstance(item, int) and item > 0 for item in ids)
     assert len(set(ids)) == len(ids)
     assert isinstance(payload["generated_at"], str) and payload["generated_at"]
@@ -183,6 +189,7 @@ def test_api_subscribe_uses_catalogue(client, schema_catalog):
             "subscription": "test-sub",
             "topic": identifiers["topic"],
             "schema_id": identifiers["schema_id"],
+            "subject_id": identifiers["subject_id"],
         },
     )
 
@@ -191,8 +198,27 @@ def test_api_subscribe_uses_catalogue(client, schema_catalog):
     assert payload["status"] == "subscribed"
     assert payload["subscription"] == "test-sub"
     assert payload["schema"]["metadata"]["schema_id"] == identifiers["schema_id"]
+    assert payload["schema"]["metadata"]["subject_id"] == identifiers["subject_id"]
     assert payload["schema_id"] == identifiers["schema_id"]
-    assert payload["subject"] == ""
+    assert payload["subject"] == identifiers["subject"]
+    assert payload["subject_id"] == identifiers["subject_id"]
+
+
+def test_api_subscribe_requires_subject_id(client, schema_catalog):
+    identifiers = _prepare_catalog(schema_catalog)
+
+    response = client.post(
+        "/kafka-consumer/api/subscribe",
+        json={
+            "subscription": "missing-subject-id",
+            "topic": identifiers["topic"],
+            "schema_id": identifiers["schema_id"],
+        },
+    )
+
+    assert response.status_code == 400
+    payload = response.get_json()
+    assert "subject_id" in payload.get("error", "")
 
 
 def test_api_next_returns_empty_when_no_messages(client, schema_catalog):
@@ -204,6 +230,7 @@ def test_api_next_returns_empty_when_no_messages(client, schema_catalog):
             "subscription": "sub-789",
             "topic": identifiers["topic"],
             "schema_id": identifiers["schema_id"],
+            "subject_id": identifiers["subject_id"],
         },
     )
 
@@ -216,6 +243,7 @@ def test_api_next_returns_empty_when_no_messages(client, schema_catalog):
     payload = response.get_json()
     assert payload["status"] == "empty"
     assert payload["subscription"] == "sub-789"
+    assert payload["subject_id"] == identifiers["subject_id"]
 
 
 def test_api_consume_loads_cached_schema(client, schema_catalog):
@@ -224,6 +252,7 @@ def test_api_consume_loads_cached_schema(client, schema_catalog):
     response = client.post(
         "/kafka-consumer/api/consume",
         json={
+            "subject_id": identifiers["subject_id"],
             "schema_id": identifiers["schema_id"],
             "instance": {"customer_id": "abc", "email": "test@example.com"},
         },
@@ -233,3 +262,32 @@ def test_api_consume_loads_cached_schema(client, schema_catalog):
     payload = response.get_json()
     assert payload["kind"] == "avro"
     assert payload["fields"]
+
+
+def test_api_consume_requires_subject_id(client, schema_catalog):
+    identifiers = _prepare_catalog(schema_catalog)
+
+    response = client.post(
+        "/kafka-consumer/api/consume",
+        json={
+            "schema_id": identifiers["schema_id"],
+            "instance": {},
+        },
+    )
+
+    assert response.status_code == 400
+    payload = response.get_json()
+    assert "subject_id" in payload.get("error", "")
+
+
+def test_producer_send_requires_subject_id(client, schema_catalog):
+    identifiers = _prepare_catalog(schema_catalog)
+
+    response = client.post(
+        "/kafka-producer/api/send",
+        json={"subject": identifiers["subject"]},
+    )
+
+    assert response.status_code == 400
+    payload = response.get_json()
+    assert "subject_id" in payload.get("error", "")
