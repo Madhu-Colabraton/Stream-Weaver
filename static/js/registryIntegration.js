@@ -467,8 +467,7 @@
         typeof option?.dataset?.subjectName === 'string' && option.dataset.subjectName.trim()
           ? option.dataset.subjectName.trim()
           : '';
-      const resolvedSubjectId =
-        subjectId || normalizeSubjectId(registrySubjectSelect?.value) || '';
+      const resolvedSubjectId = subjectId || normalizeSubjectId(registrySubjectSelect?.value) || '';
       await loadSchemaForSelection(resolvedSubjectId, schemaId, {
         subjectName,
       });

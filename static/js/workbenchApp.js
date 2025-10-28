@@ -561,7 +561,8 @@ function refreshKafkaPreview() {
   }
 
   const domSubjectId = getSelectedRegistrySubjectId();
-  const subjectIdSource = CURRENT.metadata?.subject_id || domSubjectId || CURRENT.metadata?.subject || '';
+  const subjectIdSource =
+    CURRENT.metadata?.subject_id || domSubjectId || CURRENT.metadata?.subject || '';
   const subjectId = normalizeSubjectIdValue(subjectIdSource);
   if (!subjectId) {
     clearKafkaPreview();
@@ -4663,7 +4664,10 @@ function getRegistrySchemaDisplayName(option) {
   if (!option) {
     return '';
   }
-  if (typeof option.dataset?.schemaDisplayName === 'string' && option.dataset.schemaDisplayName.trim()) {
+  if (
+    typeof option.dataset?.schemaDisplayName === 'string' &&
+    option.dataset.schemaDisplayName.trim()
+  ) {
     return option.dataset.schemaDisplayName.trim();
   }
   return (option.textContent || '').trim();
@@ -5189,8 +5193,7 @@ function buildAckMessages(ack) {
   const messages = [];
   if (!ack || typeof ack !== 'object') return messages;
 
-  const kafkaSource =
-    ack && typeof ack.kafka === 'object' && ack.kafka !== null ? ack.kafka : ack;
+  const kafkaSource = ack && typeof ack.kafka === 'object' && ack.kafka !== null ? ack.kafka : ack;
   const kafkaMessage = summarizeKafkaAck(kafkaSource);
   if (kafkaMessage) messages.push(kafkaMessage);
 
