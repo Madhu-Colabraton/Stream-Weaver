@@ -470,9 +470,8 @@ class ProducerWorkflow(RegistryWorkflow):
                 mimetype=payload_mimetype,
             )
 
-        if self.transport is not None:
-            try:
-                self.transport.send(record)
+            except Exception as exc:  # pragma: no cover - defensive
+                LOGGER.warning("Secondary transport failed to send record: %s", exc, exc_info=True)
             except Exception:  # pragma: no cover - defensive
                 pass
 
