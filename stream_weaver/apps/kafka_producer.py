@@ -324,9 +324,7 @@ def index():
     subject_schemas_endpoint = url_for(
         "kafka_registry_schema_viewer.list_subject_schemas", subject_id=0
     )
-    subject_schemas_endpoint = subject_schemas_endpoint.replace(
-        "/0", "/__SUBJECT_ID__"
-    )
+    subject_schemas_endpoint = subject_schemas_endpoint.replace("/0", "/__SUBJECT_ID__")
 
     endpoints = {
         "load": url_for("kafka_registry_schema_viewer.api_load"),
