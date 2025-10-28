@@ -19,7 +19,13 @@
   const asyncNoop = async () => ({ ok: false });
 
   function createSubjectsPane(options = {}) {
-    const { safeRegistryState = {}, apiEndpoints = {}, flags = {}, elements = {}, helpers = {} } = options;
+    const {
+      safeRegistryState = {},
+      apiEndpoints = {},
+      flags = {},
+      elements = {},
+      helpers = {},
+    } = options;
 
     const {
       usesKafkaWorkflow = false,
@@ -66,7 +72,8 @@
       placeholder.value = '';
       placeholder.disabled = true;
       placeholder.selected = true;
-      placeholder.textContent = subjectList.length > 0 ? 'Select subject…' : 'No subjects available';
+      placeholder.textContent =
+        subjectList.length > 0 ? 'Select subject…' : 'No subjects available';
       registrySubjectSelect.appendChild(placeholder);
 
       subjectList.forEach((record) => {
@@ -81,12 +88,16 @@
         const option = document.createElement('option');
         const value = String(subjectId);
         option.value = value;
-        const label = subjectName !== undefined && subjectName !== null && subjectName !== '' ? subjectName : value;
+        const label =
+          subjectName !== undefined && subjectName !== null && subjectName !== ''
+            ? subjectName
+            : value;
         option.textContent = label;
         if (option.dataset) {
           option.dataset.subjectId = value;
           option.dataset.name = label;
-          option.dataset.subjectName = subjectName !== undefined && subjectName !== null ? subjectName : label;
+          option.dataset.subjectName =
+            subjectName !== undefined && subjectName !== null ? subjectName : label;
         }
         registrySubjectSelect.appendChild(option);
       });
@@ -196,7 +207,8 @@
         if (option.dataset) {
           option.dataset.schemaId = value;
           option.dataset.schemaDisplayName = entry.schema_display_name || value;
-          option.dataset.subjectId = subjectId !== undefined && subjectId !== null ? String(subjectId) : '';
+          option.dataset.subjectId =
+            subjectId !== undefined && subjectId !== null ? String(subjectId) : '';
           option.dataset.subjectName = subjectName || '';
         }
         registrySchemaSelect.appendChild(option);
@@ -216,7 +228,10 @@
             : typeof subject === 'string'
               ? subject
               : '';
-      const subjectId = providedSubjectId === undefined || providedSubjectId === null ? '' : String(providedSubjectId);
+      const subjectId =
+        providedSubjectId === undefined || providedSubjectId === null
+          ? ''
+          : String(providedSubjectId);
       if (!subjectId) {
         return { ok: false, versions: [], details: [], schemas: [], error: 'missing-subject' };
       }
@@ -244,7 +259,12 @@
             setStatus('Invalid response while fetching schemas.', 'err');
           }
           if (typeof recordHttpDebugEntry === 'function') {
-            recordHttpDebugEntry({ method: 'GET', url, responseStatus: response.status, responseBody: null });
+            recordHttpDebugEntry({
+              method: 'GET',
+              url,
+              responseStatus: response.status,
+              responseBody: null,
+            });
           }
           return { ok: false, versions: [], details: [], schemas: [], error: err };
         }
@@ -254,9 +274,14 @@
             setStatus('Failed to load schema list.', 'err');
           }
           if (typeof recordHttpDebugEntry === 'function') {
-            recordHttpDebugEntry({ method: 'GET', url, responseStatus: response.status, responseBody: payload });
+            recordHttpDebugEntry({
+              method: 'GET',
+              url,
+              responseStatus: response.status,
+              responseBody: payload,
+            });
           }
-          return { ok: false, versions: [], details: [], schemas: [], error: payload }; 
+          return { ok: false, versions: [], details: [], schemas: [], error: payload };
         }
 
         const schemas = Array.isArray(payload?.schemas)
@@ -318,7 +343,10 @@
             : typeof subject === 'string'
               ? subject
               : '';
-      const subjectId = providedSubjectId === undefined || providedSubjectId === null ? '' : String(providedSubjectId);
+      const subjectId =
+        providedSubjectId === undefined || providedSubjectId === null
+          ? ''
+          : String(providedSubjectId);
       const providedSubjectName =
         options && options.subjectName !== undefined && options.subjectName !== null
           ? options.subjectName

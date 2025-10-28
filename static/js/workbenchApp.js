@@ -565,7 +565,10 @@ function refreshKafkaPreview() {
   }
 
   const subjectIdSource =
-    CURRENT.metadata?.subject_id || registryState.selectedSubjectId || CURRENT.metadata?.subject || '';
+    CURRENT.metadata?.subject_id ||
+    registryState.selectedSubjectId ||
+    CURRENT.metadata?.subject ||
+    '';
   const subjectId = normalizeSubjectIdValue(subjectIdSource);
   if (!subjectId) {
     clearKafkaPreview();
@@ -6328,7 +6331,9 @@ async function handleLoadResponse(res) {
   CURRENT.metadata = { ...meta };
   if (isKafkaProducer) {
     const metadataSession = typeof meta.session === 'string' ? meta.session.trim() : '';
-    const metadataSubjectId = normalizeSubjectIdValue(meta.subject_id ?? meta.subjectId ?? meta.subject);
+    const metadataSubjectId = normalizeSubjectIdValue(
+      meta.subject_id ?? meta.subjectId ?? meta.subject
+    );
     const metadataSubjectName =
       typeof meta.subject_name === 'string' && meta.subject_name.trim()
         ? meta.subject_name.trim()
