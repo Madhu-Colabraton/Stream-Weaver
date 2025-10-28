@@ -66,7 +66,6 @@ def serialise_schema_metadata_for_schema(schema_id: int) -> Dict[str, Any]:
     return serialise_schema_metadata(schema)
 
 
-
 def serialise_subjects_for_topic_and_schema(
     topic_id: int, schema_id: int
 ) -> List[Dict[str, Any]]:
