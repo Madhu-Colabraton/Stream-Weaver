@@ -14,7 +14,6 @@ from stream_weaver.core import FieldValidationError, SchemaProcessingError
 from stream_weaver.core.sw_server_core import (
     SchemasDictionary,
     SubjectsDictionary,
-    SubjectsSchemasMap,
     TopicsDictionary,
     get_kafka_client_properties,
 )
@@ -22,8 +21,7 @@ from stream_weaver.core.sw_server_core import (
 from .json_utils import json_safe_data
 from .registry_serializers import (
     serialise_schema_metadata,
-    serialise_subject_entry,
-    serialise_topic_entry,
+    serialise_topic_entries,
 )
 from .utils import convert_app_properties_payload
 from .workflows import ProducerWorkflow
@@ -149,31 +147,21 @@ def _normalise_app_properties_payload(
     return {"format": selected_format, "json": json_entries, "avro": avro_info}
 
 
-def _resolve_subject_reference(
-    subject_value: Any, subject_id_value: Any
-) -> Tuple[str, int]:
-    if subject_id_value not in (None, ""):
-        try:
-            subject_id = int(subject_id_value)
-        except (TypeError, ValueError) as exc:
-            raise ValueError("subject_id must be an integer.") from exc
-        try:
-            subject_entry = SubjectsDictionary.get_subject(subject_id)
-        except KeyError as exc:
-            raise ValueError("Unknown subject identifier.") from exc
-        return subject_entry.subject_name, subject_entry.id
+def _resolve_subject_reference(subject_id_value: Any) -> Tuple[str, int]:
+    if subject_id_value in (None, ""):
+        raise ValueError("Provide a registry subject using 'subject_id'.")
 
-    if isinstance(subject_value, str):
-        candidate = subject_value.strip()
-        if candidate:
-            try:
-                subject_id = SubjectsDictionary.get_subject_id(candidate)
-                subject_entry = SubjectsDictionary.get_subject(subject_id)
-            except KeyError as exc:
-                raise ValueError("Unknown subject.") from exc
-            return subject_entry.subject_name, subject_entry.id
+    try:
+        subject_id = int(subject_id_value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("subject_id must be an integer.") from exc
 
-    raise ValueError("Provide a registry subject using 'subject' or 'subject_id'.")
+    try:
+        subject_entry = SubjectsDictionary.get_subject(subject_id)
+    except KeyError as exc:
+        raise ValueError("Unknown subject identifier.") from exc
+
+    return subject_entry.subject_name, subject_entry.id
 
 
 def _resolve_topic_reference(
@@ -211,79 +199,35 @@ def _resolve_schema_metadata(
         return None
 
     schema_id_value = payload.get("schema_id") or payload.get("id")
-    subject_id_value = payload.get("subject_id") or subject_id
-    version_value = payload.get("version") or payload.get("schema_version")
+    if schema_id_value in (None, ""):
+        raise ValueError("schema_metadata must include a schema_id.")
 
-    resolved_schema: SchemasDictionary | None = None
-    resolved_subject_id: int | None = None
+    try:
+        schema_id = int(schema_id_value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("schema_metadata.schema_id must be an integer.") from exc
 
-    if schema_id_value not in (None, ""):
-        try:
-            schema_id = int(schema_id_value)
-        except (TypeError, ValueError) as exc:
-            raise ValueError("schema_metadata.schema_id must be an integer.") from exc
-        try:
-            resolved_schema = SchemasDictionary.get_schema_metadata(schema_id)
-        except KeyError as exc:
-            raise ValueError("schema_metadata schema_id was not recognised.") from exc
+    try:
+        resolved_schema = SchemasDictionary.get_schema_metadata(schema_id)
+    except KeyError as exc:
+        raise ValueError("schema_metadata schema_id was not recognised.") from exc
 
-        if subject_id_value not in (None, ""):
-            try:
-                resolved_subject_id = int(subject_id_value)
-            except (TypeError, ValueError) as exc:
-                raise ValueError(
-                    "schema_metadata.subject_id must be an integer."
-                ) from exc
-            try:
-                SubjectsDictionary.get_subject(resolved_subject_id)
-            except KeyError as exc:
-                raise ValueError(
-                    "schema_metadata subject_id was not recognised."
-                ) from exc
+    resolved_subject_id = getattr(resolved_schema, "subject_id", None)
 
-    elif subject_id_value not in (None, ""):
-        try:
-            resolved_subject_id = int(subject_id_value)
-        except (TypeError, ValueError) as exc:
-            raise ValueError("schema_metadata.subject_id must be an integer.") from exc
-        try:
-            SubjectsDictionary.get_subject(resolved_subject_id)
-        except KeyError as exc:
-            raise ValueError("schema_metadata subject_id was not recognised.") from exc
+    if (
+        subject_id is not None
+        and resolved_subject_id is not None
+        and subject_id != resolved_subject_id
+    ):
+        raise ValueError(
+            "schema_metadata subject_id does not match the provided subject_id."
+        )
 
-        if version_value not in (None, ""):
-            try:
-                version_number = int(version_value)
-            except (TypeError, ValueError) as exc:
-                raise ValueError("schema_metadata.version must be an integer.") from exc
-            try:
-                resolved_schema = (
-                    SubjectsSchemasMap.get_schema_metadata_for_subject_version(
-                        resolved_subject_id, version_number
-                    )
-                )
-            except KeyError as exc:
-                raise ValueError(
-                    "schema_metadata version was not available for the subject."
-                ) from exc
-        else:
-            try:
-                resolved_schema = (
-                    SubjectsSchemasMap.get_latest_schema_metadata_for_subject(
-                        resolved_subject_id
-                    )
-                )
-            except KeyError as exc:
-                raise ValueError(
-                    "No schema metadata available for the subject."
-                ) from exc
-
-    if resolved_schema is None:
-        return None
-
-    metadata = serialise_schema_metadata(
-        resolved_schema, subject_id=resolved_subject_id
-    )
+    metadata = serialise_schema_metadata(resolved_schema)
+    if resolved_subject_id is not None:
+        metadata["subject_id"] = resolved_subject_id
+    elif subject_id is not None:
+        metadata["subject_id"] = subject_id
     metadata.setdefault("available", True)
     return metadata
 
@@ -350,12 +294,12 @@ def list_topics_catalogue():
     timestamp = datetime.now(timezone.utc).isoformat()
 
     topics = sorted(
-        TopicsDictionary.get_all(), key=lambda entry: entry.topic_name.lower()
+        serialise_topic_entries(), key=lambda entry: entry["topic_name"].lower()
     )
 
     payload = {
         "generated_at": timestamp,
-        "topics": [serialise_topic_entry(topic) for topic in topics],
+        "topics": topics,
     }
 
     return jsonify(payload)
@@ -443,12 +387,9 @@ def api_app_properties():
 @kafka_producer.post("/api/send")
 def api_send():
     payload = request.get_json(force=True, silent=False)
-    subject_value = payload.get("subject")
     subject_id_value = payload.get("subject_id")
     try:
-        subject, subject_id = _resolve_subject_reference(
-            subject_value, subject_id_value
-        )
+        subject, subject_id = _resolve_subject_reference(subject_id_value)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
@@ -541,7 +482,6 @@ def api_send():
         if resolved_topic_id is not None:
             topic_id = resolved_topic_id
 
-    version = payload.get("version")
     kind = (payload.get("kind") or "").strip()
     if not kind:
         return jsonify(error="Provide the schema kind from the tree pane."), 400
