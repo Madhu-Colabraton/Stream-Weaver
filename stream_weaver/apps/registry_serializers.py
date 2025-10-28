@@ -48,7 +48,10 @@ def serialise_schema_metadata(schema: SchemasDictionary) -> Dict[str, Any]:
 def serialise_subjects_for_topic(topic_id: int) -> List[Dict[str, Any]]:
     subjects = TopicSubjectsMap.get_subjects_for_topic(topic_id)
     return [
-        {"subject_id": subject.id, "subject_name": subject.subject_name}
+        {
+            "subject_id": subject.id,
+            "subject_name": subject.subject_name,
+        }
         for subject in subjects
     ]
 
@@ -68,7 +71,10 @@ def serialise_subjects_for_topic_and_schema(
 ) -> List[Dict[str, Any]]:
     subjects = SubjectsSchemasMap.get_subjects_for_topic_and_schema(topic_id, schema_id)
     return [
-        {"subject_id": subject.id, "subject_name": subject.subject_name}
+        {
+            "subject_id": subject.id,
+            "subject_name": subject.subject_name,
+        }
         for subject in subjects
     ]
 
