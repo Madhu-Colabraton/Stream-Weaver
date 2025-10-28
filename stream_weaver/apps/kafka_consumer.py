@@ -59,7 +59,6 @@ from stream_weaver.core import (
 from stream_weaver.core.sw_server_core import (
     SchemasDictionary,
     SubjectsDictionary,
-    SubjectsSchemasMap,
     TopicsDictionary,
     get_kafka_client_properties,
 )
@@ -185,6 +184,7 @@ class SubscriptionState:
     subscription_id: str
     topic: str
     subject: Optional[str] = None
+    subject_id: Optional[int] = None
     schema_id: Optional[int] = None
     partition: Optional[int] = None
     key: Optional[str] = None
@@ -1802,85 +1802,47 @@ def api_subscribe():
     key_text = key_value.strip() if isinstance(key_value, str) else None
     key_text = key_text or None
 
-    subject = (payload.get("subject") or "").strip()
-    schema_id_value = payload.get("schema_id")
+    subject_id_value = payload.get("subject_id")
+    if subject_id_value in (None, ""):
+        return jsonify(error="Provide a registry subject using subject_id."), 400
+
+    try:
+        subject_id = int(subject_id_value)
+    except (TypeError, ValueError):
+        return jsonify(error="subject_id must be a positive integer."), 400
+
+    try:
+        subject_entry = SubjectsDictionary.get_subject(subject_id)
+    except KeyError:
+        return jsonify(error="Unknown Schema Registry subject."), 400
+
+    subject_name = subject_entry.subject_name
+
+    schema_id_value = payload.get("schema_id") or payload.get("schemaId")
     if schema_id_value in (None, ""):
-        alt_schema_id = payload.get("schemaId")
-        if alt_schema_id not in (None, ""):
-            schema_id_value = alt_schema_id
+        return jsonify(error="Provide a schema_id to subscribe."), 400
 
-    schema_entry: Optional[SchemasDictionary] = None
-    schema_text: Optional[str] = None
-    schema_id: Optional[int] = None
-    subject_id: Optional[int] = None
+    try:
+        schema_id = int(schema_id_value)
+    except (TypeError, ValueError):
+        return jsonify(error="schema_id must be a positive integer."), 400
 
-    if schema_id_value not in (None, ""):
-        try:
-            schema_id = int(schema_id_value)
-        except (TypeError, ValueError):
-            return jsonify(error="schema_id must be a positive integer."), 400
-        try:
-            schema_entry = SchemasDictionary.get_schema_metadata(schema_id)
-        except KeyError:
-            return jsonify(error="Unknown schema identifier."), 404
-        try:
-            schema_text = SchemasDictionary.get_schema(schema_entry.schema_id)
-        except Exception as exc:  # pragma: no cover - IO failure
-            return jsonify(error=str(exc)), 502
-    else:
-        if not subject:
-            return (
-                jsonify(error="Provide a registry subject or schema_id to subscribe."),
-                400,
-            )
+    try:
+        schema_entry = SchemasDictionary.get_schema_metadata(schema_id)
+    except KeyError:
+        return jsonify(error="Unknown schema identifier."), 404
 
-        try:
-            subject_id = SubjectsDictionary.get_subject_id(subject)
-        except KeyError:
-            return jsonify(error="Unknown Schema Registry subject."), 400
+    try:
+        schema_text = SchemasDictionary.get_schema(schema_entry.schema_id)
+    except Exception as exc:  # pragma: no cover - IO failure
+        return jsonify(error=str(exc)), 502
 
-        version_hint = payload.get("version")
-        if version_hint in (None, "", "latest"):
-            try:
-                schema_entry = (
-                    SubjectsSchemasMap.get_latest_schema_metadata_for_subject(
-                        subject_id
-                    )
-                )
-            except KeyError:
-                return (
-                    jsonify(
-                        error=(
-                            "Cached Schema Registry metadata for the subject is unavailable."
-                        )
-                    ),
-                    409,
-                )
-        else:
-            try:
-                version_number = int(version_hint)
-            except (TypeError, ValueError):
-                return jsonify(error="Schema version must be a positive integer."), 400
-            try:
-                schema_entry = (
-                    SubjectsSchemasMap.get_schema_metadata_for_subject_version(
-                        subject_id, version_number
-                    )
-                )
-            except KeyError:
-                return (
-                    jsonify(error="Requested schema version is not cached."),
-                    404,
-                )
-
-        if schema_entry is None:
-            return jsonify(error="Schema metadata is unavailable."), 409
-
-        schema_id = schema_entry.schema_id
-        try:
-            schema_text = SchemasDictionary.get_schema(schema_entry.schema_id)
-        except Exception as exc:  # pragma: no cover - IO failure
-            return jsonify(error=str(exc)), 502
+    resolved_subject_id = getattr(schema_entry, "subject_id", None)
+    if resolved_subject_id is not None and resolved_subject_id != subject_id:
+        return (
+            jsonify(error="Schema does not belong to the provided subject."),
+            400,
+        )
 
     if schema_entry is None or schema_text is None:
         return jsonify(error="Unable to resolve schema metadata."), 409
@@ -1891,11 +1853,9 @@ def api_subscribe():
         "schema_type": schema_entry.schema_type,
         "topic": topic,
         "topic_id": topic_entry.id,
+        "subject": subject_name,
+        "subject_id": subject_id,
     }
-    if subject:
-        schema_metadata["subject"] = subject
-    if subject_id is not None:
-        schema_metadata["subject_id"] = subject_id
 
     schema_name = schema_entry.schema_name or extract_schema_display_name(
         schema_text, schema_entry.schema_type
@@ -2002,7 +1962,8 @@ def api_subscribe():
     subscription = SubscriptionState(
         subscription_id=subscription_id,
         topic=topic,
-        subject=subject or None,
+        subject=subject_name or None,
+        subject_id=subject_id,
         schema_id=schema_entry.schema_id,
         partition=partition_value,
         key=key_text,
@@ -2024,7 +1985,8 @@ def api_subscribe():
         status="subscribed",
         subscription=subscription_id,
         topic=topic,
-        subject=subject,
+        subject=subject_name,
+        subject_id=subject_id,
         schema_id=schema_entry.schema_id,
         partition=partition_value,
         key=key_text,
@@ -2057,6 +2019,7 @@ def api_unsubscribe():
             {
                 "topic": removed.topic,
                 "subject": removed.subject,
+                "subject_id": removed.subject_id,
             }
         )
     return jsonify(response)
@@ -2093,6 +2056,7 @@ def api_next():
             subscription=subscription_id,
             topic=subscription.topic,
             subject=subscription.subject or "",
+            subject_id=subscription.subject_id,
             schema_id=subscription.schema_id,
             msgNotifiedToJS=subscription.message_notified,
         )
@@ -2171,6 +2135,7 @@ def api_next():
         subscription=subscription_id,
         topic=subscription.topic,
         subject=subscription.subject or "",
+        subject_id=subscription.subject_id,
         schema_id=subscription.schema_id,
         partition=subscription.partition,
         key=subscription.key,
@@ -2188,32 +2153,50 @@ def api_next():
 @kafka_consumer.post("/api/consume")
 def api_consume():
     payload = request.get_json(force=True, silent=False)
-    subject = (payload.get("subject") or "").strip()
-    schema_id_value = payload.get("schema_id")
+    subject_id_value = payload.get("subject_id")
+    if subject_id_value in (None, ""):
+        return jsonify(error="Provide a registry subject using subject_id."), 400
+
+    try:
+        subject_id = int(subject_id_value)
+    except (TypeError, ValueError):
+        return jsonify(error="subject_id must be a positive integer."), 400
+
+    try:
+        subject_entry = SubjectsDictionary.get_subject(subject_id)
+    except KeyError:
+        return jsonify(error="Unknown Schema Registry subject."), 400
+
+    subject_name = subject_entry.subject_name
+
+    schema_id_value = payload.get("schema_id") or payload.get("schemaId")
     if schema_id_value in (None, ""):
-        alt_schema_id = payload.get("schemaId")
-        if alt_schema_id not in (None, ""):
-            schema_id_value = alt_schema_id
+        return jsonify(error="Provide a schema_id."), 400
 
-    schema_id: Optional[int] = None
-    if schema_id_value not in (None, ""):
-        try:
-            schema_id = int(schema_id_value)
-        except (TypeError, ValueError):
-            return jsonify(error="schema_id must be a positive integer."), 400
+    try:
+        schema_id = int(schema_id_value)
+    except (TypeError, ValueError):
+        return jsonify(error="schema_id must be a positive integer."), 400
 
-    if not subject and schema_id is None:
-        return jsonify(error="Provide a registry subject or schema_id."), 400
+    try:
+        schema_entry = SchemasDictionary.get_schema_metadata(schema_id)
+    except KeyError:
+        return jsonify(error="Unknown schema identifier."), 404
+
+    resolved_subject_id = getattr(schema_entry, "subject_id", None)
+    if resolved_subject_id is not None and resolved_subject_id != subject_id:
+        return (
+            jsonify(error="Schema does not belong to the provided subject."),
+            400,
+        )
 
     record = payload.get("instance") or {}
-    version = payload.get("version")
 
     try:
         result = workflow.consume(
             record,
             schema_id=schema_id,
-            subject=subject or None,
-            version=version,
+            subject=subject_name,
             topic=(payload.get("topic") or "").strip() or None,
         )
     except (FetchError, SchemaProcessingError) as exc:
