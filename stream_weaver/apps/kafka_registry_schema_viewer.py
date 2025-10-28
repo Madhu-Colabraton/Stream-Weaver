@@ -64,7 +64,9 @@ def _get_subject_schema_list(subject_id: int):
 
 @kafka_registry_schema_viewer.get("/")
 def index():
-    schema_endpoint = url_for("kafka_registry_schema_viewer.fetch_schema_by_id", schema_id=0)
+    schema_endpoint = url_for(
+        "kafka_registry_schema_viewer.fetch_schema_by_id", schema_id=0
+    )
     if schema_endpoint.endswith("/0"):
         schema_endpoint = schema_endpoint[:-2]
 
@@ -112,7 +114,8 @@ def create_session():
     session_payload: Dict[str, Any] = {
         "id": session_id,
         "url": settings_meta.get("url") or getattr(session, "base_url", ""),
-        "client_id": settings_meta.get("client_id") or getattr(session, "client_id", None),
+        "client_id": settings_meta.get("client_id")
+        or getattr(session, "client_id", None),
         "credentials_source": settings_meta.get("credentials_source", "CACHE"),
         "has_auth": bool(settings_meta.get("has_auth")),
         "mode": "cache",
