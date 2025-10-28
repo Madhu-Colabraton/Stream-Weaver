@@ -565,7 +565,10 @@ function refreshKafkaPreview() {
   }
 
   const subjectIdSource =
-    CURRENT.metadata?.subject_id || registryState.selectedSubjectId || CURRENT.metadata?.subject || '';
+    CURRENT.metadata?.subject_id ||
+    registryState.selectedSubjectId ||
+    CURRENT.metadata?.subject ||
+    '';
   const subjectId = normalizeSubjectIdValue(subjectIdSource);
   if (!subjectId) {
     clearKafkaPreview();
@@ -4647,7 +4650,9 @@ function inferRegistrySubjectForTopic(topic) {
     return '';
   }
 
-  const options = Array.from(registrySubjectSelect.options || []).filter((option) => option && option.value);
+  const options = Array.from(registrySubjectSelect.options || []).filter(
+    (option) => option && option.value
+  );
   if (options.length === 0) {
     return '';
   }
@@ -6296,7 +6301,9 @@ async function handleLoadResponse(res) {
   CURRENT.metadata = { ...meta };
   if (isKafkaProducer) {
     const metadataSession = typeof meta.session === 'string' ? meta.session.trim() : '';
-    const metadataSubjectId = normalizeSubjectIdValue(meta.subject_id ?? meta.subjectId ?? meta.subject);
+    const metadataSubjectId = normalizeSubjectIdValue(
+      meta.subject_id ?? meta.subjectId ?? meta.subject
+    );
     const metadataSubjectName =
       typeof meta.subject_name === 'string' && meta.subject_name.trim()
         ? meta.subject_name.trim()
@@ -6319,8 +6326,7 @@ async function handleLoadResponse(res) {
       ? registryState.availableTopics
       : [];
     const shouldRefreshTopics = Boolean(
-      metadataSession &&
-        (metadataSession !== previousSessionId || knownTopics.length === 0)
+      metadataSession && (metadataSession !== previousSessionId || knownTopics.length === 0)
     );
 
     if (shouldRefreshTopics) {

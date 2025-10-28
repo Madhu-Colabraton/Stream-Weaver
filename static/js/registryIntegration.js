@@ -110,7 +110,10 @@
     if (!Array.isArray(safeRegistryState.availableTopics)) {
       safeRegistryState.availableTopics = [];
     }
-    if (!safeRegistryState.clientProperties || typeof safeRegistryState.clientProperties !== 'object') {
+    if (
+      !safeRegistryState.clientProperties ||
+      typeof safeRegistryState.clientProperties !== 'object'
+    ) {
       safeRegistryState.clientProperties = {};
     }
     if (typeof safeRegistryState.propertiesText !== 'string') {
@@ -165,9 +168,7 @@
       const meta = metadata && typeof metadata === 'object' ? metadata : null;
       const schemaId = normalizeSchemaIdValue(meta?.schema_id ?? meta?.schemaId ?? meta?.id);
       const versionLabel =
-        meta && meta.version !== undefined && meta.version !== null
-          ? String(meta.version)
-          : '';
+        meta && meta.version !== undefined && meta.version !== null ? String(meta.version) : '';
       const typeLabel =
         meta && typeof meta.schema_type === 'string' && meta.schema_type.trim()
           ? meta.schema_type.trim()
@@ -182,11 +183,17 @@
         `<span class="schema-meta-version">Version: ${escapeHtml(versionDisplay)}</span>` +
         `<span class="schema-meta-type">Type: ${escapeHtml(typeDisplay)}</span>`;
 
-      if (registrySchemaMeta.classList && typeof registrySchemaMeta.classList.remove === 'function') {
+      if (
+        registrySchemaMeta.classList &&
+        typeof registrySchemaMeta.classList.remove === 'function'
+      ) {
         registrySchemaMeta.classList.remove('missing-metadata');
       }
       if (!schemaId || !versionLabel) {
-        if (registrySchemaMeta.classList && typeof registrySchemaMeta.classList.add === 'function') {
+        if (
+          registrySchemaMeta.classList &&
+          typeof registrySchemaMeta.classList.add === 'function'
+        ) {
           registrySchemaMeta.classList.add('missing-metadata');
         }
       }
@@ -391,7 +398,9 @@
         }
         if (!res.ok) {
           const message =
-            payload && typeof payload.error === 'string' ? payload.error : 'Failed to load subjects.';
+            payload && typeof payload.error === 'string'
+              ? payload.error
+              : 'Failed to load subjects.';
           setStatus(message, 'err');
           return { ok: false, reason: 'http-error', error: message };
         }
@@ -576,7 +585,9 @@
         return;
       }
       const propertiesText =
-        typeof safeRegistryState.propertiesText === 'string' ? safeRegistryState.propertiesText : '';
+        typeof safeRegistryState.propertiesText === 'string'
+          ? safeRegistryState.propertiesText
+          : '';
       if (!propertiesText.trim()) {
         setStatus('Load a client properties file before connecting.', 'err');
         return;
@@ -602,13 +613,20 @@
         }
         if (!response.ok) {
           const message =
-            payload && typeof payload.error === 'string' ? payload.error : 'Failed to create session.';
+            payload && typeof payload.error === 'string'
+              ? payload.error
+              : 'Failed to create session.';
           setStatus(message, 'err');
           return;
         }
-        const sessionInfo = payload?.session && typeof payload.session === 'object' ? payload.session : {};
+        const sessionInfo =
+          payload?.session && typeof payload.session === 'object' ? payload.session : {};
         safeRegistryState.sessionId =
-          typeof sessionInfo.id === 'string' ? sessionInfo.id.trim() : sessionInfo.id ? String(sessionInfo.id) : '';
+          typeof sessionInfo.id === 'string'
+            ? sessionInfo.id.trim()
+            : sessionInfo.id
+              ? String(sessionInfo.id)
+              : '';
         safeRegistryState.sessionMeta = sessionInfo;
         const subjects = Array.isArray(payload?.subjects) ? payload.subjects : [];
         populateRegistrySubjects(subjects, { allowWhenInactive: true });
@@ -685,7 +703,9 @@
       if (!normalized || !registrySchemaSelect) {
         return null;
       }
-      const option = Array.from(registrySchemaSelect.options || []).find((opt) => opt && opt.value === normalized);
+      const option = Array.from(registrySchemaSelect.options || []).find(
+        (opt) => opt && opt.value === normalized
+      );
       if (!option) {
         return null;
       }
@@ -705,7 +725,9 @@
           if (!entry || typeof entry !== 'object') {
             return null;
           }
-          const subjectId = normalizeSubjectId(entry.subject_id ?? entry.subjectId ?? entry.subject);
+          const subjectId = normalizeSubjectId(
+            entry.subject_id ?? entry.subjectId ?? entry.subject
+          );
           const schemaId = normalizeSchemaIdValue(entry.schema_id ?? entry.schemaId);
           if (!subjectId && !schemaId) {
             return null;
@@ -728,7 +750,9 @@
           if (!entry || typeof entry !== 'object') {
             return null;
           }
-          const subjectId = normalizeSubjectId(entry.subject_id ?? entry.subjectId ?? entry.subject);
+          const subjectId = normalizeSubjectId(
+            entry.subject_id ?? entry.subjectId ?? entry.subject
+          );
           if (!subjectId) {
             return null;
           }
@@ -763,7 +787,8 @@
         if (!subjectId) {
           return;
         }
-        const qualifier = typeof record.qualifier === 'string' ? record.qualifier.toLowerCase() : '';
+        const qualifier =
+          typeof record.qualifier === 'string' ? record.qualifier.toLowerCase() : '';
         const qualifierRank = qualifier === 'topic-found' ? 0 : qualifier === 'candidate' ? 1 : 2;
         const typeValue = typeof record.type === 'string' ? record.type.toLowerCase() : '';
         const typeRank = typeValue === 'value' ? 0 : typeValue === 'key' ? 1 : 2;
