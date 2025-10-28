@@ -321,11 +321,11 @@ def index():
     )
     if schema_endpoint.endswith("/0"):
         schema_endpoint = schema_endpoint[:-2]
-    subject_versions_endpoint = url_for(
-        "kafka_registry_schema_viewer.list_subject_versions", subject_id=0
+    subject_schemas_endpoint = url_for(
+        "kafka_registry_schema_viewer.list_subject_schemas", subject_id=0
     )
-    subject_versions_endpoint = subject_versions_endpoint.replace(
-        "/0/versions", "/__SUBJECT_ID__/versions"
+    subject_schemas_endpoint = subject_schemas_endpoint.replace(
+        "/0", "/__SUBJECT_ID__"
     )
 
     endpoints = {
@@ -333,7 +333,7 @@ def index():
         "export": url_for("kafka_registry_schema_viewer.api_export"),
         "session": url_for("kafka_registry_schema_viewer.create_session"),
         "subjects": url_for("kafka_registry_schema_viewer.list_subjects"),
-        "versions": subject_versions_endpoint,
+        "subject_schemas": subject_schemas_endpoint,
         "topics": url_for("kafka_producer.list_topics_catalogue"),
         "send": url_for("kafka_producer.api_send"),
         "schema": schema_endpoint,
