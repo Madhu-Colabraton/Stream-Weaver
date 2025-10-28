@@ -18,7 +18,7 @@
     data-endpoint-load="{{ url_for('kafka_registry_schema_viewer.api_load') }}"
     data-endpoint-export="{{ url_for('kafka_registry_schema_viewer.api_export') }}"
     data-endpoint-subjects="{{ url_for('kafka_registry_schema_viewer.list_subjects') }}"
-    data-endpoint-versions="{{ subject_versions_endpoint }}"
+    data-endpoint-subject-schemas="{{ subject_schemas_endpoint }}"
     data-endpoint-schema="{{ schema_endpoint }}"
   >
     <header class="app-header">
@@ -43,8 +43,12 @@
               {% endif %}
             </option>
             {% for subject in subjects %}
-            <option value="{{ subject.id }}" data-name="{{ subject.name }}">
-              {{ subject.name }}
+            <option
+              value="{{ subject.subject_id }}"
+              data-subject-id="{{ subject.subject_id }}"
+              data-subject-name="{{ subject.subject_name }}"
+            >
+              {{ subject.subject_name }}
             </option>
             {% endfor %}
           </select>
