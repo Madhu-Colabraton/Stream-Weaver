@@ -1703,6 +1703,9 @@ def index():
     endpoints = {
         "topics": safe_url("kafka_producer.list_topics_catalogue"),
         "subjects": safe_url("kafka_registry_schema_viewer.list_subjects"),
+        "subject_schemas": safe_url(
+            "kafka_registry_schema_viewer.list_subject_schemas", subject_id=0
+        ).replace("/0", "/__SUBJECT_ID__"),
         "send": safe_url("kafka_producer.api_send"),
         "subscribe": safe_url("kafka_consumer.api_subscribe"),
         "unsubscribe": safe_url("kafka_consumer.api_unsubscribe"),

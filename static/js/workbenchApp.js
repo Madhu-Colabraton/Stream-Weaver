@@ -4454,9 +4454,7 @@ const API_ENDPOINTS = {
   session: dataset.endpointSession || '',
   topics: dataset.endpointTopics || '',
   topicDetails: dataset.endpointTopicDetails || '',
-  subjectSchemas: dataset.endpointSubjectSchemas || dataset.endpointVersions || '',
-  subjectSchemaVersion: dataset.endpointSubjectSchemaVersion || '',
-  subjectVersions: dataset.endpointVersions || '',
+  subjectSchemas: dataset.endpointSubjectSchemas || '',
   schema: dataset.endpointSchema || '',
   consume: dataset.endpointConsume || '',
   subscribe: dataset.endpointSubscribe || '',
@@ -4602,14 +4600,30 @@ const registryState = {
   selectedSubject: '',
   selectedSubjectLabel: '',
   selectedSubjectId: '',
-  subjectByTopic: new Map(),
-  topicSubjectsByTopic: new Map(),
   availableTopics: [],
   topicPartitions: new Map(),
   topicDetailsByTopic: new Map(),
   clientProperties: {},
   subjectManuallySelected: false,
 };
+
+Object.defineProperty(registryState, 'subjectByTopic', {
+  configurable: true,
+  enumerable: false,
+  get() {
+    return new Map();
+  },
+  set() {},
+});
+
+Object.defineProperty(registryState, 'topicSubjectsByTopic', {
+  configurable: true,
+  enumerable: false,
+  get() {
+    return new Map();
+  },
+  set() {},
+});
 
 // ---------- Kafka topic & partition helpers ----------
 function normalizeSubjectIdValue(candidate) {
@@ -4622,77 +4636,33 @@ function normalizeSubjectIdValue(candidate) {
 function registrySubjectMatchesTopic(subject, topic) {
   const subjectId = typeof subject === 'string' ? subject.trim() : normalizeSubjectIdValue(subject);
   const topicKey = typeof topic === 'string' ? topic.trim() : '';
-  if (!subjectId || !topicKey) {
+  if (!subjectId || !topicKey || !registrySubjectSelect) {
     return false;
   }
 
-  if (registryState.subjectByTopic instanceof Map) {
-    const entry = registryState.subjectByTopic.get(topicKey);
-    if (entry instanceof Set && entry.has(subjectId)) {
-      return true;
-    }
-  }
-
-  if (registryState.topicSubjectsByTopic instanceof Map) {
-    const records = registryState.topicSubjectsByTopic.get(topicKey);
-    if (Array.isArray(records)) {
-      return records.some((record) => normalizeSubjectIdValue(record?.subject_id) === subjectId);
-    }
-  }
-
-  return false;
+  const options = Array.from(registrySubjectSelect.options || []);
+  return options.some((option) => option && option.value === subjectId);
 }
 
 function inferRegistrySubjectForTopic(topic) {
   const topicKey = typeof topic === 'string' ? topic.trim() : '';
-  if (!topicKey) {
+  if (!topicKey || !registrySubjectSelect) {
     return '';
   }
 
-  const topicRecords =
-    registryState && registryState.topicSubjectsByTopic instanceof Map
-      ? registryState.topicSubjectsByTopic.get(topicKey)
-      : null;
-  if (Array.isArray(topicRecords)) {
-    const preferred = topicRecords.find((record) => {
-      if (!record || typeof record !== 'object') return false;
-      const qualifier =
-        typeof record.qualifier === 'string' ? record.qualifier.trim().toLowerCase() : '';
-      return qualifier === 'topic-found';
-    });
-    const preferredId = normalizeSubjectIdValue(preferred?.subject_id);
-    if (preferredId) {
-      return preferredId;
-    }
-    const fallback = topicRecords.find((record) => {
-      if (!record || typeof record !== 'object') return false;
-      return Boolean(normalizeSubjectIdValue(record.subject_id));
-    });
-    const fallbackId = normalizeSubjectIdValue(fallback?.subject_id);
-    if (fallbackId) {
-      return fallbackId;
-    }
+  const options = Array.from(registrySubjectSelect.options || []).filter(
+    (option) => option && option.value
+  );
+  if (options.length === 0) {
+    return '';
   }
 
-  const subjectByTopic =
-    registryState && registryState.subjectByTopic instanceof Map
-      ? registryState.subjectByTopic
-      : null;
-  if (subjectByTopic?.has(topicKey)) {
-    const entry = subjectByTopic.get(topicKey);
-    if (entry instanceof Set) {
-      const iterator = entry.values();
-      const first = iterator.next();
-      if (!first.done) {
-        const candidate = normalizeSubjectIdValue(first.value);
-        if (candidate) {
-          return candidate;
-        }
-      }
-    }
+  const selected = registrySubjectSelect.selectedOptions?.[0];
+  if (selected && selected.value) {
+    return selected.value;
   }
 
-  return '';
+  return options[0].value;
 }
 
 function resetKafkaPartitionSelect() {
@@ -6355,33 +6325,8 @@ async function handleLoadResponse(res) {
     const knownTopics = Array.isArray(registryState.availableTopics)
       ? registryState.availableTopics
       : [];
-    const hasMappingForSubject = (() => {
-      if (!metadataSubjectId) {
-        return false;
-      }
-      if (!(registryState.topicSubjectsByTopic instanceof Map)) {
-        return false;
-      }
-      const subjectKey = normalizeSubjectIdValue(metadataSubjectId);
-      if (!subjectKey) {
-        return false;
-      }
-      for (const records of registryState.topicSubjectsByTopic.values()) {
-        const entries = Array.isArray(records) ? records : [];
-        const match = entries.some((record) => {
-          if (!record || typeof record !== 'object') return false;
-          const recordSubject = normalizeSubjectIdValue(record.subject_id);
-          return recordSubject === subjectKey;
-        });
-        if (match) {
-          return true;
-        }
-      }
-      return false;
-    })();
     const shouldRefreshTopics = Boolean(
-      metadataSession &&
-        (metadataSession !== previousSessionId || !hasMappingForSubject || knownTopics.length === 0)
+      metadataSession && (metadataSession !== previousSessionId || knownTopics.length === 0)
     );
 
     if (shouldRefreshTopics) {

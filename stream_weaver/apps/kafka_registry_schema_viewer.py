@@ -149,22 +149,6 @@ def list_subject_schemas(subject_id: int):
     )
 
 
-@kafka_registry_schema_viewer.get("/api/subjects/<int:subject_id>/versions")
-def list_subject_versions(subject_id: int):
-    try:
-        subject_entry, schemas = _get_subject_schema_list(subject_id)
-    except KeyError:
-        return jsonify(error="Unknown subject."), 404
-
-    return jsonify(
-        subject=subject_entry.subject_name,
-        subject_id=subject_entry.id,
-        versions=[],
-        version_details=[],
-        schemas=schemas,
-    )
-
-
 @kafka_registry_schema_viewer.get("/api/schemas/<int:schema_id>")
 def fetch_schema_by_id(schema_id: int):
     try:

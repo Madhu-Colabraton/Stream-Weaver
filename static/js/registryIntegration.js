@@ -104,12 +104,6 @@
     const safeRegistryState =
       registryState && typeof registryState === 'object' ? registryState : {};
 
-    if (!(safeRegistryState.subjectByTopic instanceof Map)) {
-      safeRegistryState.subjectByTopic = new Map();
-    }
-    if (!(safeRegistryState.topicSubjectsByTopic instanceof Map)) {
-      safeRegistryState.topicSubjectsByTopic = new Map();
-    }
     if (!(safeRegistryState.topicPartitions instanceof Map)) {
       safeRegistryState.topicPartitions = new Map();
     }
@@ -334,8 +328,6 @@
       safeRegistryState.selectedSchemaId = '';
       safeRegistryState.selectedVersion = '';
       safeRegistryState.subjectManuallySelected = false;
-      safeRegistryState.subjectByTopic = new Map();
-      safeRegistryState.topicSubjectsByTopic = new Map();
       safeRegistryState.availableTopics = [];
       if (!keepProperties) {
         safeRegistryState.propertiesText = null;
@@ -820,17 +812,6 @@
       }
       const topicId = normalizeSubjectId(payload.topic_id ?? payload.topic);
       const records = normalizeTopicSubjectRecords(payload.subjects);
-      if (topicId) {
-        safeRegistryState.topicSubjectsByTopic.set(topicId, records);
-        const subjectSet = new Set();
-        records.forEach((record) => {
-          const subjectId = normalizeSubjectId(record.subject_id);
-          if (subjectId) {
-            subjectSet.add(subjectId);
-          }
-        });
-        safeRegistryState.subjectByTopic.set(topicId, subjectSet);
-      }
       return {
         topic: topicId,
         primarySubjectId: selectPrimarySubjectFromRecords(records),
@@ -843,19 +824,17 @@
       if (!topicId) {
         return { ok: false, reason: 'missing-topic' };
       }
-      if (
-        safeRegistryState.topicSubjectsByTopic instanceof Map &&
-        safeRegistryState.topicSubjectsByTopic.has(topicId)
-      ) {
-        const records = safeRegistryState.topicSubjectsByTopic.get(topicId) || [];
-        return {
-          ok: true,
-          topic: topicId,
-          subjectId: selectPrimarySubjectFromRecords(records),
-          records,
-        };
+      const outcome = await fetchTopicDetails(topicId);
+      if (!outcome || !outcome.ok || !outcome.data) {
+        return { ok: false, reason: 'unavailable' };
       }
-      return { ok: false, reason: 'unavailable' };
+      const records = normalizeTopicSubjectRecords(outcome.data.subjects);
+      return {
+        ok: true,
+        topic: topicId,
+        subjectId: selectPrimarySubjectFromRecords(records),
+        records,
+      };
     }
 
     function initializeRegistryIntegration() {
