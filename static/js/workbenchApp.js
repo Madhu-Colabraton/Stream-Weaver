@@ -62,23 +62,13 @@ const registryIntegrationModule =
 const registryIntegrationFallback = {
   createRegistryIntegration: () => ({
     initializeRegistryIntegration: () => {},
-    updateSchemaMetadataDisplay: () => {},
     resetRegistryWorkflow: () => {},
     updateClientLoadButtonState: () => {},
     storeRegistryTopicsFromResponse: () => {},
     setRegistrySchemaSelectValue: () => {},
     loadRegistrySubject: async () => ({ ok: false }),
-    fetchRegistrySubjectVersions: async () => ({
-      ok: false,
-      versions: [],
-      details: [],
-    }),
+    fetchRegistrySubjectSchemas: async () => ({ ok: false, schemas: [] }),
     fetchSchemaById: async () => ({ ok: false, reason: 'unsupported' }),
-    ensureSubjectSchemaMetadata: async () => ({
-      ok: false,
-      versions: [],
-      details: [],
-    }),
     applyConsumerTopicMetadata: () => ({
       topic: '',
       primarySubject: '',
@@ -2312,7 +2302,6 @@ function processConsumerSchemaOnlyAcknowledgement({ payload, eventDetail }) {
   consumerState.awaitingNextRecord = false;
   consumerState.awaitingNextPollMs = CONSUMER_NEXT_AUTO_POLL_DELAY_MS;
 
-  updateSchemaMetadataDisplay(CURRENT.metadata);
   refreshAppPropertiesBindings({ silent: true });
   refreshKafkaPreview();
 }
@@ -3057,7 +3046,6 @@ async function renderKafkaConsumerRecord(entry) {
 
   refreshRecordSummarySnapshots();
   refreshAppPropertiesBindings({ silent: true });
-  updateSchemaMetadataDisplay(CURRENT.metadata);
   if (consumerState) {
     consumerState.renderedMessageActive = true;
   }
@@ -4591,7 +4579,6 @@ function syncTreeDependentActionAvailability(treeReady) {
 }
 const registrySubjectSelect = document.getElementById('registrySubject');
 const registrySchemaSelect = document.getElementById('registrySchema');
-const registrySchemaMeta = document.getElementById('registrySchemaMeta');
 const registryState = {
   sessionId: null,
   sessionMeta: null,
@@ -6561,7 +6548,6 @@ function buildUrlWithParams(base, params) {
 
 const {
   initializeRegistryIntegration,
-  updateSchemaMetadataDisplay,
   resetRegistryWorkflow,
   refreshKafkaTopics,
   fetchTopicDetails,
@@ -6570,9 +6556,8 @@ const {
   storeRegistryTopicsFromResponse,
   setRegistrySchemaSelectValue,
   loadRegistrySubject,
-  fetchRegistrySubjectVersions,
+  fetchRegistrySubjectSchemas,
   fetchSchemaById,
-  ensureSubjectSchemaMetadata,
   applyConsumerTopicMetadata,
   fetchConsumerTopicMetadata,
 } = createRegistryIntegration({
@@ -6583,7 +6568,6 @@ const {
   elements: {
     registrySubjectSelect,
     registrySchemaSelect,
-    registrySchemaMeta,
     clientPropsInput,
     btnClientLoad,
     btnConnect,
@@ -6619,7 +6603,6 @@ const {
 });
 
 if (typeof globalThis === 'object' && globalThis !== null) {
-  globalThis.updateSchemaMetadataDisplay = updateSchemaMetadataDisplay;
   globalThis.resetRegistryWorkflow = resetRegistryWorkflow;
   globalThis.refreshKafkaTopics = refreshKafkaTopics;
   globalThis.updateClientLoadButtonState = updateClientLoadButtonState;
@@ -6645,7 +6628,6 @@ function clearUI() {
     consumerState.awaitingNextRecord = false;
     consumerState.topicMetadataPending = false;
   }
-  updateSchemaMetadataDisplay(null);
   if (typeof renderMergedFormTree === 'function') {
     renderMergedFormTree();
   }
