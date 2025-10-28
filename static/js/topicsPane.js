@@ -130,6 +130,7 @@
         const list = Array.isArray(safeRegistryState.availableTopics)
           ? safeRegistryState.availableTopics
           : (safeRegistryState.availableTopics = []);
+        /* IMPORTANT: Data provided by server is indexed by topic_id and are unique */
         const topicData = {
           topic_id: payload.topic_id,
           topic_name: payload.topic_name,
