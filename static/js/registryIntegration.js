@@ -410,7 +410,8 @@
       const resolvedSubjectId = normalizeSubjectId(
         safeRegistryState.selectedSubjectId || registrySubjectSelect?.value
       );
-      const subjectName = safeRegistryState.selectedSubjectLabel || safeRegistryState.selectedSubject;
+      const subjectName =
+        safeRegistryState.selectedSubjectLabel || safeRegistryState.selectedSubject;
       await loadSchemaForSelection(resolvedSubjectId, schemaId, {
         subjectName,
       });

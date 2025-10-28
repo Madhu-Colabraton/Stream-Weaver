@@ -188,7 +188,7 @@
         const value = String(entry.schema_id);
         option.value = value;
         option.textContent = entry.schema_display_name || value;
-          /* IMPORTANT: Data provided by server is indexed by schema_id and are unique */
+        /* IMPORTANT: Data provided by server is indexed by schema_id and are unique */
         if (option.dataset) {
           option.dataset.schemaId = value;
           option.dataset.schemaDisplayName = entry.schema_display_name || value;
