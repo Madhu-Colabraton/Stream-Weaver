@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from importlib import import_module
-from typing import Dict, Iterable, Iterator, Tuple
+from typing import Dict
 
 _BLUEPRINT_NAMES: Dict[str, str] = {
     "landing": "landing",
@@ -71,3 +71,4 @@ for _name in _BLUEPRINT_NAMES:
 
 
 del _name
+
