@@ -564,13 +564,25 @@ function refreshKafkaPreview() {
     return { ok: false, reason: 'missing-schema' };
   }
 
-  const subjectSource = CURRENT.metadata?.subject || registryState.selectedSubject || '';
-  const subject =
-    typeof subjectSource === 'string' ? subjectSource.trim() : String(subjectSource || '').trim();
-  if (!subject) {
+  const subjectIdSource =
+    CURRENT.metadata?.subject_id ||
+    registryState.selectedSubjectId ||
+    CURRENT.metadata?.subject ||
+    '';
+  const subjectId = normalizeSubjectIdValue(subjectIdSource);
+  if (!subjectId) {
     clearKafkaPreview();
     return { ok: false, reason: 'missing-subject' };
   }
+
+  const subjectLabel =
+    registryState.selectedSubjectLabel && registryState.selectedSubjectLabel.trim()
+      ? registryState.selectedSubjectLabel.trim()
+      : typeof CURRENT.metadata?.subject_name === 'string' && CURRENT.metadata.subject_name.trim()
+        ? CURRENT.metadata.subject_name.trim()
+        : typeof CURRENT.metadata?.subject === 'string' && CURRENT.metadata.subject.trim()
+          ? CURRENT.metadata.subject.trim()
+          : subjectId;
 
   const sessionSource = CURRENT.metadata?.session || registryState.sessionId || '';
   const sessionId =
@@ -597,7 +609,8 @@ function refreshKafkaPreview() {
   }
 
   const payload = {
-    subject,
+    subject_id: subjectId,
+    subject: subjectLabel,
     instance,
     session: sessionId,
   };
@@ -1887,8 +1900,17 @@ async function handleConsumerMessageEvent(event) {
     if (typeof payload.topic === 'string' && payload.topic.trim()) {
       consumerState.subscribedTopic = payload.topic.trim();
     }
-    if (typeof payload.subject === 'string' && payload.subject.trim()) {
-      registryState.selectedSubject = payload.subject.trim();
+    const payloadSubjectId = normalizeSubjectIdValue(payload.subject_id ?? payload.subject);
+    const payloadSubjectName =
+      typeof payload.subject_name === 'string' && payload.subject_name.trim()
+        ? payload.subject_name.trim()
+        : typeof payload.subject === 'string' && payload.subject.trim()
+          ? payload.subject.trim()
+          : '';
+    if (payloadSubjectId) {
+      registryState.selectedSubjectId = payloadSubjectId;
+      registryState.selectedSubject = payloadSubjectName || payloadSubjectId;
+      registryState.selectedSubjectLabel = payloadSubjectName || payloadSubjectId;
     }
     consumerState.subscribed = true;
     consumerState.awaitingNextRecord = false;
@@ -2238,7 +2260,12 @@ function processConsumerSchemaOnlyAcknowledgement({ payload, eventDetail }) {
   }
 
   if (subject) {
-    registryState.selectedSubject = subject;
+    const subjectIdValue = normalizeSubjectIdValue(metadata.subject_id ?? subject);
+    if (subjectIdValue) {
+      registryState.selectedSubjectId = subjectIdValue;
+      registryState.selectedSubject = subject;
+      registryState.selectedSubjectLabel = subject;
+    }
   }
 
   if (normalizedOffsetMode && kafkaOffsetModeInput) {
@@ -2783,7 +2810,12 @@ async function renderKafkaConsumerRecord(entry) {
   }
 
   if (subject) {
-    registryState.selectedSubject = subject;
+    const subjectIdValue = normalizeSubjectIdValue(metadata.subject_id ?? subject);
+    if (subjectIdValue) {
+      registryState.selectedSubjectId = subjectIdValue;
+      registryState.selectedSubject = subject;
+      registryState.selectedSubjectLabel = subject;
+    }
   }
 
   if (kafkaTopicInput && topicCandidate) {
@@ -3152,13 +3184,13 @@ function resolveConsumerRequestDetail(rawDetail) {
   }
 
   if (!normalized.subject) {
-    const registrySubject =
-      typeof registryState.selectedSubject === 'string' ? registryState.selectedSubject.trim() : '';
-    const metadataSubject =
-      CURRENT.metadata && typeof CURRENT.metadata.subject === 'string'
-        ? CURRENT.metadata.subject.trim()
-        : '';
-    normalized.subject = registrySubject || metadataSubject;
+    const registrySubjectId = normalizeSubjectIdValue(
+      registryState.selectedSubjectId || registryState.selectedSubject
+    );
+    const metadataSubjectId = normalizeSubjectIdValue(
+      CURRENT.metadata?.subject_id ?? CURRENT.metadata?.subject
+    );
+    normalized.subject = registrySubjectId || metadataSubjectId;
   }
 
   if (!normalized.subjectProvided && normalized.topic) {
@@ -4422,7 +4454,7 @@ const API_ENDPOINTS = {
   session: dataset.endpointSession || '',
   topics: dataset.endpointTopics || '',
   topicDetails: dataset.endpointTopicDetails || '',
-  subjectSchemas: dataset.endpointSubjectSchemas || '',
+  subjectSchemas: dataset.endpointSubjectSchemas || dataset.endpointVersions || '',
   subjectSchemaVersion: dataset.endpointSubjectSchemaVersion || '',
   subjectVersions: dataset.endpointVersions || '',
   schema: dataset.endpointSchema || '',
@@ -4568,6 +4600,7 @@ const registryState = {
   propertiesText: null,
   lastLoadedFileName: '',
   selectedSubject: '',
+  selectedSubjectLabel: '',
   selectedSubjectId: '',
   subjectByTopic: new Map(),
   topicSubjectsByTopic: new Map(),
@@ -4579,52 +4612,35 @@ const registryState = {
 };
 
 // ---------- Kafka topic & partition helpers ----------
+function normalizeSubjectIdValue(candidate) {
+  if (candidate === undefined || candidate === null) {
+    return '';
+  }
+  return String(candidate).trim();
+}
+
 function registrySubjectMatchesTopic(subject, topic) {
-  const subjectKey = typeof subject === 'string' ? subject.trim() : '';
+  const subjectId = typeof subject === 'string' ? subject.trim() : normalizeSubjectIdValue(subject);
   const topicKey = typeof topic === 'string' ? topic.trim() : '';
-  if (!subjectKey || !topicKey) {
+  if (!subjectId || !topicKey) {
     return false;
   }
 
-  const subjectByTopic =
-    registryState && registryState.subjectByTopic instanceof Map
-      ? registryState.subjectByTopic
-      : null;
-  if (subjectByTopic) {
-    const entry = subjectByTopic.get(topicKey);
-    if (entry instanceof Set && entry.has(subjectKey)) {
-      return true;
-    }
-    if (Array.isArray(entry) && entry.includes(subjectKey)) {
-      return true;
-    }
-    if (typeof entry === 'string' && entry.trim() === subjectKey) {
+  if (registryState.subjectByTopic instanceof Map) {
+    const entry = registryState.subjectByTopic.get(topicKey);
+    if (entry instanceof Set && entry.has(subjectId)) {
       return true;
     }
   }
 
-  if (
-    registryState &&
-    registryState.topicSubjectsByTopic instanceof Map &&
-    registryState.topicSubjectsByTopic.has(topicKey)
-  ) {
+  if (registryState.topicSubjectsByTopic instanceof Map) {
     const records = registryState.topicSubjectsByTopic.get(topicKey);
     if (Array.isArray(records)) {
-      const match = records.some((record) => {
-        if (!record || typeof record !== 'object') return false;
-        const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
-        return recordSubject === subjectKey;
-      });
-      if (match) {
-        return true;
-      }
+      return records.some((record) => normalizeSubjectIdValue(record?.subject_id) === subjectId);
     }
   }
 
-  const normalizedSubject = subjectKey.toLowerCase();
-  const normalizedTopic = topicKey.toLowerCase();
-  const suffixes = ['-value', '.value', '_value', '-key', '.key', '_key'];
-  return suffixes.some((suffix) => normalizedSubject === `${normalizedTopic}${suffix}`);
+  return false;
 }
 
 function inferRegistrySubjectForTopic(topic) {
@@ -4644,19 +4660,17 @@ function inferRegistrySubjectForTopic(topic) {
         typeof record.qualifier === 'string' ? record.qualifier.trim().toLowerCase() : '';
       return qualifier === 'topic-found';
     });
-    const preferredSubject =
-      preferred && typeof preferred.subject === 'string' ? preferred.subject.trim() : '';
-    if (preferredSubject) {
-      return preferredSubject;
+    const preferredId = normalizeSubjectIdValue(preferred?.subject_id);
+    if (preferredId) {
+      return preferredId;
     }
     const fallback = topicRecords.find((record) => {
       if (!record || typeof record !== 'object') return false;
-      return typeof record.subject === 'string' && record.subject.trim();
+      return Boolean(normalizeSubjectIdValue(record.subject_id));
     });
-    const fallbackSubject =
-      fallback && typeof fallback.subject === 'string' ? fallback.subject.trim() : '';
-    if (fallbackSubject) {
-      return fallbackSubject;
+    const fallbackId = normalizeSubjectIdValue(fallback?.subject_id);
+    if (fallbackId) {
+      return fallbackId;
     }
   }
 
@@ -4669,32 +4683,11 @@ function inferRegistrySubjectForTopic(topic) {
     if (entry instanceof Set) {
       const iterator = entry.values();
       const first = iterator.next();
-      if (!first.done && typeof first.value === 'string') {
-        return first.value;
-      }
-    } else if (Array.isArray(entry) && entry.length > 0) {
-      const [first] = entry;
-      if (typeof first === 'string' && first.trim()) {
-        return first.trim();
-      }
-    } else if (typeof entry === 'string' && entry.trim()) {
-      return entry.trim();
-    }
-  }
-
-  const suffixes = ['-value', '.value', '_value', '-key', '.key', '_key'];
-  if (registrySubjectSelect) {
-    const options = Array.from(registrySubjectSelect.options || []);
-    for (const suffix of suffixes) {
-      const candidate = `${topicKey}${suffix}`;
-      const match = options.find(
-        (opt) =>
-          opt &&
-          typeof opt.value === 'string' &&
-          opt.value.trim().toLowerCase() === candidate.toLowerCase()
-      );
-      if (match?.value.trim()) {
-        return match.value.trim();
+      if (!first.done) {
+        const candidate = normalizeSubjectIdValue(first.value);
+        if (candidate) {
+          return candidate;
+        }
       }
     }
   }
@@ -5026,8 +5019,10 @@ if (kafkaTopicInput && typeof kafkaTopicInput.addEventListener === 'function') {
       }
 
       if (registryState.subjectManuallySelected) {
-        if (!registrySubjectMatchesTopic(registryState.selectedSubject, nextTopic)) {
+        if (!registrySubjectMatchesTopic(registryState.selectedSubjectId, nextTopic)) {
           registryState.selectedSubject = '';
+          registryState.selectedSubjectLabel = '';
+          registryState.selectedSubjectId = '';
           if (registrySubjectSelect) {
             registrySubjectSelect.value = '';
           }
@@ -5035,6 +5030,8 @@ if (kafkaTopicInput && typeof kafkaTopicInput.addEventListener === 'function') {
       }
     } else if (registryState.subjectManuallySelected) {
       registryState.selectedSubject = '';
+      registryState.selectedSubjectLabel = '';
+      registryState.selectedSubjectId = '';
       if (registrySubjectSelect) {
         registrySubjectSelect.value = '';
       }
@@ -6334,28 +6331,38 @@ async function handleLoadResponse(res) {
   CURRENT.metadata = { ...meta };
   if (isKafkaProducer) {
     const metadataSession = typeof meta.session === 'string' ? meta.session.trim() : '';
-    const metadataSubject = typeof meta.subject === 'string' ? meta.subject.trim() : '';
+    const metadataSubjectId = normalizeSubjectIdValue(
+      meta.subject_id ?? meta.subjectId ?? meta.subject
+    );
+    const metadataSubjectName =
+      typeof meta.subject_name === 'string' && meta.subject_name.trim()
+        ? meta.subject_name.trim()
+        : typeof meta.subject === 'string' && meta.subject.trim()
+          ? meta.subject.trim()
+          : '';
     const previousSessionId = registryState.sessionId;
 
     if (metadataSession && metadataSession !== registryState.sessionId) {
       registryState.sessionId = metadataSession;
     }
 
-    if (metadataSubject) {
-      registryState.selectedSubject = metadataSubject;
+    if (metadataSubjectId) {
+      registryState.selectedSubjectId = metadataSubjectId;
+      registryState.selectedSubject = metadataSubjectName || metadataSubjectId;
+      registryState.selectedSubjectLabel = metadataSubjectName || metadataSubjectId;
     }
 
     const knownTopics = Array.isArray(registryState.availableTopics)
       ? registryState.availableTopics
       : [];
     const hasMappingForSubject = (() => {
-      if (!metadataSubject) {
+      if (!metadataSubjectId) {
         return false;
       }
       if (!(registryState.topicSubjectsByTopic instanceof Map)) {
         return false;
       }
-      const subjectKey = metadataSubject.trim();
+      const subjectKey = normalizeSubjectIdValue(metadataSubjectId);
       if (!subjectKey) {
         return false;
       }
@@ -6363,7 +6370,7 @@ async function handleLoadResponse(res) {
         const entries = Array.isArray(records) ? records : [];
         const match = entries.some((record) => {
           if (!record || typeof record !== 'object') return false;
-          const recordSubject = typeof record.subject === 'string' ? record.subject.trim() : '';
+          const recordSubject = normalizeSubjectIdValue(record.subject_id);
           return recordSubject === subjectKey;
         });
         if (match) {
@@ -6382,10 +6389,10 @@ async function handleLoadResponse(res) {
       if (!outcome || !outcome.ok) {
         console.warn('Kafka topic bundle was not available for refresh.');
       }
-      if (metadataSubject && kafkaTopicInput) {
+      if (metadataSubjectId && kafkaTopicInput) {
         refreshKafkaPartitionForTopicInput();
       }
-    } else if (metadataSubject && kafkaTopicInput) {
+    } else if (metadataSubjectId && kafkaTopicInput) {
       refreshKafkaPartitionForTopicInput();
     }
   }
