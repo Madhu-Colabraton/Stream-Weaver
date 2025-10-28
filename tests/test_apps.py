@@ -36,7 +36,8 @@ class SchemaCatalogBuilder:
         self.reset_state()
 
     def add_topic(self, topic_name: str, partitions: int = 1) -> None:
-        TopicsDictionary.get_or_create(topic_name, partitions)
+        topic_entry, _ = TopicsDictionary.get_or_create(topic_name, partitions)
+        return topic_entry
 
     def add_subject_schema(
         self,
@@ -112,7 +113,7 @@ def _prepare_catalog(builder: SchemaCatalogBuilder) -> Dict[str, Any]:
     topic = "customers"
     subject = "customers-value"
     schema_id = 1
-    builder.add_topic(topic, partitions=3)
+    topic_entry = builder.add_topic(topic, partitions=3)
     subject_entry, schema_entry = builder.add_subject_schema(
         subject,
         SAMPLE_AVRO_SCHEMA,
@@ -123,6 +124,7 @@ def _prepare_catalog(builder: SchemaCatalogBuilder) -> Dict[str, Any]:
     )
     return {
         "topic": topic,
+        "topic_id": topic_entry.id,
         "subject": subject,
         "schema_id": schema_entry.schema_id,
         "subject_id": subject_entry.id,
@@ -188,8 +190,8 @@ def test_api_subscribe_uses_catalogue(client, schema_catalog):
         json={
             "subscription": "test-sub",
             "topic": identifiers["topic"],
+            "topic_id": identifiers["topic_id"],
             "schema_id": identifiers["schema_id"],
-            "subject_id": identifiers["subject_id"],
         },
     )
 
@@ -198,13 +200,13 @@ def test_api_subscribe_uses_catalogue(client, schema_catalog):
     assert payload["status"] == "subscribed"
     assert payload["subscription"] == "test-sub"
     assert payload["schema"]["metadata"]["schema_id"] == identifiers["schema_id"]
-    assert payload["schema"]["metadata"]["subject_id"] == identifiers["subject_id"]
+    assert payload["schema"]["metadata"]["topic_id"] == identifiers["topic_id"]
     assert payload["schema_id"] == identifiers["schema_id"]
-    assert payload["subject"] == identifiers["subject"]
-    assert payload["subject_id"] == identifiers["subject_id"]
+    assert payload["topic_id"] == identifiers["topic_id"]
+    assert payload["topic"] == identifiers["topic"]
 
 
-def test_api_subscribe_requires_subject_id(client, schema_catalog):
+def test_api_subscribe_requires_topic_id(client, schema_catalog):
     identifiers = _prepare_catalog(schema_catalog)
 
     response = client.post(
@@ -218,7 +220,7 @@ def test_api_subscribe_requires_subject_id(client, schema_catalog):
 
     assert response.status_code == 400
     payload = response.get_json()
-    assert "subject_id" in payload.get("error", "")
+    assert "topic_id" in payload.get("error", "")
 
 
 def test_api_next_returns_empty_when_no_messages(client, schema_catalog):
@@ -229,8 +231,8 @@ def test_api_next_returns_empty_when_no_messages(client, schema_catalog):
         json={
             "subscription": "sub-789",
             "topic": identifiers["topic"],
+            "topic_id": identifiers["topic_id"],
             "schema_id": identifiers["schema_id"],
-            "subject_id": identifiers["subject_id"],
         },
     )
 
@@ -243,7 +245,7 @@ def test_api_next_returns_empty_when_no_messages(client, schema_catalog):
     payload = response.get_json()
     assert payload["status"] == "empty"
     assert payload["subscription"] == "sub-789"
-    assert payload["subject_id"] == identifiers["subject_id"]
+    assert payload["topic_id"] == identifiers["topic_id"]
 
 
 def test_api_consume_loads_cached_schema(client, schema_catalog):
@@ -252,8 +254,8 @@ def test_api_consume_loads_cached_schema(client, schema_catalog):
     response = client.post(
         "/kafka-consumer/api/consume",
         json={
-            "subject_id": identifiers["subject_id"],
             "schema_id": identifiers["schema_id"],
+            "topic_id": identifiers["topic_id"],
             "instance": {"customer_id": "abc", "email": "test@example.com"},
         },
     )
@@ -264,30 +266,102 @@ def test_api_consume_loads_cached_schema(client, schema_catalog):
     assert payload["fields"]
 
 
-def test_api_consume_requires_subject_id(client, schema_catalog):
+def test_api_consume_requires_schema_id(client, schema_catalog):
     identifiers = _prepare_catalog(schema_catalog)
 
     response = client.post(
         "/kafka-consumer/api/consume",
         json={
-            "schema_id": identifiers["schema_id"],
             "instance": {},
         },
     )
 
     assert response.status_code == 400
     payload = response.get_json()
-    assert "subject_id" in payload.get("error", "")
+    assert "schema_id" in payload.get("error", "")
 
 
-def test_producer_send_requires_subject_id(client, schema_catalog):
+def test_producer_send_omits_subject_identifiers(monkeypatch, client, schema_catalog):
     identifiers = _prepare_catalog(schema_catalog)
 
-    response = client.post(
-        "/kafka-producer/api/send",
-        json={"subject": identifiers["subject"]},
+    captured: Dict[str, Any] = {}
+
+    def fake_prepare_instance(kind, schema, instance, *, dummy_envelope=None):
+        captured["prepared"] = {
+            "kind": kind,
+            "schema": schema,
+            "instance": instance,
+            "dummy_envelope": dummy_envelope,
+        }
+        return {"validated": True}
+
+    class DummyDelivery:
+        def __init__(self, transport: Dict[str, Any] | None = None) -> None:
+            self.metadata = {
+                "status": "queued",
+                "transport": transport or {},
+            }
+
+    def fake_deliver(
+        kind,
+        schema,
+        instance,
+        *,
+        dummy_envelope=None,
+        app_properties=None,
+        transport_options=None,
+    ):
+        captured["delivered"] = {
+            "kind": kind,
+            "schema": schema,
+            "instance": instance,
+            "dummy_envelope": dummy_envelope,
+            "app_properties": app_properties,
+            "transport_options": dict(transport_options or {}),
+        }
+        transport_options = captured["delivered"]["transport_options"]
+        transport_payload = {
+            "session": transport_options.get("session_id"),
+            "subject": transport_options.get("subject"),
+            "subject_id": transport_options.get("subject_id"),
+            "topic": transport_options.get("topic"),
+            "topic_id": transport_options.get("topic_id"),
+            "partition": transport_options.get("partition"),
+            "key": transport_options.get("key"),
+        }
+        transport_payload = {
+            key: value
+            for key, value in transport_payload.items()
+            if value not in (None, "")
+        }
+        return DummyDelivery(transport_payload)
+
+    monkeypatch.setattr(
+        "stream_weaver.apps.kafka_producer.workflow.prepare_instance",
+        fake_prepare_instance,
+    )
+    monkeypatch.setattr(
+        "stream_weaver.apps.kafka_producer.workflow.deliver",
+        fake_deliver,
     )
 
-    assert response.status_code == 400
-    payload = response.get_json()
-    assert "subject_id" in payload.get("error", "")
+    payload = {
+        "kind": "avro",
+        "flattened_schema": {},
+        "instance": {},
+        "session": "test-session",
+        "schema_metadata": {"schema_id": identifiers["schema_id"]},
+    }
+
+    response = client.post("/kafka-producer/api/send", json=payload)
+
+    assert response.status_code == 200
+    response_payload = response.get_json()
+    assert response_payload["status"] == "queued"
+    assert captured["prepared"]["kind"] == "avro"
+    transport_options = captured["delivered"]["transport_options"]
+    assert "subject" not in transport_options
+    assert "subject_id" not in transport_options
+    assert "subject" not in response_payload["transport"]
+    assert "subject_id" not in response_payload["transport"]
+    assert response_payload["transport"].get("session") == "test-session"

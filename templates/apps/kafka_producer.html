@@ -90,11 +90,7 @@
         <select id="registrySubject" disabled>
           <option value="" selected disabled>Connect to list subjects…</option>
           {% for subject in subjects %}
-          <option
-            value="{{ subject.subject_id }}"
-            data-subject-id="{{ subject.subject_id }}"
-            data-subject-name="{{ subject.subject_name }}"
-          >
+          <option value="{{ subject.subject_id }}">
             {{ subject.subject_name }}
           </option>
           {% endfor %}
@@ -104,10 +100,6 @@
         <select id="registrySchema" disabled>
           <option value="" selected disabled>Select schema…</option>
         </select>
-        <span id="registrySchemaMeta" class="schema-meta">
-          <span class="schema-meta-id">ID: -NA-</span>
-          <span class="schema-meta-version">Version: -NA-</span>
-        </span>
       </div>
     </section>
 

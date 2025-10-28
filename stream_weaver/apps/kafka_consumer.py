@@ -58,7 +58,6 @@ from stream_weaver.core import (
 )
 from stream_weaver.core.sw_server_core import (
     SchemasDictionary,
-    SubjectsDictionary,
     TopicsDictionary,
     get_kafka_client_properties,
 )
@@ -183,8 +182,7 @@ class SubscriptionState:
 
     subscription_id: str
     topic: str
-    subject: Optional[str] = None
-    subject_id: Optional[int] = None
+    topic_id: Optional[int] = None
     schema_id: Optional[int] = None
     partition: Optional[int] = None
     key: Optional[str] = None
@@ -1466,14 +1464,14 @@ def _merge_transport_metadata(
     transport: Dict[str, Any] = dict(payload_transport or {})
     if topic:
         transport.setdefault("topic", topic)
+    if isinstance(subscription.topic_id, int):
+        transport.setdefault("topic_id", subscription.topic_id)
     if isinstance(partition, int) and partition >= 0:
         transport.setdefault("partition", partition)
     if key_text is not None:
         transport.setdefault("key", key_text)
     if getattr(subscription, "subscription_id", None):
         transport.setdefault("subscription", subscription.subscription_id)
-    if subscription.subject:
-        transport.setdefault("subject", subscription.subject)
     if subscription.schema_id is not None and "schema_id" not in transport:
         transport["schema_id"] = subscription.schema_id
     return transport
@@ -1702,10 +1700,6 @@ def index():
 
     endpoints = {
         "topics": safe_url("kafka_producer.list_topics_catalogue"),
-        "subjects": safe_url("kafka_registry_schema_viewer.list_subjects"),
-        "subject_schemas": safe_url(
-            "kafka_registry_schema_viewer.list_subject_schemas", subject_id=0
-        ).replace("/0", "/__SUBJECT_ID__"),
         "send": safe_url("kafka_producer.api_send"),
         "subscribe": safe_url("kafka_consumer.api_subscribe"),
         "unsubscribe": safe_url("kafka_consumer.api_unsubscribe"),
@@ -1757,15 +1751,27 @@ def api_subscribe():
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
-    topic = (payload.get("topic") or "").strip()
-    if not topic:
-        return jsonify(error="Provide a Kafka topic to subscribe to."), 400
+    topic_id_value = payload.get("topic_id") or payload.get("topicId")
+    if topic_id_value in (None, ""):
+        return jsonify(error="Provide a Kafka topic using topic_id."), 400
 
     try:
-        partitions_total = TopicsDictionary.get_topic_partitions_count_by_name(topic)
-        topic_entry = TopicsDictionary.get_topic_by_name(topic)
+        topic_identifier = int(topic_id_value)
+    except (TypeError, ValueError):
+        return jsonify(error="topic_id must be a positive integer."), 400
+
+    try:
+        topic_entry = TopicsDictionary.get_topic(topic_identifier)
     except KeyError:
         return jsonify(error="Unknown Kafka topic."), 400
+
+    topic = (payload.get("topic") or "").strip() or topic_entry.topic_name
+    if topic and topic != topic_entry.topic_name:
+        return jsonify(error="topic does not match the provided topic_id."), 400
+    topic = topic_entry.topic_name
+
+    topic_id = getattr(topic_entry, "id", None)
+    partitions_total = getattr(topic_entry, "partitions_count", None)
 
     try:
         partition_value = _coerce_partition(payload.get("partition"))
@@ -1802,22 +1808,6 @@ def api_subscribe():
     key_text = key_value.strip() if isinstance(key_value, str) else None
     key_text = key_text or None
 
-    subject_id_value = payload.get("subject_id")
-    if subject_id_value in (None, ""):
-        return jsonify(error="Provide a registry subject using subject_id."), 400
-
-    try:
-        subject_id = int(subject_id_value)
-    except (TypeError, ValueError):
-        return jsonify(error="subject_id must be a positive integer."), 400
-
-    try:
-        subject_entry = SubjectsDictionary.get_subject(subject_id)
-    except KeyError:
-        return jsonify(error="Unknown Schema Registry subject."), 400
-
-    subject_name = subject_entry.subject_name
-
     schema_id_value = payload.get("schema_id") or payload.get("schemaId")
     if schema_id_value in (None, ""):
         return jsonify(error="Provide a schema_id to subscribe."), 400
@@ -1837,13 +1827,6 @@ def api_subscribe():
     except Exception as exc:  # pragma: no cover - IO failure
         return jsonify(error=str(exc)), 502
 
-    resolved_subject_id = getattr(schema_entry, "subject_id", None)
-    if resolved_subject_id is not None and resolved_subject_id != subject_id:
-        return (
-            jsonify(error="Schema does not belong to the provided subject."),
-            400,
-        )
-
     if schema_entry is None or schema_text is None:
         return jsonify(error="Unable to resolve schema metadata."), 409
 
@@ -1852,9 +1835,7 @@ def api_subscribe():
         "version": schema_entry.version,
         "schema_type": schema_entry.schema_type,
         "topic": topic,
-        "topic_id": topic_entry.id,
-        "subject": subject_name,
-        "subject_id": subject_id,
+        "topic_id": topic_id,
     }
 
     schema_name = schema_entry.schema_name or extract_schema_display_name(
@@ -1962,8 +1943,7 @@ def api_subscribe():
     subscription = SubscriptionState(
         subscription_id=subscription_id,
         topic=topic,
-        subject=subject_name or None,
-        subject_id=subject_id,
+        topic_id=topic_id,
         schema_id=schema_entry.schema_id,
         partition=partition_value,
         key=key_text,
@@ -1985,8 +1965,7 @@ def api_subscribe():
         status="subscribed",
         subscription=subscription_id,
         topic=topic,
-        subject=subject_name,
-        subject_id=subject_id,
+        topic_id=topic_id,
         schema_id=schema_entry.schema_id,
         partition=partition_value,
         key=key_text,
@@ -2018,8 +1997,7 @@ def api_unsubscribe():
         response.update(
             {
                 "topic": removed.topic,
-                "subject": removed.subject,
-                "subject_id": removed.subject_id,
+                "topic_id": removed.topic_id,
             }
         )
     return jsonify(response)
@@ -2055,8 +2033,7 @@ def api_next():
             status="empty",
             subscription=subscription_id,
             topic=subscription.topic,
-            subject=subscription.subject or "",
-            subject_id=subscription.subject_id,
+            topic_id=subscription.topic_id,
             schema_id=subscription.schema_id,
             msgNotifiedToJS=subscription.message_notified,
         )
@@ -2134,8 +2111,7 @@ def api_next():
         status="ok",
         subscription=subscription_id,
         topic=subscription.topic,
-        subject=subscription.subject or "",
-        subject_id=subscription.subject_id,
+        topic_id=subscription.topic_id,
         schema_id=subscription.schema_id,
         partition=subscription.partition,
         key=subscription.key,
@@ -2153,21 +2129,6 @@ def api_next():
 @kafka_consumer.post("/api/consume")
 def api_consume():
     payload = request.get_json(force=True, silent=False)
-    subject_id_value = payload.get("subject_id")
-    if subject_id_value in (None, ""):
-        return jsonify(error="Provide a registry subject using subject_id."), 400
-
-    try:
-        subject_id = int(subject_id_value)
-    except (TypeError, ValueError):
-        return jsonify(error="subject_id must be a positive integer."), 400
-
-    try:
-        subject_entry = SubjectsDictionary.get_subject(subject_id)
-    except KeyError:
-        return jsonify(error="Unknown Schema Registry subject."), 400
-
-    subject_name = subject_entry.subject_name
 
     schema_id_value = payload.get("schema_id") or payload.get("schemaId")
     if schema_id_value in (None, ""):
@@ -2183,21 +2144,26 @@ def api_consume():
     except KeyError:
         return jsonify(error="Unknown schema identifier."), 404
 
-    resolved_subject_id = getattr(schema_entry, "subject_id", None)
-    if resolved_subject_id is not None and resolved_subject_id != subject_id:
-        return (
-            jsonify(error="Schema does not belong to the provided subject."),
-            400,
-        )
-
     record = payload.get("instance") or {}
+
+    topic_id_value = payload.get("topic_id") or payload.get("topicId")
+    topic_name = (payload.get("topic") or "").strip() or None
+    if topic_id_value not in (None, ""):
+        try:
+            topic_identifier = int(topic_id_value)
+        except (TypeError, ValueError):
+            return jsonify(error="topic_id must be a positive integer."), 400
+        try:
+            topic_entry = TopicsDictionary.get_topic(topic_identifier)
+        except KeyError:
+            return jsonify(error="Unknown Kafka topic."), 400
+        topic_name = topic_entry.topic_name
 
     try:
         result = workflow.consume(
             record,
             schema_id=schema_id,
-            subject=subject_name,
-            topic=(payload.get("topic") or "").strip() or None,
+            topic=topic_name,
         )
     except (FetchError, SchemaProcessingError) as exc:
         return jsonify(error=str(exc)), 400

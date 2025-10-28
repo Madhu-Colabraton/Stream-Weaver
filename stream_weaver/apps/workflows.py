@@ -457,19 +457,19 @@ class ProducerWorkflow(RegistryWorkflow):
 
         kafka_ack = None
         if self.kafka_transport is not None:
-            kafka_ack = self.kafka_transport.send(
-                record,
-                client_properties=client_properties,
-                topic=topic,
-                topic_id=topic_id,
-                partition=partition,
-                key=key,
-                subject=subject,
-                session_id=session_id,
-                payload=payload_bytes,
-                mimetype=payload_mimetype,
-            )
-
+            try:
+                kafka_ack = self.kafka_transport.send(
+                    record,
+                    client_properties=client_properties,
+                    topic=topic,
+                    topic_id=topic_id,
+                    partition=partition,
+                    key=key,
+                    subject=subject,
+                    session_id=session_id,
+                    payload=payload_bytes,
+                    mimetype=payload_mimetype,
+                )
             except Exception as exc:  # pragma: no cover - defensive
                 LOGGER.warning("Secondary transport failed to send record: %s", exc, exc_info=True)
             except Exception:  # pragma: no cover - defensive
@@ -515,40 +515,31 @@ class ConsumerWorkflow(ProducerWorkflow):
         record: Dict[str, object],
         *,
         schema_id: Optional[int] = None,
-        subject: Optional[str] = None,
         session: Optional[str] = None,
         version: Optional[str | int] = None,
         topic: Optional[str] = None,
     ):
         metadata: Dict[str, Any] = {}
-        subject_identifier = None
-        if schema_id is not None:
-            schema_entry = SchemasDictionary.get_schema_metadata(schema_id)
-            schema_text = SchemasDictionary.get_schema(schema_entry.schema_id)
-            metadata.update(
-                {
-                    "schema_id": schema_entry.schema_id,
-                    "version": schema_entry.version,
-                    "schema_type": schema_entry.schema_type,
-                }
-            )
-            subject_identifier = getattr(schema_entry, "subject_id", None)
-            if subject_identifier is not None:
-                metadata["subject_id"] = subject_identifier
-            if subject:
-                metadata["subject"] = subject
-            if topic:
-                metadata["topic"] = topic
-            load_result = self.load(SchemaSource(inline=schema_text, metadata=metadata))
-        else:
-            if not subject:
-                raise ValueError("Provide schema_id or subject.")
-            metadata["subject"] = subject
-            if version is not None:
-                metadata["version"] = version
-            if topic:
-                metadata["topic"] = topic
-            load_result = self.load(SchemaSource(metadata=metadata))
+        if schema_id is None:
+            raise ValueError("Provide schema_id.")
+
+        schema_entry = SchemasDictionary.get_schema_metadata(schema_id)
+        schema_text = SchemasDictionary.get_schema(schema_entry.schema_id)
+        metadata.update(
+            {
+                "schema_id": schema_entry.schema_id,
+                "version": schema_entry.version,
+                "schema_type": schema_entry.schema_type,
+            }
+        )
+        if topic:
+            metadata["topic"] = topic
+        if session:
+            metadata["session"] = session
+        if version is not None:
+            metadata["version"] = version
+
+        load_result = self.load(SchemaSource(inline=schema_text, metadata=metadata))
         validated = self.prepare_instance(
             load_result.kind,
             load_result.flattened_schema,
@@ -565,12 +556,10 @@ class ConsumerWorkflow(ProducerWorkflow):
             except Exception:  # pragma: no cover - defensive
                 preview_instance = deepcopy(validated)
         transport_options: Dict[str, Any] = {}
-        if subject:
-            transport_options["subject"] = subject
-        if subject_identifier is not None:
-            transport_options["subject_id"] = subject_identifier
         if schema_id is not None:
             transport_options["schema_id"] = schema_id
+        if topic:
+            transport_options["topic"] = topic
         delivery = super().deliver(
             load_result.kind,
             load_result.flattened_schema,
