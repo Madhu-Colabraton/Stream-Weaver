@@ -43,8 +43,7 @@
       ? subjectsPaneModule.createSubjectsPane
       : () => ({
           setRegistrySchemaSelectValue: noop,
-          fetchRegistrySubjectVersions: async () => ({ ok: false, schemas: [] }),
-          ensureSubjectSchemaMetadata: async () => ({ ok: false, schemas: [] }),
+          fetchRegistrySubjectSchemas: async () => ({ ok: false, schemas: [] }),
           resetRegistrySchemaSelect: noop,
           populateRegistrySubjects: noop,
           updateRegistrySchemaSelect: noop,
@@ -66,7 +65,6 @@
     const {
       registrySubjectSelect = null,
       registrySchemaSelect = null,
-      registrySchemaMeta = null,
       clientPropsInput = null,
       btnClientLoad = null,
       btnConnect = null,
@@ -95,7 +93,6 @@
       clearConsumerNextAutoPollTimer = noop,
       resetKafkaPartitionSelect = noop,
       handleLoadResponse = asyncNoop,
-      escapeHtml = (value) => String(value ?? ''),
       recordHttpDebugEntry = null,
     } = helpers;
 
@@ -142,55 +139,6 @@
       return String(value).trim();
     }
 
-    function updateSchemaMetadataDisplay(metadata) {
-      if (!registrySchemaMeta) {
-        return;
-      }
-      const meta = metadata && typeof metadata === 'object' ? metadata : null;
-      const schemaId = normalizeSchemaIdValue(meta?.schema_id ?? meta?.schemaId ?? meta?.id);
-      const versionLabel =
-        meta && meta.version !== undefined && meta.version !== null ? String(meta.version) : '';
-      const typeLabel =
-        meta && typeof meta.schema_type === 'string' && meta.schema_type.trim()
-          ? meta.schema_type.trim()
-          : '';
-
-      const idDisplay = schemaId || '-NA-';
-      const versionDisplay = versionLabel || '-NA-';
-      const typeDisplay = typeLabel || '-NA-';
-
-      registrySchemaMeta.innerHTML =
-        `<span class="schema-meta-id">ID: ${escapeHtml(idDisplay)}</span>` +
-        `<span class="schema-meta-version">Version: ${escapeHtml(versionDisplay)}</span>` +
-        `<span class="schema-meta-type">Type: ${escapeHtml(typeDisplay)}</span>`;
-
-      if (
-        registrySchemaMeta.classList &&
-        typeof registrySchemaMeta.classList.remove === 'function'
-      ) {
-        registrySchemaMeta.classList.remove('missing-metadata');
-      }
-      if (!schemaId || !versionLabel) {
-        if (
-          registrySchemaMeta.classList &&
-          typeof registrySchemaMeta.classList.add === 'function'
-        ) {
-          registrySchemaMeta.classList.add('missing-metadata');
-        }
-      }
-
-      if (meta) {
-        try {
-          registrySchemaMeta.dataset.metadata = JSON.stringify(meta);
-        } catch (err) {
-          console.warn('Failed to serialise schema metadata dataset attribute:', err);
-          delete registrySchemaMeta.dataset.metadata;
-        }
-      } else {
-        delete registrySchemaMeta.dataset.metadata;
-      }
-    }
-
     const subjectsPane = createSubjectsPane({
       safeRegistryState,
       apiEndpoints,
@@ -205,14 +153,12 @@
         resetKafkaTopicSuggestions,
         syncConsumerControls,
         handleLoadResponse,
-        updateSchemaMetadataDisplay,
       },
     });
 
     const {
       setRegistrySchemaSelectValue,
-      fetchRegistrySubjectVersions,
-      ensureSubjectSchemaMetadata,
+      fetchRegistrySubjectSchemas,
       resetRegistrySchemaSelect,
       populateRegistrySubjects,
       updateRegistrySchemaSelect,
@@ -426,7 +372,7 @@
       resetRegistrySchemaSelect('Loading schema list…');
       const label = subjectName || subjectId;
       setStatus(`Loading schema list for “${label}”…`, 'info');
-      const result = await fetchRegistrySubjectVersions(subjectId, {
+      const result = await fetchRegistrySubjectSchemas(subjectId, {
         subjectId,
         displayLabel: label,
       });
@@ -461,13 +407,11 @@
       if (!schemaId) {
         return;
       }
-      const option = event?.target?.selectedOptions?.[0] || null;
-      const subjectId = normalizeSubjectId(option?.dataset?.subjectId);
+      const resolvedSubjectId = normalizeSubjectId(
+        safeRegistryState.selectedSubjectId || registrySubjectSelect?.value
+      );
       const subjectName =
-        typeof option?.dataset?.subjectName === 'string' && option.dataset.subjectName.trim()
-          ? option.dataset.subjectName.trim()
-          : '';
-      const resolvedSubjectId = subjectId || normalizeSubjectId(registrySubjectSelect?.value) || '';
+        safeRegistryState.selectedSubjectLabel || safeRegistryState.selectedSubject;
       await loadSchemaForSelection(resolvedSubjectId, schemaId, {
         subjectName,
       });
@@ -645,9 +589,6 @@
           return { ok: false, reason: 'http-error', error: message };
         }
         const metadata = payload && typeof payload.metadata === 'object' ? payload.metadata : null;
-        if (metadata) {
-          updateSchemaMetadataDisplay(metadata);
-        }
         return { ok: true, payload, detail: metadata };
       } catch (err) {
         console.error('Failed to fetch schema by ID:', err);
@@ -743,7 +684,6 @@
 
     return {
       initializeRegistryIntegration,
-      updateSchemaMetadataDisplay,
       resetRegistryWorkflow,
       refreshKafkaTopics,
       fetchKafkaTopicCatalogue,
@@ -754,9 +694,8 @@
       storeRegistryTopicsFromResponse,
       setRegistrySchemaSelectValue,
       loadRegistrySubject,
-      fetchRegistrySubjectVersions,
+      fetchRegistrySubjectSchemas,
       fetchSchemaById,
-      ensureSubjectSchemaMetadata,
       applyConsumerTopicMetadata,
       fetchConsumerTopicMetadata,
     };

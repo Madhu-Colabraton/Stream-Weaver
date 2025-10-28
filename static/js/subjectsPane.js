@@ -45,7 +45,6 @@
       resetKafkaTopicSuggestions = noop,
       syncConsumerControls = noop,
       handleLoadResponse = asyncNoop,
-      updateSchemaMetadataDisplay = noop,
     } = helpers;
 
     const setSchemaSelectDisabled = (disabled) => {
@@ -65,7 +64,7 @@
         return;
       }
 
-      const subjectList = Array.isArray(subjects) ? subjects : [];
+      const subjectList = subjects ?? [];
 
       registrySubjectSelect.innerHTML = '';
       const placeholder = document.createElement('option');
@@ -77,28 +76,17 @@
       registrySubjectSelect.appendChild(placeholder);
 
       subjectList.forEach((record) => {
-        if (!record) {
-          return;
-        }
-        /* IMPORTANT: Data provided by server is indexed by subject_id and are unique */
         const subjectId = record.subject_id;
         const subjectName = record.subject_name;
-        if (subjectId === undefined || subjectId === null) {
-          return;
-        }
         const option = document.createElement('option');
         const value = String(subjectId);
         option.value = value;
-        const label =
-          subjectName !== undefined && subjectName !== null && subjectName !== ''
-            ? subjectName
-            : value;
+        const label = subjectName || value;
         option.textContent = label;
         if (option.dataset) {
           option.dataset.subjectId = value;
           option.dataset.name = label;
-          option.dataset.subjectName =
-            subjectName !== undefined && subjectName !== null ? subjectName : label;
+          option.dataset.subjectName = subjectName || label;
         }
         registrySubjectSelect.appendChild(option);
       });
@@ -137,8 +125,6 @@
       registrySchemaSelect.appendChild(placeholder);
       setSchemaSelectDisabled(true);
       safeRegistryState.selectedSchemaId = '';
-      safeRegistryState.selectedVersion = '';
-      updateSchemaMetadataDisplay(null);
     };
 
     const setRegistrySchemaSelectValue = (value) => {
@@ -182,12 +168,12 @@
       return `${template}/${encoded}`;
     };
 
-    const populateRegistrySchemas = (schemas, subjectId, subjectName) => {
+    const populateRegistrySchemas = (schemas) => {
       if (!registrySchemaSelect) {
         return;
       }
 
-      const list = Array.isArray(schemas) ? schemas : [];
+      const list = schemas ?? [];
       registrySchemaSelect.innerHTML = '';
 
       const placeholder = document.createElement('option');
@@ -198,9 +184,6 @@
       registrySchemaSelect.appendChild(placeholder);
 
       list.forEach((entry) => {
-        if (!entry || entry.schema_id === undefined || entry.schema_id === null) {
-          return;
-        }
         const option = document.createElement('option');
         const value = String(entry.schema_id);
         option.value = value;
@@ -209,18 +192,14 @@
         if (option.dataset) {
           option.dataset.schemaId = value;
           option.dataset.schemaDisplayName = entry.schema_display_name || value;
-          option.dataset.subjectId =
-            subjectId !== undefined && subjectId !== null ? String(subjectId) : '';
-          option.dataset.subjectName = subjectName || '';
         }
         registrySchemaSelect.appendChild(option);
       });
 
       safeRegistryState.selectedSchemaId = '';
-      safeRegistryState.selectedVersion = '';
     };
 
-    const fetchRegistrySubjectVersions = async (subject, options = {}) => {
+    const fetchRegistrySubjectSchemas = async (subject, options = {}) => {
       const subjectRecord = subject && typeof subject === 'object' ? subject : null;
       const providedSubjectId =
         options && options.subjectId !== undefined && options.subjectId !== null
@@ -235,7 +214,7 @@
           ? ''
           : String(providedSubjectId);
       if (!subjectId) {
-        return { ok: false, versions: [], details: [], schemas: [], error: 'missing-subject' };
+        return { ok: false, schemas: [], error: 'missing-subject' };
       }
 
       const displayLabel =
@@ -247,7 +226,7 @@
 
       const endpoint = buildSubjectSchemasEndpoint(subjectId);
       if (!endpoint) {
-        return { ok: false, versions: [], details: [], schemas: [], error: 'missing-endpoint' };
+        return { ok: false, schemas: [], error: 'missing-endpoint' };
       }
 
       const url = buildUrlWithParams(endpoint, { session: safeRegistryState.sessionId });
@@ -268,7 +247,7 @@
               responseBody: null,
             });
           }
-          return { ok: false, versions: [], details: [], schemas: [], error: err };
+          return { ok: false, schemas: [], error: err };
         }
 
         if (!response.ok) {
@@ -283,16 +262,16 @@
               responseBody: payload,
             });
           }
-          return { ok: false, versions: [], details: [], schemas: [], error: payload };
+          return { ok: false, schemas: [], error: payload };
         }
 
-        const schemas = Array.isArray(payload?.schemas)
-          ? payload.schemas
-          : Array.isArray(payload)
-            ? payload
-            : [];
+        if (!payload) {
+          return { ok: false, schemas: [], error: 'empty-response' };
+        }
 
-        populateRegistrySchemas(schemas, subjectId, displayLabel);
+        const schemas = payload.schemas ?? [];
+
+        populateRegistrySchemas(schemas);
         const allowManualSelection = isKafkaProducer || isRegistryViewer;
         setSchemaSelectDisabled(!allowManualSelection || schemas.length === 0);
         safeRegistryState.selectedSubjectId = subjectId;
@@ -301,8 +280,6 @@
 
         return {
           ok: true,
-          versions: [],
-          details: [],
           schemas,
           subjectId,
           subject: displayLabel || subjectId,
@@ -311,24 +288,19 @@
         if (typeof setStatus === 'function') {
           setStatus('Network error while fetching schemas.', 'err');
         }
-        return { ok: false, versions: [], details: [], schemas: [], error };
+        return { ok: false, schemas: [], error };
       }
     };
-
-    const ensureSubjectSchemaMetadata = (subject, options = {}) =>
-      fetchRegistrySubjectVersions(subject, options);
 
     const updateRegistrySchemaSelect = (loadData, requestedSchemaId) => {
       if (!registrySchemaSelect) {
         return;
       }
-      const metadata = loadData && typeof loadData.metadata === 'object' ? loadData.metadata : null;
-      updateSchemaMetadataDisplay(metadata);
       const targetSchemaId =
         requestedSchemaId !== undefined && requestedSchemaId !== null && requestedSchemaId !== ''
           ? String(requestedSchemaId)
-          : metadata && metadata.schema_id !== undefined && metadata.schema_id !== null
-            ? String(metadata.schema_id)
+          : loadData && loadData.schema_id !== undefined && loadData.schema_id !== null
+            ? String(loadData.schema_id)
             : '';
       if (targetSchemaId) {
         setRegistrySchemaSelectValue(targetSchemaId);
@@ -374,7 +346,6 @@
       safeRegistryState.selectedSubject = providedSubjectName || subjectId;
       safeRegistryState.selectedSubjectLabel = providedSubjectName || subjectId;
       safeRegistryState.selectedSchemaId = resolvedSchemaId;
-      safeRegistryState.selectedVersion = '';
 
       setSchemaSelectDisabled(true);
       clearUI();
@@ -416,8 +387,7 @@
 
     return {
       setRegistrySchemaSelectValue,
-      fetchRegistrySubjectVersions,
-      ensureSubjectSchemaMetadata,
+      fetchRegistrySubjectSchemas,
       resetRegistrySchemaSelect,
       populateRegistrySubjects,
       updateRegistrySchemaSelect,
