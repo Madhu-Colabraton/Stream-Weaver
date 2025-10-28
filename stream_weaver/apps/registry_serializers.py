@@ -12,7 +12,6 @@ from stream_weaver.core.sw_server_core import (
     TopicSubjectsMap,
 )
 
-
 def serialise_topic_entries() -> List[Dict[str, Any]]:
     topics = TopicsDictionary.get_all()
     return [{
@@ -49,14 +48,6 @@ def serialise_schema_metadata_for_schema(schema_id: int) -> Dict[str, Any]:
     schema = SchemasDictionary.get_schema_metadata(schema_id)
     return serialise_schema_metadata(schema)
 
-def serialise_subjects_for_topic_and_schema(
-    topic_id: int, schema_id: int) -> List[Dict[str, Any]]:
-    subjects = SubjectsSchemasMap.get_subjects_for_topic_and_schema(topic_id, schema_id)
-    return [{
-            "subject_id": subject.id,
-            "subject_name": subject.subject_name,
-        } for subject in subjects]
-
 def serialise_schema_content(schema_id: int) -> Dict[str, Any]:
     schema_text = SchemasDictionary.get_schema(schema_id)
     return {"schema_id": schema_id, "schema": schema_text}
@@ -76,8 +67,11 @@ def serialise_schema_metadata_for_schema(
 
 def serialise_subjects_for_topic_and_schema(
     topic_id: int, schema_id: int) -> List[Dict[str, Any]]:
-subjects = SubjectsSchemasMap.get_subjects_for_topic_and_schema(topic_id, schema_id)
-    return [serialise_subject_entry(subject) for subject in subjects]
+    subjects = SubjectsSchemasMap.get_subjects_for_topic_and_schema(topic_id, schema_id)
+    return [{
+            "subject_id": subject.id,
+            "subject_name": subject.subject_name,
+        } for subject in subjects]
 
 def serialise_schema_content(schema_id: int) -> Dict[str, Any]:
     schema_text = SchemasDictionary.get_schema(schema_id)
