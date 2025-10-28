@@ -5,7 +5,25 @@
 
 version: 2
 updates:
-  - package-ecosystem: "" # See documentation for possible values
-    directory: "/" # Location of package manifests
+  # Keep GitHub Actions up to date
+  - package-ecosystem: "github-actions"
+    directory: "/"
     schedule:
-      interval: "weekly" 
+      interval: "weekly"
+    labels: ["dependencies", "actions"]
+    open-pull-requests-limit: 10
+
+  # Keep Python packages (pip/requirements.txt) up to date
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"        # or "daily"
+    labels: ["dependencies", "python"]
+    versioning-strategy: increase # allow minor/patch bumps within specifiers
+    groups:
+      minor-and-patch:
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "numpy"
+        versions: ["<1.26"]     # example: ignore older lines you don’t want
+    open-pull-requests-limit: 10
