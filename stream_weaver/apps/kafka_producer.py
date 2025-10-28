@@ -13,7 +13,6 @@ from server.validate_export import _normalize_avro_preview_types
 from stream_weaver.core import FieldValidationError, SchemaProcessingError
 from stream_weaver.core.sw_server_core import (
     SchemasDictionary,
-    SubjectsDictionary,
     TopicsDictionary,
     get_kafka_client_properties,
 )
@@ -147,23 +146,6 @@ def _normalise_app_properties_payload(
     return {"format": selected_format, "json": json_entries, "avro": avro_info}
 
 
-def _resolve_subject_reference(subject_id_value: Any) -> Tuple[str, int]:
-    if subject_id_value in (None, ""):
-        raise ValueError("Provide a registry subject using 'subject_id'.")
-
-    try:
-        subject_id = int(subject_id_value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("subject_id must be an integer.") from exc
-
-    try:
-        subject_entry = SubjectsDictionary.get_subject(subject_id)
-    except KeyError as exc:
-        raise ValueError("Unknown subject identifier.") from exc
-
-    return subject_entry.subject_name, subject_entry.id
-
-
 def _resolve_topic_reference(
     topic_value: Any, topic_id_value: Any
 ) -> Tuple[Optional[str], Optional[int]]:
@@ -192,8 +174,6 @@ def _resolve_topic_reference(
 
 def _resolve_schema_metadata(
     payload: Mapping[str, Any] | None,
-    *,
-    subject_id: int | None = None,
 ) -> Dict[str, Any] | None:
     if not isinstance(payload, Mapping) or not payload:
         return None
@@ -212,22 +192,7 @@ def _resolve_schema_metadata(
     except KeyError as exc:
         raise ValueError("schema_metadata schema_id was not recognised.") from exc
 
-    resolved_subject_id = getattr(resolved_schema, "subject_id", None)
-
-    if (
-        subject_id is not None
-        and resolved_subject_id is not None
-        and subject_id != resolved_subject_id
-    ):
-        raise ValueError(
-            "schema_metadata subject_id does not match the provided subject_id."
-        )
-
     metadata = serialise_schema_metadata(resolved_schema)
-    if resolved_subject_id is not None:
-        metadata["subject_id"] = resolved_subject_id
-    elif subject_id is not None:
-        metadata["subject_id"] = subject_id
     metadata.setdefault("available", True)
     return metadata
 
@@ -387,12 +352,6 @@ def api_app_properties():
 @kafka_producer.post("/api/send")
 def api_send():
     payload = request.get_json(force=True, silent=False)
-    subject_id_value = payload.get("subject_id")
-    try:
-        subject, subject_id = _resolve_subject_reference(subject_id_value)
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
-
     instance = payload.get("instance") or {}
     app_properties = payload.get("app_properties")
     kafka_payload = payload.get("kafka")
@@ -424,9 +383,7 @@ def api_send():
         return jsonify(error="schema_metadata must be a JSON object."), 400
 
     try:
-        schema_metadata = _resolve_schema_metadata(
-            schema_metadata_payload, subject_id=subject_id
-        )
+        schema_metadata = _resolve_schema_metadata(schema_metadata_payload)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
@@ -539,8 +496,6 @@ def api_send():
             app_properties=normalised_app_properties,
             transport_options={
                 "session_id": session_id,
-                "subject": subject,
-                "subject_id": subject_id,
                 "topic": kafka_topic,
                 "topic_id": topic_id,
                 "partition": kafka_partition,

@@ -550,22 +550,6 @@ function refreshKafkaPreview() {
     return { ok: false, reason: 'missing-schema' };
   }
 
-  const domSubjectId = getSelectedRegistrySubjectId();
-  const subjectIdSource =
-    CURRENT.metadata?.subject_id || domSubjectId || CURRENT.metadata?.subject || '';
-  const subjectId = normalizeSubjectIdValue(subjectIdSource);
-  if (!subjectId) {
-    clearKafkaPreview();
-    return { ok: false, reason: 'missing-subject' };
-  }
-
-  const domSubjectLabel = getSelectedRegistrySubjectLabel();
-  const subjectLabel =
-    (typeof domSubjectLabel === 'string' && domSubjectLabel.trim()) ||
-    (typeof CURRENT.metadata?.subject_name === 'string' && CURRENT.metadata.subject_name.trim()) ||
-    (typeof CURRENT.metadata?.subject === 'string' && CURRENT.metadata.subject.trim()) ||
-    subjectId;
-
   const sessionSource = CURRENT.metadata?.session || registryState.sessionId || '';
   const sessionId =
     typeof sessionSource === 'string' ? sessionSource.trim() : String(sessionSource || '').trim();
@@ -591,8 +575,6 @@ function refreshKafkaPreview() {
   }
 
   const payload = {
-    subject_id: subjectId,
-    subject: subjectLabel,
     instance,
     session: sessionId,
   };
@@ -657,16 +639,6 @@ function buildPayloadForTransport(previewPayload) {
   }
 
   let payload = previewIsObject ? { ...previewPayload } : {};
-
-  const selectedSubjectId = getSelectedRegistrySubjectId();
-  if (
-    selectedSubjectId &&
-    payload &&
-    typeof payload === 'object' &&
-    !Object.prototype.hasOwnProperty.call(payload, 'subject_id')
-  ) {
-    payload.subject_id = selectedSubjectId;
-  }
 
   const previewSchemaMetadata =
     previewIsObject &&
@@ -1038,6 +1010,7 @@ function handleConsumerNextErrorResponse(result) {
     clearConsumerNextAutoPollTimer();
     consumerState.subscribed = false;
     consumerState.subscribedTopic = '';
+    consumerState.subscribedTopicId = '';
     consumerState.partitionManuallySelected = false;
     consumerState.canRequestNext = false;
     consumerState.awaitingNextRecord = false;
@@ -1203,6 +1176,29 @@ function getSelectedKafkaTopic() {
   return kafkaTopicInput.value.trim();
 }
 
+function getSelectedKafkaTopicId() {
+  const topicValue = getSelectedKafkaTopic();
+  const topics = Array.isArray(registryState.availableTopics) ? registryState.availableTopics : [];
+  if (!topicValue) {
+    return '';
+  }
+  const byName = topics.find((entry) => entry && entry.topic_name === topicValue);
+  if (byName && byName.topic_id !== undefined && byName.topic_id !== null) {
+    return normalizeTopicIdValue(byName.topic_id);
+  }
+  const normalized = normalizeTopicIdValue(topicValue);
+  if (!normalized) {
+    return '';
+  }
+  const byId = topics.find(
+    (entry) => entry && normalizeTopicIdValue(entry.topic_id) === normalized
+  );
+  if (byId && byId.topic_id !== undefined && byId.topic_id !== null) {
+    return normalizeTopicIdValue(byId.topic_id);
+  }
+  return '';
+}
+
 function getSelectedKafkaPartition() {
   if (!kafkaPartitionInput || typeof kafkaPartitionInput.value !== 'string') {
     return '';
@@ -1224,6 +1220,7 @@ function syncConsumerControls() {
 
   const topicValue = getSelectedKafkaTopic();
   consumerState.selectedTopic = topicValue;
+  consumerState.selectedTopicId = getSelectedKafkaTopicId();
   const partitionValue = getSelectedKafkaPartition();
   consumerState.selectedPartition = partitionValue;
   const hasTopics =
@@ -1356,7 +1353,20 @@ function resolveConsumerSubscriptionId(createIfMissing = false) {
 }
 
 function collectConsumerDispatchDetail(overrides = {}) {
-  const topicSource = overrides.topic !== undefined ? overrides.topic : getSelectedKafkaTopic();
+  const topicText =
+    overrides.topic !== undefined
+      ? overrides.topic
+      : consumerState && typeof consumerState.selectedTopic === 'string'
+        ? consumerState.selectedTopic
+        : getSelectedKafkaTopic();
+  const topicIdValue =
+    overrides.topic_id !== undefined
+      ? overrides.topic_id
+      : overrides.topicId !== undefined
+        ? overrides.topicId
+        : consumerState && typeof consumerState.selectedTopicId === 'string'
+          ? consumerState.selectedTopicId
+          : getSelectedKafkaTopicId();
   const partitionSource =
     overrides.partition !== undefined ? overrides.partition : getSelectedKafkaPartition();
   const sessionSource =
@@ -1366,15 +1376,6 @@ function collectConsumerDispatchDetail(overrides = {}) {
         (CURRENT.metadata && typeof CURRENT.metadata.session === 'string'
           ? CURRENT.metadata.session
           : '');
-  const subjectSource =
-    overrides.subject !== undefined
-      ? overrides.subject
-      : getSelectedRegistrySubjectId() ||
-        (CURRENT.metadata && typeof CURRENT.metadata.subject_id === 'string'
-          ? CURRENT.metadata.subject_id
-          : typeof CURRENT.metadata?.subject === 'string'
-            ? CURRENT.metadata.subject
-            : '');
   const offsetModeSource =
     overrides.offsetMode !== undefined ? overrides.offsetMode : getSelectedKafkaOffsetMode();
   const groupIdSource =
@@ -1395,14 +1396,11 @@ function collectConsumerDispatchDetail(overrides = {}) {
   const subscriptionId = normalizeConsumerSubscriptionInput(subscriptionSource);
 
   const detail = {
-    topic: typeof topicSource === 'string' ? topicSource.trim() : '',
+    topic: typeof topicText === 'string' ? topicText.trim() : '',
+    topicId: normalizeTopicIdValue(topicIdValue),
     session: typeof sessionSource === 'string' ? sessionSource.trim() : '',
-    subject: typeof subjectSource === 'string' ? subjectSource.trim() : '',
     offsetMode: normalizeKafkaOffsetMode(offsetModeSource),
     groupId: typeof groupIdSource === 'string' ? groupIdSource.trim() : '',
-    subjectProvided: Object.prototype.hasOwnProperty.call(overrides, 'subject')
-      ? Boolean(typeof subjectSource === 'string' ? subjectSource.trim() : subjectSource)
-      : false,
     partitionProvided: false,
   };
   if (subscriptionId) {
@@ -1462,6 +1460,7 @@ async function handleConsumerSubscribeClick(event) {
     if (topic) {
       const detail = collectConsumerDispatchDetail({
         topic,
+        topic_id: consumerState.subscribedTopicId,
         partition: consumerState.selectedPartition,
       });
       await handleConsumerUnsubscribeEvent({ detail });
@@ -1478,9 +1477,10 @@ async function handleConsumerSubscribeClick(event) {
   }
 
   consumerState.selectedTopic = topicValue;
+  consumerState.selectedTopicId = getSelectedKafkaTopicId();
   consumerState.selectedPartition = getSelectedKafkaPartition();
   consumerState.isAdvancing = false;
-  const overrides = { topic: topicValue };
+  const overrides = { topic: topicValue, topic_id: consumerState.selectedTopicId };
   if (consumerState.partitionManuallySelected && consumerState.selectedPartition) {
     overrides.partition = consumerState.selectedPartition;
   }
@@ -1508,7 +1508,10 @@ async function handleConsumerNextClick(event) {
       return;
     }
   }
-  const overrides = { topic: consumerState.subscribedTopic };
+  const overrides = {
+    topic: consumerState.subscribedTopic,
+    topic_id: consumerState.subscribedTopicId,
+  };
   if (consumerState.partitionManuallySelected && consumerState.selectedPartition) {
     overrides.partition = consumerState.selectedPartition;
   }
@@ -3093,13 +3096,12 @@ function normalizeConsumerRequestDetail(rawDetail) {
     Object.prototype.hasOwnProperty.call(detail, 'schema_id');
   const normalized = {
     topic: typeof detail.topic === 'string' ? detail.topic.trim() : '',
+    topicId: normalizeTopicIdValue(detail.topicId ?? detail.topic_id),
     session: typeof detail.session === 'string' ? detail.session.trim() : '',
-    subject: typeof detail.subject === 'string' ? detail.subject.trim() : '',
     partition: '',
     key: '',
     offsetMode: normalizeKafkaOffsetMode(detail.offsetMode),
     groupId: typeof detail.groupId === 'string' ? detail.groupId.trim() : '',
-    subjectProvided: Boolean(detail && detail.subjectProvided === true),
     partitionProvided: partitionExplicit,
     schemaId: schemaIdText,
     schemaIdProvided: Boolean(schemaIdExplicit && schemaIdText),
@@ -3124,10 +3126,6 @@ function normalizeConsumerRequestDetail(rawDetail) {
 
   if (!normalized.groupId && typeof detail.group_id === 'string') {
     normalized.groupId = detail.group_id.trim();
-  }
-
-  if (Object.prototype.hasOwnProperty.call(detail, 'subject')) {
-    normalized.subjectProvided = normalized.subjectProvided || Boolean(normalized.subject);
   }
 
   if (!normalized.subscription) {
@@ -3155,6 +3153,14 @@ function resolveConsumerRequestDetail(rawDetail) {
     normalized.topic = activeTopic || selectedTopic;
   }
 
+  if (!normalized.topicId) {
+    const candidateId =
+      normalizeTopicIdValue(consumerState?.subscribedTopicId) ||
+      normalizeTopicIdValue(consumerState?.selectedTopicId) ||
+      getSelectedKafkaTopicId();
+    normalized.topicId = candidateId;
+  }
+
   if (!normalized.partition) {
     const selectedPartition =
       typeof consumerState.selectedPartition === 'string'
@@ -3171,41 +3177,6 @@ function resolveConsumerRequestDetail(rawDetail) {
         ? CURRENT.metadata.session.trim()
         : '';
     normalized.session = registrySession || metadataSession;
-  }
-
-  if (!normalized.subject) {
-    const registrySubjectId = normalizeSubjectIdValue(getSelectedRegistrySubjectId());
-    const metadataSubjectId = normalizeSubjectIdValue(
-      CURRENT.metadata?.subject_id ?? CURRENT.metadata?.subject
-    );
-    normalized.subject = registrySubjectId || metadataSubjectId;
-  }
-
-  if (!normalized.subjectProvided && normalized.topic) {
-    if (!registrySubjectMatchesTopic(normalized.subject, normalized.topic)) {
-      const inferredSubject = inferRegistrySubjectForTopic(normalized.topic);
-      normalized.subject = inferredSubject || '';
-    }
-  }
-
-  if (
-    normalized.subjectProvided &&
-    !registrySubjectMatchesTopic(normalized.subject, normalized.topic)
-  ) {
-    normalized.subjectProvided = false;
-  }
-
-  if (!normalized.subjectProvided && isRegistrySubjectManuallySelected() && normalized.subject) {
-    if (registrySubjectMatchesTopic(normalized.subject, normalized.topic) || !normalized.topic) {
-      normalized.subjectProvided = true;
-    }
-  }
-
-  if (!normalized.subject && normalized.topic && !isRegistrySubjectManuallySelected()) {
-    const inferred = inferRegistrySubjectForTopic(normalized.topic);
-    if (inferred) {
-      normalized.subject = inferred;
-    }
   }
 
   if (!normalized.partitionProvided && consumerState.partitionManuallySelected) {
@@ -3305,7 +3276,6 @@ function resolveConsumerRequestDetail(rawDetail) {
     consumerState.subscriptionId = normalized.subscription;
   }
 
-  normalized.subjectProvided = Boolean(normalized.subjectProvided && normalized.subject);
   normalized.partitionProvided = Boolean(
     normalized.partitionProvided &&
       normalized.partition !== undefined &&
@@ -3373,6 +3343,10 @@ function buildConsumerRequestPayload(detail) {
     }
     if (detail.topic) {
       payload.topic = detail.topic;
+    }
+    const topicIdValue = normalizeTopicIdValue(detail.topicId ?? detail.topic_id);
+    if (topicIdValue) {
+      payload.topic_id = topicIdValue;
     }
     if (
       detail.partitionProvided &&
@@ -4114,7 +4088,14 @@ async function handleConsumerSubscribeEvent(event) {
 
     consumerState.subscribed = true;
     consumerState.subscribedTopic = detail.topic;
+    consumerState.subscribedTopicId =
+      normalizeTopicIdValue(detail.topicId ?? detail.topic_id) ||
+      consumerState.selectedTopicId ||
+      '';
     consumerState.selectedTopic = detail.topic;
+    if (consumerState.subscribedTopicId) {
+      consumerState.selectedTopicId = consumerState.subscribedTopicId;
+    }
     consumerState.selectedPartition = detail.partition || '';
     consumerState.isAdvancing = false;
     consumerState.msgNotifiedToJS = false;
@@ -4125,19 +4106,6 @@ async function handleConsumerSubscribeEvent(event) {
 
     const body = result.body;
 
-    const subscribeSubject = (() => {
-      if (typeof detail.subject === 'string' && detail.subject.trim()) {
-        return detail.subject.trim();
-      }
-      if (body && typeof body === 'object' && typeof body.subject === 'string') {
-        const trimmedSubject = body.subject.trim();
-        if (trimmedSubject) {
-          return trimmedSubject;
-        }
-      }
-      return '';
-    })();
-
     if (body && typeof body === 'object') {
       const schemaIdCandidate = normalizeSchemaIdValue(
         body.schema_id ?? body.schemaId ?? body.schema?.metadata?.schema_id ?? null
@@ -4145,10 +4113,18 @@ async function handleConsumerSubscribeEvent(event) {
       if (schemaIdCandidate) {
         consumerState.selectedSchemaId = schemaIdCandidate;
       }
+      const responseTopicId = normalizeTopicIdValue(body.topic_id ?? body.topicId);
+      if (responseTopicId) {
+        consumerState.subscribedTopicId = responseTopicId;
+        consumerState.selectedTopicId = responseTopicId;
+      }
       const messageDetail = { ...body };
       messageDetail.requestSequence = requestSequence;
       if (messageDetail.topic === undefined && detail.topic) {
         messageDetail.topic = detail.topic;
+      }
+      if (messageDetail.topic_id === undefined && responseTopicId) {
+        messageDetail.topic_id = responseTopicId;
       }
       if (messageDetail.partition === undefined && detail.partition) {
         messageDetail.partition = detail.partition;
@@ -4212,6 +4188,12 @@ async function handleConsumerUnsubscribeEvent(event) {
     }
 
     detail.topic = topic;
+    detail.topic_id =
+      normalizeTopicIdValue(detail.topic_id ?? detail.topicId ?? consumerState.subscribedTopicId) ||
+      '';
+    if (detail.topic_id) {
+      consumerState.selectedTopicId = detail.topic_id;
+    }
     detail.partition = currentPartition || detail.partition;
     setStatus(
       formatPartitionStatusText('Unsubscribing from', topic, detail.partition, {
@@ -4227,6 +4209,7 @@ async function handleConsumerUnsubscribeEvent(event) {
 
     consumerState.subscribed = false;
     consumerState.subscribedTopic = '';
+    consumerState.subscribedTopicId = '';
     consumerState.isAdvancing = false;
     consumerState.selectedTopic = topic;
     consumerState.selectedPartition = '';
@@ -4486,7 +4469,9 @@ consumerState = {
   pendingRequest: false,
   topicMetadataPending: false,
   subscribedTopic: '',
+  subscribedTopicId: '',
   selectedTopic: '',
+  selectedTopicId: '',
   selectedPartition: '',
   selectedSchemaId: '',
   partitionManuallySelected: false,
@@ -4591,6 +4576,13 @@ const registryState = {
 };
 
 // ---------- Kafka topic & partition helpers ----------
+function normalizeTopicIdValue(candidate) {
+  if (candidate === undefined || candidate === null) {
+    return '';
+  }
+  return String(candidate).trim();
+}
+
 function normalizeSubjectIdValue(candidate) {
   if (candidate === undefined || candidate === null) {
     return '';
@@ -4872,12 +4864,17 @@ function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
     }
     if (isKafkaConsumer && consumerState) {
       consumerState.selectedTopic = '';
+      consumerState.selectedTopicId = '';
     }
     return;
   }
 
   if (clearInput) {
     kafkaTopicInput.value = '';
+    if (isKafkaConsumer && consumerState) {
+      consumerState.selectedTopic = '';
+      consumerState.selectedTopicId = '';
+    }
   }
 }
 
@@ -6627,6 +6624,10 @@ function clearUI() {
     consumerState.canRequestNext = false;
     consumerState.awaitingNextRecord = false;
     consumerState.topicMetadataPending = false;
+    consumerState.subscribedTopic = '';
+    consumerState.subscribedTopicId = '';
+    consumerState.selectedTopic = '';
+    consumerState.selectedTopicId = '';
   }
   if (typeof renderMergedFormTree === 'function') {
     renderMergedFormTree();
@@ -9313,9 +9314,6 @@ function ensureSendPayloadFromPreview(previewResult) {
 
   if (!previewResult.ok) {
     switch (previewResult.reason) {
-      case 'missing-subject':
-        setStatus('Select a subject before sending a message.', 'err');
-        return { ok: false };
       case 'missing-session':
         setStatus('Connect to the Schema Registry before sending.', 'err');
         return { ok: false };
