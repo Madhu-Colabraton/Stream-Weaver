@@ -139,32 +139,32 @@
       return String(value).trim();
     }
 
-  const shouldUseSubjectsPane = !isKafkaConsumer;
-  const subjectsPane = shouldUseSubjectsPane
-    ? createSubjectsPane({
-        safeRegistryState,
-        apiEndpoints,
-        flags: { usesKafkaWorkflow, isKafkaProducer, isKafkaConsumer, isRegistryViewer },
-        elements: { registrySubjectSelect, registrySchemaSelect },
-        helpers: {
-          setStatus,
-          clearUI,
-          removeAttributeIfPossible,
-          buildUrlWithParams,
-          recordHttpDebugEntry,
-          resetKafkaTopicSuggestions,
-          syncConsumerControls,
-          handleLoadResponse,
-        },
-      })
-    : {
-        setRegistrySchemaSelectValue: noop,
-        fetchRegistrySubjectSchemas: async () => ({ ok: false, schemas: [] }),
-        resetRegistrySchemaSelect: noop,
-        populateRegistrySubjects: noop,
-        updateRegistrySchemaSelect: noop,
-        loadRegistrySubject: async () => ({ ok: false }),
-      };
+    const shouldUseSubjectsPane = !isKafkaConsumer;
+    const subjectsPane = shouldUseSubjectsPane
+      ? createSubjectsPane({
+          safeRegistryState,
+          apiEndpoints,
+          flags: { usesKafkaWorkflow, isKafkaProducer, isKafkaConsumer, isRegistryViewer },
+          elements: { registrySubjectSelect, registrySchemaSelect },
+          helpers: {
+            setStatus,
+            clearUI,
+            removeAttributeIfPossible,
+            buildUrlWithParams,
+            recordHttpDebugEntry,
+            resetKafkaTopicSuggestions,
+            syncConsumerControls,
+            handleLoadResponse,
+          },
+        })
+      : {
+          setRegistrySchemaSelectValue: noop,
+          fetchRegistrySubjectSchemas: async () => ({ ok: false, schemas: [] }),
+          resetRegistrySchemaSelect: noop,
+          populateRegistrySubjects: noop,
+          updateRegistrySchemaSelect: noop,
+          loadRegistrySubject: async () => ({ ok: false }),
+        };
 
     const {
       setRegistrySchemaSelectValue,
@@ -420,7 +420,8 @@
       const resolvedSubjectId = normalizeSubjectId(
         safeRegistryState.selectedSubjectId || registrySubjectSelect?.value
       );
-      const subjectName = safeRegistryState.selectedSubjectLabel || safeRegistryState.selectedSubject;
+      const subjectName =
+        safeRegistryState.selectedSubjectLabel || safeRegistryState.selectedSubject;
       await loadSchemaForSelection(resolvedSubjectId, schemaId, {
         subjectName,
       });

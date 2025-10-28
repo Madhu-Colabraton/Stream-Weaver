@@ -1178,9 +1178,7 @@ function getSelectedKafkaTopic() {
 
 function getSelectedKafkaTopicId() {
   const topicValue = getSelectedKafkaTopic();
-  const topics = Array.isArray(registryState.availableTopics)
-    ? registryState.availableTopics
-    : [];
+  const topics = Array.isArray(registryState.availableTopics) ? registryState.availableTopics : [];
   if (!topicValue) {
     return '';
   }
@@ -4091,7 +4089,9 @@ async function handleConsumerSubscribeEvent(event) {
     consumerState.subscribed = true;
     consumerState.subscribedTopic = detail.topic;
     consumerState.subscribedTopicId =
-      normalizeTopicIdValue(detail.topicId ?? detail.topic_id) || consumerState.selectedTopicId || '';
+      normalizeTopicIdValue(detail.topicId ?? detail.topic_id) ||
+      consumerState.selectedTopicId ||
+      '';
     consumerState.selectedTopic = detail.topic;
     if (consumerState.subscribedTopicId) {
       consumerState.selectedTopicId = consumerState.subscribedTopicId;
