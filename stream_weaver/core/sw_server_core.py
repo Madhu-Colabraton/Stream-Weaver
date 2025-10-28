@@ -790,8 +790,10 @@ def setup_global_shutdown_handler():
         print(f"\n🛑 Application shutdown requested (signal {signum})")
         print("Performing cleanup...")
         # Cleanup all components in order
-        if "_sr_client_instance" in globals():
+        if "_sr_client_instance" in globals() and _sr_client_instance is not None:
             _sr_client_instance.cleanup()
+        else:
+            print("ℹ️ No schema registry client initialised; skipping cleanup.")
         # Add other cleanup tasks as needed
         print("✅ Cleanup completed")
         sys.exit(0)
