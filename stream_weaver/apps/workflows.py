@@ -33,7 +33,6 @@ from stream_weaver.core.types import WorkflowLoadResult
 from .registry import extract_schema_display_name
 from .transports import KAFKA_TRANSPORT, KafkaTransport
 
-
 LOGGER = logging.getLogger(__name__)
 
 
