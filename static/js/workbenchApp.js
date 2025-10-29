@@ -850,6 +850,12 @@ function buildPayloadForTransport(previewPayload) {
             return trimmed;
           }
         }
+        if (typeof value === 'number' && Number.isFinite(value)) {
+          return String(Math.trunc(value));
+        }
+        if (typeof value === 'bigint') {
+          return value.toString();
+        }
       }
       return '';
     };
@@ -866,7 +872,10 @@ function buildPayloadForTransport(previewPayload) {
       delete payload.subject;
     }
 
-    if (selectedSubjectId && !Object.prototype.hasOwnProperty.call(payload, 'subject_id')) {
+    if (
+      Number.isFinite(selectedSubjectId) &&
+      !Object.prototype.hasOwnProperty.call(payload, 'subject_id')
+    ) {
       payload.subject_id = selectedSubjectId;
     }
 
@@ -1010,7 +1019,7 @@ function handleConsumerNextErrorResponse(result) {
     clearConsumerNextAutoPollTimer();
     consumerState.subscribed = false;
     consumerState.subscribedTopic = '';
-    consumerState.subscribedTopicId = '';
+    consumerState.subscribedTopicId = null;
     consumerState.partitionManuallySelected = false;
     consumerState.canRequestNext = false;
     consumerState.awaitingNextRecord = false;
@@ -1140,63 +1149,101 @@ function normalisePartitionCount(value) {
     return null;
   }
   if (typeof value === 'number') {
-    if (!Number.isFinite(value) || value < 0) {
-      return null;
-    }
-    return Math.trunc(value);
+    return value;
   }
   if (typeof value === 'bigint') {
-    if (value < 0n) {
-      return null;
-    }
-    const max = BigInt(Number.MAX_SAFE_INTEGER);
-    if (value > max) {
-      return null;
-    }
     return Number(value);
   }
-  const text = String(value).trim();
-  if (!text) {
-    return null;
-  }
-  if (!/^(?:0|[1-9]\d*)$/.test(text)) {
-    return null;
-  }
-  const parsed = Number.parseInt(text, 10);
-  if (!Number.isFinite(parsed) || parsed < 0 || parsed > Number.MAX_SAFE_INTEGER) {
-    return null;
-  }
-  return parsed;
+  const text = String(value);
+  const trimmed = text.trim();
+  return trimmed ? Number(trimmed) : null;
 }
 
 function getSelectedKafkaTopic() {
-  if (!kafkaTopicInput || typeof kafkaTopicInput.value !== 'string') {
+  if (!kafkaTopicInput) {
     return '';
   }
-  return kafkaTopicInput.value.trim();
+  if (kafkaTopicIsSelect) {
+    const option = kafkaTopicInput.selectedOptions?.[0] || null;
+    if (!option) {
+      return '';
+    }
+    if (option.dataset && typeof option.dataset.topicName === 'string') {
+      const named = option.dataset.topicName.trim();
+      if (named) {
+        return named;
+      }
+    }
+    if (typeof option.label === 'string' && option.label.trim()) {
+      return option.label.trim();
+    }
+    const text = (option.textContent || '').trim();
+    if (text) {
+      return text;
+    }
+    return resolveTopicNameById(option.value);
+  }
+  const rawValue = typeof kafkaTopicInput.value === 'string' ? kafkaTopicInput.value : '';
+  const normalized = normalizeTopicIdValue(rawValue);
+  if (normalized !== null) {
+    const knownName = resolveTopicNameById(normalized);
+    if (knownName) {
+      return knownName;
+    }
+  }
+  const trimmed = rawValue.trim();
+  if (!trimmed) {
+    return '';
+  }
+  const byName = findTopicEntryByName(trimmed);
+  if (byName && typeof byName.topic_name === 'string') {
+    return byName.topic_name;
+  }
+  return '';
 }
 
 function getSelectedKafkaTopicId() {
-  const topicValue = getSelectedKafkaTopic();
-  const topics = Array.isArray(registryState.availableTopics) ? registryState.availableTopics : [];
-  if (!topicValue) {
-    return '';
+  if (!kafkaTopicInput) {
+    return null;
   }
-  const byName = topics.find((entry) => entry && entry.topic_name === topicValue);
-  if (byName && byName.topic_id !== undefined && byName.topic_id !== null) {
-    return normalizeTopicIdValue(byName.topic_id);
+  if (kafkaTopicIsSelect) {
+    const option = kafkaTopicInput.selectedOptions?.[0] || null;
+    const rawValue = option
+      ? option.value
+      : typeof kafkaTopicInput.value === 'string'
+        ? kafkaTopicInput.value
+        : '';
+    const normalized = normalizeTopicIdValue(rawValue);
+    if (normalized !== null) {
+      return normalized;
+    }
+    const label = option
+      ? typeof option.dataset?.topicName === 'string' && option.dataset.topicName.trim()
+        ? option.dataset.topicName.trim()
+        : (option.textContent || '').trim()
+      : '';
+    const fallback = label ? findTopicEntryByName(label) : null;
+    if (fallback) {
+      const fallbackId = normalizeTopicIdValue(fallback.topic_id);
+      if (fallbackId !== null) {
+        return fallbackId;
+      }
+    }
+    return null;
   }
-  const normalized = normalizeTopicIdValue(topicValue);
-  if (!normalized) {
-    return '';
+  const rawValue = typeof kafkaTopicInput.value === 'string' ? kafkaTopicInput.value : '';
+  const normalized = normalizeTopicIdValue(rawValue);
+  if (normalized !== null) {
+    return normalized;
   }
-  const byId = topics.find(
-    (entry) => entry && normalizeTopicIdValue(entry.topic_id) === normalized
-  );
-  if (byId && byId.topic_id !== undefined && byId.topic_id !== null) {
-    return normalizeTopicIdValue(byId.topic_id);
+  const fallback = findTopicEntryByName(rawValue);
+  if (fallback) {
+    const fallbackId = normalizeTopicIdValue(fallback.topic_id);
+    if (fallbackId !== null) {
+      return fallbackId;
+    }
   }
-  return '';
+  return null;
 }
 
 function getSelectedKafkaPartition() {
@@ -1364,7 +1411,9 @@ function collectConsumerDispatchDetail(overrides = {}) {
       ? overrides.topic_id
       : overrides.topicId !== undefined
         ? overrides.topicId
-        : consumerState && typeof consumerState.selectedTopicId === 'string'
+        : consumerState &&
+            consumerState.selectedTopicId !== null &&
+            consumerState.selectedTopicId !== undefined
           ? consumerState.selectedTopicId
           : getSelectedKafkaTopicId();
   const partitionSource =
@@ -1421,7 +1470,7 @@ function collectConsumerDispatchDetail(overrides = {}) {
   }
 
   const stateSchemaObj =
-    typeof consumerState?.selectedSchemaId === 'string' && consumerState.selectedSchemaId
+    typeof consumerState?.selectedSchemaId === 'number'
       ? { schema_id: consumerState.selectedSchemaId }
       : null;
   const resolvedSchemaId = normalizeSchemaIdValue(
@@ -1435,7 +1484,7 @@ function collectConsumerDispatchDetail(overrides = {}) {
         detail
       )
   );
-  if (resolvedSchemaId) {
+  if (resolvedSchemaId !== null) {
     detail.schemaId = resolvedSchemaId;
     if (
       Object.prototype.hasOwnProperty.call(overrides, 'schemaId') ||
@@ -1519,7 +1568,7 @@ async function handleConsumerNextClick(event) {
   await handleConsumerNextEvent({ detail });
 }
 
-function ensureSelectHasOption(selectEl, value) {
+function ensureSelectHasOption(selectEl, value, config = {}) {
   if (!selectEl || value === undefined || value === null) {
     return;
   }
@@ -1532,19 +1581,36 @@ function ensureSelectHasOption(selectEl, value) {
   let optionLabel = rawValue;
 
   const isRegistrySubjectSelect = selectEl === registrySubjectSelect;
+  const isKafkaTopicSelect = selectEl === kafkaTopicInput;
   if (isRegistrySubjectSelect) {
     const trimmedLabel = rawValue.trim();
     optionLabel = trimmedLabel || optionValue;
+  } else if (isKafkaTopicSelect) {
+    const providedLabel =
+      typeof config.label === 'string' && config.label.trim() ? config.label.trim() : '';
+    if (providedLabel) {
+      optionLabel = providedLabel;
+    } else {
+      const resolved = resolveTopicNameById(value);
+      if (resolved) {
+        optionLabel = resolved;
+      }
+    }
   }
 
-  const options = Array.from(selectEl.options || []);
-  const existing = options.find((opt) => opt && opt.value === optionValue);
+  const selectOptions = Array.from(selectEl.options || []);
+  const existing = selectOptions.find((opt) => opt && opt.value === optionValue);
   if (existing) {
     if (isRegistrySubjectSelect) {
       existing.textContent = optionLabel;
       existing.dataset.name = optionLabel;
       if (optionValue !== optionLabel) {
         existing.dataset.subjectId = optionValue;
+      }
+    } else if (isKafkaTopicSelect) {
+      existing.textContent = optionLabel;
+      if (existing.dataset) {
+        existing.dataset.topicName = optionLabel;
       }
     }
     return;
@@ -1558,36 +1624,38 @@ function ensureSelectHasOption(selectEl, value) {
     if (optionValue !== optionLabel) {
       option.dataset.subjectId = optionValue;
     }
+  } else if (isKafkaTopicSelect && option.dataset) {
+    option.dataset.topicName = optionLabel;
   }
   selectEl.appendChild(option);
 }
 
 function normalizeSchemaIdValue(candidate) {
   if (candidate === null || candidate === undefined) {
-    return '';
+    return null;
   }
-  if (typeof candidate === 'number' && Number.isFinite(candidate)) {
-    return String(Math.trunc(candidate));
+  if (typeof candidate === 'number') {
+    return candidate;
   }
   if (typeof candidate === 'bigint') {
-    return candidate.toString();
+    return Number(candidate);
   }
   if (typeof candidate === 'string') {
     const trimmed = candidate.trim();
-    if (!trimmed) {
-      return '';
-    }
-    const parsed = Number(trimmed);
-    if (!Number.isNaN(parsed) && Number.isFinite(parsed)) {
-      return String(Math.trunc(parsed));
-    }
-    return trimmed;
+    return trimmed ? Number(trimmed) : null;
   }
-  try {
-    return JSON.stringify(candidate);
-  } catch {
-    return String(candidate);
+  if (typeof candidate === 'object') {
+    if (Object.prototype.hasOwnProperty.call(candidate, 'schema_id')) {
+      return normalizeSchemaIdValue(candidate.schema_id);
+    }
+    if (Object.prototype.hasOwnProperty.call(candidate, 'schemaId')) {
+      return normalizeSchemaIdValue(candidate.schemaId);
+    }
+    if (Object.prototype.hasOwnProperty.call(candidate, 'id')) {
+      return normalizeSchemaIdValue(candidate.id);
+    }
   }
+  return null;
 }
 
 function resolveSchemaIdFromSources(...sources) {
@@ -1610,7 +1678,7 @@ function resolveSchemaIdFromSources(...sources) {
         continue;
       }
       const normalized = normalizeSchemaIdValue(current[key]);
-      if (normalized) {
+      if (normalized !== null) {
         return normalized;
       }
     }
@@ -1624,7 +1692,7 @@ function resolveSchemaIdFromSources(...sources) {
       queue.push(current.transport);
     }
   }
-  return '';
+  return null;
 }
 
 function consumerSchemaPayloadHasAst(schemaPayload) {
@@ -1682,12 +1750,12 @@ async function ensureConsumerSchemaForMessage(options = {}) {
     return { ok: true, reason: 'schema-present', data: schemaPayload };
   }
 
-  const schemaIdText = normalizeSchemaIdValue(options.schemaId);
-  if (!schemaIdText) {
+  const schemaId = normalizeSchemaIdValue(options.schemaId);
+  if (schemaId === null) {
     return { ok: false, reason: 'missing-schema-id' };
   }
 
-  const schemaLookup = await fetchSchemaById(schemaIdText);
+  const schemaLookup = await fetchSchemaById(schemaId);
   if (!schemaLookup || !schemaLookup.ok) {
     return (
       schemaLookup || {
@@ -1780,11 +1848,22 @@ function consumerMessageMatchesActiveSubscription(detail, payload) {
 
   const activeSubject = (() => {
     const currentSelection = getSelectedRegistrySubjectId();
-    if (currentSelection) {
-      return currentSelection;
+    if (Number.isFinite(currentSelection)) {
+      return String(Math.trunc(currentSelection));
     }
-    if (CURRENT.metadata && typeof CURRENT.metadata.subject_id === 'string') {
-      return CURRENT.metadata.subject_id.trim();
+    if (CURRENT.metadata) {
+      const metadataSubjectId = normalizeSubjectIdValue(
+        CURRENT.metadata.subject_id ?? CURRENT.metadata.subjectId ?? CURRENT.metadata.subject
+      );
+      if (metadataSubjectId !== null) {
+        return String(metadataSubjectId);
+      }
+      if (typeof CURRENT.metadata.subject === 'string') {
+        const trimmed = CURRENT.metadata.subject.trim();
+        if (trimmed) {
+          return trimmed;
+        }
+      }
     }
     return '';
   })();
@@ -1892,8 +1971,8 @@ async function handleConsumerMessageEvent(event) {
         : typeof payload.subject === 'string' && payload.subject.trim()
           ? payload.subject.trim()
           : '';
-    if (payloadSubjectId && registrySubjectSelect) {
-      registrySubjectSelect.value = payloadSubjectId;
+    if (payloadSubjectId !== null && registrySubjectSelect) {
+      registrySubjectSelect.value = String(payloadSubjectId);
       markSubjectManualSelection(false);
       if (payloadSubjectName && registrySubjectSelect.selectedOptions?.[0]?.dataset) {
         registrySubjectSelect.selectedOptions[0].dataset.subjectName = payloadSubjectName;
@@ -2248,9 +2327,9 @@ function processConsumerSchemaOnlyAcknowledgement({ payload, eventDetail }) {
 
   if (subject) {
     const subjectIdValue = normalizeSubjectIdValue(metadata.subject_id ?? subject);
-    if (subjectIdValue) {
+    if (subjectIdValue !== null) {
       if (registrySubjectSelect) {
-        registrySubjectSelect.value = subjectIdValue;
+        registrySubjectSelect.value = String(subjectIdValue);
         markSubjectManualSelection(false);
         if (registrySubjectSelect.selectedOptions?.[0]?.dataset) {
           registrySubjectSelect.selectedOptions[0].dataset.subjectName = subject;
@@ -2266,17 +2345,36 @@ function processConsumerSchemaOnlyAcknowledgement({ payload, eventDetail }) {
     }
   }
 
+  const topicIdCandidate = (() => {
+    const candidates = [
+      payload?.topic_id,
+      payload?.topicId,
+      detail.topic_id,
+      detail.topicId,
+      metadata.topic_id,
+      metadata.topicId,
+    ];
+    for (const candidate of candidates) {
+      const normalized = normalizeTopicIdValue(candidate);
+      if (normalized !== null) {
+        return normalized;
+      }
+    }
+    if (topicCandidate) {
+      const entry = findTopicEntryByName(topicCandidate);
+      if (entry) {
+        const normalized = normalizeTopicIdValue(entry.topic_id);
+        if (normalized !== null) {
+          return normalized;
+        }
+      }
+    }
+    return null;
+  })();
+
   if (topicCandidate) {
     consumerState.subscribedTopic = topicCandidate;
     consumerState.selectedTopic = topicCandidate;
-    if (kafkaTopicInput) {
-      if (kafkaTopicIsSelect) {
-        ensureSelectHasOption(kafkaTopicInput, topicCandidate);
-        kafkaTopicInput.value = topicCandidate;
-      } else {
-        kafkaTopicInput.value = topicCandidate;
-      }
-    }
   } else {
     consumerState.subscribedTopic = consumerState.subscribedTopic || '';
     if (!consumerState.selectedTopic) {
@@ -2284,11 +2382,30 @@ function processConsumerSchemaOnlyAcknowledgement({ payload, eventDetail }) {
     }
   }
 
+  if (kafkaTopicInput) {
+    if (topicIdCandidate !== null) {
+      if (kafkaTopicIsSelect) {
+        ensureSelectHasOption(kafkaTopicInput, topicIdCandidate, { label: topicCandidate });
+        kafkaTopicInput.value = String(topicIdCandidate);
+      } else {
+        kafkaTopicInput.value = String(topicIdCandidate);
+        if (kafkaTopicInput.dataset) {
+          kafkaTopicInput.dataset.topicName = topicCandidate || '';
+        }
+      }
+    } else if (kafkaTopicIsSelect && topicCandidate) {
+      ensureSelectHasOption(kafkaTopicInput, topicCandidate, { label: topicCandidate });
+    }
+  }
+
+  if (topicIdCandidate !== null) {
+    consumerState.subscribedTopicId = topicIdCandidate;
+    consumerState.selectedTopicId = topicIdCandidate;
+  }
+
   if (kafkaPartitionInput) {
     if (partitionCandidate) {
-      populateKafkaPartitionOptionsForTopic(
-        topicCandidate || (kafkaTopicInput && kafkaTopicInput.value) || ''
-      );
+      populateKafkaPartitionOptionsForTopic(topicIdCandidate);
       kafkaPartitionInput.value = partitionCandidate;
     } else {
       kafkaPartitionInput.value = '';
@@ -2603,7 +2720,7 @@ async function renderKafkaConsumerRecord(entry) {
     const currentSchemaId = normalizeSchemaIdValue(
       CURRENT?.metadata?.schema_id ?? CURRENT?.metadata?.schemaId ?? CURRENT?.metadata?.id
     );
-    if (schemaIdValue && currentSchemaId && schemaIdValue === currentSchemaId) {
+    if (schemaIdValue !== null && currentSchemaId !== null && schemaIdValue === currentSchemaId) {
       const fallbackSchema = buildSchemaPayloadFromCurrent();
       if (fallbackSchema) {
         schemaPayload = fallbackSchema;
@@ -2628,16 +2745,11 @@ async function renderKafkaConsumerRecord(entry) {
     subject = metadata.subject.trim();
   }
   if (
-    schemaIdValue &&
+    schemaIdValue !== null &&
     !Object.prototype.hasOwnProperty.call(metadata, 'schema_id') &&
     !Object.prototype.hasOwnProperty.call(metadata, 'schemaId')
   ) {
-    const numericSchemaId = Number(schemaIdValue);
-    if (!Number.isNaN(numericSchemaId) && Number.isFinite(numericSchemaId)) {
-      metadata.schema_id = Math.trunc(numericSchemaId);
-    } else {
-      metadata.schema_id = schemaIdValue;
-    }
+    metadata.schema_id = schemaIdValue;
   }
 
   const kindValue = (() => {
@@ -2735,6 +2847,39 @@ async function renderKafkaConsumerRecord(entry) {
     }
     return '';
   })();
+  const topicIdCandidate = (() => {
+    const transportInfo =
+      payload.transport && typeof payload.transport === 'object' ? payload.transport : null;
+    const ackTransport =
+      transportAck && typeof transportAck.transport === 'object' ? transportAck.transport : null;
+    const candidates = [
+      payload.topic_id,
+      payload.topicId,
+      eventDetail.topic_id,
+      eventDetail.topicId,
+      metadata.topic_id,
+      metadata.topicId,
+      transportInfo && (transportInfo.topic_id ?? transportInfo.topicId),
+      transportAck && (transportAck.topic_id ?? transportAck.topicId),
+      ackTransport && (ackTransport.topic_id ?? ackTransport.topicId),
+    ];
+    for (const candidate of candidates) {
+      const normalized = normalizeTopicIdValue(candidate);
+      if (normalized !== null) {
+        return normalized;
+      }
+    }
+    if (topicCandidate) {
+      const entry = findTopicEntryByName(topicCandidate);
+      if (entry) {
+        const normalized = normalizeTopicIdValue(entry.topic_id);
+        if (normalized !== null) {
+          return normalized;
+        }
+      }
+    }
+    return null;
+  })();
   const partitionCandidate = (() => {
     if (typeof payload.partition === 'string' || typeof payload.partition === 'number') {
       return String(payload.partition).trim();
@@ -2801,9 +2946,9 @@ async function renderKafkaConsumerRecord(entry) {
 
   if (subject) {
     const subjectIdValue = normalizeSubjectIdValue(metadata.subject_id ?? subject);
-    if (subjectIdValue) {
+    if (subjectIdValue !== null) {
       if (registrySubjectSelect) {
-        registrySubjectSelect.value = subjectIdValue;
+        registrySubjectSelect.value = String(subjectIdValue);
         markSubjectManualSelection(false);
         if (registrySubjectSelect.selectedOptions?.[0]?.dataset) {
           registrySubjectSelect.selectedOptions[0].dataset.subjectName = subject;
@@ -2812,13 +2957,20 @@ async function renderKafkaConsumerRecord(entry) {
     }
   }
 
-  if (kafkaTopicInput && topicCandidate) {
-    if (kafkaTopicIsSelect) {
-      ensureSelectHasOption(kafkaTopicInput, topicCandidate);
-      kafkaTopicInput.value = topicCandidate;
-      consumerState.selectedTopic = topicCandidate;
-    } else {
-      kafkaTopicInput.value = topicCandidate;
+  if (kafkaTopicInput) {
+    if (topicIdCandidate !== null) {
+      if (kafkaTopicIsSelect) {
+        ensureSelectHasOption(kafkaTopicInput, topicIdCandidate, { label: topicCandidate });
+        kafkaTopicInput.value = String(topicIdCandidate);
+      } else {
+        kafkaTopicInput.value = String(topicIdCandidate);
+        if (kafkaTopicInput.dataset) {
+          kafkaTopicInput.dataset.topicName = topicCandidate || '';
+        }
+      }
+      consumerState.selectedTopicId = topicIdCandidate;
+    } else if (kafkaTopicIsSelect && topicCandidate) {
+      ensureSelectHasOption(kafkaTopicInput, topicCandidate, { label: topicCandidate });
     }
   }
 
@@ -2826,8 +2978,13 @@ async function renderKafkaConsumerRecord(entry) {
     consumerState.selectedTopic = topicCandidate;
   }
 
+  const resolvedTopicId = topicIdCandidate !== null ? topicIdCandidate : getSelectedKafkaTopicId();
+  if (resolvedTopicId !== null) {
+    consumerState.selectedTopicId = resolvedTopicId;
+  }
+
   if (partitionCandidate && kafkaPartitionInput) {
-    populateKafkaPartitionOptionsForTopic(topicCandidate || kafkaTopicInput?.value || '');
+    populateKafkaPartitionOptionsForTopic(resolvedTopicId);
     kafkaPartitionInput.value = partitionCandidate;
     consumerState.selectedPartition = partitionCandidate;
     consumerState.partitionManuallySelected = false;
@@ -3090,7 +3247,7 @@ function normalizeConsumerRequestDetail(rawDetail) {
       : detail.schema_id !== undefined && detail.schema_id !== null
         ? detail.schema_id
         : undefined;
-  const schemaIdText = normalizeSchemaIdValue(schemaIdCandidate);
+  const schemaIdValue = normalizeSchemaIdValue(schemaIdCandidate);
   const schemaIdExplicit =
     Object.prototype.hasOwnProperty.call(detail, 'schemaId') ||
     Object.prototype.hasOwnProperty.call(detail, 'schema_id');
@@ -3103,8 +3260,8 @@ function normalizeConsumerRequestDetail(rawDetail) {
     offsetMode: normalizeKafkaOffsetMode(detail.offsetMode),
     groupId: typeof detail.groupId === 'string' ? detail.groupId.trim() : '',
     partitionProvided: partitionExplicit,
-    schemaId: schemaIdText,
-    schemaIdProvided: Boolean(schemaIdExplicit && schemaIdText),
+    schemaId: schemaIdValue,
+    schemaIdProvided: Boolean(schemaIdExplicit && schemaIdValue !== null),
     subscription: subscriptionText,
     subscriptionProvided: Boolean(subscriptionExplicit && subscriptionText),
   };
@@ -3154,10 +3311,14 @@ function resolveConsumerRequestDetail(rawDetail) {
   }
 
   if (!normalized.topicId) {
+    const subscribedId = consumerState?.subscribedTopicId;
+    const selectedId = consumerState?.selectedTopicId;
     const candidateId =
-      normalizeTopicIdValue(consumerState?.subscribedTopicId) ||
-      normalizeTopicIdValue(consumerState?.selectedTopicId) ||
-      getSelectedKafkaTopicId();
+      subscribedId !== null && subscribedId !== undefined
+        ? subscribedId
+        : selectedId !== null && selectedId !== undefined
+          ? selectedId
+          : getSelectedKafkaTopicId();
     normalized.topicId = candidateId;
   }
 
@@ -3247,23 +3408,23 @@ function resolveConsumerRequestDetail(rawDetail) {
     consumerState.groupId = normalized.groupId;
   }
 
-  if (!normalized.schemaId) {
+  if (normalized.schemaId === null) {
     const inferredSchemaId = normalizeSchemaIdValue(
       resolveSchemaIdFromSources(
         normalized,
         CURRENT?.metadata,
         CURRENT?.schema,
-        typeof consumerState.selectedSchemaId === 'string' && consumerState.selectedSchemaId
+        typeof consumerState.selectedSchemaId === 'number'
           ? { schema_id: consumerState.selectedSchemaId }
           : null
       )
     );
-    if (inferredSchemaId) {
+    if (inferredSchemaId !== null) {
       normalized.schemaId = inferredSchemaId;
     }
   }
 
-  if (normalized.schemaId) {
+  if (normalized.schemaId !== null) {
     consumerState.selectedSchemaId = normalized.schemaId;
   }
 
@@ -3345,7 +3506,7 @@ function buildConsumerRequestPayload(detail) {
       payload.topic = detail.topic;
     }
     const topicIdValue = normalizeTopicIdValue(detail.topicId ?? detail.topic_id);
-    if (topicIdValue) {
+    if (topicIdValue !== null) {
       payload.topic_id = topicIdValue;
     }
     if (
@@ -3370,13 +3531,9 @@ function buildConsumerRequestPayload(detail) {
     if (detail.groupId) {
       payload.group_id = detail.groupId;
     }
-    if (detail.schemaId) {
-      const numericSchema = Number(detail.schemaId);
-      if (!Number.isNaN(numericSchema) && Number.isFinite(numericSchema)) {
-        payload.schema_id = Math.trunc(numericSchema);
-      } else {
-        payload.schema_id = detail.schemaId;
-      }
+    const schemaIdNormalized = normalizeSchemaIdValue(detail.schemaId ?? detail.schema_id);
+    if (schemaIdNormalized !== null) {
+      payload.schema_id = schemaIdNormalized;
     }
   }
   return payload;
@@ -4088,12 +4245,11 @@ async function handleConsumerSubscribeEvent(event) {
 
     consumerState.subscribed = true;
     consumerState.subscribedTopic = detail.topic;
+    const subscribedTopicId = normalizeTopicIdValue(detail.topicId ?? detail.topic_id);
     consumerState.subscribedTopicId =
-      normalizeTopicIdValue(detail.topicId ?? detail.topic_id) ||
-      consumerState.selectedTopicId ||
-      '';
+      subscribedTopicId !== null ? subscribedTopicId : (consumerState.selectedTopicId ?? null);
     consumerState.selectedTopic = detail.topic;
-    if (consumerState.subscribedTopicId) {
+    if (consumerState.subscribedTopicId !== null) {
       consumerState.selectedTopicId = consumerState.subscribedTopicId;
     }
     consumerState.selectedPartition = detail.partition || '';
@@ -4110,11 +4266,11 @@ async function handleConsumerSubscribeEvent(event) {
       const schemaIdCandidate = normalizeSchemaIdValue(
         body.schema_id ?? body.schemaId ?? body.schema?.metadata?.schema_id ?? null
       );
-      if (schemaIdCandidate) {
+      if (schemaIdCandidate !== null) {
         consumerState.selectedSchemaId = schemaIdCandidate;
       }
       const responseTopicId = normalizeTopicIdValue(body.topic_id ?? body.topicId);
-      if (responseTopicId) {
+      if (responseTopicId !== null) {
         consumerState.subscribedTopicId = responseTopicId;
         consumerState.selectedTopicId = responseTopicId;
       }
@@ -4188,11 +4344,12 @@ async function handleConsumerUnsubscribeEvent(event) {
     }
 
     detail.topic = topic;
-    detail.topic_id =
-      normalizeTopicIdValue(detail.topic_id ?? detail.topicId ?? consumerState.subscribedTopicId) ||
-      '';
-    if (detail.topic_id) {
-      consumerState.selectedTopicId = detail.topic_id;
+    const normalizedTopicId = normalizeTopicIdValue(
+      detail.topic_id ?? detail.topicId ?? consumerState.subscribedTopicId
+    );
+    detail.topic_id = normalizedTopicId;
+    if (normalizedTopicId !== null) {
+      consumerState.selectedTopicId = normalizedTopicId;
     }
     detail.partition = currentPartition || detail.partition;
     setStatus(
@@ -4209,11 +4366,11 @@ async function handleConsumerUnsubscribeEvent(event) {
 
     consumerState.subscribed = false;
     consumerState.subscribedTopic = '';
-    consumerState.subscribedTopicId = '';
+    consumerState.subscribedTopicId = null;
     consumerState.isAdvancing = false;
     consumerState.selectedTopic = topic;
     consumerState.selectedPartition = '';
-    consumerState.selectedSchemaId = '';
+    consumerState.selectedSchemaId = null;
     consumerState.partitionManuallySelected = false;
     consumerState.canRequestNext = false;
     consumerState.awaitingNextRecord = false;
@@ -4469,11 +4626,11 @@ consumerState = {
   pendingRequest: false,
   topicMetadataPending: false,
   subscribedTopic: '',
-  subscribedTopicId: '',
+  subscribedTopicId: null,
   selectedTopic: '',
-  selectedTopicId: '',
+  selectedTopicId: null,
   selectedPartition: '',
-  selectedSchemaId: '',
+  selectedSchemaId: null,
   partitionManuallySelected: false,
   groupId: '',
   canRequestNext: false,
@@ -4573,32 +4730,100 @@ const registryState = {
   topicPartitions: new Map(),
   topicDetailsByTopic: new Map(),
   clientProperties: {},
+  selectedSchemaId: null,
 };
 
 // ---------- Kafka topic & partition helpers ----------
 function normalizeTopicIdValue(candidate) {
   if (candidate === undefined || candidate === null) {
-    return '';
+    return null;
   }
-  return String(candidate).trim();
+  if (typeof candidate === 'number') {
+    return candidate;
+  }
+  if (typeof candidate === 'bigint') {
+    return Number(candidate);
+  }
+  if (typeof candidate === 'string') {
+    const trimmed = candidate.trim();
+    return trimmed ? Number(trimmed) : null;
+  }
+  return null;
+}
+
+function getKnownTopics() {
+  return Array.isArray(registryState.availableTopics) ? registryState.availableTopics : [];
+}
+
+function findTopicEntryById(candidate) {
+  const normalized = normalizeTopicIdValue(candidate);
+  if (normalized === null) {
+    return null;
+  }
+  const topics = getKnownTopics();
+  return (
+    topics.find((entry) => normalizeTopicIdValue(entry && entry.topic_id) === normalized) || null
+  );
+}
+
+function findTopicEntryByName(name) {
+  if (typeof name !== 'string') {
+    return null;
+  }
+  const trimmed = name.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const topics = getKnownTopics();
+  return (
+    topics.find((entry) => typeof entry?.topic_name === 'string' && entry.topic_name === trimmed) ||
+    null
+  );
+}
+
+function resolveTopicNameById(candidate) {
+  const entry = findTopicEntryById(candidate);
+  if (entry && typeof entry.topic_name === 'string') {
+    return entry.topic_name;
+  }
+  return '';
 }
 
 function normalizeSubjectIdValue(candidate) {
   if (candidate === undefined || candidate === null) {
-    return '';
+    return null;
   }
-  return String(candidate).trim();
+  if (typeof candidate === 'number') {
+    return candidate;
+  }
+  if (typeof candidate === 'bigint') {
+    return Number(candidate);
+  }
+  if (typeof candidate === 'string') {
+    const trimmed = candidate.trim();
+    return trimmed ? Number(trimmed) : null;
+  }
+  if (typeof candidate === 'object' && candidate) {
+    if (Object.prototype.hasOwnProperty.call(candidate, 'subject_id')) {
+      return normalizeSubjectIdValue(candidate.subject_id);
+    }
+    if (Object.prototype.hasOwnProperty.call(candidate, 'subjectId')) {
+      return normalizeSubjectIdValue(candidate.subjectId);
+    }
+  }
+  return null;
 }
 
 function registrySubjectMatchesTopic(subject, topic) {
-  const subjectId = typeof subject === 'string' ? subject.trim() : normalizeSubjectIdValue(subject);
+  const subjectIdValue = normalizeSubjectIdValue(subject);
   const topicKey = typeof topic === 'string' ? topic.trim() : '';
-  if (!subjectId || !topicKey || !registrySubjectSelect) {
+  if (subjectIdValue === null || !topicKey || !registrySubjectSelect) {
     return false;
   }
 
   const options = Array.from(registrySubjectSelect.options || []);
-  return options.some((option) => option && option.value === subjectId);
+  const targetValue = String(subjectIdValue);
+  return options.some((option) => option && option.value === targetValue);
 }
 
 function getSelectedRegistrySubjectOption() {
@@ -4607,11 +4832,20 @@ function getSelectedRegistrySubjectOption() {
 
 function getSelectedRegistrySubjectId() {
   const option = getSelectedRegistrySubjectOption();
-  if (option && option.value) {
-    return option.value.trim();
+  if (option) {
+    const datasetId = option.dataset?.subjectId ?? option.value;
+    const parsed = normalizeSubjectIdValue(datasetId);
+    if (parsed !== null) {
+      return parsed;
+    }
   }
-  const value = typeof registrySubjectSelect?.value === 'string' ? registrySubjectSelect.value : '';
-  return value.trim();
+  if (registrySubjectSelect && typeof registrySubjectSelect.value === 'string') {
+    const parsed = normalizeSubjectIdValue(registrySubjectSelect.value);
+    if (parsed !== null) {
+      return parsed;
+    }
+  }
+  return null;
 }
 
 function getSelectedRegistrySubjectLabel() {
@@ -4678,7 +4912,15 @@ function setRegistrySubjectDataset(key, value) {
   if (value === undefined || value === null || value === '') {
     delete registrySubjectSelect.dataset[key];
   } else {
-    registrySubjectSelect.dataset[key] = String(value);
+    let normalized;
+    if (Number.isFinite(value)) {
+      normalized = String(Math.trunc(value));
+    } else if (typeof value === 'bigint') {
+      normalized = value.toString();
+    } else {
+      normalized = String(value);
+    }
+    registrySubjectSelect.dataset[key] = normalized;
   }
 }
 
@@ -4688,7 +4930,10 @@ Object.defineProperty(registryState, 'selectedSubjectId', {
   get() {
     const datasetId = registrySubjectSelect?.dataset?.selectedSubjectId;
     if (typeof datasetId === 'string') {
-      return datasetId;
+      const parsed = normalizeSubjectIdValue(datasetId);
+      if (parsed !== null) {
+        return parsed;
+      }
     }
     return getSelectedRegistrySubjectId();
   },
@@ -4790,16 +5035,48 @@ function populateKafkaTopicDatalist(topics) {
     return;
   }
   const source = Array.isArray(topics) ? topics : [];
-  const unique = Array.from(
-    new Set(
-      source
-        .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
-        .filter((entry) => entry.length > 0)
-    )
-  );
+  const seenIds = new Set();
+  const normalizedTopics = [];
+
+  source.forEach((entry) => {
+    if (!entry) {
+      return;
+    }
+    if (typeof entry === 'object') {
+      const topicId = normalizeTopicIdValue(entry.topic_id ?? entry.topicId ?? entry.id);
+      if (topicId === null || seenIds.has(topicId)) {
+        return;
+      }
+      seenIds.add(topicId);
+      const topicName =
+        typeof entry.topic_name === 'string' && entry.topic_name.trim()
+          ? entry.topic_name.trim()
+          : typeof entry.name === 'string' && entry.name.trim()
+            ? entry.name.trim()
+            : '';
+      normalizedTopics.push({ id: topicId, name: topicName });
+      return;
+    }
+    if (typeof entry === 'string') {
+      const byName = findTopicEntryByName(entry);
+      if (byName) {
+        const topicId = normalizeTopicIdValue(byName.topic_id);
+        if (topicId !== null && !seenIds.has(topicId)) {
+          seenIds.add(topicId);
+          normalizedTopics.push({ id: topicId, name: byName.topic_name || '' });
+        }
+        return;
+      }
+      const topicId = normalizeTopicIdValue(entry);
+      if (topicId !== null && !seenIds.has(topicId)) {
+        seenIds.add(topicId);
+        normalizedTopics.push({ id: topicId, name: resolveTopicNameById(topicId) });
+      }
+    }
+  });
 
   if (kafkaTopicIsSelect) {
-    const previous = typeof kafkaTopicInput.value === 'string' ? kafkaTopicInput.value : '';
+    const previousId = normalizeTopicIdValue(kafkaTopicInput.value);
     kafkaTopicInput.innerHTML = '';
     const placeholderOption = document.createElement('option');
     placeholderOption.value = '';
@@ -4812,20 +5089,34 @@ function populateKafkaTopicDatalist(topics) {
     placeholderOption.textContent = placeholderText;
     kafkaTopicInput.appendChild(placeholderOption);
 
-    let matched = '';
-    unique.forEach((topic) => {
+    let matchedValue = null;
+    normalizedTopics.forEach((topic) => {
       const opt = document.createElement('option');
-      opt.value = topic;
-      opt.textContent = topic;
+      opt.value = String(topic.id);
+      opt.textContent = topic.name || `Topic ${topic.id}`;
+      opt.dataset.topicName = topic.name || '';
       kafkaTopicInput.appendChild(opt);
-      if (!matched && topic === previous) {
-        matched = topic;
+      if (previousId !== null && topic.id === previousId) {
+        matchedValue = String(topic.id);
       }
     });
 
-    if (matched) {
-      kafkaTopicInput.value = matched;
+    if (matchedValue !== null) {
+      kafkaTopicInput.value = matchedValue;
       placeholderOption.selected = false;
+    } else if (
+      consumerState &&
+      consumerState.selectedTopicId !== null &&
+      consumerState.selectedTopicId !== undefined
+    ) {
+      const desiredValue = String(consumerState.selectedTopicId);
+      const matchingOption = Array.from(kafkaTopicInput.options || []).find(
+        (opt) => opt && opt.value === desiredValue
+      );
+      if (matchingOption) {
+        kafkaTopicInput.value = desiredValue;
+        placeholderOption.selected = false;
+      }
     }
     return;
   }
@@ -4834,9 +5125,13 @@ function populateKafkaTopicDatalist(topics) {
     return;
   }
   kafkaTopicList.innerHTML = '';
-  unique.forEach((topic) => {
+  normalizedTopics.forEach((topic) => {
     const opt = document.createElement('option');
-    opt.value = topic;
+    opt.value = String(topic.id);
+    if (topic.name) {
+      opt.label = topic.name;
+      opt.dataset.topicName = topic.name;
+    }
     kafkaTopicList.appendChild(opt);
   });
 }
@@ -4864,7 +5159,7 @@ function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
     }
     if (isKafkaConsumer && consumerState) {
       consumerState.selectedTopic = '';
-      consumerState.selectedTopicId = '';
+      consumerState.selectedTopicId = null;
     }
     return;
   }
@@ -4873,7 +5168,7 @@ function resetKafkaTopicSuggestions({ clearInput = false } = {}) {
     kafkaTopicInput.value = '';
     if (isKafkaConsumer && consumerState) {
       consumerState.selectedTopic = '';
-      consumerState.selectedTopicId = '';
+      consumerState.selectedTopicId = null;
     }
   }
 }
@@ -4883,13 +5178,13 @@ function populateKafkaPartitionOptionsForTopic(topic) {
     return;
   }
 
-  const topicKey = typeof topic === 'string' ? topic.trim() : '';
+  const topicKey = normalizeTopicIdValue(topic);
   const partitionsMap =
     registryState && registryState.topicPartitions instanceof Map
       ? registryState.topicPartitions
       : null;
   const resolvedPartitionCount = (() => {
-    if (!topicKey || !partitionsMap || !partitionsMap.has(topicKey)) {
+    if (topicKey === null || !partitionsMap || !partitionsMap.has(topicKey)) {
       return null;
     }
     const rawCount = partitionsMap.get(topicKey);
@@ -4921,7 +5216,11 @@ function populateKafkaPartitionOptionsForTopic(topic) {
     }
   };
 
-  if (!topicKey || !Number.isInteger(resolvedPartitionCount) || resolvedPartitionCount <= 1) {
+  if (
+    topicKey === null ||
+    !Number.isInteger(resolvedPartitionCount) ||
+    resolvedPartitionCount <= 1
+  ) {
     disablePartitionSelect();
     return;
   }
@@ -4964,8 +5263,8 @@ function refreshKafkaPartitionForTopicInput() {
   if (!kafkaPartitionInput) {
     return;
   }
-  const topicValue = getSelectedKafkaTopic();
-  populateKafkaPartitionOptionsForTopic(topicValue);
+  const topicIdValue = getSelectedKafkaTopicId();
+  populateKafkaPartitionOptionsForTopic(topicIdValue);
 }
 
 const appPropsState = {
@@ -5079,19 +5378,23 @@ if (kafkaTopicInput && typeof kafkaTopicInput.addEventListener === 'function') {
   }
   kafkaTopicInput.addEventListener('change', async () => {
     const nextTopic = getSelectedKafkaTopic();
+    const nextTopicId = getSelectedKafkaTopicId();
     try {
-      await updateSubjectsForTopic(nextTopic || '');
+      await updateSubjectsForTopic(nextTopicId);
     } catch (err) {
       console.error('Failed to prepare subjects for topic:', err);
       const topicLabel = nextTopic ? ` “${nextTopic}”` : '';
       setStatus(`Failed to load topic metadata${topicLabel}.`, 'err');
     }
 
-    populateKafkaPartitionOptionsForTopic(nextTopic || '');
+    populateKafkaPartitionOptionsForTopic(nextTopicId);
     if (isKafkaConsumer) {
       consumerState.awaitingNextRecord = false;
       if (!consumerState.subscribed) {
         consumerState.selectedTopic = nextTopic;
+        if (Number.isFinite(nextTopicId)) {
+          consumerState.selectedTopicId = nextTopicId;
+        }
       }
 
       if (isRegistrySubjectManuallySelected()) {
@@ -6420,9 +6723,9 @@ async function handleLoadResponse(res) {
       registryState.sessionId = metadataSession;
     }
 
-    if (metadataSubjectId) {
+    if (metadataSubjectId !== null) {
       if (registrySubjectSelect) {
-        registrySubjectSelect.value = metadataSubjectId;
+        registrySubjectSelect.value = String(metadataSubjectId);
         markSubjectManualSelection(false);
         if (metadataSubjectName && registrySubjectSelect.selectedOptions?.[0]?.dataset) {
           registrySubjectSelect.selectedOptions[0].dataset.subjectName = metadataSubjectName;
@@ -6625,9 +6928,9 @@ function clearUI() {
     consumerState.awaitingNextRecord = false;
     consumerState.topicMetadataPending = false;
     consumerState.subscribedTopic = '';
-    consumerState.subscribedTopicId = '';
+    consumerState.subscribedTopicId = null;
     consumerState.selectedTopic = '';
-    consumerState.selectedTopicId = '';
+    consumerState.selectedTopicId = null;
   }
   if (typeof renderMergedFormTree === 'function') {
     renderMergedFormTree();

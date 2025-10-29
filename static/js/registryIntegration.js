@@ -118,25 +118,55 @@
     }
     function normalizeSchemaIdValue(candidate) {
       if (candidate === undefined || candidate === null) {
-        return '';
+        return null;
       }
-      if (typeof candidate === 'string') {
-        return candidate.trim();
-      }
-      if (typeof candidate === 'number' && Number.isFinite(candidate)) {
-        return String(candidate);
+      if (typeof candidate === 'number') {
+        return candidate;
       }
       if (typeof candidate === 'bigint') {
-        return candidate.toString();
+        return Number(candidate);
       }
-      return String(candidate).trim();
+      if (typeof candidate === 'string') {
+        const trimmed = candidate.trim();
+        return trimmed ? Number(trimmed) : null;
+      }
+      if (typeof candidate === 'object') {
+        if (Object.prototype.hasOwnProperty.call(candidate, 'schema_id')) {
+          return normalizeSchemaIdValue(candidate.schema_id);
+        }
+        if (Object.prototype.hasOwnProperty.call(candidate, 'schemaId')) {
+          return normalizeSchemaIdValue(candidate.schemaId);
+        }
+        if (Object.prototype.hasOwnProperty.call(candidate, 'id')) {
+          return normalizeSchemaIdValue(candidate.id);
+        }
+      }
+      return null;
     }
 
     function normalizeSubjectId(value) {
       if (value === undefined || value === null) {
-        return '';
+        return null;
       }
-      return String(value).trim();
+      if (typeof value === 'number') {
+        return value;
+      }
+      if (typeof value === 'bigint') {
+        return Number(value);
+      }
+      if (typeof value === 'string') {
+        const trimmed = value.trim();
+        return trimmed ? Number(trimmed) : null;
+      }
+      if (typeof value === 'object' && value) {
+        if (Object.prototype.hasOwnProperty.call(value, 'subject_id')) {
+          return normalizeSubjectId(value.subject_id);
+        }
+        if (Object.prototype.hasOwnProperty.call(value, 'subjectId')) {
+          return normalizeSubjectId(value.subjectId);
+        }
+      }
+      return null;
     }
 
     const shouldUseSubjectsPane = !isKafkaConsumer;
@@ -327,7 +357,7 @@
 
     function selectOptionDataset(option) {
       if (!option) {
-        return { subjectId: '', subjectName: '' };
+        return { subjectId: null, subjectName: '' };
       }
       const subjectId = normalizeSubjectId(option.dataset?.subjectId ?? option.value);
       const subjectName =
@@ -340,16 +370,17 @@
     async function loadSchemaForSelection(subjectId, schemaId, { subjectName } = {}) {
       const resolvedSubjectId = normalizeSubjectId(subjectId);
       const resolvedSchemaId = normalizeSchemaIdValue(schemaId);
-      if (!resolvedSubjectId || !resolvedSchemaId) {
+      if (resolvedSubjectId === null || resolvedSchemaId === null) {
         return { ok: false, reason: 'missing-selection' };
       }
       if (registrySubjectSelect && registrySubjectSelect.dataset) {
-        registrySubjectSelect.dataset.selectedSubjectId = resolvedSubjectId;
-        registrySubjectSelect.dataset.selectedSubjectName = subjectName || resolvedSubjectId;
+        const subjectLabel = subjectName || String(resolvedSubjectId);
+        registrySubjectSelect.dataset.selectedSubjectId = String(resolvedSubjectId);
+        registrySubjectSelect.dataset.selectedSubjectName = subjectLabel;
       }
       const outcome = await loadRegistrySubject(resolvedSubjectId, resolvedSchemaId, {
         subjectId: resolvedSubjectId,
-        subjectName: subjectName || resolvedSubjectId,
+        subjectName: subjectName || String(resolvedSubjectId),
         schemaId: resolvedSchemaId,
       });
       if (outcome && outcome.ok) {
@@ -362,16 +393,23 @@
       const option = event?.target?.selectedOptions?.[0] || null;
       const { subjectId, subjectName } = selectOptionDataset(option);
       if (registrySubjectSelect && registrySubjectSelect.dataset) {
-        registrySubjectSelect.dataset.manualSelection = subjectId ? 'true' : 'false';
-        registrySubjectSelect.dataset.selectedSubjectId = subjectId;
-        registrySubjectSelect.dataset.selectedSubjectName = subjectName || subjectId;
+        const hasSubjectId = subjectId !== null;
+        const label = subjectName || (hasSubjectId ? String(subjectId) : '');
+        registrySubjectSelect.dataset.manualSelection = hasSubjectId ? 'true' : 'false';
+        if (hasSubjectId) {
+          registrySubjectSelect.dataset.selectedSubjectId = String(subjectId);
+          registrySubjectSelect.dataset.selectedSubjectName = label;
+        } else {
+          delete registrySubjectSelect.dataset.selectedSubjectId;
+          delete registrySubjectSelect.dataset.selectedSubjectName;
+        }
       }
 
-      if (isKafkaConsumer && consumerState && subjectId) {
+      if (isKafkaConsumer && consumerState && subjectId !== null) {
         consumerState.partitionManuallySelected = false;
       }
 
-      if (!subjectId) {
+      if (subjectId === null) {
         clearUI();
         resetRegistrySchemaSelect();
         setStatus('Select a subject to view schemas.', 'info');
@@ -380,7 +418,7 @@
 
       clearUI();
       resetRegistrySchemaSelect('Loading schema list…');
-      const label = subjectName || subjectId;
+      const label = subjectName || String(subjectId);
       setStatus(`Loading schema list for “${label}”…`, 'info');
       const result = await fetchRegistrySubjectSchemas(subjectId, {
         subjectId,
@@ -406,7 +444,7 @@
 
       const firstOption = availableOptions[0];
       const targetSchemaId = normalizeSchemaIdValue(firstOption.value);
-      if (targetSchemaId) {
+      if (targetSchemaId !== null) {
         setRegistrySchemaSelectValue(targetSchemaId);
         await loadSchemaForSelection(subjectId, targetSchemaId, { subjectName: label });
       }
@@ -414,12 +452,15 @@
 
     async function handleSchemaChange(event) {
       const schemaId = normalizeSchemaIdValue(event?.target?.value);
-      if (!schemaId) {
+      if (schemaId === null) {
         return;
       }
-      const resolvedSubjectId = normalizeSubjectId(
-        safeRegistryState.selectedSubjectId || registrySubjectSelect?.value
-      );
+      const subjectCandidate =
+        safeRegistryState.selectedSubjectId !== undefined &&
+        safeRegistryState.selectedSubjectId !== null
+          ? safeRegistryState.selectedSubjectId
+          : registrySubjectSelect?.value;
+      const resolvedSubjectId = normalizeSubjectId(subjectCandidate);
       const subjectName =
         safeRegistryState.selectedSubjectLabel || safeRegistryState.selectedSubject;
       await loadSchemaForSelection(resolvedSubjectId, schemaId, {
@@ -609,7 +650,7 @@
 
     function applyConsumerTopicMetadata(payload) {
       if (!payload || typeof payload !== 'object') {
-        return { topic: '', primarySubjectId: '', records: [] };
+        return { topic: null, primarySubjectId: null, records: [] };
       }
       const topicId = normalizeSubjectId(payload.topic_id ?? payload.topic);
       const primarySubjectId = normalizeSubjectId(payload.primary_subject_id ?? payload.subject_id);
@@ -623,7 +664,7 @@
 
     async function fetchConsumerTopicMetadata(topic) {
       const topicId = normalizeSubjectId(topic);
-      if (!topicId) {
+      if (topicId === null) {
         return { ok: false, reason: 'missing-topic' };
       }
       const outcome = await fetchTopicDetails(topicId);
@@ -669,7 +710,7 @@
                 ? option.dataset.subjectName.trim()
                 : (option.textContent || '').trim(),
           }))
-          .filter((entry) => entry.subject_id);
+          .filter((entry) => entry.subject_id !== null);
         populateRegistrySubjects(initialOptions, { allowWhenInactive: true });
       } else {
         populateRegistrySubjects([], { allowWhenInactive: true });

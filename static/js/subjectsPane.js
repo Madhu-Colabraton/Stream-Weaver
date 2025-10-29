@@ -47,6 +47,59 @@
       handleLoadResponse = asyncNoop,
     } = helpers;
 
+    const parseSubjectId = (candidate) => {
+      if (candidate === undefined || candidate === null) {
+        return null;
+      }
+      if (typeof candidate === 'number') {
+        return candidate;
+      }
+      if (typeof candidate === 'bigint') {
+        return Number(candidate);
+      }
+      if (typeof candidate === 'string') {
+        const trimmed = candidate.trim();
+        return trimmed ? Number(trimmed) : null;
+      }
+      if (typeof candidate === 'object' && candidate) {
+        if (Object.prototype.hasOwnProperty.call(candidate, 'subject_id')) {
+          return parseSubjectId(candidate.subject_id);
+        }
+        if (Object.prototype.hasOwnProperty.call(candidate, 'subjectId')) {
+          return parseSubjectId(candidate.subjectId);
+        }
+      }
+      return null;
+    };
+
+    const parseSchemaId = (candidate) => {
+      if (candidate === undefined || candidate === null) {
+        return null;
+      }
+      if (typeof candidate === 'number') {
+        return candidate;
+      }
+      if (typeof candidate === 'bigint') {
+        return Number(candidate);
+      }
+      if (typeof candidate === 'string') {
+        const trimmed = candidate.trim();
+        return trimmed ? Number(trimmed) : null;
+      }
+      if (typeof candidate === 'object' && candidate) {
+        if (Object.prototype.hasOwnProperty.call(candidate, 'schema_id')) {
+          return parseSchemaId(candidate.schema_id);
+        }
+        if (Object.prototype.hasOwnProperty.call(candidate, 'schemaId')) {
+          return parseSchemaId(candidate.schemaId);
+        }
+        if (Object.prototype.hasOwnProperty.call(candidate, 'id')) {
+          return parseSchemaId(candidate.id);
+        }
+      }
+      return null;
+    };
+
     const setSchemaSelectDisabled = (disabled) => {
       if (!registrySchemaSelect) {
         return;
@@ -76,7 +129,10 @@
       registrySubjectSelect.appendChild(placeholder);
 
       subjectList.forEach((record) => {
-        const subjectId = record.subject_id;
+        const subjectId = parseSubjectId(record.subject_id ?? record.subjectId ?? record.subject);
+        if (subjectId === null) {
+          return;
+        }
         const subjectName = record.subject_name;
         const option = document.createElement('option');
         const value = String(subjectId);
@@ -124,23 +180,24 @@
       placeholder.textContent = placeholderText;
       registrySchemaSelect.appendChild(placeholder);
       setSchemaSelectDisabled(true);
-      safeRegistryState.selectedSchemaId = '';
+      safeRegistryState.selectedSchemaId = null;
     };
 
     const setRegistrySchemaSelectValue = (value) => {
       if (!registrySchemaSelect) {
         return;
       }
-      const stringValue = value === undefined || value === null ? '' : String(value);
-      if (!stringValue) {
+      const normalized = parseSchemaId(value);
+      if (normalized === null) {
         registrySchemaSelect.value = '';
-        safeRegistryState.selectedSchemaId = '';
+        safeRegistryState.selectedSchemaId = null;
         return;
       }
+      const stringValue = String(normalized);
       const optionsList = Array.from(registrySchemaSelect.options || []);
       if (optionsList.some((opt) => opt && opt.value === stringValue)) {
         registrySchemaSelect.value = stringValue;
-        safeRegistryState.selectedSchemaId = stringValue;
+        safeRegistryState.selectedSchemaId = normalized;
       }
     };
 
@@ -184,8 +241,12 @@
       registrySchemaSelect.appendChild(placeholder);
 
       list.forEach((entry) => {
+        const schemaId = parseSchemaId(entry.schema_id ?? entry.schemaId ?? entry.id);
+        if (schemaId === null) {
+          return;
+        }
         const option = document.createElement('option');
-        const value = String(entry.schema_id);
+        const value = String(schemaId);
         option.value = value;
         option.textContent = entry.schema_display_name || value;
         /* IMPORTANT: Data provided by server is indexed by schema_id and are unique */
@@ -196,7 +257,7 @@
         registrySchemaSelect.appendChild(option);
       });
 
-      safeRegistryState.selectedSchemaId = '';
+      safeRegistryState.selectedSchemaId = null;
     };
 
     const fetchRegistrySubjectSchemas = async (subject, options = {}) => {
@@ -208,12 +269,9 @@
             ? subjectRecord.subject_id
             : typeof subject === 'string'
               ? subject
-              : '';
-      const subjectId =
-        providedSubjectId === undefined || providedSubjectId === null
-          ? ''
-          : String(providedSubjectId);
-      if (!subjectId) {
+              : null;
+      const subjectId = parseSubjectId(providedSubjectId);
+      if (subjectId === null) {
         return { ok: false, schemas: [], error: 'missing-subject' };
       }
 
@@ -274,15 +332,16 @@
         populateRegistrySchemas(schemas);
         const allowManualSelection = isKafkaProducer || isRegistryViewer;
         setSchemaSelectDisabled(!allowManualSelection || schemas.length === 0);
+        const subjectLabel = displayLabel || String(subjectId);
         safeRegistryState.selectedSubjectId = subjectId;
-        safeRegistryState.selectedSubject = displayLabel || subjectId;
-        safeRegistryState.selectedSubjectLabel = displayLabel || subjectId;
+        safeRegistryState.selectedSubject = subjectLabel;
+        safeRegistryState.selectedSubjectLabel = subjectLabel;
 
         return {
           ok: true,
           schemas,
           subjectId,
-          subject: displayLabel || subjectId,
+          subject: subjectLabel,
         };
       } catch (error) {
         if (typeof setStatus === 'function') {
@@ -297,12 +356,10 @@
         return;
       }
       const targetSchemaId =
-        requestedSchemaId !== undefined && requestedSchemaId !== null && requestedSchemaId !== ''
-          ? String(requestedSchemaId)
-          : loadData && loadData.schema_id !== undefined && loadData.schema_id !== null
-            ? String(loadData.schema_id)
-            : '';
-      if (targetSchemaId) {
+        requestedSchemaId !== undefined && requestedSchemaId !== null
+          ? parseSchemaId(requestedSchemaId)
+          : parseSchemaId(loadData && (loadData.schema_id ?? loadData.schemaId ?? loadData.id));
+      if (targetSchemaId !== null) {
         setRegistrySchemaSelectValue(targetSchemaId);
       }
     };
@@ -316,11 +373,8 @@
             ? subjectRecord.subject_id
             : typeof subject === 'string'
               ? subject
-              : '';
-      const subjectId =
-        providedSubjectId === undefined || providedSubjectId === null
-          ? ''
-          : String(providedSubjectId);
+              : null;
+      const subjectId = parseSubjectId(providedSubjectId);
       const providedSubjectName =
         options && options.subjectName !== undefined && options.subjectName !== null
           ? options.subjectName
@@ -333,23 +387,23 @@
           : options && options.schemaId !== undefined && options.schemaId !== null
             ? options.schemaId
             : safeRegistryState.selectedSchemaId;
-      const resolvedSchemaId =
-        providedSchemaId === undefined || providedSchemaId === null ? '' : String(providedSchemaId);
+      const resolvedSchemaId = parseSchemaId(providedSchemaId);
 
-      if (!subjectId || !resolvedSchemaId || !apiEndpoints.load) {
+      if (subjectId === null || resolvedSchemaId === null || !apiEndpoints.load) {
         clearUI();
         setStatus('Select a subject and schema to load.', 'info');
         return { ok: false, reason: 'missing-arguments' };
       }
 
+      const subjectLabel = providedSubjectName || String(subjectId);
       safeRegistryState.selectedSubjectId = subjectId;
-      safeRegistryState.selectedSubject = providedSubjectName || subjectId;
-      safeRegistryState.selectedSubjectLabel = providedSubjectName || subjectId;
+      safeRegistryState.selectedSubject = subjectLabel;
+      safeRegistryState.selectedSubjectLabel = subjectLabel;
       safeRegistryState.selectedSchemaId = resolvedSchemaId;
 
       setSchemaSelectDisabled(true);
       clearUI();
-      setStatus(`Loading schema for ${providedSubjectName || subjectId}…`, 'info');
+      setStatus(`Loading schema for ${subjectLabel}…`, 'info');
 
       try {
         const payload = {
@@ -377,7 +431,7 @@
         updateRegistrySchemaSelect(outcome.data, resolvedSchemaId);
         return outcome;
       } catch (error) {
-        setStatus(`Failed to load schema for ${providedSubjectName || subjectId}.`, 'err');
+        setStatus(`Failed to load schema for ${subjectLabel}.`, 'err');
         return { ok: false, error };
       } finally {
         const allowManualSelection = isKafkaProducer || isRegistryViewer;
