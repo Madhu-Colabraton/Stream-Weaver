@@ -27,38 +27,40 @@
 
     <section class="topbar">
       <div class="leftcluster subject-pane">
-        <span class="bar-label">Schema Registry Cache</span>
-        <div id="registrySubjectCache" class="subject-cache">
-          <label for="registrySubject" class="visually-hidden">Schema registry subject</label>
-          <select
-            id="registrySubject"
-            aria-live="polite"
-            {% if not subjects %}disabled{% endif %}
-          >
-            <option value="" selected {% if subjects %}disabled{% endif %}>
-              {% if subjects %}
-              Select subject
-              {% else %}
-              No cached subjects available.
-              {% endif %}
-            </option>
-            {% for subject in subjects %}
-            <option
-              value="{{ subject.subject_id }}"
-              data-subject-id="{{ subject.subject_id }}"
-              data-subject-name="{{ subject.subject_name }}"
+        <div class="subject-pane__controls">
+          <span class="bar-label subject-pane__label">Schema Registry:&nbsp;&nbsp;&nbsp;&nbsp;Subjects</span>
+          <div id="registrySubjectList" class="subject-pane__subject">
+            <label for="registrySubject" class="visually-hidden">Schema registry subject</label>
+            <select
+              id="registrySubject"
+              aria-live="polite"
+              {% if not subjects %}disabled{% endif %}
             >
-              {{ subject.subject_name }}
-            </option>
-            {% endfor %}
-          </select>
-        </div>
-        <span class="bar-label">Schemas</span>
-        <div class="schema-select">
-          <label for="registrySchema" class="visually-hidden">Schema version</label>
-          <select id="registrySchema" disabled>
-            <option value="" selected disabled>Select schema</option>
-          </select>
+              <option value="" selected {% if subjects %}disabled{% endif %}>
+                {% if subjects %}
+                Select subject
+                {% else %}
+                No subjects available.
+                {% endif %}
+              </option>
+              {% for subject in subjects %}
+              <option
+                value="{{ subject.subject_id }}"
+                data-subject-id="{{ subject.subject_id }}"
+                data-subject-name="{{ subject.subject_name }}"
+              >
+                {{ subject.subject_name }}
+              </option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="subject-pane__schema">
+            <span class="bar-label">Schemas</span>
+            <label for="registrySchema" class="visually-hidden">Schema version</label>
+            <select id="registrySchema" disabled>
+              <option value="" selected disabled>Select schema</option>
+            </select>
+          </div>
         </div>
       </div>
     </section>
