@@ -1411,7 +1411,9 @@ function collectConsumerDispatchDetail(overrides = {}) {
       ? overrides.topic_id
       : overrides.topicId !== undefined
         ? overrides.topicId
-        : consumerState && consumerState.selectedTopicId !== null && consumerState.selectedTopicId !== undefined
+        : consumerState &&
+            consumerState.selectedTopicId !== null &&
+            consumerState.selectedTopicId !== undefined
           ? consumerState.selectedTopicId
           : getSelectedKafkaTopicId();
   const partitionSource =
@@ -1467,9 +1469,10 @@ function collectConsumerDispatchDetail(overrides = {}) {
     detail.key = keyValue;
   }
 
-  const stateSchemaObj = typeof consumerState?.selectedSchemaId === 'number'
-    ? { schema_id: consumerState.selectedSchemaId }
-    : null;
+  const stateSchemaObj =
+    typeof consumerState?.selectedSchemaId === 'number'
+      ? { schema_id: consumerState.selectedSchemaId }
+      : null;
   const resolvedSchemaId = normalizeSchemaIdValue(
     overrides.schemaId ??
       overrides.schema_id ??
@@ -2717,11 +2720,7 @@ async function renderKafkaConsumerRecord(entry) {
     const currentSchemaId = normalizeSchemaIdValue(
       CURRENT?.metadata?.schema_id ?? CURRENT?.metadata?.schemaId ?? CURRENT?.metadata?.id
     );
-    if (
-      schemaIdValue !== null &&
-      currentSchemaId !== null &&
-      schemaIdValue === currentSchemaId
-    ) {
+    if (schemaIdValue !== null && currentSchemaId !== null && schemaIdValue === currentSchemaId) {
       const fallbackSchema = buildSchemaPayloadFromCurrent();
       if (fallbackSchema) {
         schemaPayload = fallbackSchema;
@@ -2979,8 +2978,7 @@ async function renderKafkaConsumerRecord(entry) {
     consumerState.selectedTopic = topicCandidate;
   }
 
-  const resolvedTopicId =
-    topicIdCandidate !== null ? topicIdCandidate : getSelectedKafkaTopicId();
+  const resolvedTopicId = topicIdCandidate !== null ? topicIdCandidate : getSelectedKafkaTopicId();
   if (resolvedTopicId !== null) {
     consumerState.selectedTopicId = resolvedTopicId;
   }
@@ -4249,9 +4247,7 @@ async function handleConsumerSubscribeEvent(event) {
     consumerState.subscribedTopic = detail.topic;
     const subscribedTopicId = normalizeTopicIdValue(detail.topicId ?? detail.topic_id);
     consumerState.subscribedTopicId =
-      subscribedTopicId !== null
-        ? subscribedTopicId
-        : consumerState.selectedTopicId ?? null;
+      subscribedTopicId !== null ? subscribedTopicId : (consumerState.selectedTopicId ?? null);
     consumerState.selectedTopic = detail.topic;
     if (consumerState.subscribedTopicId !== null) {
       consumerState.selectedTopicId = consumerState.subscribedTopicId;
@@ -4780,7 +4776,8 @@ function findTopicEntryByName(name) {
   }
   const topics = getKnownTopics();
   return (
-    topics.find((entry) => typeof entry?.topic_name === 'string' && entry.topic_name === trimmed) || null
+    topics.find((entry) => typeof entry?.topic_name === 'string' && entry.topic_name === trimmed) ||
+    null
   );
 }
 

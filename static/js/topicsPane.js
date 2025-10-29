@@ -231,9 +231,7 @@
     const updateSubjectsForTopic = async (input) => {
       if (!usesKafkaWorkflow || !registrySubjectSelect) return null;
       const topicId = normalizeTopicId(
-        typeof input === 'object' && input
-          ? input.topic_id ?? input.topicId ?? input.id
-          : input
+        typeof input === 'object' && input ? (input.topic_id ?? input.topicId ?? input.id) : input
       );
       if (topicId !== null && inflight && inflight.topic === topicId && inflight.promise)
         return inflight.promise;

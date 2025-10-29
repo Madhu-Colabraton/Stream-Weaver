@@ -358,9 +358,7 @@
       const targetSchemaId =
         requestedSchemaId !== undefined && requestedSchemaId !== null
           ? parseSchemaId(requestedSchemaId)
-          : parseSchemaId(
-              loadData && (loadData.schema_id ?? loadData.schemaId ?? loadData.id)
-            );
+          : parseSchemaId(loadData && (loadData.schema_id ?? loadData.schemaId ?? loadData.id));
       if (targetSchemaId !== null) {
         setRegistrySchemaSelectValue(targetSchemaId);
       }
