@@ -33,7 +33,6 @@ from stream_weaver.core.types import WorkflowLoadResult
 from .registry import extract_schema_display_name
 from .transports import KAFKA_TRANSPORT, KafkaTransport
 
-
 LOGGER = logging.getLogger(__name__)
 
 
@@ -400,11 +399,7 @@ class ProducerWorkflow(RegistryWorkflow):
         schema_kind = kind.lower() if isinstance(kind, str) else None
 
         base_delivery: DeliveryResult | None = None
-        if (
-            kind is not None
-            and schema is not None
-            and isinstance(instance, Mapping)
-        ):
+        if kind is not None and schema is not None and isinstance(instance, Mapping):
             base_delivery = super().deliver(
                 kind,
                 schema,
@@ -439,7 +434,9 @@ class ProducerWorkflow(RegistryWorkflow):
             schema_id = _coerce_schema_id(schema_id_option)
 
         if schema_metadata is not None:
-            type_hint = schema_metadata.get("schema_type") or schema_metadata.get("schemaType")
+            type_hint = schema_metadata.get("schema_type") or schema_metadata.get(
+                "schemaType"
+            )
             if isinstance(type_hint, str) and not schema_kind:
                 schema_kind = type_hint.lower()
 
@@ -463,7 +460,9 @@ class ProducerWorkflow(RegistryWorkflow):
             if payload is not None:
                 if isinstance(payload, (bytes, bytearray, memoryview)):
                     payload_bytes = bytes(payload)
-                    payload_mimetype_value = payload_mimetype_value or "application/octet-stream"
+                    payload_mimetype_value = (
+                        payload_mimetype_value or "application/octet-stream"
+                    )
                 elif isinstance(payload, str):
                     payload_bytes = payload.encode("utf-8")
                     payload_mimetype_value = payload_mimetype_value or "text/plain"
@@ -471,7 +470,9 @@ class ProducerWorkflow(RegistryWorkflow):
                     payload_bytes = json.dumps(
                         payload, ensure_ascii=False, separators=(",", ":")
                     ).encode("utf-8")
-                    payload_mimetype_value = payload_mimetype_value or "application/json"
+                    payload_mimetype_value = (
+                        payload_mimetype_value or "application/json"
+                    )
             elif isinstance(instance, Mapping):
                 payload_bytes = json.dumps(
                     instance, ensure_ascii=False, separators=(",", ":")
@@ -479,7 +480,9 @@ class ProducerWorkflow(RegistryWorkflow):
                 payload_mimetype_value = payload_mimetype_value or "application/json"
             else:
                 payload_bytes = b""
-                payload_mimetype_value = payload_mimetype_value or "application/octet-stream"
+                payload_mimetype_value = (
+                    payload_mimetype_value or "application/octet-stream"
+                )
 
         if (
             schema_kind == "avro"
@@ -496,7 +499,9 @@ class ProducerWorkflow(RegistryWorkflow):
                         schema_text = SchemasDictionary.get_schema(schema_id)
                         schema_for_encode = json.loads(schema_text)
                     else:
-                        schema_text = SchemasDictionary.get_schema(schema_entry.schema_id)
+                        schema_text = SchemasDictionary.get_schema(
+                            schema_entry.schema_id
+                        )
                         schema_for_encode = json.loads(schema_text)
                 payload_bytes = _encode_avro_with_schema_id(
                     schema_for_encode, instance, schema_id
@@ -510,7 +515,9 @@ class ProducerWorkflow(RegistryWorkflow):
 
         if payload_bytes is None:
             payload_bytes = b""
-            payload_mimetype_value = payload_mimetype_value or "application/octet-stream"
+            payload_mimetype_value = (
+                payload_mimetype_value or "application/octet-stream"
+            )
 
         if schema_id is not None:
             kafka_headers = dict(kafka_headers)

@@ -170,6 +170,8 @@ def _resolve_topic_reference(
             return TopicsDictionary.get_topic(topic_id).topic_name, topic_id
 
     return None, None
+
+
 def _merge_producer_properties(
     overrides: Mapping[str, Any] | None,
 ) -> Dict[str, str] | None:
