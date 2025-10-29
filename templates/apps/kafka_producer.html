@@ -84,22 +84,31 @@
     </section>
 
     <section class="topbar">
-      <div class="leftcluster">
-        <span class="bar-label">Schema Registry ⇒ Subjects:</span>
-        <label for="registrySubject" class="visually-hidden">Subject</label>
-        <select id="registrySubject" disabled>
-          <option value="" selected disabled>Connect to list subjects…</option>
-          {% for subject in subjects %}
-          <option value="{{ subject.subject_id }}">
-            {{ subject.subject_name }}
-          </option>
-          {% endfor %}
-        </select>
-        <span class="bar-label">Schemas:</span>
-        <label for="registrySchema" class="visually-hidden">Schema</label>
-        <select id="registrySchema" disabled>
-          <option value="" selected disabled>Select schema…</option>
-        </select>
+      <div class="leftcluster subject-pane">
+        <div class="subject-pane__controls">
+          <span class="bar-label subject-pane__label">Schema Registry:&nbsp;&nbsp;&nbsp;&nbsp;Subjects</span>
+          <div id="registrySubjectCache" class="subject-cache">
+            <label for="registrySubject" class="visually-hidden">Subject</label>
+            <select id="registrySubject" aria-live="polite" disabled>
+              <option value="" selected disabled>Connect to list subjects…</option>
+              {% for subject in subjects %}
+              <option
+                value="{{ subject.subject_id }}"
+                data-subject-id="{{ subject.subject_id }}"
+                data-subject-name="{{ subject.subject_name }}"
+              >
+                {{ subject.subject_name }}
+              </option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="subject-pane__schema">
+            <label for="registrySchema" class="visually-hidden">Schema</label>
+            <select id="registrySchema" disabled>
+              <option value="" selected disabled>Select schema…</option>
+            </select>
+          </div>
+        </div>
       </div>
     </section>
 
