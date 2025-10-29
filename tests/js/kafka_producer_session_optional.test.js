@@ -30,6 +30,11 @@ test('producer preview and send succeed without registry session', async () => {
   const registryState = vm.runInContext('registryState', sandbox);
   const CURRENT = vm.runInContext('CURRENT', sandbox);
 
+  vm.runInContext(
+    'stringifyJsonValue = (value, spaces) => JSON.stringify(value, null, spaces);',
+    sandbox,
+  );
+
   registryState.sessionId = '';
   registryState.selectedSubject = '';
   CURRENT.kind = 'record';
@@ -81,7 +86,8 @@ test('producer preview and send succeed without registry session', async () => {
 
   assert.equal(sentPayloads.length, 1);
   assert.equal(sentPayloads[0].url, '/kafka-producer/api/send');
-  assert.equal(sentPayloads[0].body.kafka.topic, 'orders');
+  assert.equal(sentPayloads[0].body.topic, 'orders');
+  assert.equal(sentPayloads[0].body.partition, 0);
   assert.equal(Object.prototype.hasOwnProperty.call(sentPayloads[0].body, 'session'), false);
 
   const messages = statuses.map(({ message }) => message);

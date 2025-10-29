@@ -19,7 +19,6 @@ from stream_weaver.core.sw_server_core import (
 
 from .json_utils import json_safe_data
 from .registry_serializers import (
-    serialise_schema_metadata,
     serialise_subjects_for_topic,
     serialise_topic_entries,
 )
@@ -171,31 +170,6 @@ def _resolve_topic_reference(
             return TopicsDictionary.get_topic(topic_id).topic_name, topic_id
 
     return None, None
-
-
-def _resolve_schema_metadata(
-    payload: Mapping[str, Any] | None,
-) -> Dict[str, Any] | None:
-    if not isinstance(payload, Mapping) or not payload:
-        return None
-
-    schema_id_value = payload.get("schema_id") or payload.get("id")
-    if schema_id_value in (None, ""):
-        raise ValueError("schema_metadata must include a schema_id.")
-
-    try:
-        schema_id = int(schema_id_value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("schema_metadata.schema_id must be an integer.") from exc
-
-    try:
-        resolved_schema = SchemasDictionary.get_schema_metadata(schema_id)
-    except KeyError as exc:
-        raise ValueError("schema_metadata schema_id was not recognised.") from exc
-
-    metadata = serialise_schema_metadata(resolved_schema)
-    metadata.setdefault("available", True)
-    return metadata
 
 
 def _merge_producer_properties(
@@ -374,108 +348,83 @@ def api_app_properties():
 @kafka_producer.post("/api/send")
 def api_send():
     payload = request.get_json(force=True, silent=False)
-    instance = payload.get("instance") or {}
-    app_properties = payload.get("app_properties")
-    kafka_payload = payload.get("kafka")
-    schema_metadata_payload = payload.get("schema_metadata")
-    session_value = payload.get("session")
-    session_id = (
-        session_value.strip()
-        if isinstance(session_value, str) and session_value.strip()
-        else None
-    )
+    instance_payload = payload.get("instance")
+    raw_payload = payload.get("payload")
+    topic_value = payload.get("topic")
     topic_id_value = payload.get("topic_id")
+    partition_value = payload.get("partition")
+    key_value = payload.get("key")
+    schema_id_value = payload.get("schema_id")
+    headers_payload = payload.get("headers")
+    producer_properties_payload = payload.get("producer_properties")
 
-    if app_properties is not None and not isinstance(app_properties, dict):
-        return jsonify(error="app_properties must be a JSON object."), 400
+    if headers_payload is None:
+        headers_payload = payload.get("app_properties")
 
     try:
-        normalised_app_properties = _normalise_app_properties_payload(app_properties)
+        normalised_app_properties = _normalise_app_properties_payload(headers_payload)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
     kafka_topic: Optional[str] = None
-    kafka_partition: Optional[int] = None
-    kafka_key: Optional[str] = None
     topic_id: Optional[int] = None
 
-    if schema_metadata_payload is not None and not isinstance(
-        schema_metadata_payload, dict
-    ):
-        return jsonify(error="schema_metadata must be a JSON object."), 400
+    if topic_value in (None, "") and topic_id_value in (None, ""):
+        return jsonify(error="Provide a Kafka topic or topic_id."), 400
 
     try:
-        schema_metadata = _resolve_schema_metadata(schema_metadata_payload)
+        resolved_topic, resolved_topic_id = _resolve_topic_reference(
+            topic_value, topic_id_value
+        )
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
-    if kafka_payload is not None:
-        if not isinstance(kafka_payload, dict):
-            return jsonify(error="kafka must be a JSON object."), 400
+    if resolved_topic:
+        kafka_topic = resolved_topic
+    if resolved_topic_id is not None:
+        topic_id = resolved_topic_id
 
-        topic_value = kafka_payload.get("topic")
-        topic_id_candidate = kafka_payload.get("topic_id") or topic_id_value
+    if not kafka_topic:
+        return jsonify(error="Provide a Kafka topic or topic_id."), 400
+
+    if partition_value in (None, ""):
+        kafka_partition: Optional[int] = 0
+    else:
         try:
-            resolved_topic, resolved_topic_id = _resolve_topic_reference(
-                topic_value, topic_id_candidate
-            )
-        except ValueError as exc:
-            return jsonify(error=str(exc)), 400
-        if resolved_topic:
-            kafka_topic = resolved_topic
-        if resolved_topic_id is not None:
-            topic_id = resolved_topic_id
+            kafka_partition_candidate = int(partition_value)
+        except (TypeError, ValueError):
+            return jsonify(error="Kafka partition must be a non-negative integer."), 400
+        if kafka_partition_candidate < 0:
+            return jsonify(error="Kafka partition must be a non-negative integer."), 400
+        kafka_partition = kafka_partition_candidate
 
-        partition_value = kafka_payload.get("partition")
-        if partition_value not in (None, ""):
-            try:
-                kafka_partition_candidate = int(partition_value)
-            except (TypeError, ValueError):
-                return (
-                    jsonify(error="Kafka partition must be a non-negative integer."),
-                    400,
-                )
-            if kafka_partition_candidate < 0:
-                return (
-                    jsonify(error="Kafka partition must be a non-negative integer."),
-                    400,
-                )
-            kafka_partition = kafka_partition_candidate
+    kafka_key: Optional[str] = None
+    if key_value is not None:
+        if not isinstance(key_value, str):
+            key_value = str(key_value)
+        kafka_key_candidate = key_value.strip()
+        if kafka_key_candidate:
+            kafka_key = kafka_key_candidate
 
-        key_value = kafka_payload.get("key")
-        if key_value is not None:
-            if not isinstance(key_value, str):
-                key_value = str(key_value)
-            kafka_key_candidate = key_value.strip()
-            if kafka_key_candidate:
-                kafka_key = kafka_key_candidate
-    elif topic_id_value not in (None, ""):
+    schema_id: Optional[int] = None
+    if schema_id_value not in (None, ""):
         try:
-            resolved_topic, resolved_topic_id = _resolve_topic_reference(
-                None, topic_id_value
-            )
-        except ValueError as exc:
-            return jsonify(error=str(exc)), 400
-        if resolved_topic:
-            kafka_topic = resolved_topic
-        if resolved_topic_id is not None:
-            topic_id = resolved_topic_id
+            coerced = str(schema_id_value).strip()
+        except Exception:
+            coerced = ""
+        if not coerced:
+            return jsonify(error="schema_id must be a non-negative integer."), 400
+        try:
+            schema_id_candidate = int(coerced)
+        except (TypeError, ValueError):
+            return jsonify(error="schema_id must be a non-negative integer."), 400
+        if schema_id_candidate < 0:
+            return jsonify(error="schema_id must be a non-negative integer."), 400
+        schema_id = schema_id_candidate
 
-    kind = (payload.get("kind") or "").strip()
-    if not kind:
-        return jsonify(error="Provide the schema kind from the tree pane."), 400
-    kind_value = kind.lower()
+    if raw_payload is None and instance_payload is None:
+        return jsonify(error="Provide payload content."), 400
 
-    flattened_schema = payload.get("flattened_schema")
-    if not isinstance(flattened_schema, dict):
-        return jsonify(error="Provide the flattened schema from the tree pane."), 400
-
-    dummy_envelope = payload.get("dummy_envelope")
-
-    if not isinstance(instance, dict):
-        return jsonify(error="Instance must be a JSON object."), 400
-
-    producer_properties_payload = payload.get("producer_properties")
     if producer_properties_payload is not None and not isinstance(
         producer_properties_payload, Mapping
     ):
@@ -488,43 +437,27 @@ def api_send():
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
-    try:
-        validated = workflow.prepare_instance(
-            kind_value,
-            flattened_schema,
-            instance,
-            dummy_envelope=dummy_envelope,
-        )
-    except FieldValidationError as exc:
-        return jsonify(error=str(exc)), 400
+    safe_instance_source = instance_payload
+    if safe_instance_source is None and raw_payload is not None:
+        safe_instance_source = raw_payload
 
-    preview_validated = validated
-    if kind_value == "avro":
-        try:
-            preview_validated = _normalize_avro_preview_types(
-                flattened_schema,
-                deepcopy(validated),
-            )
-        except Exception:  # pragma: no cover - defensive
-            preview_validated = deepcopy(validated)
-    safe_validated = json_safe_data(preview_validated)
+    safe_validated = json_safe_data(safe_instance_source)
 
     try:
         delivery = workflow.deliver(
-            kind_value,
-            flattened_schema,
-            validated,
-            dummy_envelope=dummy_envelope,
+            None,
+            None,
+            instance_payload if isinstance(instance_payload, Mapping) else None,
             app_properties=normalised_app_properties,
             transport_options={
-                "session_id": session_id,
                 "topic": kafka_topic,
                 "topic_id": topic_id,
                 "partition": kafka_partition,
                 "key": kafka_key,
-                "schema_metadata": schema_metadata,
+                "schema_id": schema_id,
                 "producer_properties": merged_producer_properties,
             },
+            payload=raw_payload,
         )
     except SchemaProcessingError as exc:
         return jsonify(error=str(exc)), 400
@@ -544,6 +477,6 @@ def api_send():
         status=metadata.get("status", "queued"),
         ack=ack_payload,
         validated_instance=safe_validated,
-        kind=kind_value,
+        kind=metadata.get("kind", ""),
         transport=transport_payload,
     )

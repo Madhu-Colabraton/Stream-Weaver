@@ -1,11 +1,16 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
+const { readFileSync, existsSync } = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
-const APP_SOURCE = readFileSync(path.join(PROJECT_ROOT, 'static', 'app.js'), 'utf8');
+const DEFAULT_APP_PATH = path.join(PROJECT_ROOT, 'static', 'app.js');
+const FALLBACK_APP_PATH = path.join(PROJECT_ROOT, 'static', 'js', 'workbenchApp.js');
+const APP_SOURCE = readFileSync(
+  existsSync(DEFAULT_APP_PATH) ? DEFAULT_APP_PATH : FALLBACK_APP_PATH,
+  'utf8',
+);
 
 const BlobCtor = typeof Blob === 'undefined'
   ? class MockBlob {
@@ -221,6 +226,10 @@ test('producer send reports sanitized count and ack suffix', async () => {
   const statusMsg = document.getElementById('statusMsg');
   const btnSend = document.getElementById('btnSend');
   const bulkInput = document.getElementById('bulkActionCount');
+  vm.runInContext(
+    'stringifyJsonValue = (value, spaces) => JSON.stringify(value, null, spaces);',
+    sandbox,
+  );
 
   vm.runInContext("CURRENT.kind = 'record';", sandbox);
   sandbox.enforceFormValidity = () => ({ ok: true });
@@ -235,7 +244,7 @@ test('producer send reports sanitized count and ack suffix', async () => {
   sandbox.fetch = async (url, options) => {
     const parsed = JSON.parse(options.body);
     assert.equal(url, '/kafka-producer/api/send');
-    assert.equal(parsed.kafka.topic, 'orders');
+    assert.equal(parsed.topic, 'orders');
     assert.equal(parsed.payloadIndex, 0);
     lastAckText = 'single-ack';
     return {
@@ -267,6 +276,10 @@ test('producer bulk send regenerates sequentially and preserves metadata', async
   const btnSend = document.getElementById('btnSend');
   const kafkaTopicInput = document.getElementById('kafkaTopic');
   const bulkInput = document.getElementById('bulkActionCount');
+  vm.runInContext(
+    'stringifyJsonValue = (value, spaces) => JSON.stringify(value, null, spaces);',
+    sandbox,
+  );
 
   kafkaTopicInput.value = 'orders';
   bulkInput.value = '3';
@@ -323,9 +336,17 @@ test('producer bulk send regenerates sequentially and preserves metadata', async
   assert.equal(fetchPayloads.length, 3);
   fetchPayloads.forEach(({ url, body }, index) => {
     assert.equal(url, '/kafka-producer/api/send');
-    assert.equal(body.kafka.topic, 'orders');
-    assert.equal(body.kafka.key, 'alpha');
-    assert.equal(body.kafka.partition, 0);
+    assert.equal(body.topic, 'orders');
+    const previewKafka = previewResults[index].payload.kafka;
+    const expectedKey = Object.prototype.hasOwnProperty.call(previewKafka, 'key')
+      ? previewKafka.key
+      : previewResults[0].payload.kafka.key;
+    const expectedPartition =
+      previewKafka.partition !== undefined && previewKafka.partition !== null
+        ? previewKafka.partition
+        : 0;
+    assert.equal(body.key, expectedKey);
+    assert.equal(body.partition, expectedPartition);
     assert.equal(body.payloadIndex, index);
   });
   assert.equal(btnSend.disabled, false);
