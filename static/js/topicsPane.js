@@ -39,8 +39,76 @@
       }
       return safeRegistryState.topicPartitions;
     };
-    const repopulate = (topics = []) =>
-      populateKafkaTopicDatalist(topics.flatMap((topic) => [topic.topic_name, topic.topic_id]));
+    const normalizeTopicId = (candidate) => {
+      if (candidate === undefined || candidate === null) {
+        return null;
+      }
+      if (typeof candidate === 'number') {
+        return candidate;
+      }
+      if (typeof candidate === 'bigint') {
+        return Number(candidate);
+      }
+      if (typeof candidate === 'string') {
+        const trimmed = candidate.trim();
+        return trimmed ? Number(trimmed) : null;
+      }
+      return null;
+    };
+    const normalizePartitionCount = (candidate) => {
+      if (candidate === undefined || candidate === null) {
+        return null;
+      }
+      if (typeof candidate === 'number') {
+        return candidate;
+      }
+      if (typeof candidate === 'bigint') {
+        return Number(candidate);
+      }
+      if (typeof candidate === 'string') {
+        const trimmed = candidate.trim();
+        return trimmed ? Number(trimmed) : null;
+      }
+      return null;
+    };
+    const sanitizeTopicEntry = (entry) => {
+      if (!entry || typeof entry !== 'object') {
+        return null;
+      }
+      const topicId = normalizeTopicId(entry.topic_id ?? entry.topicId ?? entry.id);
+      if (topicId === null) {
+        return null;
+      }
+      const topicName =
+        typeof entry.topic_name === 'string' && entry.topic_name.trim()
+          ? entry.topic_name.trim()
+          : typeof entry.name === 'string' && entry.name.trim()
+            ? entry.name.trim()
+            : '';
+      const partitionsCount = normalizePartitionCount(
+        entry.partitions_count ?? entry.partitionsCount ?? entry.partition_count
+      );
+      return {
+        topic_id: topicId,
+        topic_name: topicName,
+        partitions_count: partitionsCount,
+      };
+    };
+    const sanitizeTopicList = (topics = []) => {
+      const map = new Map();
+      if (!Array.isArray(topics)) {
+        return [];
+      }
+      topics.forEach((entry) => {
+        const sanitized = sanitizeTopicEntry(entry);
+        if (!sanitized) {
+          return;
+        }
+        map.set(sanitized.topic_id, sanitized);
+      });
+      return Array.from(map.values());
+    };
+    const repopulate = (topics = []) => populateKafkaTopicDatalist(topics);
     const syncTopicPartitions = (topics) => {
       const map = ensurePartitionMap();
       if (typeof map.clear === 'function') {
@@ -50,18 +118,22 @@
         return;
       }
       topics.forEach((entry) => {
-        if (!entry || entry.topic_id === undefined) {
+        const topicId = normalizeTopicId(entry.topic_id);
+        if (topicId === null) {
           return;
         }
-        map.set(entry.topic_id, entry.partitions_count);
+        const partitions = normalizePartitionCount(entry.partitions_count);
+        if (partitions !== null) {
+          map.set(topicId, partitions);
+        }
       });
     };
     const storeRegistryTopicsFromResponse = (payload) => {
       if (!usesKafkaWorkflow) return;
-      const list = Array.isArray(payload?.topics) ? payload.topics : [];
-      safeRegistryState.availableTopics = list;
-      syncTopicPartitions(list);
-      repopulate(list);
+      const normalizedList = sanitizeTopicList(payload?.topics);
+      safeRegistryState.availableTopics = normalizedList;
+      syncTopicPartitions(normalizedList);
+      repopulate(normalizedList);
     };
     const fetchKafkaTopicCatalogue = async ({ propertiesText } = {}) => {
       if (!usesKafkaWorkflow) return { ok: false, reason: 'unsupported' };
@@ -116,9 +188,10 @@
     const fetchTopicDetails = async (topicId) => {
       if (!usesKafkaWorkflow || !apiEndpoints.topicDetails)
         return { ok: false, reason: 'unsupported' };
-      if (typeof topicId !== 'string' || !topicId) return { ok: false, reason: 'missing-topic' };
+      const normalizedTopicId = normalizeTopicId(topicId);
+      if (normalizedTopicId === null) return { ok: false, reason: 'missing-topic' };
       const template = apiEndpoints.topicDetails;
-      const encoded = encodeURIComponent(topicId);
+      const encoded = encodeURIComponent(String(normalizedTopicId));
       const endpoint = buildTopicDetailsEndpoint(template, encoded);
       if (!endpoint) return { ok: false, reason: 'missing-endpoint' };
       const url = buildUrlWithParams(endpoint, { session: safeRegistryState.sessionId });
@@ -130,17 +203,23 @@
         const list = Array.isArray(safeRegistryState.availableTopics)
           ? safeRegistryState.availableTopics
           : (safeRegistryState.availableTopics = []);
-        /* IMPORTANT: Data provided by server is indexed by topic_id and are unique */
-        const topicData = {
-          topic_id: payload.topic_id,
+        const topicData = sanitizeTopicEntry({
+          topic_id: payload.topic_id ?? normalizedTopicId,
           topic_name: payload.topic_name,
           partitions_count: payload.partitions_count,
-        };
-        const index = list.findIndex((entry) => entry.topic_id === topicId);
+        });
+        if (!topicData) {
+          return { ok: false, reason: 'invalid-payload' };
+        }
+        const index = list.findIndex((entry) => entry.topic_id === topicData.topic_id);
         if (index >= 0) list[index] = topicData;
         else list.push(topicData);
         const partitionMap = ensurePartitionMap();
-        partitionMap.set(topicId, topicData.partitions_count);
+        if (topicData.partitions_count !== null) {
+          partitionMap.set(topicData.topic_id, topicData.partitions_count);
+        } else {
+          partitionMap.delete(topicData.topic_id);
+        }
         repopulate(list);
         const subjects = Array.isArray(payload.subjects) ? payload.subjects : [];
         return { ok: true, data: { ...topicData, subjects } };
@@ -151,10 +230,14 @@
     let inflight = null;
     const updateSubjectsForTopic = async (input) => {
       if (!usesKafkaWorkflow || !registrySubjectSelect) return null;
-      const topicId = typeof input === 'string' ? input : input?.topic_id;
-      if (topicId && inflight && inflight.topic === topicId && inflight.promise)
+      const topicId = normalizeTopicId(
+        typeof input === 'object' && input
+          ? input.topic_id ?? input.topicId ?? input.id
+          : input
+      );
+      if (topicId !== null && inflight && inflight.topic === topicId && inflight.promise)
         return inflight.promise;
-      if (!topicId) {
+      if (topicId === null) {
         inflight = null;
         populateRegistrySubjects([], { allowWhenInactive: true });
         return null;
