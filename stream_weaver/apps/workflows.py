@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import logging
 import struct
 from collections.abc import Mapping
 from copy import deepcopy
@@ -31,6 +32,9 @@ from stream_weaver.core.types import WorkflowLoadResult
 
 from .registry import extract_schema_display_name
 from .transports import KAFKA_TRANSPORT, KafkaTransport
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 def _interpret_app_properties_payload(
@@ -456,16 +460,30 @@ class ProducerWorkflow(RegistryWorkflow):
         client_properties = producer_properties
 
         kafka_ack = None
-        if self.kafka_transport is not None:
+        base_transport = self.transport
+        kafka_transport = self.kafka_transport
+
+        if (
+            base_transport is not None
+            and base_transport is not kafka_transport
+            and hasattr(base_transport, "send")
+        ):
             try:
-                kafka_ack = self.kafka_transport.send(
+                base_transport.send(record)
+            except Exception as exc:  # pragma: no cover - defensive
+                LOGGER.warning(
+                    "Primary transport failed to send record: %s", exc, exc_info=True
+                )
+
+        if kafka_transport is not None:
+            try:
+                kafka_ack = kafka_transport.send(
                     record,
                     client_properties=client_properties,
                     topic=topic,
                     topic_id=topic_id,
                     partition=partition,
                     key=key,
-                    subject=subject,
                     session_id=session_id,
                     payload=payload_bytes,
                     mimetype=payload_mimetype,
