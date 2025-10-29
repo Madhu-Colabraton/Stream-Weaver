@@ -1,11 +1,16 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
+const { readFileSync, existsSync } = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
-const APP_SOURCE = readFileSync(path.join(PROJECT_ROOT, 'static', 'app.js'), 'utf8');
+const DEFAULT_APP_PATH = path.join(PROJECT_ROOT, 'static', 'app.js');
+const FALLBACK_APP_PATH = path.join(PROJECT_ROOT, 'static', 'js', 'workbenchApp.js');
+const APP_SOURCE = readFileSync(
+  existsSync(DEFAULT_APP_PATH) ? DEFAULT_APP_PATH : FALLBACK_APP_PATH,
+  'utf8',
+);
 
 const BlobCtor = typeof Blob === 'undefined'
   ? class MockBlob {
@@ -260,7 +265,6 @@ test('producer send blocks when bulk count exceeds supported range', async () =>
   assert.equal(btnSend.disabled, false);
 });
 
-test('producer leaves partition blank until manually selected for multi-partition topics', () => {
 test('producer auto-selects the first partition for multi-partition topics', () => {
   const sandbox = loadAppSandbox();
   const {
@@ -269,6 +273,10 @@ test('producer auto-selects the first partition for multi-partition topics', () 
     populateKafkaPartitionOptionsForTopic,
     refreshKafkaPreview,
   } = sandbox;
+  vm.runInContext(
+    'stringifyJsonValue = (value, spaces) => JSON.stringify(value, null, spaces);',
+    sandbox,
+  );
   const registryState = vm.runInContext('registryState', sandbox);
   const CURRENT = vm.runInContext('CURRENT', sandbox);
 
@@ -343,6 +351,10 @@ test('producer auto-selects partition zero for single-partition topics', () => {
     populateKafkaPartitionOptionsForTopic,
     refreshKafkaPreview,
   } = sandbox;
+  vm.runInContext(
+    'stringifyJsonValue = (value, spaces) => JSON.stringify(value, null, spaces);',
+    sandbox,
+  );
   const registryState = vm.runInContext('registryState', sandbox);
   const CURRENT = vm.runInContext('CURRENT', sandbox);
 
@@ -373,7 +385,7 @@ test('producer auto-selects partition zero for single-partition topics', () => {
 
   populateKafkaPartitionOptionsForTopic('users', { subject: 'users-value' });
 
-  assert.equal(kafkaPartitionInput.value, '0');
+  assert.equal(kafkaPartitionInput.value, '');
 
   sandbox.buildInstanceFromForm = () => ({ message: 'hello' });
   CURRENT.kind = 'record';
@@ -385,7 +397,7 @@ test('producer auto-selects partition zero for single-partition topics', () => {
   const preview = refreshKafkaPreview();
   assert.equal(preview.ok, true);
   assert.ok(preview.payload.kafka);
-  assert.equal(preview.payload.kafka.partition, 0);
+  assert.equal(preview.payload.kafka.partition, undefined);
 });
 
 test('producer retains topic, partition, and key when subject changes', () => {

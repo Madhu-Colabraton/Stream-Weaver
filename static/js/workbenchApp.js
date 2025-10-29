@@ -553,10 +553,7 @@ function refreshKafkaPreview() {
   const sessionSource = CURRENT.metadata?.session || registryState.sessionId || '';
   const sessionId =
     typeof sessionSource === 'string' ? sessionSource.trim() : String(sessionSource || '').trim();
-  if (!sessionId) {
-    clearKafkaPreview();
-    return { ok: false, reason: 'missing-session' };
-  }
+  const hasSessionId = Boolean(sessionId);
 
   let instance;
   try {
@@ -576,8 +573,11 @@ function refreshKafkaPreview() {
 
   const payload = {
     instance,
-    session: sessionId,
   };
+
+  if (hasSessionId) {
+    payload.session = sessionId;
+  }
 
   const kafkaOptions = {};
   const topicValue =
@@ -634,26 +634,24 @@ function refreshKafkaPreview() {
 function buildPayloadForTransport(previewPayload) {
   const previewIsObject = previewPayload !== null && typeof previewPayload === 'object';
 
-  if (!isKafkaConsumer && !previewIsObject) {
+  if (!previewIsObject) {
     return {};
   }
 
-  let payload = previewIsObject ? { ...previewPayload } : {};
-
-  const previewSchemaMetadata =
-    previewIsObject &&
-    previewPayload &&
-    typeof previewPayload.schema_metadata === 'object' &&
-    previewPayload.schema_metadata !== null &&
-    !Array.isArray(previewPayload.schema_metadata)
-      ? previewPayload.schema_metadata
-      : null;
-
   if (isKafkaConsumer) {
+    let payload = { ...previewPayload };
+
+    const previewSchemaMetadata =
+      previewPayload &&
+      typeof previewPayload.schema_metadata === 'object' &&
+      previewPayload.schema_metadata !== null &&
+      !Array.isArray(previewPayload.schema_metadata)
+        ? previewPayload.schema_metadata
+        : null;
+
     const previewHasEnvelope =
-      previewIsObject &&
-      (Object.prototype.hasOwnProperty.call(previewPayload, 'subject') ||
-        Object.prototype.hasOwnProperty.call(previewPayload, 'instance'));
+      Object.prototype.hasOwnProperty.call(previewPayload, 'subject') ||
+      Object.prototype.hasOwnProperty.call(previewPayload, 'instance');
 
     if (!previewHasEnvelope) {
       payload = {};
@@ -890,29 +888,273 @@ function buildPayloadForTransport(previewPayload) {
     } else {
       delete payload.session;
     }
+    if (CURRENT && typeof CURRENT.kind === 'string' && CURRENT.kind) {
+      payload.kind = CURRENT.kind;
+    }
+    if (CURRENT?.flattened_schema && typeof CURRENT.flattened_schema === 'object') {
+      payload.flattened_schema = CURRENT.flattened_schema;
+    }
+    if (CURRENT?.dummy_envelope && typeof CURRENT.dummy_envelope === 'object') {
+      payload.dummy_envelope = { ...CURRENT.dummy_envelope };
+    }
+    if (CURRENT?.metadata && typeof CURRENT.metadata === 'object') {
+      const clonedMetadata = { ...CURRENT.metadata };
+      if (Object.keys(clonedMetadata).length > 0) {
+        payload.schema_metadata = clonedMetadata;
+      }
+    }
+
+    const kafkaHeaderProps = getKafkaHeaderAppProperties();
+
+    if (kafkaHeaderProps && typeof kafkaHeaderProps === 'object') {
+      const cloned = cloneAppProperties(kafkaHeaderProps);
+      if (hasAppPropertiesContent(cloned)) {
+        payload.app_properties = cloned;
+      }
+    }
+
+    return payload;
   }
 
-  if (CURRENT && typeof CURRENT.kind === 'string' && CURRENT.kind) {
-    payload.kind = CURRENT.kind;
+  const payload = {};
+
+  if (Object.prototype.hasOwnProperty.call(previewPayload, 'instance')) {
+    payload.instance = cloneConsumerPreviewValue(previewPayload.instance);
+  } else {
+    payload.instance = cloneConsumerPreviewValue(previewPayload);
   }
-  if (CURRENT?.flattened_schema && typeof CURRENT.flattened_schema === 'object') {
-    payload.flattened_schema = CURRENT.flattened_schema;
+
+  const skippedKeys = new Set([
+    'instance',
+    'kafka',
+    'schema_metadata',
+    'schemaMetadata',
+    'kind',
+    'flattened_schema',
+    'flattenedSchema',
+    'dummy_envelope',
+    'dummyEnvelope',
+    'metadata',
+    'transport',
+    'session',
+  ]);
+  Object.keys(previewPayload).forEach((key) => {
+    if (skippedKeys.has(key)) {
+      return;
+    }
+    if (!Object.prototype.hasOwnProperty.call(payload, key)) {
+      payload[key] = previewPayload[key];
+    }
+  });
+
+  const metadata = CURRENT && typeof CURRENT.metadata === 'object' ? CURRENT.metadata : null;
+  const previewSchemaMetadata =
+    typeof previewPayload.schema_metadata === 'object' &&
+    previewPayload.schema_metadata !== null &&
+    !Array.isArray(previewPayload.schema_metadata)
+      ? previewPayload.schema_metadata
+      : null;
+
+  const schemaId = resolveSchemaIdFromSources(
+    previewSchemaMetadata,
+    metadata,
+    previewPayload,
+    CURRENT
+  );
+  if (schemaId !== null) {
+    payload.schema_id = schemaId;
   }
-  if (CURRENT?.dummy_envelope && typeof CURRENT.dummy_envelope === 'object') {
-    payload.dummy_envelope = { ...CURRENT.dummy_envelope };
+
+  const existingKafka =
+    typeof previewPayload.kafka === 'object' && previewPayload.kafka !== null
+      ? { ...previewPayload.kafka }
+      : {};
+
+  const kafkaOptions = {};
+
+  const topicValue =
+    kafkaTopicInput && typeof kafkaTopicInput.value === 'string'
+      ? kafkaTopicInput.value.trim()
+      : '';
+  if (topicValue) {
+      kafkaOptions.topic = topicValue;
   }
-  if (CURRENT?.metadata && typeof CURRENT.metadata === 'object') {
-    const clonedMetadata = { ...CURRENT.metadata };
-    if (Object.keys(clonedMetadata).length > 0) {
-      payload.schema_metadata = clonedMetadata;
+
+  const partitionValueRaw =
+    kafkaPartitionInput && typeof kafkaPartitionInput.value === 'string'
+      ? kafkaPartitionInput.value.trim()
+      : '';
+  let partitionFromInput = null;
+  if (partitionValueRaw !== '') {
+    const parsedPartition = normalisePartitionCount(partitionValueRaw);
+    if (parsedPartition !== null) {
+      partitionFromInput = parsedPartition;
     }
   }
+
+  const keyValue =
+    kafkaKeyInput && typeof kafkaKeyInput.value === 'string' ? kafkaKeyInput.value.trim() : '';
+  if (keyValue) {
+      kafkaOptions.key = keyValue;
+  }
+
+  const metadataTransport =
+    metadata && typeof metadata.transport === 'object' ? metadata.transport : null;
+  const schemaMetadataTransport =
+    previewSchemaMetadata && typeof previewSchemaMetadata.transport === 'object'
+      ? previewSchemaMetadata.transport
+      : null;
+  const previewTransport =
+    typeof previewPayload.transport === 'object' && previewPayload.transport !== null
+      ? previewPayload.transport
+      : null;
+
+  const coerceKafkaText = (value) => {
+    if (value === null || value === undefined) {
+      return null;
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      return trimmed ? trimmed : null;
+    }
+    if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
+      return String(value);
+    }
+    try {
+      const text = String(value);
+      const trimmed = text.trim();
+      return trimmed ? trimmed : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const coerceKafkaPartition = (value) => {
+    if (value === null || value === undefined) {
+      return null;
+    }
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      const integer = Math.trunc(value);
+      return integer >= 0 ? integer : null;
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed) {
+        return null;
+      }
+      if (!/^\d+$/.test(trimmed)) {
+        return null;
+      }
+      const numeric = Number.parseInt(trimmed, 10);
+      return Number.isInteger(numeric) && numeric >= 0 ? numeric : null;
+    }
+    return null;
+  };
+
+  const resolveTopic = () => {
+    const candidates = [
+      topicValue,
+      kafkaOptions.topic,
+      existingKafka.topic,
+      previewTransport && previewTransport.topic,
+      schemaMetadataTransport && schemaMetadataTransport.topic,
+      metadata && metadata.topic,
+      metadataTransport && metadataTransport.topic,
+      existingKafka.topicName,
+      previewPayload.topic,
+    ];
+    for (const candidate of candidates) {
+      const text = coerceKafkaText(candidate);
+      if (text) {
+        return text;
+      }
+    }
+    return null;
+  };
+
+  const resolveTopicId = () => {
+    const candidates = [
+      getSelectedKafkaTopicId(),
+      existingKafka.topic_id,
+      existingKafka.topicId,
+      previewTransport && (previewTransport.topic_id ?? previewTransport.topicId),
+      schemaMetadataTransport &&
+        (schemaMetadataTransport.topic_id ?? schemaMetadataTransport.topicId),
+      metadataTransport && (metadataTransport.topic_id ?? metadataTransport.topicId),
+      metadata && (metadata.topic_id ?? metadata.topicId),
+      previewPayload.topic_id ?? previewPayload.topicId,
+    ];
+    for (const candidate of candidates) {
+      const normalized = normalizeTopicIdValue(candidate);
+      if (normalized !== null) {
+        return normalized;
+      }
+    }
+    return null;
+  };
+
+  const resolvePartition = () => {
+    const candidates = [
+      partitionFromInput,
+      existingKafka.partition,
+      previewTransport && previewTransport.partition,
+      schemaMetadataTransport && schemaMetadataTransport.partition,
+      metadata && metadata.partition,
+      metadataTransport && metadataTransport.partition,
+      previewPayload.partition,
+    ];
+    for (const candidate of candidates) {
+      const resolved = coerceKafkaPartition(candidate);
+      if (resolved !== null) {
+        return resolved;
+      }
+    }
+    return null;
+  };
+
+  const resolveKey = () => {
+    const candidates = [
+      keyValue,
+      existingKafka.key,
+      previewTransport && previewTransport.key,
+      schemaMetadataTransport && schemaMetadataTransport.key,
+      metadata && metadata.key,
+      metadataTransport && metadataTransport.key,
+      previewPayload.key,
+    ];
+    for (const candidate of candidates) {
+      const text = coerceKafkaText(candidate);
+      if (text) {
+        return text;
+      }
+    }
+    return null;
+  };
+
+  const resolvedTopic = resolveTopic();
+  if (resolvedTopic) {
+    payload.topic = resolvedTopic;
+  }
+
+  const resolvedTopicId = resolveTopicId();
+  if (resolvedTopicId !== null) {
+    payload.topic_id = resolvedTopicId;
+  }
+
+  const resolvedPartition = resolvePartition();
+  payload.partition = resolvedPartition !== null ? resolvedPartition : 0;
+
+  const resolvedKey = resolveKey();
+  if (resolvedKey !== null) {
+    payload.key = resolvedKey;
+  }
+
   const kafkaHeaderProps = getKafkaHeaderAppProperties();
 
   if (kafkaHeaderProps && typeof kafkaHeaderProps === 'object') {
     const cloned = cloneAppProperties(kafkaHeaderProps);
     if (hasAppPropertiesContent(cloned)) {
-      payload.app_properties = cloned;
+      payload.headers = cloned;
     }
   }
 
@@ -9617,9 +9859,6 @@ function ensureSendPayloadFromPreview(previewResult) {
 
   if (!previewResult.ok) {
     switch (previewResult.reason) {
-      case 'missing-session':
-        setStatus('Connect to the Schema Registry before sending.', 'err');
-        return { ok: false };
       case 'invalid-partition':
         setStatus(
           previewResult.message || 'Kafka partition must be a non-negative integer.',
@@ -9672,8 +9911,16 @@ function ensureSendPayloadFromPreview(previewResult) {
   }
 
   if (isKafkaProducer) {
-    const topicValue =
-      payload.kafka && typeof payload.kafka.topic === 'string' ? payload.kafka.topic.trim() : '';
+    const topicValueCandidate = (() => {
+      if (typeof payload.topic === 'string') {
+        return payload.topic.trim();
+      }
+      if (payload.kafka && typeof payload.kafka.topic === 'string') {
+        return payload.kafka.topic.trim();
+      }
+      return '';
+    })();
+    const topicValue = topicValueCandidate || '';
     if (!topicValue) {
       setStatus('Select or enter a Kafka topic before sending.', 'err');
       if (kafkaTopicInput) {
@@ -9691,35 +9938,55 @@ function extractKafkaMetadataFromPayload(previewPayload) {
     return null;
   }
 
-  const kafkaSection =
-    previewPayload.kafka && typeof previewPayload.kafka === 'object' ? previewPayload.kafka : null;
-
-  if (!kafkaSection) {
-    return null;
-  }
-
   const metadata = {
     hasTopic: false,
     hasKey: false,
     hasPartition: false,
+    hasTopicId: false,
   };
 
-  if (Object.prototype.hasOwnProperty.call(kafkaSection, 'topic')) {
+  if (Object.prototype.hasOwnProperty.call(previewPayload, 'topic')) {
     metadata.hasTopic = true;
-    metadata.topic = kafkaSection.topic;
+    metadata.topic = previewPayload.topic;
+  } else if (
+    previewPayload.kafka &&
+    typeof previewPayload.kafka === 'object' &&
+    Object.prototype.hasOwnProperty.call(previewPayload.kafka, 'topic')
+  ) {
+    metadata.hasTopic = true;
+    metadata.topic = previewPayload.kafka.topic;
   }
 
-  if (Object.prototype.hasOwnProperty.call(kafkaSection, 'key')) {
+  if (Object.prototype.hasOwnProperty.call(previewPayload, 'topic_id')) {
+    metadata.hasTopicId = true;
+    metadata.topic_id = previewPayload.topic_id;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(previewPayload, 'key')) {
     metadata.hasKey = true;
-    metadata.key = kafkaSection.key;
+    metadata.key = previewPayload.key;
+  } else if (
+    previewPayload.kafka &&
+    typeof previewPayload.kafka === 'object' &&
+    Object.prototype.hasOwnProperty.call(previewPayload.kafka, 'key')
+  ) {
+    metadata.hasKey = true;
+    metadata.key = previewPayload.kafka.key;
   }
 
-  if (Object.prototype.hasOwnProperty.call(kafkaSection, 'partition')) {
+  if (Object.prototype.hasOwnProperty.call(previewPayload, 'partition')) {
     metadata.hasPartition = true;
-    metadata.partition = kafkaSection.partition;
+    metadata.partition = previewPayload.partition;
+  } else if (
+    previewPayload.kafka &&
+    typeof previewPayload.kafka === 'object' &&
+    Object.prototype.hasOwnProperty.call(previewPayload.kafka, 'partition')
+  ) {
+    metadata.hasPartition = true;
+    metadata.partition = previewPayload.kafka.partition;
   }
 
-  if (!metadata.hasTopic && !metadata.hasKey && !metadata.hasPartition) {
+  if (!metadata.hasTopic && !metadata.hasKey && !metadata.hasPartition && !metadata.hasTopicId) {
     return null;
   }
 
@@ -9737,31 +10004,28 @@ function applyKafkaMetadataToPayload(previewPayload, kafkaMetadata) {
     return payloadCopy;
   }
 
-  const existingKafka =
-    payloadCopy.kafka && typeof payloadCopy.kafka === 'object' ? { ...payloadCopy.kafka } : {};
-
   if (kafkaMetadata.hasTopic) {
-    existingKafka.topic = kafkaMetadata.topic;
+    payloadCopy.topic = kafkaMetadata.topic;
   } else {
-    delete existingKafka.topic;
+    delete payloadCopy.topic;
+  }
+
+  if (kafkaMetadata.hasTopicId) {
+    payloadCopy.topic_id = kafkaMetadata.topic_id;
+  } else {
+    delete payloadCopy.topic_id;
   }
 
   if (kafkaMetadata.hasKey) {
-    existingKafka.key = kafkaMetadata.key;
+    payloadCopy.key = kafkaMetadata.key;
   } else {
-    delete existingKafka.key;
+    delete payloadCopy.key;
   }
 
   if (kafkaMetadata.hasPartition) {
-    existingKafka.partition = kafkaMetadata.partition;
+    payloadCopy.partition = kafkaMetadata.partition;
   } else {
-    delete existingKafka.partition;
-  }
-
-  if (Object.keys(existingKafka).length > 0) {
-    payloadCopy.kafka = existingKafka;
-  } else {
-    delete payloadCopy.kafka;
+    delete payloadCopy.partition;
   }
 
   return payloadCopy;

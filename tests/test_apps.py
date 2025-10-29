@@ -286,21 +286,16 @@ def test_producer_send_omits_subject_identifiers(monkeypatch, client, schema_cat
 
     captured: Dict[str, Any] = {}
 
-    def fake_prepare_instance(kind, schema, instance, *, dummy_envelope=None):
-        captured["prepared"] = {
-            "kind": kind,
-            "schema": schema,
-            "instance": instance,
-            "dummy_envelope": dummy_envelope,
-        }
-        return {"validated": True}
-
     class DummyDelivery:
-        def __init__(self, transport: Dict[str, Any] | None = None) -> None:
+        def __init__(self, transport: Dict[str, Any] | None = None, *, kind: str = "") -> None:
             self.metadata = {
                 "status": "queued",
                 "transport": transport or {},
+                "kind": kind,
             }
+
+    def fake_prepare_instance(*_args, **_kwargs):  # pragma: no cover - defensive
+        pytest.fail("prepare_instance should not be invoked for minimal send payloads")
 
     def fake_deliver(
         kind,
@@ -310,6 +305,8 @@ def test_producer_send_omits_subject_identifiers(monkeypatch, client, schema_cat
         dummy_envelope=None,
         app_properties=None,
         transport_options=None,
+        payload=None,
+        payload_mimetype=None,
     ):
         captured["delivered"] = {
             "kind": kind,
@@ -318,6 +315,8 @@ def test_producer_send_omits_subject_identifiers(monkeypatch, client, schema_cat
             "dummy_envelope": dummy_envelope,
             "app_properties": app_properties,
             "transport_options": dict(transport_options or {}),
+            "payload": payload,
+            "payload_mimetype": payload_mimetype,
         }
         transport_options = captured["delivered"]["transport_options"]
         transport_payload = {
@@ -334,7 +333,7 @@ def test_producer_send_omits_subject_identifiers(monkeypatch, client, schema_cat
             for key, value in transport_payload.items()
             if value not in (None, "")
         }
-        return DummyDelivery(transport_payload)
+        return DummyDelivery(transport_payload, kind="json")
 
     monkeypatch.setattr(
         "stream_weaver.apps.kafka_producer.workflow.prepare_instance",
@@ -346,11 +345,12 @@ def test_producer_send_omits_subject_identifiers(monkeypatch, client, schema_cat
     )
 
     payload = {
-        "kind": "avro",
-        "flattened_schema": {},
-        "instance": {},
-        "session": "test-session",
-        "schema_metadata": {"schema_id": identifiers["schema_id"]},
+        "topic": identifiers["topic"],
+        "topic_id": identifiers["topic_id"],
+        "schema_id": identifiers["schema_id"],
+        "instance": {"order_id": "abc-1"},
+        "partition": "",
+        "key": "",
     }
 
     response = client.post("/kafka-producer/api/send", json=payload)
@@ -358,10 +358,18 @@ def test_producer_send_omits_subject_identifiers(monkeypatch, client, schema_cat
     assert response.status_code == 200
     response_payload = response.get_json()
     assert response_payload["status"] == "queued"
-    assert captured["prepared"]["kind"] == "avro"
-    transport_options = captured["delivered"]["transport_options"]
-    assert "subject" not in transport_options
-    assert "subject_id" not in transport_options
-    assert "subject" not in response_payload["transport"]
-    assert "subject_id" not in response_payload["transport"]
-    assert response_payload["transport"].get("session") == "test-session"
+    delivered = captured["delivered"]
+    assert delivered["kind"] is None
+    assert delivered["schema"] is None
+    assert delivered["payload"] is None
+    assert delivered["instance"] == {"order_id": "abc-1"}
+    transport_options = delivered["transport_options"]
+    assert transport_options.get("topic") == identifiers["topic"]
+    assert transport_options.get("topic_id") == identifiers["topic_id"]
+    assert transport_options.get("partition") == 0
+    assert transport_options.get("key") is None
+    assert transport_options.get("schema_id") == identifiers["schema_id"]
+    assert response_payload["transport"]["topic"] == identifiers["topic"]
+    assert response_payload["transport"]["topic_id"] == identifiers["topic_id"]
+    assert response_payload["transport"]["partition"] == 0
+    assert response_payload["validated_instance"] == {"order_id": "abc-1"}

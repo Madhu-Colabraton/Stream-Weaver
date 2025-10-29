@@ -241,12 +241,13 @@ function loadAppSandbox(options = {}) {
   installFetch(fetchImplementation);
   sandbox.__installFetchStub = installFetch;
 
-  const appSource = fs.readFileSync(
-    path.join(PROJECT_ROOT, "static", "app.js"),
-    "utf8",
-  );
+  const defaultAppPath = path.join(PROJECT_ROOT, "static", "app.js");
+  const fallbackAppPath = path.join(PROJECT_ROOT, "static", "js", "workbenchApp.js");
+  const scriptPath = fs.existsSync(defaultAppPath) ? defaultAppPath : fallbackAppPath;
+  const appSource = fs.readFileSync(scriptPath, "utf8");
   vm.createContext(sandbox);
-  vm.runInContext(appSource, sandbox, { filename: "static/app.js" });
+  const relativeName = path.relative(PROJECT_ROOT, scriptPath) || "static/app.js";
+  vm.runInContext(appSource, sandbox, { filename: relativeName });
 
   return sandbox;
 }

@@ -899,3 +899,26 @@ def test_producer_workflow_encodes_avro_with_schema_id():
     assert metadata.get("schema_id") == 27
     headers_meta = metadata.get("headers", {}).get("kafka", {})
     assert headers_meta.get("schemaId") == "27"
+
+
+def test_producer_workflow_handles_minimal_payload():
+    transport = _StubTransport()
+    kafka = _StubKafka()
+    workflow = ProducerWorkflow(transport=transport, kafka_transport=kafka)
+
+    result = workflow.deliver(
+        None,
+        None,
+        {"message": "hello"},
+        transport_options={"topic": "orders", "schema_id": 42},
+    )
+
+    assert kafka.calls, "Expected Kafka transport to be invoked"
+    kafka_call = kafka.calls[-1]
+    assert kafka_call["kwargs"].get("topic") == "orders"
+    headers = kafka_call["record"]["headers"]["kafka"]
+    assert headers.get("schemaId") == "42"
+    metadata = result.metadata or {}
+    assert metadata.get("schema_id") == 42
+    transport_meta = metadata.get("transport", {})
+    assert transport_meta.get("topic") == "orders"

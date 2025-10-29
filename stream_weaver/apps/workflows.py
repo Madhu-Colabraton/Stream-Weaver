@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import logging
 import struct
 from collections.abc import Mapping
 from copy import deepcopy
@@ -31,6 +32,9 @@ from stream_weaver.core.types import WorkflowLoadResult
 
 from .registry import extract_schema_display_name
 from .transports import KAFKA_TRANSPORT, KafkaTransport
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 def _interpret_app_properties_payload(
@@ -346,19 +350,24 @@ class ProducerWorkflow(RegistryWorkflow):
 
     def deliver(
         self,
-        kind: str,
-        schema: Dict[str, object],
-        instance: Dict[str, object],
+        kind: Optional[str],
+        schema: Optional[Dict[str, object]],
+        instance: Optional[Dict[str, object]],
         *,
         dummy_envelope: Optional[Dict[str, Any]] = None,
         app_properties: Optional[Dict[str, object]] = None,
         transport_options: Optional[Dict[str, Any]] = None,
+        payload: Any | None = None,
+        payload_mimetype: Optional[str] = None,
     ) -> DeliveryResult:
         format_hint, json_entries, avro_payload = _interpret_app_properties_payload(
             app_properties
         )
         selected_format = _determine_app_properties_format(
-            kind, format_hint, json_entries, avro_payload
+            kind or "",
+            format_hint,
+            json_entries,
+            avro_payload,
         )
 
         if selected_format == "avro" and avro_payload is not None:
@@ -382,18 +391,31 @@ class ProducerWorkflow(RegistryWorkflow):
         if avro_payload is not None:
             headers_metadata["avro"] = dict(avro_payload)
 
-        base_delivery = super().deliver(
-            kind,
-            schema,
-            instance,
-            dummy_envelope=dummy_envelope,
-        )
+        payload_bytes: bytes | None = None
+        payload_filename: Optional[str] = None
+        payload_inline = False
+        payload_metadata: Dict[str, Any] = {}
+        payload_mimetype_value = payload_mimetype
 
-        payload_bytes = base_delivery.payload
-        payload_mimetype = base_delivery.mimetype
-        payload_filename = base_delivery.filename
-        payload_inline = base_delivery.inline
-        payload_metadata = dict(base_delivery.metadata or {})
+        schema_kind = kind.lower() if isinstance(kind, str) else None
+
+        base_delivery: DeliveryResult | None = None
+        if (
+            kind is not None
+            and schema is not None
+            and isinstance(instance, Mapping)
+        ):
+            base_delivery = super().deliver(
+                kind,
+                schema,
+                instance,
+                dummy_envelope=dummy_envelope,
+            )
+            payload_bytes = base_delivery.payload
+            payload_mimetype_value = base_delivery.mimetype
+            payload_filename = base_delivery.filename
+            payload_inline = base_delivery.inline
+            payload_metadata = dict(base_delivery.metadata or {})
 
         options = dict(transport_options or {})
         schema_metadata_raw = options.pop("schema_metadata", None)
@@ -402,6 +424,7 @@ class ProducerWorkflow(RegistryWorkflow):
             if isinstance(schema_metadata_raw, Mapping)
             else None
         )
+        schema_id_option = options.pop("schema_id", None)
         producer_properties_raw = options.pop("producer_properties", None)
         session_id = options.get("session_id")
         subject = options.get("subject")
@@ -412,20 +435,87 @@ class ProducerWorkflow(RegistryWorkflow):
         key = options.get("key")
 
         schema_id = _extract_schema_id(schema_metadata, payload_metadata)
+        if schema_id is None:
+            schema_id = _coerce_schema_id(schema_id_option)
 
-        if kind.lower() == "avro" and schema_id is not None:
+        if schema_metadata is not None:
+            type_hint = schema_metadata.get("schema_type") or schema_metadata.get("schemaType")
+            if isinstance(type_hint, str) and not schema_kind:
+                schema_kind = type_hint.lower()
+
+        schema_entry = None
+        if schema_id is not None:
             try:
-                payload_bytes = _encode_avro_with_schema_id(schema, instance, schema_id)
-                payload_mimetype = "application/octet-stream"
+                schema_entry = SchemasDictionary.get_schema_metadata(schema_id)
+            except KeyError:
+                schema_entry = None
+            else:
+                if not schema_kind and isinstance(schema_entry.schema_type, str):
+                    schema_kind = schema_entry.schema_type.lower()
+                if schema_metadata is None:
+                    schema_metadata = {}
+                schema_metadata.setdefault("schema_id", schema_entry.schema_id)
+                schema_metadata.setdefault("schema_type", schema_entry.schema_type)
+                schema_metadata.setdefault("version", schema_entry.version)
+                schema_metadata.setdefault("name", schema_entry.schema_name)
+
+        if payload_bytes is None:
+            if payload is not None:
+                if isinstance(payload, (bytes, bytearray, memoryview)):
+                    payload_bytes = bytes(payload)
+                    payload_mimetype_value = payload_mimetype_value or "application/octet-stream"
+                elif isinstance(payload, str):
+                    payload_bytes = payload.encode("utf-8")
+                    payload_mimetype_value = payload_mimetype_value or "text/plain"
+                else:
+                    payload_bytes = json.dumps(
+                        payload, ensure_ascii=False, separators=(",", ":")
+                    ).encode("utf-8")
+                    payload_mimetype_value = payload_mimetype_value or "application/json"
+            elif isinstance(instance, Mapping):
+                payload_bytes = json.dumps(
+                    instance, ensure_ascii=False, separators=(",", ":")
+                ).encode("utf-8")
+                payload_mimetype_value = payload_mimetype_value or "application/json"
+            else:
+                payload_bytes = b""
+                payload_mimetype_value = payload_mimetype_value or "application/octet-stream"
+
+        if (
+            schema_kind == "avro"
+            and schema_id is not None
+            and isinstance(instance, Mapping)
+            and payload is None
+        ):
+            try:
+                schema_for_encode: Mapping[str, Any]
+                if schema is not None:
+                    schema_for_encode = schema
+                else:
+                    if schema_entry is None:
+                        schema_text = SchemasDictionary.get_schema(schema_id)
+                        schema_for_encode = json.loads(schema_text)
+                    else:
+                        schema_text = SchemasDictionary.get_schema(schema_entry.schema_id)
+                        schema_for_encode = json.loads(schema_text)
+                payload_bytes = _encode_avro_with_schema_id(
+                    schema_for_encode, instance, schema_id
+                )
+                payload_mimetype_value = "application/octet-stream"
                 payload_metadata.setdefault("schema_id", schema_id)
             except Exception as exc:  # pragma: no cover - defensive
                 raise SchemaProcessingError(
                     f"Failed to encode Avro payload using schema ID {schema_id}: {exc}"
                 ) from exc
 
+        if payload_bytes is None:
+            payload_bytes = b""
+            payload_mimetype_value = payload_mimetype_value or "application/octet-stream"
+
         if schema_id is not None:
             kafka_headers = dict(kafka_headers)
             kafka_headers.setdefault("schemaId", str(schema_id))
+            payload_metadata.setdefault("schema_id", schema_id)
 
         producer_properties: Mapping[str, Any] | None = None
         if isinstance(producer_properties_raw, Mapping):
@@ -436,11 +526,11 @@ class ProducerWorkflow(RegistryWorkflow):
             }
 
         record = {
-            "kind": kind,
-            "schema": schema,
+            "kind": schema_kind or kind,
+            "schema": schema if schema is not None else schema_metadata,
             "instance": instance,
             "payload": payload_bytes,
-            "mimetype": payload_mimetype,
+            "mimetype": payload_mimetype_value,
             "headers": {"kafka": kafka_headers},
             "transport": {
                 "session": session_id,
@@ -456,19 +546,33 @@ class ProducerWorkflow(RegistryWorkflow):
         client_properties = producer_properties
 
         kafka_ack = None
-        if self.kafka_transport is not None:
+        base_transport = self.transport
+        kafka_transport = self.kafka_transport
+
+        if (
+            base_transport is not None
+            and base_transport is not kafka_transport
+            and hasattr(base_transport, "send")
+        ):
             try:
-                kafka_ack = self.kafka_transport.send(
+                base_transport.send(record)
+            except Exception as exc:  # pragma: no cover - defensive
+                LOGGER.warning(
+                    "Primary transport failed to send record: %s", exc, exc_info=True
+                )
+
+        if kafka_transport is not None:
+            try:
+                kafka_ack = kafka_transport.send(
                     record,
                     client_properties=client_properties,
                     topic=topic,
                     topic_id=topic_id,
                     partition=partition,
                     key=key,
-                    subject=subject,
                     session_id=session_id,
                     payload=payload_bytes,
-                    mimetype=payload_mimetype,
+                    mimetype=payload_mimetype_value,
                 )
             except Exception as exc:  # pragma: no cover - defensive
                 LOGGER.warning(
@@ -483,6 +587,7 @@ class ProducerWorkflow(RegistryWorkflow):
             "session": session_id,
             "subject": subject,
             "topic": topic,
+            "topic_id": topic_id,
             "partition": partition,
             "key": key,
         }
@@ -492,11 +597,14 @@ class ProducerWorkflow(RegistryWorkflow):
             if value not in (None, "")
         }
 
+        if schema_kind and "kind" not in payload_metadata:
+            payload_metadata["kind"] = schema_kind
+
         status_value = payload_metadata.get("status") or "queued"
 
         return DeliveryResult(
             payload=payload_bytes,
-            mimetype=payload_mimetype,
+            mimetype=payload_mimetype_value,
             filename=payload_filename,
             inline=payload_inline,
             metadata={

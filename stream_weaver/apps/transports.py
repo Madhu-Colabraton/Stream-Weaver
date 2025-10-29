@@ -20,7 +20,10 @@ from typing import (
     Tuple,
 )
 
-from confluent_kafka import Producer as ConfluentProducer
+try:  # pragma: no cover - optional dependency
+    from confluent_kafka import Producer as ConfluentProducer  # type: ignore
+except (ImportError, SyntaxError):  # pragma: no cover - optional dependency
+    ConfluentProducer = None  # type: ignore[assignment]
 
 from stream_weaver.core.sw_server_core import (
     TopicsDictionary,
@@ -29,8 +32,8 @@ from stream_weaver.core.sw_server_core import (
 
 LOGGER = logging.getLogger(__name__)
 
-_KAFKA_PYTHON_UNAVAILABLE_MESSAGE = (
-    "Kafka transport disabled: no producer backend available."
+_CONFLUENT_UNAVAILABLE_MESSAGE = (
+    "Kafka transport disabled: confluent-kafka producer unavailable."
 )
 
 
@@ -228,7 +231,8 @@ class KafkaTransport:
 
         try:  # pragma: no cover - import guarded for optional dependency
             from confluent_kafka import Producer as ConfluentProducer  # type: ignore
-        except ImportError:
+        except (ImportError, SyntaxError):
+            self._load_error = _CONFLUENT_UNAVAILABLE_MESSAGE
             LOGGER.debug(
                 "confluent-kafka is unavailable; skipping eager producer initialisation"
             )
@@ -367,50 +371,28 @@ class KafkaTransport:
         if self._producer_factory is not None:
             return self._producer_factory
 
-        kafka_error: BaseException | None = None
         try:  # pragma: no cover - optional dependency
-            from kafka import KafkaProducer as KafkaPythonProducer  # type: ignore
-
-            def factory(config: Mapping[str, Any]) -> Any:
-                self._backend_name = "kafka-python"
-                kwargs = self._translate_for_kafka_python(config)
-                return KafkaPythonProducer(**kwargs)
-
-            self._producer_factory = factory
-            return factory
-        except SyntaxError as exc:  # pragma: no cover - optional dependency
-            self._load_error = _KAFKA_PYTHON_UNAVAILABLE_MESSAGE
+            from confluent_kafka import Producer as ConfluentProducer  # type: ignore
+        except (ImportError, SyntaxError) as exc:
+            self._load_error = _CONFLUENT_UNAVAILABLE_MESSAGE
             LOGGER.info(
-                "Kafka transport disabled: no producer backend available (%s)",
+                "Kafka transport disabled: confluent-kafka producer unavailable (%s)",
                 exc.__class__.__name__,
             )
             return None
-        except ImportError as exc:  # pragma: no cover - optional dependency
-            kafka_error = exc
 
-        try:  # pragma: no cover - import guarded for optional dependency
-            from confluent_kafka import Producer as ConfluentProducer  # type: ignore
+        def factory(config: Mapping[str, Any]) -> Any:
+            self._backend_name = "confluent-kafka"
+            return ConfluentProducer(dict(config))
 
-            def factory(config: Mapping[str, Any]) -> Any:
-                self._backend_name = "confluent-kafka"
-                return ConfluentProducer(dict(config))
-
-            self._producer_factory = factory
-            return factory
-        except (
-            ImportError,
-            SyntaxError,
-        ) as exc:  # pragma: no cover - optional dependency
-            failure = exc if kafka_error is None else kafka_error
-            self._load_error = _KAFKA_PYTHON_UNAVAILABLE_MESSAGE
-            LOGGER.info(
-                "Kafka transport disabled: no producer backend available (%s)",
-                failure.__class__.__name__,
-            )
-            return None
+        self._producer_factory = factory
+        return factory
 
     @staticmethod
     def _create_default_producer(config: Mapping[str, Any]) -> Any:
+        if ConfluentProducer is None:  # pragma: no cover - optional dependency
+            from confluent_kafka import Producer as ConfluentProducer  # type: ignore
+
         return ConfluentProducer(dict(config))
 
     # ------------------------------------------------------------------
@@ -425,7 +407,6 @@ class KafkaTransport:
         topic_id: Any = None,
         partition: Any = None,
         key: Any = None,
-        subject: Optional[str] = None,
         session_id: Optional[str] = None,
         payload: bytes | bytearray | memoryview | str | None = None,
         mimetype: Optional[str] = None,
