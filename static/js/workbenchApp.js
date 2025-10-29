@@ -680,7 +680,7 @@ function buildPayloadForTransport(previewPayload) {
         ? kafkaTopicInput.value.trim()
         : '';
     if (topicValue) {
-      kafkaOptions.topic = topicValue;
+    kafkaOptions.topic = topicValue;
     }
 
     const partitionValueRaw =
@@ -698,7 +698,7 @@ function buildPayloadForTransport(previewPayload) {
     const keyValue =
       kafkaKeyInput && typeof kafkaKeyInput.value === 'string' ? kafkaKeyInput.value.trim() : '';
     if (keyValue) {
-      kafkaOptions.key = keyValue;
+    kafkaOptions.key = keyValue;
     }
 
     const metadataTransport =
