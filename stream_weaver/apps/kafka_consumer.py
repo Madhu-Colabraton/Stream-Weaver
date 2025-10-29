@@ -1700,11 +1700,16 @@ def index():
 
     endpoints = {
         "topics": safe_url("kafka_producer.list_topics_catalogue"),
+        "topic_details": safe_url("kafka_producer.topic_details", topic_id=0),
         "send": safe_url("kafka_producer.api_send"),
         "subscribe": safe_url("kafka_consumer.api_subscribe"),
         "unsubscribe": safe_url("kafka_consumer.api_unsubscribe"),
         "next": safe_url("kafka_consumer.api_next"),
     }
+
+    topic_details_endpoint = endpoints["topic_details"]
+    if topic_details_endpoint.endswith("/0"):
+        endpoints["topic_details"] = topic_details_endpoint[:-2] + "/__TOPIC__"
 
     return render_template(
         "apps/kafka_consumer.html",

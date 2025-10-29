@@ -20,6 +20,7 @@ from stream_weaver.core.sw_server_core import (
 from .json_utils import json_safe_data
 from .registry_serializers import (
     serialise_schema_metadata,
+    serialise_subjects_for_topic,
     serialise_topic_entries,
 )
 from .utils import convert_app_properties_payload
@@ -230,6 +231,9 @@ def index():
     )
     if schema_endpoint.endswith("/0"):
         schema_endpoint = schema_endpoint[:-2]
+    topic_details_endpoint = url_for("kafka_producer.topic_details", topic_id=0)
+    if topic_details_endpoint.endswith("/0"):
+        topic_details_endpoint = topic_details_endpoint[:-2] + "/__TOPIC__"
     subject_schemas_endpoint = url_for(
         "kafka_registry_schema_viewer.list_subject_schemas", subject_id=0
     )
@@ -242,6 +246,7 @@ def index():
         "subjects": url_for("kafka_registry_schema_viewer.list_subjects"),
         "subject_schemas": subject_schemas_endpoint,
         "topics": url_for("kafka_producer.list_topics_catalogue"),
+        "topic_details": topic_details_endpoint,
         "send": url_for("kafka_producer.api_send"),
         "schema": schema_endpoint,
     }
@@ -265,6 +270,23 @@ def list_topics_catalogue():
     payload = {
         "generated_at": timestamp,
         "topics": topics,
+    }
+
+    return jsonify(payload)
+
+
+@kafka_producer.get("/api/topics/<int:topic_id>")
+def topic_details(topic_id: int):
+    try:
+        topic_entry = TopicsDictionary.get_topic(topic_id)
+    except KeyError:
+        return jsonify(error="Unknown Kafka topic."), 404
+
+    payload = {
+        "topic_id": topic_entry.id,
+        "topic_name": topic_entry.topic_name,
+        "partitions_count": topic_entry.partitions_count,
+        "subjects": serialise_subjects_for_topic(topic_entry.id),
     }
 
     return jsonify(payload)
