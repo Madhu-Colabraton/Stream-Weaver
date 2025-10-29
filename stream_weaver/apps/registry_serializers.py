@@ -40,7 +40,7 @@ def serialise_schema_metadata(schema: SchemasDictionary) -> Dict[str, Any]:
     return {
         "schema_id": schema.schema_id,
         "schema_display_name": (
-            f"{schema.schema_name}-v{schema.version}-{schema.schema_type}"
+            f"{schema.schema_name}({schema.schema_id}-v{schema.version}-{schema.schema_type})"
         ),
     }
 
