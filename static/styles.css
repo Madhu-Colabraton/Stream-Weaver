@@ -189,7 +189,7 @@ select {
   white-space: nowrap;
 }
 
-#registrySubjectCache,
+.subject-pane__subject,
 .subject-pane__schema {
   display: flex;
   align-items: center;

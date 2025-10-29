@@ -87,7 +87,7 @@
       <div class="leftcluster subject-pane">
         <div class="subject-pane__controls">
           <span class="bar-label subject-pane__label">Schema Registry:&nbsp;&nbsp;&nbsp;&nbsp;Subjects</span>
-          <div id="registrySubjectCache" class="subject-cache">
+          <div id="registrySubjectList" class="subject-pane__subject">
             <label for="registrySubject" class="visually-hidden">Subject</label>
             <select id="registrySubject" aria-live="polite" disabled>
               <option value="" selected disabled>Connect to list subjects…</option>
@@ -103,6 +103,7 @@
             </select>
           </div>
           <div class="subject-pane__schema">
+            <span class="bar-label">Schemas</span>
             <label for="registrySchema" class="visually-hidden">Schema</label>
             <select id="registrySchema" disabled>
               <option value="" selected disabled>Select schema…</option>

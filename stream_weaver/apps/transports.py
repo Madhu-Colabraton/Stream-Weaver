@@ -65,7 +65,6 @@ class KafkaTransport:
         self._env = env or os.environ
         self._producer_factory = producer_factory or self._create_default_producer
         self._delivery_timeout = max(0.5, float(delivery_timeout))
-        self._producer_cache: Dict[Tuple[Tuple[str, str], ...], Any] = {}
         self._producer_lock = threading.RLock()
         self._backend_name: Optional[str] = "confluent-kafka"
         self._load_error: Optional[str] = None
@@ -247,7 +246,6 @@ class KafkaTransport:
 
         self._backend_name = "confluent-kafka"
         self._startup_producer = producer
-        self._producer_cache[config_key] = producer
 
     @staticmethod
     def _parse_jaas_credentials(text: str) -> Tuple[Optional[str], Optional[str]]:
@@ -337,10 +335,6 @@ class KafkaTransport:
             if self._startup_config_key == key and self._startup_producer is not None:
                 return self._startup_producer
 
-            producer = self._producer_cache.get(key)
-            if producer is not None:
-                return producer
-
             if self._producer_factory is None:
                 self._producer_factory = self._create_default_producer
 
@@ -355,7 +349,6 @@ class KafkaTransport:
                 LOGGER.debug("Kafka producer factory failed", exc_info=True)
                 raise RuntimeError(message) from exc
 
-            self._producer_cache[key] = producer
             return producer
 
     def ensure_startup_producer(self) -> None:
