@@ -553,10 +553,7 @@ function refreshKafkaPreview() {
   const sessionSource = CURRENT.metadata?.session || registryState.sessionId || '';
   const sessionId =
     typeof sessionSource === 'string' ? sessionSource.trim() : String(sessionSource || '').trim();
-  if (!sessionId) {
-    clearKafkaPreview();
-    return { ok: false, reason: 'missing-session' };
-  }
+  const hasSessionId = Boolean(sessionId);
 
   let instance;
   try {
@@ -576,8 +573,11 @@ function refreshKafkaPreview() {
 
   const payload = {
     instance,
-    session: sessionId,
   };
+
+  if (hasSessionId) {
+    payload.session = sessionId;
+  }
 
   const kafkaOptions = {};
   const topicValue =
@@ -9617,9 +9617,6 @@ function ensureSendPayloadFromPreview(previewResult) {
 
   if (!previewResult.ok) {
     switch (previewResult.reason) {
-      case 'missing-session':
-        setStatus('Connect to the Schema Registry before sending.', 'err');
-        return { ok: false };
       case 'invalid-partition':
         setStatus(
           previewResult.message || 'Kafka partition must be a non-negative integer.',
