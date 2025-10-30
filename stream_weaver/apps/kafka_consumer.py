@@ -183,6 +183,7 @@ class SubscriptionState:
     subscription_id: str
     topic: str
     topic_id: Optional[int] = None
+    subject: Optional[str] = None
     schema_id: Optional[int] = None
     partition: Optional[int] = None
     key: Optional[str] = None
@@ -983,12 +984,30 @@ def _initialise_consumer_assignment(
 def _build_schema_payload(subscription: SubscriptionState) -> Dict[str, Any]:
     """Create the payload that describes the active schema for a subscription."""
 
+    if isinstance(subscription.fields, (list, tuple)):
+        fields: List[Any] = list(subscription.fields)
+    elif subscription.fields is None:
+        fields = []
+    else:  # pragma: no cover - defensive fallback
+        fields = []
+
+    if isinstance(subscription.flattened_schema, Mapping):
+        flattened_schema = dict(subscription.flattened_schema)
+    else:
+        flattened_schema = {}
+
+    metadata = (
+        dict(subscription.metadata)
+        if isinstance(subscription.metadata, Mapping)
+        else {}
+    )
+
     return {
         "kind": subscription.kind,
-        "fields": subscription.fields,
-        "flattened_schema": subscription.flattened_schema,
+        "fields": fields,
+        "flattened_schema": flattened_schema,
         "ast": subscription.ast,
-        "metadata": subscription.metadata,
+        "metadata": metadata,
     }
 
 
@@ -1813,55 +1832,64 @@ def api_subscribe():
     key_text = key_value.strip() if isinstance(key_value, str) else None
     key_text = key_text or None
 
+    schema_id: Optional[int]
+    schema_entry = None
+    schema_text: Optional[str] = None
+    load_result: Any | None = None
+    enriched_metadata: Dict[str, Any] = {}
+
     schema_id_value = payload.get("schema_id") or payload.get("schemaId")
+    if isinstance(schema_id_value, str):
+        schema_id_value = schema_id_value.strip()
+
     if schema_id_value in (None, ""):
-        return jsonify(error="Provide a schema_id to subscribe."), 400
+        schema_id = None
+    else:
+        try:
+            schema_id = int(schema_id_value)
+        except (TypeError, ValueError):
+            return jsonify(error="schema_id must be a positive integer."), 400
 
-    try:
-        schema_id = int(schema_id_value)
-    except (TypeError, ValueError):
-        return jsonify(error="schema_id must be a positive integer."), 400
+        try:
+            schema_entry = SchemasDictionary.get_schema_metadata(schema_id)
+        except KeyError:
+            return jsonify(error="Unknown schema identifier."), 404
 
-    try:
-        schema_entry = SchemasDictionary.get_schema_metadata(schema_id)
-    except KeyError:
-        return jsonify(error="Unknown schema identifier."), 404
+        try:
+            schema_text = SchemasDictionary.get_schema(schema_entry.schema_id)
+        except Exception as exc:  # pragma: no cover - IO failure
+            return jsonify(error=str(exc)), 502
 
-    try:
-        schema_text = SchemasDictionary.get_schema(schema_entry.schema_id)
-    except Exception as exc:  # pragma: no cover - IO failure
-        return jsonify(error=str(exc)), 502
+        if schema_entry is None or schema_text is None:
+            return jsonify(error="Unable to resolve schema metadata."), 409
 
-    if schema_entry is None or schema_text is None:
-        return jsonify(error="Unable to resolve schema metadata."), 409
+        schema_metadata = {
+            "schema_id": schema_entry.schema_id,
+            "version": schema_entry.version,
+            "schema_type": schema_entry.schema_type,
+            "topic": topic,
+            "topic_id": topic_id,
+        }
 
-    schema_metadata = {
-        "schema_id": schema_entry.schema_id,
-        "version": schema_entry.version,
-        "schema_type": schema_entry.schema_type,
-        "topic": topic,
-        "topic_id": topic_id,
-    }
+        schema_name = schema_entry.schema_name or extract_schema_display_name(
+            schema_text, schema_entry.schema_type
+        )
+        if schema_name:
+            schema_metadata["name"] = schema_name
 
-    schema_name = schema_entry.schema_name or extract_schema_display_name(
-        schema_text, schema_entry.schema_type
-    )
-    if schema_name:
-        schema_metadata["name"] = schema_name
+        inline_source = SchemaSource(inline=schema_text, metadata=schema_metadata)
 
-    inline_source = SchemaSource(inline=schema_text, metadata=schema_metadata)
+        try:
+            load_result = workflow.load(inline_source)
+        except FetchError as exc:
+            return jsonify(error=str(exc)), 404
+        except SchemaProcessingError as exc:
+            return jsonify(error=str(exc)), 400
+        except FieldValidationError as exc:
+            return jsonify(error=str(exc)), 400
 
-    try:
-        load_result = workflow.load(inline_source)
-    except FetchError as exc:
-        return jsonify(error=str(exc)), 404
-    except SchemaProcessingError as exc:
-        return jsonify(error=str(exc)), 400
-    except FieldValidationError as exc:
-        return jsonify(error=str(exc)), 400
-
-    enriched_metadata = dict(load_result.metadata or {})
-    enriched_metadata.update(schema_metadata)
+        enriched_metadata = dict(load_result.metadata or {})
+        enriched_metadata.update(schema_metadata)
 
     consumer_config = _build_consumer_config(
         subscription_id,
@@ -1945,18 +1973,30 @@ def api_subscribe():
                 close_fn()
         return jsonify(error=str(exc)), 502
 
+    subscription_fields = (
+        load_result.fields if getattr(load_result, "fields", None) is not None else []
+    )
+    subscription_flattened = (
+        load_result.flattened_schema
+        if getattr(load_result, "flattened_schema", None) is not None
+        else {}
+    )
+    subscription_ast = getattr(load_result, "ast", None)
+    subscription_kind = getattr(load_result, "kind", None)
+    subscription_version = getattr(schema_entry, "version", None)
+
     subscription = SubscriptionState(
         subscription_id=subscription_id,
         topic=topic,
         topic_id=topic_id,
-        schema_id=schema_entry.schema_id,
+        schema_id=schema_id,
         partition=partition_value,
         key=key_text,
-        version=schema_entry.version,
-        kind=load_result.kind,
-        fields=load_result.fields,
-        flattened_schema=load_result.flattened_schema,
-        ast=load_result.ast,
+        version=subscription_version,
+        kind=subscription_kind,
+        fields=subscription_fields,
+        flattened_schema=subscription_flattened,
+        ast=subscription_ast,
         metadata=enriched_metadata,
         offset_mode=offset_mode,
         auto_commit=auto_commit,
@@ -1971,7 +2011,7 @@ def api_subscribe():
         subscription=subscription_id,
         topic=topic,
         topic_id=topic_id,
-        schema_id=schema_entry.schema_id,
+        schema_id=schema_id,
         partition=partition_value,
         key=key_text,
         offset_mode=offset_mode,

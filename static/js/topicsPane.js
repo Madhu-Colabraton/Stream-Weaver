@@ -29,6 +29,7 @@
       populateKafkaTopicDatalist = noop,
       buildUrlWithParams = (url) => url,
       populateRegistrySubjects = noop,
+      syncConsumerControls = noop,
     } = helpers;
 
     delete safeRegistryState.availableSubjects;
@@ -134,6 +135,7 @@
       safeRegistryState.availableTopics = normalizedList;
       syncTopicPartitions(normalizedList);
       repopulate(normalizedList);
+      syncConsumerControls();
     };
     const fetchKafkaTopicCatalogue = async ({ propertiesText } = {}) => {
       if (!usesKafkaWorkflow) return { ok: false, reason: 'unsupported' };
@@ -165,6 +167,7 @@
       if (!force && cached.length) {
         syncTopicPartitions(cached);
         repopulate(cached);
+        syncConsumerControls();
         return { ok: true, data: { topics: cached } };
       }
       const response = await fetchKafkaTopicCatalogue({ propertiesText });

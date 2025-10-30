@@ -214,6 +214,7 @@
         populateKafkaTopicDatalist,
         buildUrlWithParams,
         populateRegistrySubjects,
+        syncConsumerControls,
       },
     });
 
