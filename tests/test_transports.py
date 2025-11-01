@@ -79,7 +79,7 @@ def reset_topics_dictionary() -> None:
 
 @pytest.fixture
 def kafka_transport() -> KafkaTransport:
-    return KafkaTransport(env={}, producer_factory=lambda _: object())
+    return KafkaTransport(producer_factory=lambda _: object())
 
 
 def _patch_dispatch(transport: KafkaTransport) -> Dict[str, Any]:
@@ -130,7 +130,7 @@ def test_startup_producer_initialisation_reuses_cached_instance(
     )
     monkeypatch.setattr("confluent_kafka.Producer", CountingProducer)
 
-    transport = KafkaTransport(env={})
+    transport = KafkaTransport()
     assert CountingProducer.calls == 1
 
     config = transport._build_producer_config({"bootstrap.servers": "kafka:9092"})
@@ -160,7 +160,7 @@ def test_startup_producer_failure_raises_runtime_error(
     monkeypatch.setattr("confluent_kafka.Producer", failing_producer)
 
     with pytest.raises(RuntimeError) as excinfo:
-        KafkaTransport(env={})
+        KafkaTransport()
 
     message = str(excinfo.value)
     assert "startup" in message.lower()
@@ -190,26 +190,25 @@ def test_send_skips_for_invalid_topic_id(kafka_transport: KafkaTransport) -> Non
     assert ack["reason"] == "Kafka topic identifier must be an integer."
 
 
-def test_send_resolves_topic_from_identifier(kafka_transport: KafkaTransport) -> None:
-    topic_entry, _ = TopicsDictionary.get_or_create("orders", 3)
+def test_send_includes_topic_id_when_valid(kafka_transport: KafkaTransport) -> None:
     captured = _patch_dispatch(kafka_transport)
 
     ack = kafka_transport.send(
         {},
         client_properties={"bootstrap.servers": "kafka:9092"},
-        topic_id=topic_entry.id,
+        topic="orders",
+        topic_id=12,
         payload=b"payload",
     )
 
     assert ack["status"] == "delivered"
     assert ack["topic"] == "orders"
-    assert ack["topic_id"] == topic_entry.id
+    assert ack["topic_id"] == 12
     assert captured["topic"] == "orders"
     assert captured["value"] == b"payload"
 
 
-def test_send_resolves_topic_name_to_identifier(kafka_transport: KafkaTransport) -> None:
-    topic_entry, _ = TopicsDictionary.get_or_create("payments", 4)
+def test_send_accepts_unknown_topic_name(kafka_transport: KafkaTransport) -> None:
     captured = _patch_dispatch(kafka_transport)
 
     ack = kafka_transport.send(
@@ -221,7 +220,7 @@ def test_send_resolves_topic_name_to_identifier(kafka_transport: KafkaTransport)
 
     assert ack["status"] == "delivered"
     assert ack["topic"] == "payments"
-    assert ack["topic_id"] == topic_entry.id
+    assert "topic_id" not in ack
     assert captured["topic"] == "payments"
 
 
