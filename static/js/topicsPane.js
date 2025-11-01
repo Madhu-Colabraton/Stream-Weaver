@@ -1,23 +1,54 @@
 (function attachTopicsPane(root) {
-  const sharedGlobals =
-    (typeof root.StreamWeaverSharedGlobals === 'object' && root.StreamWeaverSharedGlobals) ||
-    (typeof require === 'function'
-      ? (() => {
-          try {
-            return require('./sharedGlobals');
-          } catch (error) {
-            return null;
-          }
-        })()
-      : null);
+  const sharedGlobals = (function resolveSharedGlobals(rootScope) {
+    if (
+      typeof rootScope.StreamWeaverSharedGlobals === 'object' &&
+      rootScope.StreamWeaverSharedGlobals &&
+      typeof rootScope.StreamWeaverSharedGlobals.loadSharedGlobals === 'function'
+    ) {
+      return rootScope.StreamWeaverSharedGlobals.loadSharedGlobals(rootScope);
+    }
 
-  if (!sharedGlobals || typeof sharedGlobals.getGlobalTarget !== 'function') {
-    throw new Error('StreamWeaverSharedGlobals.getGlobalTarget is not available');
-  }
+    if (typeof require === 'function') {
+      try {
+        const module = require('./sharedGlobals');
+        if (module && typeof module.loadSharedGlobals === 'function') {
+          return module.loadSharedGlobals(rootScope);
+        }
+      } catch (error) {
+        // ignore module resolution errors and fall through to throwing below
+      }
+    }
+
+    throw new Error('StreamWeaverSharedGlobals.loadSharedGlobals is not available');
+  })(root);
 
   const target = sharedGlobals.getGlobalTarget(root);
   const namespace = 'StreamWeaverTopicsPane';
   const noop = () => {};
+
+  const registryUtilsModule = (function resolveRegistryUtilsModule(rootScope) {
+    const sharedTarget = sharedGlobals.getGlobalTarget(rootScope);
+
+    if (
+      typeof sharedTarget.StreamWeaverRegistryUtils === 'object' &&
+      sharedTarget.StreamWeaverRegistryUtils &&
+      typeof sharedTarget.StreamWeaverRegistryUtils.normalizeTopicIdValue === 'function'
+    ) {
+      return sharedTarget.StreamWeaverRegistryUtils;
+    }
+
+    if (typeof require === 'function') {
+      try {
+        return require('./registryUtils');
+      } catch (error) {
+        // ignore module resolution errors and fall through to throwing below
+      }
+    }
+
+    throw new Error('StreamWeaverRegistryUtils.normalizeTopicIdValue is not available');
+  })(root);
+
+  const { normalizeTopicIdValue } = registryUtilsModule;
   function createTopicsPane(options = {}) {
     const {
       safeRegistryState = {},
@@ -43,22 +74,6 @@
       }
       return safeRegistryState.topicPartitions;
     };
-    const normalizeTopicId = (candidate) => {
-      if (candidate === undefined || candidate === null) {
-        return null;
-      }
-      if (typeof candidate === 'number') {
-        return candidate;
-      }
-      if (typeof candidate === 'bigint') {
-        return Number(candidate);
-      }
-      if (typeof candidate === 'string') {
-        const trimmed = candidate.trim();
-        return trimmed ? Number(trimmed) : null;
-      }
-      return null;
-    };
     const normalizePartitionCount = (candidate) => {
       if (candidate === undefined || candidate === null) {
         return null;
@@ -79,7 +94,7 @@
       if (!entry || typeof entry !== 'object') {
         return null;
       }
-      const topicId = normalizeTopicId(entry.topic_id ?? entry.topicId ?? entry.id);
+      const topicId = normalizeTopicIdValue(entry.topic_id ?? entry.topicId ?? entry.id);
       if (topicId === null) {
         return null;
       }
@@ -122,7 +137,7 @@
         return;
       }
       topics.forEach((entry) => {
-        const topicId = normalizeTopicId(entry.topic_id);
+        const topicId = normalizeTopicIdValue(entry.topic_id);
         if (topicId === null) {
           return;
         }
@@ -194,7 +209,7 @@
     const fetchTopicDetails = async (topicId) => {
       if (!usesKafkaWorkflow || !apiEndpoints.topicDetails)
         return { ok: false, reason: 'unsupported' };
-      const normalizedTopicId = normalizeTopicId(topicId);
+      const normalizedTopicId = normalizeTopicIdValue(topicId);
       if (normalizedTopicId === null) return { ok: false, reason: 'missing-topic' };
       const template = apiEndpoints.topicDetails;
       const encoded = encodeURIComponent(String(normalizedTopicId));
@@ -236,7 +251,7 @@
     let inflight = null;
     const updateSubjectsForTopic = async (input) => {
       if (!usesKafkaWorkflow || !registrySubjectSelect) return null;
-      const topicId = normalizeTopicId(
+      const topicId = normalizeTopicIdValue(
         typeof input === 'object' && input ? (input.topic_id ?? input.topicId ?? input.id) : input
       );
       if (topicId !== null && inflight && inflight.topic === topicId && inflight.promise)

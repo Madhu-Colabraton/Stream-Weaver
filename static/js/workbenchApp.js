@@ -104,6 +104,82 @@ const treePaneFallback = {
   }),
 };
 
+const registryUtilsModule =
+  (typeof globalThis === 'object' &&
+    globalThis !== null &&
+    globalThis.StreamWeaverRegistryUtils) ||
+  (typeof window === 'object' && window && window.StreamWeaverRegistryUtils) ||
+  (typeof require === 'function'
+    ? (() => {
+        try {
+          return require('./registryUtils');
+        } catch (error) {
+          return null;
+        }
+      })()
+    : null);
+
+function createFallbackNumericNormalizer(candidateKeys = []) {
+  const keys = Array.isArray(candidateKeys) ? candidateKeys : [];
+
+  function normalizer(value) {
+    if (value === undefined || value === null) {
+      return null;
+    }
+    if (typeof value === 'number') {
+      return value;
+    }
+    if (typeof value === 'bigint') {
+      return Number(value);
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed) {
+        return null;
+      }
+      const parsed = Number(trimmed);
+      return Number.isNaN(parsed) ? null : parsed;
+    }
+    if (typeof value === 'object' && value) {
+      for (const key of keys) {
+        if (Object.prototype.hasOwnProperty.call(value, key)) {
+          return normalizer(value[key]);
+        }
+      }
+    }
+    return null;
+  }
+
+  return normalizer;
+}
+
+function resolveRegistryUtilsHelper(helperName, fallback) {
+  if (registryUtilsModule && typeof registryUtilsModule[helperName] === 'function') {
+    return registryUtilsModule[helperName];
+  }
+
+  if (typeof fallback === 'function') {
+    return fallback;
+  }
+
+  return () => {
+    throw new Error(`StreamWeaverRegistryUtils.${helperName} is not available`);
+  };
+}
+
+const normalizeSchemaIdValue = resolveRegistryUtilsHelper(
+  'normalizeSchemaIdValue',
+  createFallbackNumericNormalizer(['schema_id', 'schemaId', 'id'])
+);
+const normalizeSubjectIdValue = resolveRegistryUtilsHelper(
+  'normalizeSubjectId',
+  createFallbackNumericNormalizer(['subject_id', 'subjectId'])
+);
+const normalizeTopicIdValue = resolveRegistryUtilsHelper(
+  'normalizeTopicIdValue',
+  createFallbackNumericNormalizer(['topic_id', 'topicId', 'id'])
+);
+
 let renderMergedFormTree = () => {};
 let queryAllTreePane = () => [];
 let isAvroRecordPlaceholderSpec = (spec) => Boolean(spec && spec.avroRecordPlaceholder === true);
@@ -1823,34 +1899,6 @@ function ensureSelectHasOption(selectEl, value, config = {}) {
     option.dataset.topicName = optionLabel;
   }
   selectEl.appendChild(option);
-}
-
-function normalizeSchemaIdValue(candidate) {
-  if (candidate === null || candidate === undefined) {
-    return null;
-  }
-  if (typeof candidate === 'number') {
-    return candidate;
-  }
-  if (typeof candidate === 'bigint') {
-    return Number(candidate);
-  }
-  if (typeof candidate === 'string') {
-    const trimmed = candidate.trim();
-    return trimmed ? Number(trimmed) : null;
-  }
-  if (typeof candidate === 'object') {
-    if (Object.prototype.hasOwnProperty.call(candidate, 'schema_id')) {
-      return normalizeSchemaIdValue(candidate.schema_id);
-    }
-    if (Object.prototype.hasOwnProperty.call(candidate, 'schemaId')) {
-      return normalizeSchemaIdValue(candidate.schemaId);
-    }
-    if (Object.prototype.hasOwnProperty.call(candidate, 'id')) {
-      return normalizeSchemaIdValue(candidate.id);
-    }
-  }
-  return null;
 }
 
 function resolveSchemaIdFromSources(...sources) {
@@ -4816,23 +4864,6 @@ const registryState = {
 };
 
 // ---------- Kafka topic & partition helpers ----------
-function normalizeTopicIdValue(candidate) {
-  if (candidate === undefined || candidate === null) {
-    return null;
-  }
-  if (typeof candidate === 'number') {
-    return candidate;
-  }
-  if (typeof candidate === 'bigint') {
-    return Number(candidate);
-  }
-  if (typeof candidate === 'string') {
-    const trimmed = candidate.trim();
-    return trimmed ? Number(trimmed) : null;
-  }
-  return null;
-}
-
 function getKnownTopics() {
   return Array.isArray(registryState.availableTopics) ? registryState.availableTopics : [];
 }
@@ -4869,31 +4900,6 @@ function resolveTopicNameById(candidate) {
     return entry.topic_name;
   }
   return '';
-}
-
-function normalizeSubjectIdValue(candidate) {
-  if (candidate === undefined || candidate === null) {
-    return null;
-  }
-  if (typeof candidate === 'number') {
-    return candidate;
-  }
-  if (typeof candidate === 'bigint') {
-    return Number(candidate);
-  }
-  if (typeof candidate === 'string') {
-    const trimmed = candidate.trim();
-    return trimmed ? Number(trimmed) : null;
-  }
-  if (typeof candidate === 'object' && candidate) {
-    if (Object.prototype.hasOwnProperty.call(candidate, 'subject_id')) {
-      return normalizeSubjectIdValue(candidate.subject_id);
-    }
-    if (Object.prototype.hasOwnProperty.call(candidate, 'subjectId')) {
-      return normalizeSubjectIdValue(candidate.subjectId);
-    }
-  }
-  return null;
 }
 
 function registrySubjectMatchesTopic(subject, topic) {

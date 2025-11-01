@@ -24,6 +24,35 @@
 
   const api = { ...existing, resolveGlobalTarget, getGlobalTarget };
 
+  function loadSharedGlobals(candidateRoot) {
+    const rootCandidate = typeof candidateRoot === 'object' && candidateRoot ? candidateRoot : null;
+    const fromRoot =
+      rootCandidate &&
+      typeof rootCandidate.StreamWeaverSharedGlobals === 'object' &&
+      rootCandidate.StreamWeaverSharedGlobals
+        ? rootCandidate.StreamWeaverSharedGlobals
+        : null;
+
+    const shared =
+      fromRoot ||
+      (typeof api === 'object' && api && typeof api.getGlobalTarget === 'function' ? api : null) ||
+      (typeof require === 'function'
+        ? (() => {
+            try {
+              return require('./sharedGlobals');
+            } catch (error) {
+              return null;
+            }
+          })()
+        : null);
+
+    if (!shared || typeof shared.getGlobalTarget !== 'function') {
+      throw new Error('StreamWeaverSharedGlobals.getGlobalTarget is not available');
+    }
+
+    return shared;
+  }
+
   Object.defineProperty(api, 'resolveGlobalTarget', {
     value: resolveGlobalTarget,
     enumerable: true,
@@ -32,6 +61,13 @@
   });
   Object.defineProperty(api, 'getGlobalTarget', {
     value: getGlobalTarget,
+    enumerable: true,
+    configurable: true,
+    writable: false,
+  });
+
+  Object.defineProperty(api, 'loadSharedGlobals', {
+    value: loadSharedGlobals,
     enumerable: true,
     configurable: true,
     writable: false,
