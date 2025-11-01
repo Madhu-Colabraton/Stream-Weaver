@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 import logging
 import re
+import sys
 import threading
 import time
-import sys
 from typing import (
     Any,
     Callable,
