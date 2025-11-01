@@ -1,28 +1,31 @@
 (function registerTreePaneModule(globalObject) {
-  const sharedGlobals = (function resolveSharedGlobals(rootScope) {
-    const loader =
-      (typeof rootScope.StreamWeaverSharedGlobals === 'object' &&
-        rootScope.StreamWeaverSharedGlobals &&
-        rootScope.StreamWeaverSharedGlobals.loadSharedGlobals) ||
-      (typeof require === 'function'
-        ? (() => {
-            try {
-              const module = require('./sharedGlobals');
-              return module && typeof module.loadSharedGlobals === 'function'
-                ? module.loadSharedGlobals
-                : null;
-            } catch (error) {
-              return null;
-            }
-          })()
-        : null);
+  const moduleAccess = (function resolveModuleAccess(rootScope) {
+    const existing =
+      typeof rootScope.StreamWeaverModuleAccess === 'object' &&
+      rootScope.StreamWeaverModuleAccess &&
+      typeof rootScope.StreamWeaverModuleAccess.loadSharedGlobals === 'function'
+        ? rootScope.StreamWeaverModuleAccess
+        : null;
 
-    if (typeof loader !== 'function') {
-      throw new Error('StreamWeaverSharedGlobals.loadSharedGlobals is not available');
+    if (existing) {
+      return existing;
     }
 
-    return loader(rootScope);
+    if (typeof require === 'function') {
+      try {
+        const module = require('./moduleAccess');
+        if (module && typeof module.loadSharedGlobals === 'function') {
+          return module;
+        }
+      } catch (error) {
+        // ignore module resolution errors and fall through to throwing below
+      }
+    }
+
+    throw new Error('StreamWeaverModuleAccess.loadSharedGlobals is not available');
   })(globalObject);
+
+  const sharedGlobals = moduleAccess.loadSharedGlobals(globalObject);
 
   const globalTarget = sharedGlobals.getGlobalTarget(globalObject);
 

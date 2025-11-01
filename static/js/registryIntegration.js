@@ -1,49 +1,43 @@
 (function registerRegistryIntegrationModule(root) {
-  const sharedGlobals = (function resolveSharedGlobals(rootScope) {
-    const loader =
-      (typeof rootScope.StreamWeaverSharedGlobals === 'object' &&
-        rootScope.StreamWeaverSharedGlobals &&
-        rootScope.StreamWeaverSharedGlobals.loadSharedGlobals) ||
-      (typeof require === 'function'
-        ? (() => {
-            try {
-              const module = require('./sharedGlobals');
-              return module && typeof module.loadSharedGlobals === 'function'
-                ? module.loadSharedGlobals
-                : null;
-            } catch (error) {
-              return null;
-            }
-          })()
-        : null);
+  const moduleAccess = (function resolveModuleAccess(rootScope) {
+    const existing =
+      typeof rootScope.StreamWeaverModuleAccess === 'object' &&
+      rootScope.StreamWeaverModuleAccess &&
+      typeof rootScope.StreamWeaverModuleAccess.loadSharedGlobals === 'function'
+        ? rootScope.StreamWeaverModuleAccess
+        : null;
 
-    if (typeof loader !== 'function') {
-      throw new Error('StreamWeaverSharedGlobals.loadSharedGlobals is not available');
+    if (existing) {
+      return existing;
     }
 
-    return loader(rootScope);
+    if (typeof require === 'function') {
+      try {
+        const module = require('./moduleAccess');
+        if (module && typeof module.loadSharedGlobals === 'function') {
+          return module;
+        }
+      } catch (error) {
+        // ignore module resolution errors and fall through to throwing below
+      }
+    }
+
+    throw new Error('StreamWeaverModuleAccess.loadSharedGlobals is not available');
   })(root);
 
-  const target = sharedGlobals.getGlobalTarget(root);
-  const registryUtils =
-    (typeof target.StreamWeaverRegistryUtils === 'object' && target.StreamWeaverRegistryUtils) ||
-    (typeof require === 'function'
-      ? (() => {
-          try {
-            return require('./registryUtils');
-          } catch (error) {
-            return null;
-          }
-        })()
-      : null);
+  const sharedGlobals = moduleAccess.loadSharedGlobals(root);
 
-  if (
-    !registryUtils ||
-    typeof registryUtils.normalizeSubjectId !== 'function' ||
-    typeof registryUtils.normalizeSchemaIdValue !== 'function'
-  ) {
-    throw new Error('StreamWeaverRegistryUtils helpers are not available');
-  }
+  const target = sharedGlobals.getGlobalTarget(root);
+  const registryUtils = moduleAccess.resolveModule(root, {
+    sharedGlobals,
+    namespace: 'StreamWeaverRegistryUtils',
+    requirePath: './registryUtils',
+    validate: (candidate) =>
+      candidate &&
+      typeof candidate.normalizeSubjectId === 'function' &&
+      typeof candidate.normalizeSchemaIdValue === 'function',
+    errorMessage: 'StreamWeaverRegistryUtils helpers are not available',
+  });
 
   const { normalizeSubjectId, normalizeSchemaIdValue } = registryUtils;
   const namespace = 'StreamWeaverRegistryIntegration';
@@ -51,37 +45,47 @@
   const identity = (value) => value;
   const asyncNoop = async () => ({ ok: false });
 
-  const topicsPaneModule =
-    typeof target.StreamWeaverTopicsPane === 'object' && target.StreamWeaverTopicsPane
-      ? target.StreamWeaverTopicsPane
-      : null;
-  const createTopicsPane =
-    topicsPaneModule && typeof topicsPaneModule.createTopicsPane === 'function'
-      ? topicsPaneModule.createTopicsPane
-      : () => ({
-          storeRegistryTopicsFromResponse: noop,
-          applyKafkaTopics: () => ({ ok: false, reason: 'unsupported' }),
-          fetchKafkaTopicCatalogue: async () => ({ ok: false, reason: 'unsupported' }),
-          refreshKafkaTopics: async () => ({ ok: false, reason: 'unsupported' }),
-          fetchTopicDetails: async () => ({ ok: false, reason: 'unsupported' }),
-          updateSubjectsForTopic: async () => null,
-        });
+  const topicsPaneFallback = {
+    createTopicsPane: () => ({
+      storeRegistryTopicsFromResponse: noop,
+      applyKafkaTopics: () => ({ ok: false, reason: 'unsupported' }),
+      fetchKafkaTopicCatalogue: async () => ({ ok: false, reason: 'unsupported' }),
+      refreshKafkaTopics: async () => ({ ok: false, reason: 'unsupported' }),
+      fetchTopicDetails: async () => ({ ok: false, reason: 'unsupported' }),
+      updateSubjectsForTopic: async () => null,
+    }),
+  };
 
-  const subjectsPaneModule =
-    typeof target.StreamWeaverSubjectsPane === 'object' && target.StreamWeaverSubjectsPane
-      ? target.StreamWeaverSubjectsPane
-      : null;
-  const createSubjectsPane =
-    subjectsPaneModule && typeof subjectsPaneModule.createSubjectsPane === 'function'
-      ? subjectsPaneModule.createSubjectsPane
-      : () => ({
-          setRegistrySchemaSelectValue: noop,
-          fetchRegistrySubjectSchemas: async () => ({ ok: false, schemas: [] }),
-          resetRegistrySchemaSelect: noop,
-          populateRegistrySubjects: noop,
-          updateRegistrySchemaSelect: noop,
-          loadRegistrySubject: async () => ({ ok: false }),
-        });
+  const topicsPaneModule = moduleAccess.resolveOptionalModule(root, {
+    sharedGlobals,
+    namespace: 'StreamWeaverTopicsPane',
+    requirePath: './topicsPane',
+    validate: (candidate) => candidate && typeof candidate.createTopicsPane === 'function',
+    fallback: topicsPaneFallback,
+  });
+
+  const { createTopicsPane } = topicsPaneModule;
+
+  const subjectsPaneFallback = {
+    createSubjectsPane: () => ({
+      setRegistrySchemaSelectValue: noop,
+      fetchRegistrySubjectSchemas: async () => ({ ok: false, schemas: [] }),
+      resetRegistrySchemaSelect: noop,
+      populateRegistrySubjects: noop,
+      updateRegistrySchemaSelect: noop,
+      loadRegistrySubject: async () => ({ ok: false }),
+    }),
+  };
+
+  const subjectsPaneModule = moduleAccess.resolveOptionalModule(root, {
+    sharedGlobals,
+    namespace: 'StreamWeaverSubjectsPane',
+    requirePath: './subjectsPane',
+    validate: (candidate) => candidate && typeof candidate.createSubjectsPane === 'function',
+    fallback: subjectsPaneFallback,
+  });
+
+  const { createSubjectsPane } = subjectsPaneModule;
 
   function createRegistryIntegration(options = {}) {
     const {
