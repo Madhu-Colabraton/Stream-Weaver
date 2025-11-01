@@ -447,12 +447,12 @@ const prefillComputeDynamicSeedBase =
     ? computeDynamicSeedBaseFromModule
     : fallbackComputeDynamicSeedBase;
 
-const prefillZeroFilledHexString =
+const workbenchPrefillZeroFilledHexString =
   typeof zeroFilledHexStringFromModule === 'function'
     ? zeroFilledHexStringFromModule
     : hexUtilsZeroFilledHexString;
 
-const prefillBytesToHexString =
+const workbenchPrefillBytesToHexString =
   typeof bytesToHexStringFromModule === 'function'
     ? bytesToHexStringFromModule
     : hexUtilsBytesToHexString;
@@ -6104,7 +6104,7 @@ function hexStringToBytes(str) {
   return out;
 }
 
-function bytesToHexString(bytes) {
+function workbenchBytesToHexString(bytes) {
   if (!bytes) return '';
   const iterable = Array.isArray(bytes)
     ? bytes
@@ -6138,7 +6138,7 @@ function randomHexString(byteCount, rnd) {
   const count = Number(byteCount);
   if (!Number.isFinite(count) || count <= 0) return '';
   const bytes = randomByteArray(Math.trunc(count), typeof rnd === 'function' ? rnd : Math.random);
-  return bytesToHexString(bytes);
+  return workbenchBytesToHexString(bytes);
 }
 
 function hexStringFromValue(value) {
@@ -6157,7 +6157,7 @@ function hexStringFromValue(value) {
     try {
       const decoded = decodeBase64ToBytes(trimmed);
       if (decoded && decoded.length > 0) {
-        return prefillBytesToHexString(decoded);
+        return workbenchPrefillBytesToHexString(decoded);
       }
     } catch {
       // ignore and fall through
@@ -6165,21 +6165,21 @@ function hexStringFromValue(value) {
     const containsBinary = /[\u0000-\u001F\u007F-\u009F]/.test(trimmed);
     if (containsBinary) {
       const byteValues = Array.from(trimmed, (ch) => ch.charCodeAt(0) & 0xff);
-      return prefillBytesToHexString(byteValues);
+      return workbenchPrefillBytesToHexString(byteValues);
     }
     return normalized;
   }
   if (Array.isArray(value)) {
-    return prefillBytesToHexString(value);
+    return workbenchPrefillBytesToHexString(value);
   }
   if (typeof Buffer !== 'undefined' && Buffer.isBuffer && Buffer.isBuffer(value)) {
-    return prefillBytesToHexString(value);
+    return workbenchPrefillBytesToHexString(value);
   }
   if (value instanceof ArrayBuffer) {
-    return prefillBytesToHexString(new Uint8Array(value));
+    return workbenchPrefillBytesToHexString(new Uint8Array(value));
   }
   if (ArrayBuffer.isView && ArrayBuffer.isView(value)) {
-    return prefillBytesToHexString(
+    return workbenchPrefillBytesToHexString(
       new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
     );
   }
@@ -6474,7 +6474,7 @@ function parseDecimalByteInputFromString(literal, details) {
       if (bytes && bytes.length > 0) {
         return {
           bytes,
-          hex: prefillBytesToHexString(bytes),
+          hex: workbenchPrefillBytesToHexString(bytes),
           source: 'base64',
         };
       }
@@ -6489,7 +6489,7 @@ function parseDecimalByteInputFromString(literal, details) {
   }
   return {
     bytes,
-    hex: prefillBytesToHexString(bytes),
+    hex: workbenchPrefillBytesToHexString(bytes),
     source: 'decimal',
     decimal: normalizedDecimal.normalized,
   };
@@ -6516,19 +6516,19 @@ function formatDecimalBytesValue(value, details) {
     if (!bytes) {
       return '';
     }
-    return prefillBytesToHexString(bytes);
+    return workbenchPrefillBytesToHexString(bytes);
   }
   if (
     Array.isArray(value) ||
     (typeof Buffer !== 'undefined' && Buffer.isBuffer && Buffer.isBuffer(value))
   ) {
-    return prefillBytesToHexString(value);
+    return workbenchPrefillBytesToHexString(value);
   }
   if (value instanceof ArrayBuffer) {
-    return prefillBytesToHexString(new Uint8Array(value));
+    return workbenchPrefillBytesToHexString(new Uint8Array(value));
   }
   if (ArrayBuffer.isView && ArrayBuffer.isView(value)) {
-    return prefillBytesToHexString(
+    return workbenchPrefillBytesToHexString(
       new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
     );
   }
@@ -8689,7 +8689,7 @@ function hasAppPropertiesContent(candidate) {
         logicalDurationByteLength,
         iconNameForType,
         injectSvgIcon,
-        prefillZeroFilledHexString,
+        workbenchPrefillZeroFilledHexString,
         normalizeHexInput,
         hexStringFromValue,
         patternValidForInput,
