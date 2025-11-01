@@ -1,33 +1,37 @@
 (function registerTreePaneModule(globalObject) {
-  const moduleAccess = (function resolveModuleAccess(rootScope) {
+  const moduleAccess = (function ensureAccess(rootScope) {
     const namespace =
-      typeof rootScope.StreamWeaverModuleAccess === 'object' && rootScope.StreamWeaverModuleAccess
+      typeof rootScope === 'object' &&
+      rootScope &&
+      typeof rootScope.StreamWeaverModuleAccess === 'object'
         ? rootScope.StreamWeaverModuleAccess
         : null;
 
-    if (namespace && typeof namespace.resolveModuleAccess === 'function') {
-      return namespace.resolveModuleAccess(rootScope);
+    const module = namespace
+      ? namespace
+      : typeof require === 'function'
+        ? (() => {
+            try {
+              return require('./moduleAccess');
+            } catch (error) {
+              return null;
+            }
+          })()
+        : null;
+
+    if (module && typeof module.ensureModuleAccess === 'function') {
+      return module.ensureModuleAccess(rootScope);
     }
 
-    if (typeof require === 'function') {
-      try {
-        const module = require('./moduleAccess');
-        if (module && typeof module.resolveModuleAccess === 'function') {
-          return module.resolveModuleAccess(rootScope);
-        }
-        if (!namespace && module && typeof module.loadSharedGlobals === 'function') {
-          return module;
-        }
-      } catch (error) {
-        // ignore module resolution errors and fall through to legacy handling below
-      }
+    if (module && typeof module.resolveModuleAccess === 'function') {
+      return module.resolveModuleAccess(rootScope);
     }
 
-    if (namespace && typeof namespace.loadSharedGlobals === 'function') {
-      return namespace;
+    if (module && typeof module.loadSharedGlobals === 'function') {
+      return module;
     }
 
-    throw new Error('StreamWeaverModuleAccess.resolveModuleAccess is not available');
+    throw new Error('StreamWeaverModuleAccess.ensureModuleAccess is not available');
   })(globalObject);
 
   const sharedGlobals = moduleAccess.loadSharedGlobals(globalObject);

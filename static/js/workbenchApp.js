@@ -199,6 +199,48 @@ const normalizeSchemaIdValue = resolveRegistryUtilsHelper(
   'normalizeSchemaIdValue',
   createNumericNormalizer(['schema_id', 'schemaId', 'id'])
 );
+
+function coerceKafkaText(value) {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed ? trimmed : null;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
+    return String(value);
+  }
+  try {
+    const text = String(value);
+    const trimmed = text.trim();
+    return trimmed ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
+function coerceKafkaPartition(value) {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const integer = Math.trunc(value);
+    return integer >= 0 ? integer : null;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return null;
+    }
+    if (!/^\d+$/.test(trimmed)) {
+      return null;
+    }
+    const numeric = Number.parseInt(trimmed, 10);
+    return Number.isInteger(numeric) && numeric >= 0 ? numeric : null;
+  }
+  return null;
+}
 const normalizeSubjectIdValue = resolveRegistryUtilsHelper(
   'normalizeSubjectId',
   createNumericNormalizer(['subject_id', 'subjectId'])
@@ -812,48 +854,6 @@ function buildPayloadForTransport(previewPayload) {
         ? previewPayload.transport
         : null;
 
-    const coerceKafkaText = (value) => {
-      if (value === null || value === undefined) {
-        return null;
-      }
-      if (typeof value === 'string') {
-        const trimmed = value.trim();
-        return trimmed ? trimmed : null;
-      }
-      if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
-        return String(value);
-      }
-      try {
-        const text = String(value);
-        const trimmed = text.trim();
-        return trimmed ? trimmed : null;
-      } catch {
-        return null;
-      }
-    };
-
-    const coerceKafkaPartition = (value) => {
-      if (value === null || value === undefined) {
-        return null;
-      }
-      if (typeof value === 'number' && Number.isFinite(value)) {
-        const integer = Math.trunc(value);
-        return integer >= 0 ? integer : null;
-      }
-      if (typeof value === 'string') {
-        const trimmed = value.trim();
-        if (!trimmed) {
-          return null;
-        }
-        if (!/^\d+$/.test(trimmed)) {
-          return null;
-        }
-        const numeric = Number.parseInt(trimmed, 10);
-        return Number.isInteger(numeric) && numeric >= 0 ? numeric : null;
-      }
-      return null;
-    };
-
     const resolveTopic = () => {
       const candidates = [
         topicValue,
@@ -1089,48 +1089,6 @@ function buildPayloadForTransport(previewPayload) {
     typeof previewPayload.transport === 'object' && previewPayload.transport !== null
       ? previewPayload.transport
       : null;
-
-  const coerceKafkaText = (value) => {
-    if (value === null || value === undefined) {
-      return null;
-    }
-    if (typeof value === 'string') {
-      const trimmed = value.trim();
-      return trimmed ? trimmed : null;
-    }
-    if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
-      return String(value);
-    }
-    try {
-      const text = String(value);
-      const trimmed = text.trim();
-      return trimmed ? trimmed : null;
-    } catch {
-      return null;
-    }
-  };
-
-  const coerceKafkaPartition = (value) => {
-    if (value === null || value === undefined) {
-      return null;
-    }
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      const integer = Math.trunc(value);
-      return integer >= 0 ? integer : null;
-    }
-    if (typeof value === 'string') {
-      const trimmed = value.trim();
-      if (!trimmed) {
-        return null;
-      }
-      if (!/^\d+$/.test(trimmed)) {
-        return null;
-      }
-      const numeric = Number.parseInt(trimmed, 10);
-      return Number.isInteger(numeric) && numeric >= 0 ? numeric : null;
-    }
-    return null;
-  };
 
   const resolveTopic = () => {
     const candidates = [
