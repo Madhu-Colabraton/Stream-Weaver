@@ -35,8 +35,7 @@
     sharedGlobals,
     namespace: 'StreamWeaverRegistryUtils',
     requirePath: './registryUtils',
-    validate: (candidate) =>
-      candidate && typeof candidate.normalizeTopicIdValue === 'function',
+    validate: (candidate) => candidate && typeof candidate.normalizeTopicIdValue === 'function',
     errorMessage: 'StreamWeaverRegistryUtils.normalizeTopicIdValue is not available',
   });
 

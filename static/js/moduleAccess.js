@@ -49,9 +49,7 @@
     const target = sharedGlobals.getGlobalTarget(rootScope);
 
     let candidate =
-      namespace && target && typeof target === 'object'
-        ? target[namespace]
-        : undefined;
+      namespace && target && typeof target === 'object' ? target[namespace] : undefined;
 
     if (!candidate && typeof require === 'function' && requirePath) {
       try {
