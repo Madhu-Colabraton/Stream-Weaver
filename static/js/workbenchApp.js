@@ -105,9 +105,7 @@ const treePaneFallback = {
 };
 
 const registryUtilsModule =
-  (typeof globalThis === 'object' &&
-    globalThis !== null &&
-    globalThis.StreamWeaverRegistryUtils) ||
+  (typeof globalThis === 'object' && globalThis !== null && globalThis.StreamWeaverRegistryUtils) ||
   (typeof window === 'object' && window && window.StreamWeaverRegistryUtils) ||
   (typeof require === 'function'
     ? (() => {
