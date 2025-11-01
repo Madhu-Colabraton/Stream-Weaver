@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
+import sys
 import threading
 import time
 from typing import (
@@ -37,26 +37,17 @@ _CONFLUENT_UNAVAILABLE_MESSAGE = (
 )
 
 
+def _get_confluent_producer_class() -> Any | None:
+    module = sys.modules.get("confluent_kafka")
+    if module is not None:
+        producer_cls = getattr(module, "Producer", None)
+        if producer_cls is not None:
+            return producer_cls
+    return ConfluentProducer
+
+
 class KafkaTransport:
     """Thin wrapper around a Kafka producer implementation."""
-
-    _ENV_KEY_MAP: Mapping[str, str] = {
-        "bootstrap.servers": "STREAM_WEAVER_KAFKA_BOOTSTRAP_SERVERS",
-        "security.protocol": "STREAM_WEAVER_KAFKA_SECURITY_PROTOCOL",
-        "sasl.mechanism": "STREAM_WEAVER_KAFKA_SASL_MECHANISM",
-        "sasl.mechanisms": "STREAM_WEAVER_KAFKA_SASL_MECHANISMS",
-        "sasl.username": "STREAM_WEAVER_KAFKA_SASL_USERNAME",
-        "sasl.password": "STREAM_WEAVER_KAFKA_SASL_PASSWORD",
-        "sasl.jaas.config": "STREAM_WEAVER_KAFKA_SASL_JAAS_CONFIG",
-        "sasl.kerberos.keytab": "STREAM_WEAVER_KAFKA_SASL_KERBEROS_KEYTAB",
-        "sasl.kerberos.principal": "STREAM_WEAVER_KAFKA_SASL_KERBEROS_PRINCIPAL",
-        "sasl.kerberos.service.name": "STREAM_WEAVER_KAFKA_SASL_KERBEROS_SERVICE_NAME",
-        "sasl.kerberos.kinit.cmd": "STREAM_WEAVER_KAFKA_SASL_KERBEROS_KINIT_CMD",
-        "sasl.kerberos.min.time.before.relogin": "STREAM_WEAVER_KAFKA_SASL_KERBEROS_MIN_TIME_BEFORE_RELOGIN",
-        "client.id": "STREAM_WEAVER_KAFKA_CLIENT_ID",
-        "ssl.ca.location": "STREAM_WEAVER_KAFKA_SSL_CA_LOCATION",
-        "ssl.endpoint.identification.algorithm": "STREAM_WEAVER_KAFKA_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM",
-    }
 
     def __init__(
         self,
@@ -65,30 +56,15 @@ class KafkaTransport:
         producer_factory: Callable[[Mapping[str, Any]], Any] | None = None,
         delivery_timeout: float = 5.0,
     ) -> None:
-        self._env = env or os.environ
+        self._env = dict(env) if isinstance(env, Mapping) else None
         self._producer_factory = producer_factory or self._create_default_producer
         self._delivery_timeout = max(0.5, float(delivery_timeout))
         self._producer_lock = threading.RLock()
-        self._backend_name: Optional[str] = "confluent-kafka"
         self._load_error: Optional[str] = None
         self._external_factory_provided = producer_factory is not None
         self._startup_config_key: Optional[Tuple[Tuple[str, str], ...]] = None
         self._startup_producer: Any | None = None
-        self._startup_initialised = False
-
-        # Surface missing dependencies early so they can be reported in the UI
-        # before any Kafka-specific endpoints are exercised.
-        self.perform_startup_check()
         self._initialise_startup_producer()
-
-    # ------------------------------------------------------------------
-    # Startup helpers
-    # ------------------------------------------------------------------
-    def perform_startup_check(self) -> None:
-        """Eagerly load optional Kafka backends to expose import failures."""
-
-        if self._producer_factory is None:
-            self._producer_factory = self._create_default_producer
 
     # ------------------------------------------------------------------
     # Configuration helpers
@@ -97,78 +73,22 @@ class KafkaTransport:
         self,
         client_properties: Mapping[str, str] | None,
         *,
-        include_consumer_tuning: bool = False,
+        include_consumer_tuning: bool = False,  # noqa: ARG002 - retained for API
     ) -> Optional[Dict[str, str]]:
-        properties = dict(client_properties or {})
+        properties = client_properties or get_kafka_client_properties()
+        if properties is None:
+            return None
+
+        if not isinstance(properties, Mapping):
+            raise TypeError("Kafka client properties must be a mapping.")
+
         config: Dict[str, str] = {}
-        env_overrides: set[str] = set()
-        property_overrides: set[str] = set()
-
-        for key, env_key in self._ENV_KEY_MAP.items():
-            value = properties.get(key)
-            if value is not None:
-                value_str = str(value).strip()
-                if value_str:
-                    config[key] = value_str
-                    property_overrides.add(key)
-                    continue
-
-            env_value = self._env.get(env_key)
-            if env_value in (None, ""):
+        for key, value in properties.items():
+            if value in (None, ""):
                 continue
-
-            config[key] = str(env_value).strip()
-            env_overrides.add(key)
-
-        alias_pairs = (("sasl.mechanism", "sasl.mechanisms"),)
-        for primary, alias in alias_pairs:
-            primary_value = config.get(primary)
-            alias_value = config.get(alias)
-            primary_from_props = primary in property_overrides
-            alias_from_props = alias in property_overrides
-
-            if alias_from_props and alias_value is not None:
-                config[primary] = alias_value
-                property_overrides.add(primary)
-                continue
-
-            if primary_from_props and primary_value is not None:
-                config[alias] = primary_value
-                property_overrides.add(alias)
-                continue
-
-            if primary_value is not None and alias_value is None:
-                config[alias] = primary_value
-            elif alias_value is not None and primary_value is None:
-                config[primary] = alias_value
-
-        if include_consumer_tuning:
-            passthrough_keys = (
-                "session.timeout.ms",
-                "heartbeat.interval.ms",
-                "max.poll.interval.ms",
-                "max.poll.records",
-            )
-            for key in passthrough_keys:
-                if key in properties and properties[key] is not None:
-                    value_str = str(properties[key]).strip()
-                    if value_str:
-                        config[key] = value_str
-                        property_overrides.add(key)
-
-        protocol_raw = config.get("security.protocol")
-        protocol = str(protocol_raw).strip().upper() if protocol_raw is not None else ""
-        mechanism_raw = config.get("sasl.mechanisms") or config.get("sasl.mechanism")
-        mechanism = (
-            str(mechanism_raw).strip().upper() if mechanism_raw is not None else ""
-        )
-
-        if "SASL" not in protocol or (
-            mechanism and mechanism not in {"GSSAPI", "KERBEROS"}
-        ):
-            for key in list(config):
-                if key.startswith("sasl.kerberos.") and key in env_overrides:
-                    config.pop(key, None)
+            if not isinstance(key, str):
+                raise TypeError("Kafka client property keys must be strings.")
+            config[key] = value if isinstance(value, str) else str(value)
 
         bootstrap = config.get("bootstrap.servers")
         if not bootstrap:
@@ -201,12 +121,7 @@ class KafkaTransport:
     def _initialise_startup_producer(self) -> None:
         """Attempt to create a producer during initialisation."""
 
-        if self._startup_initialised:
-            return
-
-        self._startup_initialised = True
-
-        if self._external_factory_provided:
+        if self._startup_producer is not None or self._external_factory_provided:
             return
 
         try:
@@ -229,9 +144,8 @@ class KafkaTransport:
         config_key = tuple(sorted((k, v) for k, v in config.items()))
         self._startup_config_key = config_key
 
-        try:  # pragma: no cover - import guarded for optional dependency
-            from confluent_kafka import Producer as ConfluentProducer  # type: ignore
-        except (ImportError, SyntaxError):
+        producer_cls = _get_confluent_producer_class()
+        if producer_cls is None:
             self._load_error = _CONFLUENT_UNAVAILABLE_MESSAGE
             LOGGER.debug(
                 "confluent-kafka is unavailable; skipping eager producer initialisation"
@@ -239,7 +153,7 @@ class KafkaTransport:
             return
 
         try:
-            producer = ConfluentProducer(dict(config))
+            producer = producer_cls(dict(config))
         except Exception as exc:
             message = (
                 "Kafka producer initialisation failed during startup: "
@@ -248,7 +162,6 @@ class KafkaTransport:
             self._load_error = message
             raise RuntimeError(message) from exc
 
-        self._backend_name = "confluent-kafka"
         self._startup_producer = producer
 
     @staticmethod
@@ -262,32 +175,6 @@ class KafkaTransport:
         if password_match:
             password = password_match.group(1)
         return username, password
-
-    def _resolve_topic_reference(
-        self, topic: Optional[str], topic_id: Any
-    ) -> Tuple[Optional[str], Optional[int], Optional[str]]:
-        if topic_id not in (None, ""):
-            try:
-                topic_identifier = int(topic_id)
-            except (TypeError, ValueError):
-                return None, None, "Kafka topic identifier must be an integer."
-            try:
-                topic_entry = TopicsDictionary.get_topic(topic_identifier)
-            except KeyError:
-                return None, None, "Kafka topic identifier was not recognised."
-            return topic_entry.topic_name, topic_entry.id, None
-
-        if isinstance(topic, str):
-            candidate = topic.strip()
-            if candidate:
-                try:
-                    topic_identifier = TopicsDictionary.get_topic_id(candidate)
-                    topic_entry = TopicsDictionary.get_topic(topic_identifier)
-                    return topic_entry.topic_name, topic_entry.id, None
-                except KeyError:
-                    return candidate, None, None
-
-        return None, None, None
 
     def fetch_topic_partitions(
         self,
@@ -339,9 +226,6 @@ class KafkaTransport:
             if self._startup_config_key == key and self._startup_producer is not None:
                 return self._startup_producer
 
-            if self._producer_factory is None:
-                self._producer_factory = self._create_default_producer
-
             try:
                 producer = self._producer_factory(dict(config))
             except Exception as exc:  # pragma: no cover - defensive
@@ -361,39 +245,18 @@ class KafkaTransport:
         if self._startup_producer is not None or self._external_factory_provided:
             return
 
-        if not self._startup_initialised:
-            self._initialise_startup_producer()
+        self._initialise_startup_producer()
 
         if self._startup_producer is None and self._startup_config_key is not None:
             raise RuntimeError(self._load_error or "Kafka producer unavailable.")
 
-    def _load_default_factory(self) -> Callable[[Mapping[str, Any]], Any] | None:
-        if self._producer_factory is not None:
-            return self._producer_factory
-
-        try:  # pragma: no cover - optional dependency
-            from confluent_kafka import Producer as ConfluentProducer  # type: ignore
-        except (ImportError, SyntaxError) as exc:
-            self._load_error = _CONFLUENT_UNAVAILABLE_MESSAGE
-            LOGGER.info(
-                "Kafka transport disabled: confluent-kafka producer unavailable (%s)",
-                exc.__class__.__name__,
-            )
-            return None
-
-        def factory(config: Mapping[str, Any]) -> Any:
-            self._backend_name = "confluent-kafka"
-            return ConfluentProducer(dict(config))
-
-        self._producer_factory = factory
-        return factory
-
     @staticmethod
     def _create_default_producer(config: Mapping[str, Any]) -> Any:
-        if ConfluentProducer is None:  # pragma: no cover - optional dependency
-            from confluent_kafka import Producer as ConfluentProducer  # type: ignore
+        producer_cls = _get_confluent_producer_class()
+        if producer_cls is None:  # pragma: no cover - optional dependency
+            raise RuntimeError(_CONFLUENT_UNAVAILABLE_MESSAGE)
 
-        return ConfluentProducer(dict(config))
+        return producer_cls(dict(config))
 
     # ------------------------------------------------------------------
     # Delivery helpers
@@ -415,18 +278,30 @@ class KafkaTransport:
         if session_id:
             base_ack["session"] = session_id
 
-        resolved_topic, resolved_topic_id, topic_error = self._resolve_topic_reference(
-            topic, topic_id
-        )
+        resolved_topic: Optional[str] = None
+        resolved_topic_id: Optional[int] = None
+
+        if topic_id not in (None, ""):
+            try:
+                resolved_topic_id = int(topic_id)
+            except (TypeError, ValueError):
+                base_ack.update(
+                    {
+                        "status": "skipped",
+                        "reason": "Kafka topic identifier must be an integer.",
+                    }
+                )
+                return base_ack
+
+        if isinstance(topic, str):
+            candidate = topic.strip()
+            if candidate:
+                resolved_topic = candidate
 
         if resolved_topic_id is not None:
             base_ack["topic_id"] = resolved_topic_id
         if resolved_topic:
             base_ack["topic"] = resolved_topic
-
-        if topic_error:
-            base_ack.update({"status": "skipped", "reason": topic_error})
-            return base_ack
 
         try:
             config = self._build_producer_config(client_properties)
@@ -489,8 +364,6 @@ class KafkaTransport:
             delivery.setdefault("topic_id", resolved_topic_id)
         if partition_value is not None and delivery.get("partition") is None:
             delivery["partition"] = partition_value
-        if self._backend_name:
-            delivery.setdefault("backend", self._backend_name)
         if session_id:
             delivery.setdefault("session", session_id)
         if mimetype and isinstance(mimetype, str):
