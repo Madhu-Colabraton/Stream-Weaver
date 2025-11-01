@@ -1,19 +1,28 @@
 (function registerRegistryUtilsModule(root) {
-  const sharedGlobals =
-    (typeof root.StreamWeaverSharedGlobals === 'object' && root.StreamWeaverSharedGlobals) ||
-    (typeof require === 'function'
-      ? (() => {
-          try {
-            return require('./sharedGlobals');
-          } catch (error) {
-            return null;
-          }
-        })()
-      : null);
+  const sharedGlobals = (function resolveSharedGlobals(rootScope) {
+    const loader =
+      (typeof rootScope.StreamWeaverSharedGlobals === 'object' &&
+        rootScope.StreamWeaverSharedGlobals &&
+        rootScope.StreamWeaverSharedGlobals.loadSharedGlobals) ||
+      (typeof require === 'function'
+        ? (() => {
+            try {
+              const module = require('./sharedGlobals');
+              return module && typeof module.loadSharedGlobals === 'function'
+                ? module.loadSharedGlobals
+                : null;
+            } catch (error) {
+              return null;
+            }
+          })()
+        : null);
 
-  if (!sharedGlobals || typeof sharedGlobals.getGlobalTarget !== 'function') {
-    throw new Error('StreamWeaverSharedGlobals.getGlobalTarget is not available');
-  }
+    if (typeof loader !== 'function') {
+      throw new Error('StreamWeaverSharedGlobals.loadSharedGlobals is not available');
+    }
+
+    return loader(rootScope);
+  })(root);
 
   const target = sharedGlobals.getGlobalTarget(root);
   const namespace = 'StreamWeaverRegistryUtils';
@@ -71,6 +80,34 @@
     return null;
   }
 
+  function normalizeTopicIdValue(candidate) {
+    if (candidate === undefined || candidate === null) {
+      return null;
+    }
+    if (typeof candidate === 'number') {
+      return candidate;
+    }
+    if (typeof candidate === 'bigint') {
+      return Number(candidate);
+    }
+    if (typeof candidate === 'string') {
+      const trimmed = candidate.trim();
+      return trimmed ? Number(trimmed) : null;
+    }
+    if (typeof candidate === 'object' && candidate) {
+      if (Object.prototype.hasOwnProperty.call(candidate, 'topic_id')) {
+        return normalizeTopicIdValue(candidate.topic_id);
+      }
+      if (Object.prototype.hasOwnProperty.call(candidate, 'topicId')) {
+        return normalizeTopicIdValue(candidate.topicId);
+      }
+      if (Object.prototype.hasOwnProperty.call(candidate, 'id')) {
+        return normalizeTopicIdValue(candidate.id);
+      }
+    }
+    return null;
+  }
+
   const existing =
     typeof target[namespace] === 'object' && target[namespace] !== null ? target[namespace] : {};
 
@@ -78,6 +115,7 @@
     ...existing,
     normalizeSchemaIdValue,
     normalizeSubjectId,
+    normalizeTopicIdValue,
   };
 
   Object.defineProperty(api, 'normalizeSchemaIdValue', {
@@ -89,6 +127,13 @@
 
   Object.defineProperty(api, 'normalizeSubjectId', {
     value: normalizeSubjectId,
+    enumerable: true,
+    configurable: true,
+    writable: false,
+  });
+
+  Object.defineProperty(api, 'normalizeTopicIdValue', {
+    value: normalizeTopicIdValue,
     enumerable: true,
     configurable: true,
     writable: false,

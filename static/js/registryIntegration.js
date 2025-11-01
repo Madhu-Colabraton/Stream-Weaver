@@ -1,19 +1,28 @@
 (function registerRegistryIntegrationModule(root) {
-  const sharedGlobals =
-    (typeof root.StreamWeaverSharedGlobals === 'object' && root.StreamWeaverSharedGlobals) ||
-    (typeof require === 'function'
-      ? (() => {
-          try {
-            return require('./sharedGlobals');
-          } catch (error) {
-            return null;
-          }
-        })()
-      : null);
+  const sharedGlobals = (function resolveSharedGlobals(rootScope) {
+    const loader =
+      (typeof rootScope.StreamWeaverSharedGlobals === 'object' &&
+        rootScope.StreamWeaverSharedGlobals &&
+        rootScope.StreamWeaverSharedGlobals.loadSharedGlobals) ||
+      (typeof require === 'function'
+        ? (() => {
+            try {
+              const module = require('./sharedGlobals');
+              return module && typeof module.loadSharedGlobals === 'function'
+                ? module.loadSharedGlobals
+                : null;
+            } catch (error) {
+              return null;
+            }
+          })()
+        : null);
 
-  if (!sharedGlobals || typeof sharedGlobals.getGlobalTarget !== 'function') {
-    throw new Error('StreamWeaverSharedGlobals.getGlobalTarget is not available');
-  }
+    if (typeof loader !== 'function') {
+      throw new Error('StreamWeaverSharedGlobals.loadSharedGlobals is not available');
+    }
+
+    return loader(rootScope);
+  })(root);
 
   const target = sharedGlobals.getGlobalTarget(root);
   const registryUtils =
