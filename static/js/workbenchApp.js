@@ -781,7 +781,11 @@ function collectKafkaOptionCandidates(...candidateGroups) {
   return candidates;
 }
 
-function resolveKafkaOption(resolver, isValid = (value) => value !== null && value !== undefined, ...candidateGroups) {
+function resolveKafkaOption(
+  resolver,
+  isValid = (value) => value !== null && value !== undefined,
+  ...candidateGroups
+) {
   const candidates = collectKafkaOptionCandidates(...candidateGroups);
   for (const candidate of candidates) {
     const resolved = resolver(candidate);
@@ -805,8 +809,7 @@ function getTrimmedPartitionValue(inputElement, normaliseFn) {
   if (raw === '') {
     return { raw: '', normalized: null };
   }
-  const normalized =
-    typeof normaliseFn === 'function' ? normaliseFn(raw) : raw;
+  const normalized = typeof normaliseFn === 'function' ? normaliseFn(raw) : raw;
   return { raw, normalized };
 }
 
@@ -1172,11 +1175,7 @@ function buildPayloadForTransport(previewPayload) {
     metadataTransport && metadataTransport.key,
     previewPayload.key,
   ];
-  const resolvedKey = resolveKafkaOption(
-    coerceKafkaText,
-    (value) => Boolean(value),
-    keyCandidates
-  );
+  const resolvedKey = resolveKafkaOption(coerceKafkaText, (value) => Boolean(value), keyCandidates);
   if (resolvedKey !== null) {
     payload.key = resolvedKey;
   }
