@@ -117,38 +117,66 @@ const registryUtilsModule =
       })()
     : null);
 
-function createFallbackNumericNormalizer(candidateKeys = []) {
-  const keys = Array.isArray(candidateKeys) ? candidateKeys : [];
-
-  function normalizer(value) {
-    if (value === undefined || value === null) {
-      return null;
-    }
-    if (typeof value === 'number') {
-      return value;
-    }
-    if (typeof value === 'bigint') {
-      return Number(value);
-    }
-    if (typeof value === 'string') {
-      const trimmed = value.trim();
-      if (!trimmed) {
-        return null;
-      }
-      const parsed = Number(trimmed);
-      return Number.isNaN(parsed) ? null : parsed;
-    }
-    if (typeof value === 'object' && value) {
-      for (const key of keys) {
-        if (Object.prototype.hasOwnProperty.call(value, key)) {
-          return normalizer(value[key]);
+const numericNormalizersModule =
+  (typeof globalThis === 'object' &&
+    globalThis !== null &&
+    globalThis.StreamWeaverNumericNormalizers) ||
+  (typeof window === 'object' && window && window.StreamWeaverNumericNormalizers) ||
+  (typeof require === 'function'
+    ? (() => {
+        try {
+          return require('./numericNormalizers');
+        } catch (error) {
+          return null;
         }
-      }
-    }
-    return null;
+      })()
+    : null);
+
+function resolveCreateNumericNormalizer() {
+  if (registryUtilsModule && typeof registryUtilsModule.createNumericNormalizer === 'function') {
+    return registryUtilsModule.createNumericNormalizer;
   }
 
-  return normalizer;
+  if (
+    numericNormalizersModule &&
+    typeof numericNormalizersModule.createNumericNormalizer === 'function'
+  ) {
+    return numericNormalizersModule.createNumericNormalizer;
+  }
+
+  return (candidateKeys = []) => {
+    const keys = Array.isArray(candidateKeys) ? candidateKeys : [];
+
+    function fallbackNormalizer(value) {
+      if (value === undefined || value === null) {
+        return null;
+      }
+      if (typeof value === 'number') {
+        return value;
+      }
+      if (typeof value === 'bigint') {
+        return Number(value);
+      }
+      if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (!trimmed) {
+          return null;
+        }
+        const parsed = Number(trimmed);
+        return Number.isNaN(parsed) ? null : parsed;
+      }
+      if (typeof value === 'object' && value) {
+        for (const key of keys) {
+          if (Object.prototype.hasOwnProperty.call(value, key)) {
+            return fallbackNormalizer(value[key]);
+          }
+        }
+      }
+      return null;
+    }
+
+    return fallbackNormalizer;
+  };
 }
 
 function resolveRegistryUtilsHelper(helperName, fallback) {
@@ -165,17 +193,19 @@ function resolveRegistryUtilsHelper(helperName, fallback) {
   };
 }
 
+const createNumericNormalizer = resolveCreateNumericNormalizer();
+
 const normalizeSchemaIdValue = resolveRegistryUtilsHelper(
   'normalizeSchemaIdValue',
-  createFallbackNumericNormalizer(['schema_id', 'schemaId', 'id'])
+  createNumericNormalizer(['schema_id', 'schemaId', 'id'])
 );
 const normalizeSubjectIdValue = resolveRegistryUtilsHelper(
   'normalizeSubjectId',
-  createFallbackNumericNormalizer(['subject_id', 'subjectId'])
+  createNumericNormalizer(['subject_id', 'subjectId'])
 );
 const normalizeTopicIdValue = resolveRegistryUtilsHelper(
   'normalizeTopicIdValue',
-  createFallbackNumericNormalizer(['topic_id', 'topicId', 'id'])
+  createNumericNormalizer(['topic_id', 'topicId', 'id'])
 );
 
 let renderMergedFormTree = () => {};

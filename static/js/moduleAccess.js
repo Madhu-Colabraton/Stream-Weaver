@@ -24,6 +24,32 @@
     return null;
   }
 
+  function resolveModuleAccess(rootScope) {
+    const existing =
+      typeof rootScope === 'object' &&
+      rootScope &&
+      typeof rootScope.StreamWeaverModuleAccess === 'object'
+        ? rootScope.StreamWeaverModuleAccess
+        : null;
+
+    if (existing && typeof existing.loadSharedGlobals === 'function') {
+      return existing;
+    }
+
+    if (typeof require === 'function') {
+      try {
+        const module = require('./moduleAccess');
+        if (module && typeof module.loadSharedGlobals === 'function') {
+          return module;
+        }
+      } catch (error) {
+        // ignore module resolution errors and fall through to throwing below
+      }
+    }
+
+    throw new Error('StreamWeaverModuleAccess.resolveModuleAccess is not available');
+  }
+
   function loadSharedGlobals(rootScope) {
     const loader = resolveSharedGlobalsLoader(rootScope);
     if (typeof loader !== 'function') {
@@ -80,12 +106,19 @@
   }
 
   const api = {
+    resolveModuleAccess,
     resolveSharedGlobalsLoader,
     loadSharedGlobals,
     resolveModule,
     resolveOptionalModule,
   };
 
+  Object.defineProperty(api, 'resolveModuleAccess', {
+    value: resolveModuleAccess,
+    enumerable: true,
+    configurable: true,
+    writable: false,
+  });
   Object.defineProperty(api, 'resolveSharedGlobalsLoader', {
     value: resolveSharedGlobalsLoader,
     enumerable: true,

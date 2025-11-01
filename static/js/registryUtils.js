@@ -1,125 +1,73 @@
 (function registerRegistryUtilsModule(root) {
   const moduleAccess = (function resolveModuleAccess(rootScope) {
-    const existing =
-      typeof rootScope.StreamWeaverModuleAccess === 'object' &&
-      rootScope.StreamWeaverModuleAccess &&
-      typeof rootScope.StreamWeaverModuleAccess.loadSharedGlobals === 'function'
+    const namespace =
+      typeof rootScope.StreamWeaverModuleAccess === 'object' && rootScope.StreamWeaverModuleAccess
         ? rootScope.StreamWeaverModuleAccess
         : null;
 
-    if (existing) {
-      return existing;
+    if (namespace && typeof namespace.resolveModuleAccess === 'function') {
+      return namespace.resolveModuleAccess(rootScope);
     }
 
     if (typeof require === 'function') {
       try {
         const module = require('./moduleAccess');
-        if (module && typeof module.loadSharedGlobals === 'function') {
+        if (module && typeof module.resolveModuleAccess === 'function') {
+          return module.resolveModuleAccess(rootScope);
+        }
+        if (!namespace && module && typeof module.loadSharedGlobals === 'function') {
           return module;
         }
       } catch (error) {
-        // ignore module resolution errors and fall through to throwing below
+        // ignore module resolution errors and fall through to legacy handling below
       }
     }
 
-    throw new Error('StreamWeaverModuleAccess.loadSharedGlobals is not available');
+    if (namespace && typeof namespace.loadSharedGlobals === 'function') {
+      return namespace;
+    }
+
+    throw new Error('StreamWeaverModuleAccess.resolveModuleAccess is not available');
   })(root);
 
   const sharedGlobals = moduleAccess.loadSharedGlobals(root);
 
+  const numericNormalizers = moduleAccess.resolveModule(root, {
+    namespace: 'StreamWeaverNumericNormalizers',
+    requirePath: './numericNormalizers',
+    validate: (candidate) => candidate && typeof candidate.createNumericNormalizer === 'function',
+    errorMessage: 'StreamWeaverNumericNormalizers.createNumericNormalizer is not available',
+    sharedGlobals,
+  });
+
+  const { createNumericNormalizer } = numericNormalizers;
+
   const target = sharedGlobals.getGlobalTarget(root);
   const namespace = 'StreamWeaverRegistryUtils';
 
-  function normalizeSchemaIdValue(candidate) {
-    if (candidate === undefined || candidate === null) {
-      return null;
-    }
-    if (typeof candidate === 'number') {
-      return candidate;
-    }
-    if (typeof candidate === 'bigint') {
-      return Number(candidate);
-    }
-    if (typeof candidate === 'string') {
-      const trimmed = candidate.trim();
-      return trimmed ? Number(trimmed) : null;
-    }
-    if (typeof candidate === 'object' && candidate) {
-      if (Object.prototype.hasOwnProperty.call(candidate, 'schema_id')) {
-        return normalizeSchemaIdValue(candidate.schema_id);
-      }
-      if (Object.prototype.hasOwnProperty.call(candidate, 'schemaId')) {
-        return normalizeSchemaIdValue(candidate.schemaId);
-      }
-      if (Object.prototype.hasOwnProperty.call(candidate, 'id')) {
-        return normalizeSchemaIdValue(candidate.id);
-      }
-    }
-    return null;
-  }
+  const normalizeSchemaIdValue = createNumericNormalizer(['schema_id', 'schemaId', 'id']);
 
-  function normalizeSubjectId(value) {
-    if (value === undefined || value === null) {
-      return null;
-    }
-    if (typeof value === 'number') {
-      return value;
-    }
-    if (typeof value === 'bigint') {
-      return Number(value);
-    }
-    if (typeof value === 'string') {
-      const trimmed = value.trim();
-      return trimmed ? Number(trimmed) : null;
-    }
-    if (typeof value === 'object' && value) {
-      if (Object.prototype.hasOwnProperty.call(value, 'subject_id')) {
-        return normalizeSubjectId(value.subject_id);
-      }
-      if (Object.prototype.hasOwnProperty.call(value, 'subjectId')) {
-        return normalizeSubjectId(value.subjectId);
-      }
-    }
-    return null;
-  }
+  const normalizeSubjectId = createNumericNormalizer(['subject_id', 'subjectId']);
 
-  function normalizeTopicIdValue(candidate) {
-    if (candidate === undefined || candidate === null) {
-      return null;
-    }
-    if (typeof candidate === 'number') {
-      return candidate;
-    }
-    if (typeof candidate === 'bigint') {
-      return Number(candidate);
-    }
-    if (typeof candidate === 'string') {
-      const trimmed = candidate.trim();
-      return trimmed ? Number(trimmed) : null;
-    }
-    if (typeof candidate === 'object' && candidate) {
-      if (Object.prototype.hasOwnProperty.call(candidate, 'topic_id')) {
-        return normalizeTopicIdValue(candidate.topic_id);
-      }
-      if (Object.prototype.hasOwnProperty.call(candidate, 'topicId')) {
-        return normalizeTopicIdValue(candidate.topicId);
-      }
-      if (Object.prototype.hasOwnProperty.call(candidate, 'id')) {
-        return normalizeTopicIdValue(candidate.id);
-      }
-    }
-    return null;
-  }
+  const normalizeTopicIdValue = createNumericNormalizer(['topic_id', 'topicId', 'id']);
 
   const existing =
     typeof target[namespace] === 'object' && target[namespace] !== null ? target[namespace] : {};
 
   const api = {
     ...existing,
+    createNumericNormalizer,
     normalizeSchemaIdValue,
     normalizeSubjectId,
     normalizeTopicIdValue,
   };
+
+  Object.defineProperty(api, 'createNumericNormalizer', {
+    value: createNumericNormalizer,
+    enumerable: true,
+    configurable: true,
+    writable: false,
+  });
 
   Object.defineProperty(api, 'normalizeSchemaIdValue', {
     value: normalizeSchemaIdValue,
