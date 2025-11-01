@@ -28,15 +28,18 @@ debug_mode = False
 # Cached client properties prepared during backend initialisation.
 _KAFKA_CLIENT_PROPERTIES: Dict[str, str] = {}
 
+
 def get_kafka_client_properties() -> Dict[str, str]:
     """Return a copy of the Kafka client properties cache."""
     return dict(_KAFKA_CLIENT_PROPERTIES)
+
 
 #  -|--TopicsDictionary---|
 #   |                     |-->TopicSubjectsMap
 #   |--SubjectsDictionary-|-|
 #   |                       |-->SubjectsSchemasMap
 #   |--SchemasDictionary----|
+
 
 ##########
 @dataclass
@@ -53,7 +56,9 @@ class TopicsDictionary:
 
     @classmethod
     def get_or_create(cls, topic_name: str, partitions_count: int):
-        if topic_name and not topic_name.startswith("_"):  # Drop topic_name starting with _
+        if topic_name and not topic_name.startswith(
+            "_"
+        ):  # Drop topic_name starting with _
             if topic_name in cls._topics_store:
                 return cls._topics_store[topic_name], False  # Existing Entry
             instance = cls(cls._id_counter, topic_name, partitions_count)
@@ -106,6 +111,7 @@ class TopicsDictionary:
     def get_all(cls) -> List["TopicsDictionary"]:
         return list(cls._topics_store.values())
 
+
 ##########
 @dataclass
 class SubjectsDictionary:
@@ -120,7 +126,9 @@ class SubjectsDictionary:
 
     @classmethod
     def get_or_create(cls, subject_name: str):
-        if subject_name and not subject_name.startswith("_"):  # Drop subject_name starting with _
+        if subject_name and not subject_name.startswith(
+            "_"
+        ):  # Drop subject_name starting with _
             if subject_name in cls._subjects_store:
                 return cls._subjects_store[subject_name], False  # Existing entry
             instance = cls(cls._id_counter, subject_name)
@@ -155,12 +163,14 @@ class SubjectsDictionary:
     def get_all(cls) -> List["SubjectsDictionary"]:
         return list(cls._subjects_store.values())
 
+
 ##########
 @dataclass
 class TopicSubjectMapping:
     topic_id: int
     subject_id: int
     strategy: str
+
 
 @dataclass
 class TopicSubjectsMap:
@@ -239,6 +249,7 @@ class TopicSubjectsMap:
                 )
         return mappings
 
+
 ##########
 @dataclass
 class SchemasDictionary:
@@ -305,11 +316,13 @@ class SchemasDictionary:
     def get_all(cls) -> List["SchemasDictionary"]:
         return list(cls._schema_id_to_schema.values())
 
+
 ###########
 @dataclass
 class SubjectSchemaMapping:
     subject_id: int
     schema_id: int
+
 
 class SubjectsSchemasMap:
     _subject_to_schemas: ClassVar[
@@ -428,6 +441,7 @@ class SubjectsSchemasMap:
         subject = SubjectsDictionary.get_subject(subject_id)
         sr_client._get_all_versions(subject.subject_name)
 
+
 def build_topics_dictionary(topic_data: ClusterMetadata):
     if topic_data:
         topics = list(topic_data.topics.keys())
@@ -435,11 +449,13 @@ def build_topics_dictionary(topic_data: ClusterMetadata):
             TopicsDictionary.get_or_create(t, len(topic_data.topics[t].partitions))
     return None
 
+
 def build_subjects_dictionary(subjects: List[str]):
     if subjects:
         for subj in subjects:
             SubjectsDictionary.get_or_create(subj)
     return None
+
 
 def build_topic_subjects_map():
     topic_data = TopicsDictionary.get_all()
@@ -465,6 +481,7 @@ def build_topic_subjects_map():
                     if "-key" not in s.subject_name:
                         TopicSubjectsMap.add_mapping(t.id, s.id, "NNS")
     return None
+
 
 def get_schema_name(schema_str: str) -> Optional[str]:
     try:
@@ -493,17 +510,20 @@ def get_schema_name(schema_str: str) -> Optional[str]:
             pass
     return "Unknown"
 
+
 def read_schema(filename: str):
     with open(filename, "r") as f:
         schema_content = f.read()
     # data = schema_content.decode("utf-8") if isinstance(schema_content, str) else schema_content
     return schema_content
 
+
 def write_schema(filename: str, schema_content) -> None:
     # data = schema_content.encode("utf-8") if isinstance(schema_content, str) else schema_content
     with open(filename, "w") as f:
         #    f.write(data)
         f.write(schema_content)
+
 
 def build_schemas_dictionary(subject, subject_detail, cache_dir):
     schema_raw = subject_detail.schema.schema_str
@@ -519,6 +539,7 @@ def build_schemas_dictionary(subject, subject_detail, cache_dir):
     )
     SubjectsSchemasMap.add_mapping(subject_id, schema_id)
     return None
+
 
 ##############
 class SRClient:
@@ -616,16 +637,20 @@ class SRClient:
                 f"Failed to retrieve schema for schema_id {schema_id}  : {e}"
             ) from e
 
+
 # Global instance
 _sr_client_instance: Optional[SRClient] = None
+
 
 def initialize_sr_client(props: dict, cache_path: str):
     global _sr_client_instance
     _sr_client_instance = SRClient(props, cache_path)
     return _sr_client_instance
 
+
 def get_sr_client() -> SRClient:
     return _sr_client_instance
+
 
 def build_kafka_conf_from_props(props):
     conf = {}
@@ -649,6 +674,7 @@ def build_kafka_conf_from_props(props):
     )
     return conf
 
+
 def build_sr_conf_from_props(props):
     conf = {}
     conf["url"] = (
@@ -656,9 +682,11 @@ def build_sr_conf_from_props(props):
         or props.get("schema.registry.uri")
         or props.get("schema.registry")
     )
-    auth_info = ( props.get("schema.registry.basic.auth.user.info")
+    auth_info = (
+        props.get("schema.registry.basic.auth.user.info")
         or props.get("basic.auth.user.info")
-        or props.get("schema.registry.basic.auth") )
+        or props.get("schema.registry.basic.auth")
+    )
     if auth_info:
         conf["basic.auth.user.info"] = auth_info
     defaults = {
@@ -680,6 +708,7 @@ def build_sr_conf_from_props(props):
                 )
     return conf
 
+
 def clean_cache_files(directory):
     # Remove all *.sch_cache files (only for existing directory)
     pattern = os.path.join(directory, "*.sch_cache")
@@ -691,6 +720,7 @@ def clean_cache_files(directory):
             except Exception as e:
                 print(f"Error removing {file_path}: {e}")  # Continue with other files
     return None
+
 
 def initialize_backend(properties: str, dirpath: str):
     errStr = None
@@ -742,6 +772,7 @@ def initialize_backend(properties: str, dirpath: str):
     except Exception as e:
         raise Exception(f"{errStr} : {e}") from e
 
+
 def read_properties(path):
     props = {}
     with open(path, "r", encoding="utf-8") as fh:
@@ -757,6 +788,7 @@ def read_properties(path):
                 continue
             props[k.strip()] = v.strip()
     return props
+
 
 def setup_global_shutdown_handler():
     """Setup global shutdown handler for entire application"""
