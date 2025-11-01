@@ -1,10 +1,24 @@
 from __future__ import annotations
 
 import importlib.machinery
+import os
 import subprocess
 import sys
 import types
 from pathlib import Path
+
+
+def _prime_kafka_defaults() -> None:
+    os.environ.setdefault("STREAM_WEAVER_KAFKA_BOOTSTRAP_SERVERS", "stub:9092")
+
+    try:
+        from stream_weaver.core import sw_server_core
+    except ImportError:  # pragma: no cover - defensive import guard
+        return
+
+    bootstrap = sw_server_core.kafka_conf.get("bootstrap.servers")
+    if not bootstrap:
+        sw_server_core.kafka_conf["bootstrap.servers"] = "stub:9092"
 
 
 def _ensure_confluent_stub() -> None:
@@ -181,5 +195,6 @@ def _bundle_static_assets() -> None:
 
 
 def pytest_configure(config):  # type: ignore[override]
+    _prime_kafka_defaults()
     _ensure_confluent_stub()
     _bundle_static_assets()

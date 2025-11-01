@@ -159,6 +159,26 @@ function loadAppSandbox() {
     "utf8",
   );
   vm.createContext(sandbox);
+  const moduleAccessPath = path.join(PROJECT_ROOT, "static", "js", "moduleAccess.js");
+  if (fs.existsSync(moduleAccessPath)) {
+    const moduleAccessSource = fs.readFileSync(moduleAccessPath, "utf8");
+    const moduleAccessName =
+      path.relative(PROJECT_ROOT, moduleAccessPath) || "static/js/moduleAccess.js";
+    vm.runInContext(moduleAccessSource, sandbox, { filename: moduleAccessName });
+  }
+  const numericNormalizersPath = path.join(
+    PROJECT_ROOT,
+    "static",
+    "js",
+    "numericNormalizers.js",
+  );
+  if (fs.existsSync(numericNormalizersPath)) {
+    const numericNormalizersSource = fs.readFileSync(numericNormalizersPath, "utf8");
+    const numericNormalizersName =
+      path.relative(PROJECT_ROOT, numericNormalizersPath) ||
+      "static/js/numericNormalizers.js";
+    vm.runInContext(numericNormalizersSource, sandbox, { filename: numericNormalizersName });
+  }
   vm.runInContext(appSource, sandbox, { filename: "static/app.js" });
   loadAppSandbox.cache = sandbox;
   return sandbox;
