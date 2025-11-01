@@ -1,52 +1,43 @@
 (function attachTopicsPane(root) {
-  const sharedGlobals = (function resolveSharedGlobals(rootScope) {
-    if (
-      typeof rootScope.StreamWeaverSharedGlobals === 'object' &&
-      rootScope.StreamWeaverSharedGlobals &&
-      typeof rootScope.StreamWeaverSharedGlobals.loadSharedGlobals === 'function'
-    ) {
-      return rootScope.StreamWeaverSharedGlobals.loadSharedGlobals(rootScope);
+  const moduleAccess = (function resolveModuleAccess(rootScope) {
+    const existing =
+      typeof rootScope.StreamWeaverModuleAccess === 'object' &&
+      rootScope.StreamWeaverModuleAccess &&
+      typeof rootScope.StreamWeaverModuleAccess.loadSharedGlobals === 'function'
+        ? rootScope.StreamWeaverModuleAccess
+        : null;
+
+    if (existing) {
+      return existing;
     }
 
     if (typeof require === 'function') {
       try {
-        const module = require('./sharedGlobals');
+        const module = require('./moduleAccess');
         if (module && typeof module.loadSharedGlobals === 'function') {
-          return module.loadSharedGlobals(rootScope);
+          return module;
         }
       } catch (error) {
         // ignore module resolution errors and fall through to throwing below
       }
     }
 
-    throw new Error('StreamWeaverSharedGlobals.loadSharedGlobals is not available');
+    throw new Error('StreamWeaverModuleAccess.loadSharedGlobals is not available');
   })(root);
+
+  const sharedGlobals = moduleAccess.loadSharedGlobals(root);
 
   const target = sharedGlobals.getGlobalTarget(root);
   const namespace = 'StreamWeaverTopicsPane';
   const noop = () => {};
 
-  const registryUtilsModule = (function resolveRegistryUtilsModule(rootScope) {
-    const sharedTarget = sharedGlobals.getGlobalTarget(rootScope);
-
-    if (
-      typeof sharedTarget.StreamWeaverRegistryUtils === 'object' &&
-      sharedTarget.StreamWeaverRegistryUtils &&
-      typeof sharedTarget.StreamWeaverRegistryUtils.normalizeTopicIdValue === 'function'
-    ) {
-      return sharedTarget.StreamWeaverRegistryUtils;
-    }
-
-    if (typeof require === 'function') {
-      try {
-        return require('./registryUtils');
-      } catch (error) {
-        // ignore module resolution errors and fall through to throwing below
-      }
-    }
-
-    throw new Error('StreamWeaverRegistryUtils.normalizeTopicIdValue is not available');
-  })(root);
+  const registryUtilsModule = moduleAccess.resolveModule(root, {
+    sharedGlobals,
+    namespace: 'StreamWeaverRegistryUtils',
+    requirePath: './registryUtils',
+    validate: (candidate) => candidate && typeof candidate.normalizeTopicIdValue === 'function',
+    errorMessage: 'StreamWeaverRegistryUtils.normalizeTopicIdValue is not available',
+  });
 
   const { normalizeTopicIdValue } = registryUtilsModule;
   function createTopicsPane(options = {}) {
