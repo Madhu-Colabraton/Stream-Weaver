@@ -1,5 +1,5 @@
-# .github/workflows/auto-merge.yml
 name: Auto-merge Dependabot
+
 on:
   pull_request:
     types: [labeled, opened, synchronize, reopened]
@@ -13,7 +13,20 @@ jobs:
     if: github.actor == 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
-      - name: Enable auto-merge for patch/minor
+      - name: Check if PR is safe to merge
+        id: safety-check
+        run: |
+          # Skip major version updates
+          if [[ "${{ github.event.pull_request.title }}" =~ [Mm]ajor ]]; then
+            echo "safe_to_merge=false" >> $GITHUB_OUTPUT
+            echo "Skipping major version update"
+          else
+            echo "safe_to_merge=true" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Enable auto-merge for patch/minor updates
+        if: steps.safety-check.outputs.safe_to_merge == 'true'
         uses: fastify/github-action-merge-dependabot@v3
         with:
           target: minor
+          github-token: ${{ secrets.GITHUB_TOKEN }}
