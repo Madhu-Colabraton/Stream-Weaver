@@ -1,12 +1,22 @@
 (function registerTreePaneModule(globalObject) {
-  const globalTarget =
-    typeof globalObject === 'object' && globalObject !== null
-      ? globalObject
-      : typeof globalThis === 'object' && globalThis !== null
-        ? globalThis
-        : typeof window === 'object' && window !== null
-          ? window
-          : {};
+  const sharedGlobals =
+    (typeof globalObject.StreamWeaverSharedGlobals === 'object' &&
+      globalObject.StreamWeaverSharedGlobals) ||
+    (typeof require === 'function'
+      ? (() => {
+          try {
+            return require('./sharedGlobals');
+          } catch (error) {
+            return null;
+          }
+        })()
+      : null);
+
+  if (!sharedGlobals || typeof sharedGlobals.getGlobalTarget !== 'function') {
+    throw new Error('StreamWeaverSharedGlobals.getGlobalTarget is not available');
+  }
+
+  const globalTarget = sharedGlobals.getGlobalTarget(globalObject);
 
   const NAMESPACE = 'StreamWeaverTreePane';
   const noop = () => {};

@@ -8,6 +8,43 @@
           ? window
           : {};
 
+  const messageIdUtils =
+    (typeof globalTarget.StreamWeaverMessageIdUtils === "object" &&
+      globalTarget.StreamWeaverMessageIdUtils !== null
+      ? globalTarget.StreamWeaverMessageIdUtils
+      : null) ||
+    (typeof require === "function"
+      ? (() => {
+          try {
+            return require("./messageIdUtils");
+          } catch (error) {
+            return null;
+          }
+        })()
+      : null);
+
+  const normaliseMessageIdValue =
+    messageIdUtils &&
+    typeof messageIdUtils.normaliseMessageIdValue === "function"
+      ? messageIdUtils.normaliseMessageIdValue
+      : function normaliseMessageIdValueFallback(messageId) {
+          if (Number.isInteger(messageId) || typeof messageId === "bigint") {
+            return messageId;
+          }
+          if (typeof messageId === "string") {
+            const trimmed = messageId.trim();
+            if (!trimmed) {
+              return null;
+            }
+            const parsed = Number(trimmed);
+            if (Number.isInteger(parsed)) {
+              return parsed;
+            }
+            return trimmed;
+          }
+          return null;
+        };
+
   const NAMESPACE = "StreamWeaverKafkaPreview";
   const KAFKA_PREVIEW_PLACEHOLDER =
     "// Kafka payload preview will appear here.";
@@ -55,27 +92,6 @@
       shared.kafkaMessagePreview.textContent = text;
       shared.kafkaMessagePreview.scrollTop = 0;
       shared.kafkaMessagePreview.scrollLeft = 0;
-    }
-
-    function normaliseMessageIdValue(messageId) {
-      if (Number.isInteger(messageId)) {
-        return messageId;
-      }
-      if (typeof messageId === "bigint") {
-        return messageId;
-      }
-      if (typeof messageId === "string") {
-        const trimmed = messageId.trim();
-        if (!trimmed) {
-          return null;
-        }
-        const parsed = Number(trimmed);
-        if (Number.isInteger(parsed)) {
-          return parsed;
-        }
-        return trimmed;
-      }
-      return null;
     }
 
     function updateKafkaMessageIdLabel(messageId) {
@@ -558,6 +574,7 @@
     initKafkaPreview,
     KAFKA_PREVIEW_PLACEHOLDER,
     KAFKA_PREVIEW_ERROR_TEXT,
+    normaliseMessageIdValue,
   };
 
   if (

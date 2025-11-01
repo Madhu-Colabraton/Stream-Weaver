@@ -1,18 +1,21 @@
 (function attachTopicsPane(root) {
-  function resolveGlobalTarget(candidate) {
-    if (typeof candidate === 'object' && candidate) {
-      return candidate;
-    }
-    if (typeof globalThis === 'object' && globalThis) {
-      return globalThis;
-    }
-    if (typeof window === 'object' && window) {
-      return window;
-    }
-    return {};
+  const sharedGlobals =
+    (typeof root.StreamWeaverSharedGlobals === 'object' && root.StreamWeaverSharedGlobals) ||
+    (typeof require === 'function'
+      ? (() => {
+          try {
+            return require('./sharedGlobals');
+          } catch (error) {
+            return null;
+          }
+        })()
+      : null);
+
+  if (!sharedGlobals || typeof sharedGlobals.getGlobalTarget !== 'function') {
+    throw new Error('StreamWeaverSharedGlobals.getGlobalTarget is not available');
   }
 
-  const target = resolveGlobalTarget(root);
+  const target = sharedGlobals.getGlobalTarget(root);
   const namespace = 'StreamWeaverTopicsPane';
   const noop = () => {};
   function createTopicsPane(options = {}) {
