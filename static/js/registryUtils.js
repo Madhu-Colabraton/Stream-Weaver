@@ -1,8 +1,7 @@
 (function registerRegistryUtilsModule(root) {
   const moduleAccess = (function resolveModuleAccess(rootScope) {
     const namespace =
-      typeof rootScope.StreamWeaverModuleAccess === 'object' &&
-      rootScope.StreamWeaverModuleAccess
+      typeof rootScope.StreamWeaverModuleAccess === 'object' && rootScope.StreamWeaverModuleAccess
         ? rootScope.StreamWeaverModuleAccess
         : null;
 
@@ -36,10 +35,8 @@
   const numericNormalizers = moduleAccess.resolveModule(root, {
     namespace: 'StreamWeaverNumericNormalizers',
     requirePath: './numericNormalizers',
-    validate: (candidate) =>
-      candidate && typeof candidate.createNumericNormalizer === 'function',
-    errorMessage:
-      'StreamWeaverNumericNormalizers.createNumericNormalizer is not available',
+    validate: (candidate) => candidate && typeof candidate.createNumericNormalizer === 'function',
+    errorMessage: 'StreamWeaverNumericNormalizers.createNumericNormalizer is not available',
     sharedGlobals,
   });
 
@@ -48,22 +45,11 @@
   const target = sharedGlobals.getGlobalTarget(root);
   const namespace = 'StreamWeaverRegistryUtils';
 
-  const normalizeSchemaIdValue = createNumericNormalizer([
-    'schema_id',
-    'schemaId',
-    'id',
-  ]);
+  const normalizeSchemaIdValue = createNumericNormalizer(['schema_id', 'schemaId', 'id']);
 
-  const normalizeSubjectId = createNumericNormalizer([
-    'subject_id',
-    'subjectId',
-  ]);
+  const normalizeSubjectId = createNumericNormalizer(['subject_id', 'subjectId']);
 
-  const normalizeTopicIdValue = createNumericNormalizer([
-    'topic_id',
-    'topicId',
-    'id',
-  ]);
+  const normalizeTopicIdValue = createNumericNormalizer(['topic_id', 'topicId', 'id']);
 
   const existing =
     typeof target[namespace] === 'object' && target[namespace] !== null ? target[namespace] : {};

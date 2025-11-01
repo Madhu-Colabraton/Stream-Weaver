@@ -133,10 +133,7 @@ const numericNormalizersModule =
     : null);
 
 function resolveCreateNumericNormalizer() {
-  if (
-    registryUtilsModule &&
-    typeof registryUtilsModule.createNumericNormalizer === 'function'
-  ) {
+  if (registryUtilsModule && typeof registryUtilsModule.createNumericNormalizer === 'function') {
     return registryUtilsModule.createNumericNormalizer;
   }
 

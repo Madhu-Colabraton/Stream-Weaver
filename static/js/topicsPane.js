@@ -1,8 +1,7 @@
 (function attachTopicsPane(root) {
   const moduleAccess = (function resolveModuleAccess(rootScope) {
     const namespace =
-      typeof rootScope.StreamWeaverModuleAccess === 'object' &&
-      rootScope.StreamWeaverModuleAccess
+      typeof rootScope.StreamWeaverModuleAccess === 'object' && rootScope.StreamWeaverModuleAccess
         ? rootScope.StreamWeaverModuleAccess
         : null;
 

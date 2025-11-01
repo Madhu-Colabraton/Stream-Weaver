@@ -10,9 +10,7 @@
 
   const namespace = 'StreamWeaverNumericNormalizers';
   const existing =
-    typeof target[namespace] === 'object' && target[namespace] !== null
-      ? target[namespace]
-      : {};
+    typeof target[namespace] === 'object' && target[namespace] !== null ? target[namespace] : {};
 
   function createNumericNormalizer(candidateKeys = []) {
     const keys = Array.isArray(candidateKeys) ? candidateKeys : [];
