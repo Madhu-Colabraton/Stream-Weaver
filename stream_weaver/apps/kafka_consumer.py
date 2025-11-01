@@ -1795,7 +1795,9 @@ def api_schema():
     if subscription_text:
         metadata["subscription"] = subscription_text
 
-    group_id_text = _coerce_optional_text(payload.get("group_id") or payload.get("groupId"))
+    group_id_text = _coerce_optional_text(
+        payload.get("group_id") or payload.get("groupId")
+    )
     if group_id_text:
         metadata["group_id"] = group_id_text
 
