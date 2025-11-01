@@ -1,5 +1,5 @@
 (function registerRegistryIntegrationModule(root) {
-  const moduleAccess = (function ensureAccess(rootScope) {
+  const moduleAccess = (function getAccess(rootScope) {
     const namespace =
       typeof rootScope === 'object' &&
       rootScope &&
@@ -7,31 +7,35 @@
         ? rootScope.StreamWeaverModuleAccess
         : null;
 
-    const module = namespace
-      ? namespace
-      : typeof require === 'function'
-        ? (() => {
-            try {
-              return require('./moduleAccess');
-            } catch (error) {
-              return null;
-            }
-          })()
-        : null;
-
-    if (module && typeof module.ensureModuleAccess === 'function') {
-      return module.ensureModuleAccess(rootScope);
+    if (namespace && typeof namespace.getModuleAccess === 'function') {
+      return namespace.getModuleAccess(rootScope);
     }
 
-    if (module && typeof module.resolveModuleAccess === 'function') {
-      return module.resolveModuleAccess(rootScope);
+    if (namespace && typeof namespace.loadSharedGlobals === 'function') {
+      return namespace;
     }
 
-    if (module && typeof module.loadSharedGlobals === 'function') {
-      return module;
+    if (typeof require === 'function') {
+      try {
+        const module = require('./moduleAccess');
+        if (module && typeof module.getModuleAccess === 'function') {
+          return module.getModuleAccess(rootScope);
+        }
+        if (module && typeof module.ensureModuleAccess === 'function') {
+          return module.ensureModuleAccess(rootScope);
+        }
+        if (module && typeof module.resolveModuleAccess === 'function') {
+          return module.resolveModuleAccess(rootScope);
+        }
+        if (module && typeof module.loadSharedGlobals === 'function') {
+          return module;
+        }
+      } catch (error) {
+        // ignore module resolution errors and fall through to throwing below
+      }
     }
 
-    throw new Error('StreamWeaverModuleAccess.ensureModuleAccess is not available');
+    throw new Error('StreamWeaverModuleAccess.getModuleAccess is not available');
   })(root);
 
   const sharedGlobals = moduleAccess.loadSharedGlobals(root);
