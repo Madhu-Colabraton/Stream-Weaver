@@ -101,7 +101,7 @@
 
       subjectList.forEach((record) => {
         const subjectId = normalizeSubjectId(
-          record.subject_id ?? record.subjectId ?? record.subject,
+          record.subject_id ?? record.subjectId ?? record.subject
         );
         if (subjectId === null) {
           return;
@@ -214,9 +214,7 @@
       registrySchemaSelect.appendChild(placeholder);
 
       list.forEach((entry) => {
-        const schemaId = normalizeSchemaIdValue(
-          entry.schema_id ?? entry.schemaId ?? entry.id,
-        );
+        const schemaId = normalizeSchemaIdValue(entry.schema_id ?? entry.schemaId ?? entry.id);
         if (schemaId === null) {
           return;
         }
@@ -334,7 +332,7 @@
         requestedSchemaId !== undefined && requestedSchemaId !== null
           ? normalizeSchemaIdValue(requestedSchemaId)
           : normalizeSchemaIdValue(
-              loadData && (loadData.schema_id ?? loadData.schemaId ?? loadData.id),
+              loadData && (loadData.schema_id ?? loadData.schemaId ?? loadData.id)
             );
       if (targetSchemaId !== null) {
         setRegistrySchemaSelectValue(targetSchemaId);

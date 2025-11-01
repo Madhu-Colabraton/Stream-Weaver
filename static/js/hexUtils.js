@@ -4,13 +4,14 @@
       ? root.StreamWeaverSharedGlobals
       : null;
 
-  const target = shared && typeof shared.resolveGlobalTarget === 'function'
-    ? shared.resolveGlobalTarget(root)
-    : typeof globalThis === 'object' && globalThis
-      ? globalThis
-      : typeof window === 'object' && window
-        ? window
-        : {};
+  const target =
+    shared && typeof shared.resolveGlobalTarget === 'function'
+      ? shared.resolveGlobalTarget(root)
+      : typeof globalThis === 'object' && globalThis
+        ? globalThis
+        : typeof window === 'object' && window
+          ? window
+          : {};
 
   function bytesToHexString(bytes) {
     if (!bytes) return '';
@@ -21,9 +22,7 @@
         : bytes instanceof ArrayBuffer
           ? Array.from(new Uint8Array(bytes).values())
           : ArrayBuffer.isView && ArrayBuffer.isView(bytes)
-            ? Array.from(
-                new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength).values(),
-              )
+            ? Array.from(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength).values())
             : Array.from(bytes);
     if (!iterable || iterable.length === 0) return '';
     return iterable

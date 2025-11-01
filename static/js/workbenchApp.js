@@ -22,19 +22,13 @@ const messageIdUtilsModule =
     : null);
 
 function getSharedNormaliseMessageIdValue() {
-  if (
-    messageIdUtilsModule &&
-    typeof messageIdUtilsModule.normaliseMessageIdValue === 'function'
-  ) {
+  if (messageIdUtilsModule && typeof messageIdUtilsModule.normaliseMessageIdValue === 'function') {
     return messageIdUtilsModule.normaliseMessageIdValue;
   }
-  if (
-    kafkaPreviewModule &&
-    typeof kafkaPreviewModule.normaliseMessageIdValue === 'function'
-  ) {
+  if (kafkaPreviewModule && typeof kafkaPreviewModule.normaliseMessageIdValue === 'function') {
     return kafkaPreviewModule.normaliseMessageIdValue;
   }
-  return (messageId) => (messageId ?? null);
+  return (messageId) => messageId ?? null;
 }
 
 const sharedNormaliseMessageIdValue = getSharedNormaliseMessageIdValue();

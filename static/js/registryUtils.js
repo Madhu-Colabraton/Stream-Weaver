@@ -72,9 +72,7 @@
   }
 
   const existing =
-    typeof target[namespace] === 'object' && target[namespace] !== null
-      ? target[namespace]
-      : {};
+    typeof target[namespace] === 'object' && target[namespace] !== null ? target[namespace] : {};
 
   const api = {
     ...existing,
