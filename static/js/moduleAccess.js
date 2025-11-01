@@ -160,6 +160,29 @@
     throw new Error('StreamWeaverModuleAccess.ensureModuleAccess is not available');
   }
 
+  function getModuleAccess(rootScope) {
+    const namespace =
+      typeof rootScope === 'object' &&
+      rootScope &&
+      typeof rootScope.StreamWeaverModuleAccess === 'object'
+        ? rootScope.StreamWeaverModuleAccess
+        : null;
+
+    if (
+      namespace &&
+      typeof namespace.getModuleAccess === 'function' &&
+      namespace.getModuleAccess !== getModuleAccess
+    ) {
+      return namespace.getModuleAccess(rootScope);
+    }
+
+    if (namespace && typeof namespace.loadSharedGlobals === 'function') {
+      return namespace;
+    }
+
+    return ensureModuleAccess(rootScope);
+  }
+
   const api = {
     ensureModuleAccess,
     resolveModuleAccess,
@@ -167,6 +190,7 @@
     loadSharedGlobals,
     resolveModule,
     resolveOptionalModule,
+    getModuleAccess,
   };
 
   Object.defineProperty(api, 'resolveModuleAccess', {
@@ -201,6 +225,12 @@
   });
   Object.defineProperty(api, 'ensureModuleAccess', {
     value: ensureModuleAccess,
+    enumerable: true,
+    configurable: true,
+    writable: false,
+  });
+  Object.defineProperty(api, 'getModuleAccess', {
+    value: getModuleAccess,
     enumerable: true,
     configurable: true,
     writable: false,
