@@ -1,28 +1,34 @@
 (function attachTopicsPane(root) {
   const moduleAccess = (function resolveModuleAccess(rootScope) {
-    const existing =
+    const namespace =
       typeof rootScope.StreamWeaverModuleAccess === 'object' &&
-      rootScope.StreamWeaverModuleAccess &&
-      typeof rootScope.StreamWeaverModuleAccess.loadSharedGlobals === 'function'
+      rootScope.StreamWeaverModuleAccess
         ? rootScope.StreamWeaverModuleAccess
         : null;
 
-    if (existing) {
-      return existing;
+    if (namespace && typeof namespace.resolveModuleAccess === 'function') {
+      return namespace.resolveModuleAccess(rootScope);
     }
 
     if (typeof require === 'function') {
       try {
         const module = require('./moduleAccess');
-        if (module && typeof module.loadSharedGlobals === 'function') {
+        if (module && typeof module.resolveModuleAccess === 'function') {
+          return module.resolveModuleAccess(rootScope);
+        }
+        if (!namespace && module && typeof module.loadSharedGlobals === 'function') {
           return module;
         }
       } catch (error) {
-        // ignore module resolution errors and fall through to throwing below
+        // ignore module resolution errors and fall through to legacy handling below
       }
     }
 
-    throw new Error('StreamWeaverModuleAccess.loadSharedGlobals is not available');
+    if (namespace && typeof namespace.loadSharedGlobals === 'function') {
+      return namespace;
+    }
+
+    throw new Error('StreamWeaverModuleAccess.resolveModuleAccess is not available');
   })(root);
 
   const sharedGlobals = moduleAccess.loadSharedGlobals(root);
