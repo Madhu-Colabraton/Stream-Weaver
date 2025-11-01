@@ -1,18 +1,42 @@
 (function registerSubjectsPaneModule(root) {
-  function resolveGlobalTarget(candidate) {
-    if (typeof candidate === 'object' && candidate) {
-      return candidate;
-    }
-    if (typeof globalThis === 'object' && globalThis) {
-      return globalThis;
-    }
-    if (typeof window === 'object' && window) {
-      return window;
-    }
-    return {};
+  const sharedGlobals =
+    (typeof root.StreamWeaverSharedGlobals === 'object' && root.StreamWeaverSharedGlobals) ||
+    (typeof require === 'function'
+      ? (() => {
+          try {
+            return require('./sharedGlobals');
+          } catch (error) {
+            return null;
+          }
+        })()
+      : null);
+
+  if (!sharedGlobals || typeof sharedGlobals.getGlobalTarget !== 'function') {
+    throw new Error('StreamWeaverSharedGlobals.getGlobalTarget is not available');
   }
 
-  const target = resolveGlobalTarget(root);
+  const target = sharedGlobals.getGlobalTarget(root);
+  const registryUtils =
+    (typeof target.StreamWeaverRegistryUtils === 'object' && target.StreamWeaverRegistryUtils) ||
+    (typeof require === 'function'
+      ? (() => {
+          try {
+            return require('./registryUtils');
+          } catch (error) {
+            return null;
+          }
+        })()
+      : null);
+
+  if (
+    !registryUtils ||
+    typeof registryUtils.normalizeSubjectId !== 'function' ||
+    typeof registryUtils.normalizeSchemaIdValue !== 'function'
+  ) {
+    throw new Error('StreamWeaverRegistryUtils helpers are not available');
+  }
+
+  const { normalizeSubjectId, normalizeSchemaIdValue } = registryUtils;
   const namespace = 'StreamWeaverSubjectsPane';
   const noop = () => {};
   const identity = (value) => value;
@@ -47,59 +71,6 @@
       handleLoadResponse = asyncNoop,
     } = helpers;
 
-    const parseSubjectId = (candidate) => {
-      if (candidate === undefined || candidate === null) {
-        return null;
-      }
-      if (typeof candidate === 'number') {
-        return candidate;
-      }
-      if (typeof candidate === 'bigint') {
-        return Number(candidate);
-      }
-      if (typeof candidate === 'string') {
-        const trimmed = candidate.trim();
-        return trimmed ? Number(trimmed) : null;
-      }
-      if (typeof candidate === 'object' && candidate) {
-        if (Object.prototype.hasOwnProperty.call(candidate, 'subject_id')) {
-          return parseSubjectId(candidate.subject_id);
-        }
-        if (Object.prototype.hasOwnProperty.call(candidate, 'subjectId')) {
-          return parseSubjectId(candidate.subjectId);
-        }
-      }
-      return null;
-    };
-
-    const parseSchemaId = (candidate) => {
-      if (candidate === undefined || candidate === null) {
-        return null;
-      }
-      if (typeof candidate === 'number') {
-        return candidate;
-      }
-      if (typeof candidate === 'bigint') {
-        return Number(candidate);
-      }
-      if (typeof candidate === 'string') {
-        const trimmed = candidate.trim();
-        return trimmed ? Number(trimmed) : null;
-      }
-      if (typeof candidate === 'object' && candidate) {
-        if (Object.prototype.hasOwnProperty.call(candidate, 'schema_id')) {
-          return parseSchemaId(candidate.schema_id);
-        }
-        if (Object.prototype.hasOwnProperty.call(candidate, 'schemaId')) {
-          return parseSchemaId(candidate.schemaId);
-        }
-        if (Object.prototype.hasOwnProperty.call(candidate, 'id')) {
-          return parseSchemaId(candidate.id);
-        }
-      }
-      return null;
-    };
-
     const setSchemaSelectDisabled = (disabled) => {
       if (!registrySchemaSelect) {
         return;
@@ -129,7 +100,9 @@
       registrySubjectSelect.appendChild(placeholder);
 
       subjectList.forEach((record) => {
-        const subjectId = parseSubjectId(record.subject_id ?? record.subjectId ?? record.subject);
+        const subjectId = normalizeSubjectId(
+          record.subject_id ?? record.subjectId ?? record.subject
+        );
         if (subjectId === null) {
           return;
         }
@@ -187,7 +160,7 @@
       if (!registrySchemaSelect) {
         return;
       }
-      const normalized = parseSchemaId(value);
+      const normalized = normalizeSchemaIdValue(value);
       if (normalized === null) {
         registrySchemaSelect.value = '';
         safeRegistryState.selectedSchemaId = null;
@@ -241,7 +214,7 @@
       registrySchemaSelect.appendChild(placeholder);
 
       list.forEach((entry) => {
-        const schemaId = parseSchemaId(entry.schema_id ?? entry.schemaId ?? entry.id);
+        const schemaId = normalizeSchemaIdValue(entry.schema_id ?? entry.schemaId ?? entry.id);
         if (schemaId === null) {
           return;
         }
@@ -270,7 +243,7 @@
             : typeof subject === 'string'
               ? subject
               : null;
-      const subjectId = parseSubjectId(providedSubjectId);
+      const subjectId = normalizeSubjectId(providedSubjectId);
       if (subjectId === null) {
         return { ok: false, schemas: [], error: 'missing-subject' };
       }
@@ -357,8 +330,10 @@
       }
       const targetSchemaId =
         requestedSchemaId !== undefined && requestedSchemaId !== null
-          ? parseSchemaId(requestedSchemaId)
-          : parseSchemaId(loadData && (loadData.schema_id ?? loadData.schemaId ?? loadData.id));
+          ? normalizeSchemaIdValue(requestedSchemaId)
+          : normalizeSchemaIdValue(
+              loadData && (loadData.schema_id ?? loadData.schemaId ?? loadData.id)
+            );
       if (targetSchemaId !== null) {
         setRegistrySchemaSelectValue(targetSchemaId);
       }
@@ -374,7 +349,7 @@
             : typeof subject === 'string'
               ? subject
               : null;
-      const subjectId = parseSubjectId(providedSubjectId);
+      const subjectId = normalizeSubjectId(providedSubjectId);
       const providedSubjectName =
         options && options.subjectName !== undefined && options.subjectName !== null
           ? options.subjectName
@@ -387,7 +362,7 @@
           : options && options.schemaId !== undefined && options.schemaId !== null
             ? options.schemaId
             : safeRegistryState.selectedSchemaId;
-      const resolvedSchemaId = parseSchemaId(providedSchemaId);
+      const resolvedSchemaId = normalizeSchemaIdValue(providedSchemaId);
 
       if (subjectId === null || resolvedSchemaId === null || !apiEndpoints.load) {
         clearUI();

@@ -6,27 +6,38 @@ const kafkaPreviewModule =
     ? globalThis.StreamWeaverKafkaPreview || null
     : null;
 
+const messageIdUtilsModule =
+  (typeof globalThis === 'object' &&
+    globalThis !== null &&
+    globalThis.StreamWeaverMessageIdUtils) ||
+  (typeof window === 'object' && window && window.StreamWeaverMessageIdUtils) ||
+  (typeof require === 'function'
+    ? (() => {
+        try {
+          return require('./messageIdUtils');
+        } catch (error) {
+          return null;
+        }
+      })()
+    : null);
+
+function getSharedNormaliseMessageIdValue() {
+  if (messageIdUtilsModule && typeof messageIdUtilsModule.normaliseMessageIdValue === 'function') {
+    return messageIdUtilsModule.normaliseMessageIdValue;
+  }
+  if (kafkaPreviewModule && typeof kafkaPreviewModule.normaliseMessageIdValue === 'function') {
+    return kafkaPreviewModule.normaliseMessageIdValue;
+  }
+  return (messageId) => messageId ?? null;
+}
+
+const sharedNormaliseMessageIdValue = getSharedNormaliseMessageIdValue();
+
 const kafkaPreviewFallback = {
   KAFKA_PREVIEW_PLACEHOLDER: '// Kafka payload preview will appear here.',
   KAFKA_PREVIEW_ERROR_TEXT: 'Unable to render payload preview.',
   applyKafkaPreviewText: () => {},
-  normaliseMessageIdValue: (messageId) => {
-    if (Number.isInteger(messageId) || typeof messageId === 'bigint') {
-      return messageId;
-    }
-    if (typeof messageId === 'string') {
-      const trimmed = messageId.trim();
-      if (!trimmed) {
-        return null;
-      }
-      const parsed = Number(trimmed);
-      if (Number.isInteger(parsed)) {
-        return parsed;
-      }
-      return trimmed;
-    }
-    return null;
-  },
+  normaliseMessageIdValue: sharedNormaliseMessageIdValue,
   updateKafkaMessageIdLabel: () => {},
   clearKafkaPreview: () => {},
   updateKafkaPreviewTooltipVisibility: () => {},
@@ -128,6 +139,21 @@ const prefillModule =
     ? globalThis.StreamWeaverPrefill || null
     : null;
 
+const hexUtilsModule =
+  (typeof globalThis === 'object' && globalThis !== null && globalThis.StreamWeaverHexUtils) ||
+  (typeof window === 'object' && window && window.StreamWeaverHexUtils) ||
+  null;
+
+const hexUtilsZeroFilledHexString =
+  hexUtilsModule && typeof hexUtilsModule.zeroFilledHexString === 'function'
+    ? hexUtilsModule.zeroFilledHexString
+    : () => '00 00 00 00';
+
+const hexUtilsBytesToHexString =
+  hexUtilsModule && typeof hexUtilsModule.bytesToHexString === 'function'
+    ? hexUtilsModule.bytesToHexString
+    : () => '';
+
 function fallbackHashString(s, initialSeed) {
   const base = Number.isFinite(initialSeed) ? initialSeed : 2166136261;
   let h = base >>> 0;
@@ -150,36 +176,6 @@ function fallbackComputeDynamicSeedBase(schema) {
   }
   const combined = `${schemaSignature}::${timestampSeed}`;
   return fallbackHashString(combined, timestampSeed);
-}
-
-function fallbackZeroFilledHexString(byteCount) {
-  const count = Number(byteCount);
-  if (Number.isFinite(count)) {
-    if (count <= 0) return '';
-    const rounded = Math.trunc(count);
-    return Array.from({ length: rounded }, () => '00').join(' ');
-  }
-  return '00 00 00 00';
-}
-
-function fallbackBytesToHexString(bytes) {
-  if (!bytes) return '';
-  const iterable = Array.isArray(bytes)
-    ? bytes
-    : typeof Buffer !== 'undefined' && Buffer.isBuffer && Buffer.isBuffer(bytes)
-      ? Array.from(bytes.values())
-      : bytes instanceof ArrayBuffer
-        ? Array.from(new Uint8Array(bytes).values())
-        : ArrayBuffer.isView && ArrayBuffer.isView(bytes)
-          ? Array.from(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength).values())
-          : Array.from(bytes);
-  if (!iterable || iterable.length === 0) return '';
-  return iterable
-    .map((b) => {
-      const n = Number(b) & 0xff;
-      return n.toString(16).padStart(2, '0').toUpperCase();
-    })
-    .join(' ');
 }
 
 function cloneSchemaValue(value) {
@@ -281,8 +277,8 @@ const prefillFallback = {
   initializePrefillModule: () => {},
   prefillValue: () => undefined,
   computeDynamicSeedBase: fallbackComputeDynamicSeedBase,
-  zeroFilledHexString: fallbackZeroFilledHexString,
-  bytesToHexString: fallbackBytesToHexString,
+  zeroFilledHexString: hexUtilsZeroFilledHexString,
+  bytesToHexString: hexUtilsBytesToHexString,
   logicalDurationByteLength: () => undefined,
 };
 
@@ -308,12 +304,12 @@ const prefillComputeDynamicSeedBase =
 const prefillZeroFilledHexString =
   typeof zeroFilledHexStringFromModule === 'function'
     ? zeroFilledHexStringFromModule
-    : fallbackZeroFilledHexString;
+    : hexUtilsZeroFilledHexString;
 
 const prefillBytesToHexString =
   typeof bytesToHexStringFromModule === 'function'
     ? bytesToHexStringFromModule
-    : fallbackBytesToHexString;
+    : hexUtilsBytesToHexString;
 
 const logicalDurationByteLength =
   typeof logicalDurationByteLengthFromModule === 'function'

@@ -13,6 +13,22 @@ const PREFILL_DEPENDENCIES = {
   validators: {},
 };
 
+const PREFILL_HEX_UTILS =
+  (PREFILL_GLOBAL_SCOPE && PREFILL_GLOBAL_SCOPE.StreamWeaverHexUtils) ||
+  (typeof globalThis === 'object' && globalThis && globalThis.StreamWeaverHexUtils) ||
+  (typeof window === 'object' && window && window.StreamWeaverHexUtils) ||
+  null;
+
+const bytesToHexString =
+  PREFILL_HEX_UTILS && typeof PREFILL_HEX_UTILS.bytesToHexString === 'function'
+    ? PREFILL_HEX_UTILS.bytesToHexString
+    : () => '';
+
+const zeroFilledHexString =
+  PREFILL_HEX_UTILS && typeof PREFILL_HEX_UTILS.zeroFilledHexString === 'function'
+    ? PREFILL_HEX_UTILS.zeroFilledHexString
+    : () => '00 00 00 00';
+
 const SAMPLE_TEMPORAL_LITERALS = Object.freeze({
   date: '2024-01-01',
   time: '12:34:56',
@@ -115,36 +131,6 @@ function sanitizePatternKey(pattern) {
   if (pattern === '^.*$') return 'sample_key';
   const trimmed = pattern.replace(/^[\^]+/, '').replace(/[\$]+$/, '');
   return trimmed || 'sample_key';
-}
-
-function bytesToHexString(bytes) {
-  if (!bytes) return '';
-  const iterable = Array.isArray(bytes)
-    ? bytes
-    : typeof Buffer !== 'undefined' && Buffer.isBuffer && Buffer.isBuffer(bytes)
-      ? Array.from(bytes.values())
-      : bytes instanceof ArrayBuffer
-        ? Array.from(new Uint8Array(bytes).values())
-        : ArrayBuffer.isView && ArrayBuffer.isView(bytes)
-          ? Array.from(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength).values())
-          : Array.from(bytes);
-  if (!iterable || iterable.length === 0) return '';
-  return iterable
-    .map((b) => {
-      const n = Number(b) & 0xff;
-      return n.toString(16).padStart(2, '0').toUpperCase();
-    })
-    .join(' ');
-}
-
-function zeroFilledHexString(byteCount) {
-  const count = Number(byteCount);
-  if (Number.isFinite(count)) {
-    if (count <= 0) return '';
-    const rounded = Math.trunc(count);
-    return Array.from({ length: rounded }, () => '00').join(' ');
-  }
-  return '00 00 00 00';
 }
 
 function randomHexString(byteCount, rnd) {
