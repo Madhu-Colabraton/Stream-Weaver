@@ -72,6 +72,9 @@
 
     {% include "partials/http_debug.html" %}
 
+    <script src="{{ url_for('static', filename='js/sharedGlobals.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/moduleAccess.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/numericNormalizers.js') }}"></script>
     <script src="{{ url_for('static', filename='app.js', v=18) }}"></script>
   </body>
 </html>

@@ -19,12 +19,12 @@ const PREFILL_HEX_UTILS =
   (typeof window === 'object' && window && window.StreamWeaverHexUtils) ||
   null;
 
-const bytesToHexString =
+const prefillModuleBytesToHexString =
   PREFILL_HEX_UTILS && typeof PREFILL_HEX_UTILS.bytesToHexString === 'function'
     ? PREFILL_HEX_UTILS.bytesToHexString
     : () => '';
 
-const zeroFilledHexString =
+const prefillModuleZeroFilledHexString =
   PREFILL_HEX_UTILS && typeof PREFILL_HEX_UTILS.zeroFilledHexString === 'function'
     ? PREFILL_HEX_UTILS.zeroFilledHexString
     : () => '00 00 00 00';
@@ -138,7 +138,7 @@ function randomHexString(byteCount, rnd) {
   if (!Number.isFinite(count) || count <= 0) return '';
   const generator = typeof rnd === 'function' ? rnd : Math.random;
   const bytes = randomByteArray(Math.trunc(count), generator);
-  return bytesToHexString(bytes);
+  return prefillModuleBytesToHexString(bytes);
 }
 
 function resolvePrefillValidator(name) {
@@ -216,7 +216,7 @@ function encodeDurationToHex(months, days, milliseconds) {
   view.setInt32(0, Math.trunc(months) || 0, true);
   view.setInt32(4, Math.trunc(days) || 0, true);
   view.setInt32(8, Math.trunc(milliseconds) || 0, true);
-  return bytesToHexString(new Uint8Array(buffer));
+  return prefillModuleBytesToHexString(new Uint8Array(buffer));
 }
 
 function sampleDurationHexString(rnd, byteLength) {
@@ -226,7 +226,7 @@ function sampleDurationHexString(rnd, byteLength) {
     return '';
   }
   if (size !== 12) {
-    return zeroFilledHexString(size);
+    return prefillModuleZeroFilledHexString(size);
   }
   const months = 6 + Math.floor(generator() * 48); // 6–53 months
   const days = 3 + Math.floor(generator() * 28); // 3–30 days
@@ -1651,7 +1651,7 @@ function prefillValue(f, ctx) {
           const durationHex = sampleDurationHexString(rnd, byteCount);
           if (durationHex) pushCandidate(durationHex, { category: 'bytes' });
         }
-        const zeroHex = zeroFilledHexString(byteCount);
+        const zeroHex = prefillModuleZeroFilledHexString(byteCount);
         if (zeroHex && binaryZeroOnly) {
           pushCandidate(zeroHex, { category: 'bytes' });
         }
@@ -1671,12 +1671,12 @@ function prefillValue(f, ctx) {
           if (logicalType === 'duration') {
             const durationHex = sampleDurationHexString(rnd, size);
             if (durationHex) pushCandidate(durationHex, { category: 'bytes' });
-            const zeroHex = zeroFilledHexString(size);
+            const zeroHex = prefillModuleZeroFilledHexString(size);
             if (zeroHex && binaryZeroOnly) {
               pushCandidate(zeroHex, { category: 'bytes' });
             }
           } else {
-            const zeroHex = zeroFilledHexString(size);
+            const zeroHex = prefillModuleZeroFilledHexString(size);
             if (zeroHex && binaryZeroOnly) {
               pushCandidate(zeroHex, { category: 'bytes' });
             }
@@ -2296,8 +2296,8 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
     computeDynamicSeedBase,
     randomByteArray,
     randomHexString,
-    zeroFilledHexString,
-    bytesToHexString,
+    zeroFilledHexString: prefillModuleZeroFilledHexString,
+    bytesToHexString: prefillModuleBytesToHexString,
     sampleDurationHexString,
     logicalDurationByteLength: prefillLogicalDurationByteLength,
     sampleTemporalStringLiteral,
