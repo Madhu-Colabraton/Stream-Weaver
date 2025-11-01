@@ -23,26 +23,51 @@
         })()
       : null);
 
-  const normaliseMessageIdValue =
-    messageIdUtils && typeof messageIdUtils.normaliseMessageIdValue === 'function'
-      ? messageIdUtils.normaliseMessageIdValue
-      : function normaliseMessageIdValueFallback(messageId) {
-          if (Number.isInteger(messageId) || typeof messageId === 'bigint') {
-            return messageId;
+  function resolveNormaliseMessageIdValue() {
+    const candidates = [];
+
+    const addCandidate = (candidate) => {
+      if (typeof candidate === 'function') {
+        candidates.push(candidate);
+      }
+    };
+
+    if (messageIdUtils && typeof messageIdUtils === 'object') {
+      addCandidate(messageIdUtils.normaliseMessageIdValue);
+      if (typeof messageIdUtils.getNormaliseMessageIdValue === 'function') {
+        addCandidate(messageIdUtils.getNormaliseMessageIdValue());
+      }
+      addCandidate(messageIdUtils.default);
+    }
+
+    addCandidate(globalTarget.StreamWeaverNormaliseMessageIdValue);
+
+    if (typeof require === 'function') {
+      try {
+        const requiredMessageIdUtils = require('./messageIdUtils');
+        addCandidate(requiredMessageIdUtils);
+        if (requiredMessageIdUtils && typeof requiredMessageIdUtils === 'object') {
+          addCandidate(requiredMessageIdUtils.normaliseMessageIdValue);
+          if (typeof requiredMessageIdUtils.getNormaliseMessageIdValue === 'function') {
+            addCandidate(requiredMessageIdUtils.getNormaliseMessageIdValue());
           }
-          if (typeof messageId === 'string') {
-            const trimmed = messageId.trim();
-            if (!trimmed) {
-              return null;
-            }
-            const parsed = Number(trimmed);
-            if (Number.isInteger(parsed)) {
-              return parsed;
-            }
-            return trimmed;
-          }
-          return null;
-        };
+          addCandidate(requiredMessageIdUtils.default);
+        }
+      } catch (error) {
+        // Swallow module resolution errors so the preview can continue operating.
+      }
+    }
+
+    for (const candidate of candidates) {
+      if (typeof candidate === 'function') {
+        return candidate;
+      }
+    }
+
+    return (messageId) => (messageId === undefined || messageId === null ? null : messageId);
+  }
+
+  const normaliseMessageIdValue = resolveNormaliseMessageIdValue();
 
   const NAMESPACE = 'StreamWeaverKafkaPreview';
   const KAFKA_PREVIEW_PLACEHOLDER = '// Kafka payload preview will appear here.';

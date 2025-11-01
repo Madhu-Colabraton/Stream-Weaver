@@ -31,6 +31,10 @@
     return null;
   }
 
+  function getNormaliseMessageIdValue() {
+    return normaliseMessageIdValue;
+  }
+
   const namespace = 'StreamWeaverMessageIdUtils';
   const existing =
     target && typeof target[namespace] === 'object' && target[namespace] !== null
@@ -39,14 +43,35 @@
 
   const api = { ...existing };
 
-  Object.defineProperty(api, 'normaliseMessageIdValue', {
-    value: normaliseMessageIdValue,
-    enumerable: true,
-    configurable: true,
-    writable: false,
+  Object.defineProperties(api, {
+    normaliseMessageIdValue: {
+      value: normaliseMessageIdValue,
+      enumerable: true,
+      configurable: true,
+      writable: false,
+    },
+    getNormaliseMessageIdValue: {
+      value: getNormaliseMessageIdValue,
+      enumerable: true,
+      configurable: true,
+      writable: false,
+    },
+    default: {
+      value: normaliseMessageIdValue,
+      enumerable: true,
+      configurable: true,
+      writable: false,
+    },
   });
 
   target[namespace] = api;
+
+  Object.defineProperty(target, 'StreamWeaverNormaliseMessageIdValue', {
+    value: normaliseMessageIdValue,
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  });
 
   if (typeof module === 'object' && module && module.exports) {
     module.exports = api;

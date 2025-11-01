@@ -105,7 +105,63 @@
     }
   }
 
+  function ensureModuleAccess(rootScope) {
+    const target =
+      typeof rootScope === 'object' && rootScope
+        ? rootScope
+        : typeof globalThis === 'object' && globalThis
+          ? globalThis
+          : typeof window === 'object' && window
+            ? window
+            : {};
+
+    const namespace =
+      typeof target.StreamWeaverModuleAccess === 'object' && target.StreamWeaverModuleAccess
+        ? target.StreamWeaverModuleAccess
+        : null;
+
+    if (
+      namespace &&
+      typeof namespace.ensureModuleAccess === 'function' &&
+      namespace.ensureModuleAccess !== ensureModuleAccess
+    ) {
+      return namespace.ensureModuleAccess(rootScope);
+    }
+
+    if (namespace && typeof namespace.resolveModuleAccess === 'function') {
+      return namespace.resolveModuleAccess(rootScope);
+    }
+
+    if (namespace && typeof namespace.loadSharedGlobals === 'function') {
+      return namespace;
+    }
+
+    if (typeof require === 'function') {
+      try {
+        const module = require('./moduleAccess');
+        if (
+          module &&
+          typeof module.ensureModuleAccess === 'function' &&
+          module.ensureModuleAccess !== ensureModuleAccess
+        ) {
+          return module.ensureModuleAccess(rootScope);
+        }
+        if (module && typeof module.resolveModuleAccess === 'function') {
+          return module.resolveModuleAccess(rootScope);
+        }
+        if (module && typeof module.loadSharedGlobals === 'function') {
+          return module;
+        }
+      } catch (error) {
+        // ignore module resolution errors and fall through to throwing below
+      }
+    }
+
+    throw new Error('StreamWeaverModuleAccess.ensureModuleAccess is not available');
+  }
+
   const api = {
+    ensureModuleAccess,
     resolveModuleAccess,
     resolveSharedGlobalsLoader,
     loadSharedGlobals,
@@ -139,6 +195,12 @@
   });
   Object.defineProperty(api, 'resolveOptionalModule', {
     value: resolveOptionalModule,
+    enumerable: true,
+    configurable: true,
+    writable: false,
+  });
+  Object.defineProperty(api, 'ensureModuleAccess', {
+    value: ensureModuleAccess,
     enumerable: true,
     configurable: true,
     writable: false,
