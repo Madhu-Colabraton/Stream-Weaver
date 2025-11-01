@@ -13,7 +13,7 @@ def _prime_kafka_defaults() -> None:
 
     try:
         from stream_weaver.core import sw_server_core
-    except Exception:  # pragma: no cover - defensive import guard
+    except ImportError:  # pragma: no cover - defensive import guard
         return
 
     bootstrap = sw_server_core.kafka_conf.get("bootstrap.servers")
