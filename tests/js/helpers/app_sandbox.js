@@ -119,6 +119,57 @@ function createStubElement(initial = {}) {
     el.tagName = initial.tagName;
   }
 
+  if (initial.tagName && String(initial.tagName).toUpperCase() === "SELECT") {
+    let internalValue = String(el.value ?? "");
+    const selectOptions = [];
+
+    Object.defineProperty(el, "options", {
+      value: selectOptions,
+      writable: false,
+      configurable: false,
+      enumerable: true,
+    });
+
+    Object.defineProperty(el, "selectedOptions", {
+      get() {
+        return selectOptions.filter((opt) => opt && opt.selected);
+      },
+      configurable: true,
+      enumerable: true,
+    });
+
+    Object.defineProperty(el, "value", {
+      get() {
+        return internalValue;
+      },
+      set(nextValue) {
+        internalValue = String(nextValue ?? "");
+        selectOptions.forEach((opt) => {
+          if (opt && typeof opt === "object") {
+            opt.selected = opt.value === internalValue;
+          }
+        });
+      },
+      configurable: true,
+      enumerable: true,
+    });
+
+    const originalAppendChild = el.appendChild.bind(el);
+    el.appendChild = (child) => {
+      const appended = originalAppendChild(child);
+      selectOptions.push(child);
+      if (child && typeof child === "object") {
+        if (!Object.prototype.hasOwnProperty.call(child, "selected")) {
+          child.selected = false;
+        }
+        if (child.value === internalValue) {
+          child.selected = true;
+        }
+      }
+      return appended;
+    };
+  }
+
   return el;
 }
 
