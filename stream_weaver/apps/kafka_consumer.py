@@ -1724,17 +1724,105 @@ def index():
         "subscribe": safe_url("kafka_consumer.api_subscribe"),
         "unsubscribe": safe_url("kafka_consumer.api_unsubscribe"),
         "next": safe_url("kafka_consumer.api_next"),
+        "schema": safe_url(
+            "kafka_registry_schema_viewer.fetch_schema_by_id", schema_id=0
+        ),
     }
 
     topic_details_endpoint = endpoints["topic_details"]
     if topic_details_endpoint.endswith("/0"):
         endpoints["topic_details"] = topic_details_endpoint[:-2] + "/__TOPIC__"
 
+    schema_endpoint = endpoints.get("schema")
+    if schema_endpoint and schema_endpoint.endswith("/0"):
+        endpoints["schema"] = schema_endpoint[:-2]
+
     return render_template(
         "apps/kafka_consumer.html",
         app_title="Stream-Weaver Kafka-Consumer",
         endpoints=endpoints,
     )
+
+
+def _coerce_optional_text(value: Any) -> str:
+    if isinstance(value, str):
+        return value.strip()
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
+@kafka_consumer.post("/api/schema")
+def api_schema():
+    payload = request.get_json(force=True, silent=False)
+
+    schema_id_value = payload.get("schema_id") or payload.get("schemaId")
+    if schema_id_value in (None, ""):
+        return jsonify(error="Provide a schema_id."), 400
+
+    try:
+        schema_id = int(schema_id_value)
+    except (TypeError, ValueError):
+        return jsonify(error="schema_id must be a positive integer."), 400
+
+    try:
+        schema_entry = SchemasDictionary.get_schema_metadata(schema_id)
+    except KeyError:
+        return jsonify(error="Unknown schema identifier."), 404
+
+    try:
+        schema_text = SchemasDictionary.get_schema(schema_entry.schema_id)
+    except Exception as exc:  # pragma: no cover - IO failure
+        return jsonify(error=str(exc)), 502
+
+    metadata: Dict[str, Any] = {
+        "schema_id": schema_entry.schema_id,
+        "version": schema_entry.version,
+        "schema_type": schema_entry.schema_type,
+    }
+
+    session_text = _coerce_optional_text(payload.get("session"))
+    if session_text:
+        metadata["session"] = session_text
+
+    subject_text = _coerce_optional_text(payload.get("subject"))
+    if subject_text:
+        metadata["subject"] = subject_text
+
+    subscription_text = _coerce_optional_text(
+        payload.get("subscription") or payload.get("subscription_id")
+    )
+    if subscription_text:
+        metadata["subscription"] = subscription_text
+
+    group_id_text = _coerce_optional_text(payload.get("group_id") or payload.get("groupId"))
+    if group_id_text:
+        metadata["group_id"] = group_id_text
+
+    topic_name = _coerce_optional_text(payload.get("topic"))
+    topic_id_value = payload.get("topic_id") or payload.get("topicId")
+    topic_id: Optional[int] = None
+    if topic_id_value not in (None, ""):
+        try:
+            topic_id = int(topic_id_value)
+        except (TypeError, ValueError):
+            return jsonify(error="topic_id must be a positive integer."), 400
+        metadata["topic_id"] = topic_id
+        if not topic_name:
+            with suppress(KeyError):
+                topic_entry = TopicsDictionary.get_topic(topic_id)
+                topic_name = topic_entry.topic_name or ""
+    if topic_name:
+        metadata["topic"] = topic_name
+
+    schema_name = schema_entry.schema_name or extract_schema_display_name(
+        schema_text, schema_entry.schema_type
+    )
+    if schema_name:
+        metadata["name"] = schema_name
+
+    load_result = workflow.load(SchemaSource(inline=schema_text, metadata=metadata))
+    return jsonify(json_safe_data(load_result.as_dict()))
 
 
 @kafka_consumer.post("/api/subscribe")

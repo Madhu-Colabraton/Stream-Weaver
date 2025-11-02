@@ -206,6 +206,33 @@ def test_api_subscribe_uses_catalogue(client, schema_catalog):
     assert payload["topic"] == identifiers["topic"]
 
 
+def test_api_schema_returns_loaded_schema(client, schema_catalog):
+    identifiers = _prepare_catalog(schema_catalog)
+
+    response = client.post(
+        "/kafka-consumer/api/schema",
+        json={
+            "schema_id": identifiers["schema_id"],
+            "topic": identifiers["topic"],
+            "group_id": "stream-weaver-shared",
+            "subscription": "sub-123",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.get_json()
+
+    assert payload["metadata"]["schema_id"] == identifiers["schema_id"]
+    assert payload["metadata"]["topic"] == identifiers["topic"]
+    assert payload["metadata"]["group_id"] == "stream-weaver-shared"
+    assert payload["metadata"]["subscription"] == "sub-123"
+
+    assert payload["kind"].lower() == "avro"
+    assert isinstance(payload["fields"], list) and payload["fields"]
+    assert isinstance(payload["flattened_schema"], dict) and payload["flattened_schema"]
+    assert isinstance(payload["ast"], dict) and payload["ast"]
+
+
 def test_api_subscribe_requires_topic_id(client, schema_catalog):
     identifiers = _prepare_catalog(schema_catalog)
 
