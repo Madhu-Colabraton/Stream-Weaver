@@ -41,34 +41,124 @@ function getSharedNormaliseMessageIdValue() {
 
 const sharedNormaliseMessageIdValue = getSharedNormaliseMessageIdValue();
 
+const FALLBACK_PREVIEW_PLACEHOLDER = '// Kafka payload preview will appear here.';
+const FALLBACK_PREVIEW_ERROR_TEXT = 'Unable to render payload preview.';
+
+const getDocumentElementById = (id) => {
+  if (typeof document !== 'object' || document === null) {
+    return null;
+  }
+  if (typeof document.getElementById !== 'function') {
+    return null;
+  }
+  try {
+    return document.getElementById(id);
+  } catch {
+    return null;
+  }
+};
+
+const fallbackApplyKafkaPreviewText = (value) => {
+  const preview = getDocumentElementById('kafkaMessagePreview');
+  if (preview && 'textContent' in preview) {
+    preview.textContent = value ?? '';
+  }
+};
+
+const fallbackSetKafkaPreviewTip = (tip) => {
+  const tooltip = getDocumentElementById('kafkaPreviewTooltip');
+  if (tooltip && 'textContent' in tooltip) {
+    tooltip.textContent = tip ?? '';
+  }
+};
+
+const fallbackUpdateKafkaMessageIdLabel = (value) => {
+  const label = getDocumentElementById('kafkaMessageIdLabel');
+  if (!label) {
+    return;
+  }
+  const setHiddenState = (hidden) => {
+    if (typeof label.setAttribute === 'function') {
+      if (hidden) {
+        label.setAttribute('hidden', '');
+      } else if (typeof label.removeAttribute === 'function') {
+        label.removeAttribute('hidden');
+      }
+      label.setAttribute('aria-hidden', hidden ? 'true' : 'false');
+    }
+  };
+
+  if (value === null || value === undefined || value === '') {
+    label.textContent = '';
+    setHiddenState(true);
+    return;
+  }
+
+  label.textContent = `Message ID: ${value}`;
+  setHiddenState(false);
+};
+
+const BIGINT_JSON_REPLACER = (_key, rawValue) => {
+  if (typeof rawValue === 'bigint') {
+    return rawValue.toString();
+  }
+  return rawValue;
+};
+
+const stringifyWithBigIntSupport = (value, space) => {
+  try {
+    if (space === undefined) {
+      return JSON.stringify(value, BIGINT_JSON_REPLACER);
+    }
+    return JSON.stringify(value, BIGINT_JSON_REPLACER, space);
+  } catch (err) {
+    console.warn('Failed to stringify value with BigInt support (fallback):', err);
+    return null;
+  }
+};
+
 const kafkaPreviewFallback = {
-  KAFKA_PREVIEW_PLACEHOLDER: '// Kafka payload preview will appear here.',
-  KAFKA_PREVIEW_ERROR_TEXT: 'Unable to render payload preview.',
-  applyKafkaPreviewText: () => {},
+  KAFKA_PREVIEW_PLACEHOLDER: FALLBACK_PREVIEW_PLACEHOLDER,
+  KAFKA_PREVIEW_ERROR_TEXT: FALLBACK_PREVIEW_ERROR_TEXT,
+  applyKafkaPreviewText: fallbackApplyKafkaPreviewText,
   normaliseMessageIdValue: sharedNormaliseMessageIdValue,
-  updateKafkaMessageIdLabel: () => {},
-  clearKafkaPreview: () => {},
+  updateKafkaMessageIdLabel: fallbackUpdateKafkaMessageIdLabel,
+  clearKafkaPreview: () => {
+    fallbackApplyKafkaPreviewText(FALLBACK_PREVIEW_PLACEHOLDER);
+    fallbackSetKafkaPreviewTip('');
+    fallbackUpdateKafkaMessageIdLabel(null);
+  },
   updateKafkaPreviewTooltipVisibility: () => {},
-  setKafkaPreviewTip: () => {},
+  setKafkaPreviewTip: fallbackSetKafkaPreviewTip,
   setKafkaPreviewPinned: () => {},
   cloneConsumerPreviewValue: (value) => value,
   stringifyJsonValue: (value, space) => {
-    try {
-      return space === undefined ? JSON.stringify(value) : JSON.stringify(value, null, space);
-    } catch (err) {
-      console.warn('Failed to stringify JSON value (fallback):', err);
-      return null;
-    }
+    return stringifyWithBigIntSupport(value, space);
   },
   stringifyConsumerPreviewValue: (value, space) => {
-    try {
-      return space === undefined ? JSON.stringify(value) : JSON.stringify(value, null, space);
-    } catch (err) {
-      console.warn('Failed to stringify preview value (fallback):', err);
-      return null;
-    }
+    return stringifyWithBigIntSupport(value, space);
   },
-  refreshKafkaConsumerPreview: () => ({ ok: false, reason: 'uninitialized' }),
+  refreshKafkaConsumerPreview: () => {
+    if (!consumerState || !consumerState.renderedMessageActive) {
+      return { ok: false, reason: 'inactive' };
+    }
+    const payload = safeCloneConsumerPreviewValue(consumerState.renderedMessageValue);
+    const previewText =
+      typeof consumerState.renderedPreviewText === 'string'
+        ? consumerState.renderedPreviewText
+        : '';
+    const previewTip =
+      typeof consumerState.renderedPreviewTip === 'string'
+        ? consumerState.renderedPreviewTip
+        : '';
+    return {
+      ok: true,
+      payload,
+      messageId: consumerState.renderedMessageId ?? null,
+      previewText,
+      previewTip,
+    };
+  },
 };
 
 let {
@@ -2372,6 +2462,11 @@ async function handleConsumerMessageEvent(event) {
     consumerState.isAdvancing = false;
     if (!consumerState.renderedMessageActive) {
       clearConsumerRenderedMessage();
+    } else if (
+      typeof consumerState.renderedPreviewText === 'string' &&
+      consumerState.renderedPreviewText.trim()
+    ) {
+      consumerState.renderedMessageActive = true;
     }
     const topicLabel = (() => {
       if (typeof payload.topic === 'string' && payload.topic.trim()) {
@@ -2938,6 +3033,35 @@ function formatConsumerPreviewValue(rawValue) {
   return { text: fallback, tip: fallback, value: rawValue };
 }
 
+function consumerPreviewValueAppearsEmpty(value) {
+  if (value === null || value === undefined) {
+    return true;
+  }
+  if (typeof value === 'string') {
+    return value.trim() === '';
+  }
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
+    return false;
+  }
+  if (typeof value === 'object') {
+    if (Array.isArray(value)) {
+      return value.length === 0;
+    }
+    if (value instanceof Map || value instanceof Set) {
+      return value.size === 0;
+    }
+    if (typeof value.byteLength === 'number' && Number.isFinite(value.byteLength)) {
+      return value.byteLength === 0;
+    }
+    try {
+      return Object.keys(value).length === 0;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 function resolveConsumerMessageId(payload, eventDetail) {
   const attempt = (...candidates) => {
     for (const candidate of candidates) {
@@ -3141,115 +3265,7 @@ async function renderKafkaConsumerRecord(entry) {
         metadata.subscription ??
         metadata.subscription_id
     ) || null;
-  const ensureSchemaResult = await ensureConsumerSchemaForMessage({
-    schemaPayload,
-    schemaId: schemaIdValue,
-    subject,
-    sessionId,
-    topic: schemaLookupTopic,
-    topicId: schemaLookupTopicId,
-    groupId: schemaLookupGroupId,
-    subscriptionId: schemaLookupSubscription,
-  });
 
-  if (ensureSchemaResult && ensureSchemaResult.ok && ensureSchemaResult.data) {
-    schemaPayload = ensureSchemaResult.data;
-    if (ensureSchemaResult.data && typeof ensureSchemaResult.data.metadata === 'object') {
-      schemaMetadata = ensureSchemaResult.data.metadata;
-    }
-  } else if (!consumerSchemaPayloadHasAst(schemaPayload)) {
-    const currentSchemaId = normalizeSchemaIdValue(
-      CURRENT?.metadata?.schema_id ?? CURRENT?.metadata?.schemaId ?? CURRENT?.metadata?.id
-    );
-    if (schemaIdValue !== null && currentSchemaId !== null && schemaIdValue === currentSchemaId) {
-      const fallbackSchema = buildSchemaPayloadFromCurrent();
-      if (fallbackSchema) {
-        schemaPayload = fallbackSchema;
-        schemaMetadata =
-          fallbackSchema && typeof fallbackSchema.metadata === 'object'
-            ? fallbackSchema.metadata
-            : null;
-      }
-    }
-    if (ensureSchemaResult && !ensureSchemaResult.ok) {
-      console.warn(
-        'Unable to ensure schema for consumer message:',
-        ensureSchemaResult.reason || ensureSchemaResult.error || ensureSchemaResult
-      );
-    }
-  }
-
-  if (schemaMetadata && typeof schemaMetadata === 'object') {
-    Object.assign(metadata, schemaMetadata);
-  }
-  if (!subject && typeof metadata.subject === 'string' && metadata.subject.trim()) {
-    subject = metadata.subject.trim();
-  }
-  if (
-    schemaIdValue !== null &&
-    !Object.prototype.hasOwnProperty.call(metadata, 'schema_id') &&
-    !Object.prototype.hasOwnProperty.call(metadata, 'schemaId')
-  ) {
-    metadata.schema_id = schemaIdValue;
-  }
-
-  const kindValue = (() => {
-    if (typeof payload.kind === 'string') {
-      return payload.kind;
-    }
-    if (schemaPayload && typeof schemaPayload.kind === 'string') {
-      return schemaPayload.kind;
-    }
-    if (typeof eventDetail.kind === 'string') {
-      return eventDetail.kind;
-    }
-    return CURRENT.kind;
-  })();
-  const flattened =
-    payload.flattened_schema ||
-    payload.flattenedSchema ||
-    eventDetail.flattened_schema ||
-    eventDetail.flattenedSchema ||
-    (schemaPayload ? schemaPayload.flattened_schema || schemaPayload.flattenedSchema : null) ||
-    CURRENT.flattened_schema;
-  const originalSchema =
-    payload.original_schema ||
-    payload.originalSchema ||
-    eventDetail.original_schema ||
-    eventDetail.originalSchema ||
-    (schemaPayload ? schemaPayload.original_schema || schemaPayload.originalSchema : null) ||
-    CURRENT.original_schema;
-  const dummyEnvelope =
-    payload.dummy_envelope ||
-    payload.dummyEnvelope ||
-    eventDetail.dummy_envelope ||
-    eventDetail.dummyEnvelope ||
-    (schemaPayload ? schemaPayload.dummy_envelope || schemaPayload.dummyEnvelope : null) ||
-    CURRENT.dummy_envelope;
-  const fields = (() => {
-    if (Array.isArray(payload.fields)) {
-      return payload.fields;
-    }
-    if (Array.isArray(eventDetail.fields)) {
-      return eventDetail.fields;
-    }
-    if (Array.isArray(schemaPayload?.fields)) {
-      return schemaPayload.fields;
-    }
-    return CURRENT.fields || [];
-  })();
-  const ast = (() => {
-    if (payload.ast !== undefined) {
-      return payload.ast;
-    }
-    if (eventDetail.ast !== undefined) {
-      return eventDetail.ast;
-    }
-    if (schemaPayload && Object.prototype.hasOwnProperty.call(schemaPayload, 'ast')) {
-      return schemaPayload.ast;
-    }
-    return CURRENT.ast;
-  })();
   let instance =
     payload.validated_instance ??
     payload.instance ??
@@ -3258,16 +3274,58 @@ async function renderKafkaConsumerRecord(entry) {
     eventDetail.instance ??
     eventDetail.message ??
     null;
-  const previewValueSource = safeCloneConsumerPreviewValue(
-    deriveConsumerPreviewValue(payload, eventDetail)
-  );
-  if (
-    (!instance || typeof instance !== 'object') &&
-    previewValueSource &&
-    typeof previewValueSource === 'object'
-  ) {
-    const derivedInstance = safeCloneConsumerPreviewValue(previewValueSource);
-    instance = derivedInstance;
+
+  const parseStructuredInstanceCandidate = (candidate) => {
+    if (candidate === null || candidate === undefined) {
+      return null;
+    }
+    if (typeof candidate === 'string') {
+      const trimmed = candidate.trim();
+      if (!trimmed) {
+        return null;
+      }
+      const firstChar = trimmed[0];
+      if (firstChar !== '{' && firstChar !== '[') {
+        return null;
+      }
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === 'object') {
+          return parsed;
+        }
+      } catch {
+        return null;
+      }
+      return null;
+    }
+    if (typeof candidate !== 'object') {
+      return null;
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(candidate, 'value') &&
+      typeof candidate.value === 'string'
+    ) {
+      const parsed = parseStructuredInstanceCandidate(candidate.value);
+      if (parsed && typeof parsed === 'object') {
+        return parsed;
+      }
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(candidate, 'payload') &&
+      typeof candidate.payload === 'string'
+    ) {
+      const parsed = parseStructuredInstanceCandidate(candidate.payload);
+      if (parsed && typeof parsed === 'object') {
+        return parsed;
+      }
+    }
+    return safeCloneConsumerPreviewValue(candidate);
+  };
+
+  const propagateDerivedInstance = (derivedInstance) => {
+    if (!derivedInstance || typeof derivedInstance !== 'object') {
+      return;
+    }
 
     const assignDerivedInstance = (target, key = 'instance') => {
       if (!target || typeof target !== 'object') {
@@ -3313,8 +3371,227 @@ async function renderKafkaConsumerRecord(entry) {
         assignDerivedInstance(detailPayload, 'validated_instance');
       }
     }
+  };
+
+  const adoptInstanceFromCandidate = (candidate) => {
+    const normalized = parseStructuredInstanceCandidate(candidate);
+    if (!normalized || typeof normalized !== 'object') {
+      return false;
+    }
+    instance = safeCloneConsumerPreviewValue(normalized);
+    propagateDerivedInstance(instance);
+    return true;
+  };
+
+  const previewValueSource = safeCloneConsumerPreviewValue(
+    deriveConsumerPreviewValue(payload, eventDetail)
+  );
+
+  let instanceAdopted = adoptInstanceFromCandidate(instance);
+  if (!instanceAdopted) {
+    const nestedSources = [
+      payload,
+      payload && payload.payload,
+      payload && payload.payload && payload.payload.payload,
+      eventDetail,
+      eventDetail && eventDetail.payload,
+      eventDetail && eventDetail.payload && eventDetail.payload.payload,
+    ];
+    for (const source of nestedSources) {
+      const candidate = extractConsumerMessageValueFromSource(source);
+      if (adoptInstanceFromCandidate(candidate)) {
+        instanceAdopted = true;
+        break;
+      }
+    }
   }
-  const previewInstance = safeCloneConsumerPreviewValue(instance);
+
+  if (!instanceAdopted) {
+    instanceAdopted = adoptInstanceFromCandidate(previewValueSource);
+  }
+
+  const resolvedMessageId = resolveConsumerMessageId(payload, eventDetail);
+
+  let hasInstance = Boolean(instance && typeof instance === 'object');
+  let instanceValueMap = buildPopulatedValueMap(instance);
+  let hasPopulatedInstance = instanceValueMap instanceof Map && instanceValueMap.size > 0;
+
+  const derivedPreviewAppearsEmpty = consumerPreviewValueAppearsEmpty(previewValueSource);
+  const instanceAppearsEmpty = hasPopulatedInstance
+    ? false
+    : consumerPreviewValueAppearsEmpty(instance);
+
+  if (derivedPreviewAppearsEmpty && instanceAppearsEmpty) {
+    if (consumerState) {
+      consumerState.renderedPreviewText = '';
+      consumerState.renderedPreviewTip = '';
+      consumerState.renderedMessageValue = null;
+      consumerState.renderedMessageId = null;
+      consumerState.renderedMessageActive = false;
+    }
+    clearKafkaPreview();
+    updateKafkaMessageIdLabel(null);
+    setKafkaPreviewTip('');
+    return false;
+  }
+
+  let formattedPreview = formatConsumerPreviewValue(previewValueSource);
+  const instanceIsUsable = instance !== null && instance !== undefined;
+  const previewLooksEmpty = (() => {
+    if (!formattedPreview || typeof formattedPreview.text !== 'string') {
+      return true;
+    }
+    const trimmedText = formattedPreview.text.trim();
+    if (!trimmedText) {
+      return true;
+    }
+    if (previewValueSource === null || previewValueSource === undefined) {
+      return trimmedText.toLowerCase() === 'null';
+    }
+    return false;
+  })();
+
+  if (
+    instanceIsUsable &&
+    (previewValueSource === null || previewValueSource === undefined || previewLooksEmpty)
+  ) {
+    formattedPreview = formatConsumerPreviewValue(instance);
+  }
+
+  if (consumerState) {
+    consumerState.renderedPreviewText = formattedPreview.text;
+    consumerState.renderedPreviewTip = formattedPreview.tip;
+    consumerState.renderedMessageValue = formattedPreview.value;
+    consumerState.renderedMessageId = resolvedMessageId;
+    consumerState.renderedMessageActive = true;
+  }
+  applyKafkaPreviewText(formattedPreview.text);
+  setKafkaPreviewTip(formattedPreview.tip);
+  updateKafkaMessageIdLabel(resolvedMessageId);
+
+  const schemaFetchResult = ensureConsumerSchemaForMessage({
+    schemaPayload,
+    schemaId: schemaIdValue,
+    subject,
+    sessionId,
+    topic: schemaLookupTopic,
+    topicId: schemaLookupTopicId,
+    groupId: schemaLookupGroupId,
+    subscriptionId: schemaLookupSubscription,
+  });
+  const ensureSchemaResult =
+    schemaFetchResult && typeof schemaFetchResult.then === 'function'
+      ? await schemaFetchResult
+      : schemaFetchResult;
+
+  if (ensureSchemaResult && ensureSchemaResult.ok && ensureSchemaResult.data) {
+    schemaPayload = ensureSchemaResult.data;
+    if (ensureSchemaResult.data && typeof ensureSchemaResult.data.metadata === 'object') {
+      schemaMetadata = ensureSchemaResult.data.metadata;
+    }
+  } else if (!consumerSchemaPayloadHasAst(schemaPayload)) {
+    const currentSchemaId = normalizeSchemaIdValue(
+      CURRENT?.metadata?.schema_id ?? CURRENT?.metadata?.schemaId ?? CURRENT?.metadata?.id
+    );
+    if (schemaIdValue !== null && currentSchemaId !== null && schemaIdValue === currentSchemaId) {
+      const fallbackSchema = buildSchemaPayloadFromCurrent();
+      if (fallbackSchema) {
+        schemaPayload = fallbackSchema;
+        schemaMetadata =
+          fallbackSchema && typeof fallbackSchema.metadata === 'object'
+            ? fallbackSchema.metadata
+            : null;
+      }
+    }
+    if (ensureSchemaResult && !ensureSchemaResult.ok) {
+      console.warn(
+        'Unable to ensure schema for consumer message:',
+        ensureSchemaResult.reason || ensureSchemaResult.error || ensureSchemaResult
+      );
+    }
+  }
+
+  if (schemaMetadata && typeof schemaMetadata === 'object') {
+    Object.assign(metadata, schemaMetadata);
+  }
+  if (!subject && typeof metadata.subject === 'string' && metadata.subject.trim()) {
+    subject = metadata.subject.trim();
+  }
+  if (
+    schemaIdValue !== null &&
+    !Object.prototype.hasOwnProperty.call(metadata, 'schema_id') &&
+    !Object.prototype.hasOwnProperty.call(metadata, 'schemaId')
+  ) {
+    metadata.schema_id = schemaIdValue;
+  }
+
+  hasInstance = Boolean(instance && typeof instance === 'object');
+  instanceValueMap = buildPopulatedValueMap(instance);
+  hasPopulatedInstance = instanceValueMap instanceof Map && instanceValueMap.size > 0;
+
+  const payloadDummyEnvelope =
+    payload.dummy_envelope || payload.dummyEnvelope || null;
+  const detailDummyEnvelope =
+    eventDetail.dummy_envelope || eventDetail.dummyEnvelope || null;
+  const schemaDummyEnvelope =
+    schemaPayload ? schemaPayload.dummy_envelope || schemaPayload.dummyEnvelope : null;
+  const currentDummyEnvelope = CURRENT && CURRENT.dummy_envelope ? CURRENT.dummy_envelope : null;
+
+  const kindValue = (() => {
+    if (typeof payload.kind === 'string') {
+      return payload.kind;
+    }
+    if (schemaPayload && typeof schemaPayload.kind === 'string') {
+      return schemaPayload.kind;
+    }
+    if (typeof eventDetail.kind === 'string') {
+      return eventDetail.kind;
+    }
+    return CURRENT.kind;
+  })();
+  const flattened =
+    payload.flattened_schema ||
+    payload.flattenedSchema ||
+    eventDetail.flattened_schema ||
+    eventDetail.flattenedSchema ||
+    (schemaPayload ? schemaPayload.flattened_schema || schemaPayload.flattenedSchema : null) ||
+    CURRENT.flattened_schema;
+  const originalSchema =
+    payload.original_schema ||
+    payload.originalSchema ||
+    eventDetail.original_schema ||
+    eventDetail.originalSchema ||
+    (schemaPayload ? schemaPayload.original_schema || schemaPayload.originalSchema : null) ||
+    CURRENT.original_schema;
+  const dummyEnvelope =
+    payloadDummyEnvelope ||
+    detailDummyEnvelope ||
+    schemaDummyEnvelope ||
+    currentDummyEnvelope;
+  const fields = (() => {
+    if (Array.isArray(payload.fields)) {
+      return payload.fields;
+    }
+    if (Array.isArray(eventDetail.fields)) {
+      return eventDetail.fields;
+    }
+    if (Array.isArray(schemaPayload?.fields)) {
+      return schemaPayload.fields;
+    }
+    return CURRENT.fields || [];
+  })();
+  const ast = (() => {
+    if (payload.ast !== undefined) {
+      return payload.ast;
+    }
+    if (eventDetail.ast !== undefined) {
+      return eventDetail.ast;
+    }
+    if (schemaPayload && Object.prototype.hasOwnProperty.call(schemaPayload, 'ast')) {
+      return schemaPayload.ast;
+    }
+    return CURRENT.ast;
+  })();
   const transportAck =
     payload.transport_ack ||
     payload.transportAck ||
@@ -3498,7 +3775,61 @@ async function renderKafkaConsumerRecord(entry) {
     consumerState.partitionManuallySelected = false;
   }
 
-  CURRENT.kind = kindValue || CURRENT.kind;
+  const normalizeSchemaKindCandidate = (value) => {
+    if (value === null || value === undefined) {
+      return null;
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      return trimmed ? trimmed : null;
+    }
+    try {
+      const coerced = String(value).trim();
+      return coerced ? coerced : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const normalizedKind = normalizeSchemaKindCandidate(kindValue);
+  const fallbackKindCandidates = [
+    metadata.schema_type,
+    metadata.schemaType,
+    schemaMetadata && schemaMetadata.schema_type,
+    schemaMetadata && schemaMetadata.schemaType,
+    payloadDummyEnvelope && payloadDummyEnvelope.protocol,
+    detailDummyEnvelope && detailDummyEnvelope.protocol,
+    schemaDummyEnvelope && schemaDummyEnvelope.protocol,
+    currentDummyEnvelope && currentDummyEnvelope.protocol,
+    CURRENT?.metadata?.schema_type,
+    CURRENT?.metadata?.schemaType,
+  ];
+  let fallbackKind = null;
+  for (const candidate of fallbackKindCandidates) {
+    const normalized = normalizeSchemaKindCandidate(candidate);
+    if (normalized) {
+      fallbackKind = normalized;
+      break;
+    }
+  }
+  const resolvedKind =
+    normalizedKind ?? fallbackKind ?? normalizeSchemaKindCandidate(CURRENT.kind);
+
+  const finalKind = resolvedKind ?? null;
+  const ensureSchemaTypeMetadata = (target) => {
+    if (!finalKind || !target || typeof target !== 'object') {
+      return;
+    }
+    if (!normalizeSchemaKindCandidate(target.schema_type)) {
+      target.schema_type = finalKind;
+    }
+    if (!normalizeSchemaKindCandidate(target.schemaType)) {
+      target.schemaType = finalKind;
+    }
+  };
+  ensureSchemaTypeMetadata(metadata);
+  ensureSchemaTypeMetadata(schemaMetadata);
+  CURRENT.kind = finalKind;
   CURRENT.ast = ast;
   if (flattened !== undefined) {
     CURRENT.flattened_schema = cloneSchemaValue(flattened);
@@ -3543,6 +3874,7 @@ async function renderKafkaConsumerRecord(entry) {
     ...(CURRENT.metadata && typeof CURRENT.metadata === 'object' ? CURRENT.metadata : {}),
     ...metadata,
   };
+  ensureSchemaTypeMetadata(CURRENT.metadata);
   if (subject) {
     CURRENT.metadata.subject = subject;
   }
@@ -3563,9 +3895,10 @@ async function renderKafkaConsumerRecord(entry) {
     }
   }
 
-  const hasInstance = Boolean(instance && typeof instance === 'object');
-  const instanceValueMap = buildPopulatedValueMap(instance);
-  const hasPopulatedInstance = instanceValueMap instanceof Map && instanceValueMap.size > 0;
+  const previewHasCandidateData = Boolean(
+    (typeof previewValueSource === 'string' && previewValueSource.trim()) ||
+      (previewValueSource && typeof previewValueSource === 'object')
+  );
   const shouldRenderTree = (() => {
     if (consumerSchemaPayloadHasAst(schemaPayload)) {
       return true;
@@ -3616,94 +3949,31 @@ async function renderKafkaConsumerRecord(entry) {
   }
 
   if (hasInstance) {
-    populateFieldsFromProvided(instance, {
+    const populateResult = populateFieldsFromProvided(instance, {
       allowPrefillFallbacks: false,
       populatedMap: instanceValueMap,
     });
+    const valuePathCount = instanceValueMap instanceof Map ? instanceValueMap.size : 0;
+    if (!populateResult || populateResult.total === 0) {
+      console.debug('Kafka consumer: populated values were not applied to tree', {
+        messageId: resolvedMessageId ?? null,
+        schemaId: metadata.schema_id ?? metadata.schemaId ?? null,
+        valuePaths: valuePathCount,
+      });
+    } else if (populateResult.applied < populateResult.total) {
+      console.debug('Kafka consumer: some populated values could not be applied to tree', {
+        messageId: resolvedMessageId ?? null,
+        schemaId: metadata.schema_id ?? metadata.schemaId ?? null,
+        applied: populateResult.applied,
+        missing: populateResult.total - populateResult.applied,
+      });
+    }
+  } else if (previewHasCandidateData) {
+    console.debug('Kafka consumer: no structured instance found for tree population', {
+      messageId: resolvedMessageId ?? null,
+      schemaId: metadata.schema_id ?? metadata.schemaId ?? null,
+    });
   }
-
-  const previewValue = deriveConsumerPreviewValue(payload, eventDetail);
-  const valueAppearsEmpty = (value) => {
-    if (value === null || value === undefined) {
-      return true;
-    }
-    if (typeof value === 'string') {
-      return value.trim() === '';
-    }
-    if (typeof value === 'number' || typeof value === 'boolean') {
-      return false;
-    }
-    if (typeof value === 'bigint') {
-      return false;
-    }
-    if (typeof value === 'object') {
-      if (Array.isArray(value)) {
-        return value.length === 0;
-      }
-      if (value instanceof Map || value instanceof Set) {
-        return value.size === 0;
-      }
-      if (typeof value.byteLength === 'number' && Number.isFinite(value.byteLength)) {
-        return value.byteLength === 0;
-      }
-      try {
-        return Object.keys(value).length === 0;
-      } catch {
-        return false;
-      }
-    }
-    return false;
-  };
-
-  const derivedPreviewAppearsEmpty = valueAppearsEmpty(previewValue);
-
-  const instanceAppearsEmpty = (() => {
-    if (hasPopulatedInstance) {
-      return false;
-    }
-    return valueAppearsEmpty(instance);
-  })();
-
-  if (derivedPreviewAppearsEmpty && instanceAppearsEmpty) {
-    if (consumerState) {
-      consumerState.renderedPreviewText = '';
-      consumerState.renderedPreviewTip = '';
-      consumerState.renderedMessageValue = null;
-      consumerState.renderedMessageId = null;
-      consumerState.renderedMessageActive = false;
-    }
-    return false;
-  }
-
-  let formattedPreview = formatConsumerPreviewValue(previewValue);
-  const instanceIsUsable = instance !== null && instance !== undefined;
-  const previewLooksEmpty = (() => {
-    if (!formattedPreview || typeof formattedPreview.text !== 'string') {
-      return true;
-    }
-    const trimmedText = formattedPreview.text.trim();
-    if (!trimmedText) {
-      return true;
-    }
-    if (previewValue === null || previewValue === undefined) {
-      return trimmedText.toLowerCase() === 'null';
-    }
-    return false;
-  })();
-  if (
-    instanceIsUsable &&
-    (previewValue === null || previewValue === undefined || previewLooksEmpty)
-  ) {
-    formattedPreview = formatConsumerPreviewValue(instance);
-  }
-  consumerState.renderedPreviewText = formattedPreview.text;
-  consumerState.renderedPreviewTip = formattedPreview.tip;
-  consumerState.renderedMessageValue = formattedPreview.value;
-  const resolvedMessageId = resolveConsumerMessageId(payload, eventDetail);
-  consumerState.renderedMessageId = resolvedMessageId;
-  applyKafkaPreviewText(formattedPreview.text);
-  setKafkaPreviewTip(formattedPreview.tip);
-  updateKafkaMessageIdLabel(resolvedMessageId);
 
   const ackValue = transportAck;
   if (ackValue && typeof ackValue === 'object') {
@@ -5168,6 +5438,13 @@ if (kafkaPreviewModule && typeof kafkaPreviewModule.initKafkaPreview === 'functi
     CURRENT,
     removeAttributeIfPossible,
   }));
+}
+
+if (typeof globalThis === 'object' && globalThis !== null) {
+  globalThis.applyKafkaPreviewText = applyKafkaPreviewText;
+  globalThis.clearKafkaPreview = clearKafkaPreview;
+  globalThis.updateKafkaMessageIdLabel = updateKafkaMessageIdLabel;
+  globalThis.setKafkaPreviewTip = setKafkaPreviewTip;
 }
 
 const primaryActionButton = usesLegacyExport ? btnExport || btnSend || null : btnSend || null;
