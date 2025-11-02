@@ -7924,29 +7924,133 @@ function buildPopulatedValueMap(raw) {
     addFromObject(raw, 'flat');
   }
 
-  if (isPlainObject(raw.nested)) {
-    (CURRENT.fields || []).forEach((field) => {
-      const key = field && (field.path || field.name);
-      if (!key) return;
-      const segments = splitPathSegments(key);
-      if (segments.length === 0) return;
-      let current = raw.nested;
-      for (let i = 0; i < segments.length; i += 1) {
-        const segment = segments[i];
-        if (
-          current &&
-          typeof current === 'object' &&
-          !Array.isArray(current) &&
-          Object.prototype.hasOwnProperty.call(current, segment)
-        ) {
-          current = current[segment];
-        } else {
-          current = undefined;
-          break;
+  const nestedSources = (() => {
+    const sources = [];
+    const seen = new Set();
+
+    const addSource = (candidate) => {
+      if (!candidate || typeof candidate !== 'object') {
+        return;
+      }
+      if (seen.has(candidate)) {
+        return;
+      }
+      seen.add(candidate);
+      sources.push(candidate);
+    };
+
+    if (raw.payload && typeof raw.payload === 'object') {
+      addSource(raw.payload);
+    }
+    if (raw.instance && typeof raw.instance === 'object') {
+      addSource(raw.instance);
+    }
+    if (raw.value && typeof raw.value === 'object') {
+      addSource(raw.value);
+    }
+    addSource(raw.nested);
+    addSource(raw);
+
+    return sources;
+  })();
+
+  const extractNestedValue = (source, segments) => {
+    if (!source || typeof source !== 'object') {
+      return undefined;
+    }
+    let current = source;
+    for (let i = 0; i < segments.length; i += 1) {
+      if (current === undefined || current === null) {
+        return undefined;
+      }
+      const segment = segments[i];
+      const isStringSegment = typeof segment === 'string';
+      const indexOnlyMatch = isStringSegment ? segment.match(/^(?:\[(\d+)\]|(\d+))$/) : null;
+      const propertyWithIndexMatch = isStringSegment
+        ? segment.match(/^(.*?)(?:\[(\d+)\])$/)
+        : null;
+
+      if (Array.isArray(current)) {
+        if (!indexOnlyMatch) {
+          return undefined;
+        }
+        const indexText = indexOnlyMatch[1] ?? indexOnlyMatch[2];
+        const index = Number(indexText);
+        if (!Number.isInteger(index) || index < 0 || index >= current.length) {
+          return undefined;
+        }
+        current = current[index];
+        continue;
+      }
+
+      if (typeof current !== 'object') {
+        return undefined;
+      }
+
+      if (propertyWithIndexMatch) {
+        const propertyKey = propertyWithIndexMatch[1];
+        const indexText = propertyWithIndexMatch[2];
+        if (propertyKey) {
+          if (!Object.prototype.hasOwnProperty.call(current, propertyKey)) {
+            return undefined;
+          }
+          current = current[propertyKey];
+        }
+        if (!Array.isArray(current)) {
+          return undefined;
+        }
+        const index = Number(indexText);
+        if (!Number.isInteger(index) || index < 0 || index >= current.length) {
+          return undefined;
+        }
+        current = current[index];
+        continue;
+      }
+
+      if (indexOnlyMatch) {
+        const key = indexOnlyMatch[0];
+        const altKey = indexOnlyMatch[1];
+        if (Object.prototype.hasOwnProperty.call(current, key)) {
+          current = current[key];
+          continue;
+        }
+        if (altKey && Object.prototype.hasOwnProperty.call(current, altKey)) {
+          current = current[altKey];
+          continue;
         }
       }
-      if (current !== undefined) {
-        register(key, current, 'nested');
+
+      const directKey = segment;
+      if (Object.prototype.hasOwnProperty.call(current, directKey)) {
+        current = current[directKey];
+        continue;
+      }
+      return undefined;
+    }
+    return current;
+  };
+
+  if (nestedSources.length > 0) {
+    const fields = Array.isArray(CURRENT.fields) ? CURRENT.fields : [];
+    fields.forEach((field) => {
+      const key = field && (field.path || field.name);
+      if (!key) return;
+      const canonical = canonicalizePathKey(key);
+      if (!canonical) return;
+      if (map.has(canonical.escaped)) {
+        return;
+      }
+      const segments = splitPathSegments(canonical.escaped);
+      if (segments.length === 0) {
+        return;
+      }
+      for (let i = 0; i < nestedSources.length; i += 1) {
+        const source = nestedSources[i];
+        const value = extractNestedValue(source, segments);
+        if (value !== undefined) {
+          register(canonical.display, value, 'nested');
+          break;
+        }
       }
     });
   }
