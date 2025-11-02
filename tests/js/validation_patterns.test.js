@@ -774,7 +774,7 @@ test("renderMergedFormTree reflects schema metadata name", () => {
   );
 
   vm.runInContext(
-    'CURRENT.kind = "json"; CURRENT.metadata = {}; CURRENT.fields = []; renderMergedFormTree();',
+    'CURRENT.kind = "json"; CURRENT.metadata = {}; CURRENT.fields = [{ path: "foo", name: "foo" }]; renderMergedFormTree();',
     sandbox,
   );
   assert.ok(
@@ -787,7 +787,7 @@ test("renderMergedFormTree reflects schema metadata name", () => {
   );
 
   vm.runInContext(
-    'CURRENT.metadata = { name: "Customer Schema" }; CURRENT.kind = "json"; CURRENT.fields = []; renderMergedFormTree();',
+    'CURRENT.metadata = { name: "Customer Schema" }; CURRENT.kind = "json"; CURRENT.fields = [{ path: "foo", name: "foo" }]; renderMergedFormTree();',
     sandbox,
   );
   assert.equal(
@@ -796,12 +796,47 @@ test("renderMergedFormTree reflects schema metadata name", () => {
   );
 
   vm.runInContext(
-    'CURRENT.metadata = { name: "A & B" }; CURRENT.kind = "avro"; CURRENT.fields = []; renderMergedFormTree();',
+    'CURRENT.metadata = { name: "A & B" }; CURRENT.kind = "avro"; CURRENT.fields = [{ path: "foo", name: "foo" }]; renderMergedFormTree();',
     sandbox,
   );
   assert.equal(
     treePane.innerHTML,
     '<div class="tree-header"><h3>Schema & Values [A &amp; B] [AVRO]</h3><h5 class="schema-hint-inline">Input area tinted blue - Represent byte fields&rsquo; data entry</h5></div>',
+  );
+});
+
+test("renderMergedFormTree tolerates missing kind when schema structure exists", () => {
+  const sandbox = loadAppSandbox();
+  vm.runInContext(
+    'CURRENT.kind = null; CURRENT.ast = null; CURRENT.flattened_schema = null; CURRENT.fields = []; CURRENT.metadata = {}; treePane.innerHTML = "";',
+    sandbox,
+  );
+
+  const treePane = sandbox.document.getElementById("treePane");
+
+  vm.runInContext(
+    'CURRENT.kind = null; CURRENT.metadata = { schema_type: "json" }; CURRENT.fields = [{ path: "foo", name: "foo" }]; renderMergedFormTree();',
+    sandbox,
+  );
+
+  assert.equal(
+    treePane.innerHTML,
+    '<div class="tree-header"><h3>Schema & Values [JSON]</h3><h5 class="schema-hint-inline">Input area tinted blue - Represent byte fields&rsquo; data entry</h5></div>',
+  );
+  assert.ok(!treePane.hasAttribute("hidden"), "tree pane should be visible even without kind metadata");
+
+  vm.runInContext(
+    'CURRENT.kind = null; CURRENT.metadata = {}; CURRENT.fields = [{ path: "foo", name: "foo" }]; renderMergedFormTree();',
+    sandbox,
+  );
+
+  assert.equal(
+    treePane.innerHTML,
+    '<div class="tree-header"><h3>Schema & Values</h3><h5 class="schema-hint-inline">Input area tinted blue - Represent byte fields&rsquo; data entry</h5></div>',
+  );
+  assert.ok(
+    !treePane.hasAttribute("hidden"),
+    "tree pane should stay visible when schema structure exists despite missing metadata",
   );
 });
 
