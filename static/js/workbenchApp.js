@@ -7966,9 +7966,7 @@ function buildPopulatedValueMap(raw) {
       const segment = segments[i];
       const isStringSegment = typeof segment === 'string';
       const indexOnlyMatch = isStringSegment ? segment.match(/^(?:\[(\d+)\]|(\d+))$/) : null;
-      const propertyWithIndexMatch = isStringSegment
-        ? segment.match(/^(.*?)(?:\[(\d+)\])$/)
-        : null;
+      const propertyWithIndexMatch = isStringSegment ? segment.match(/^(.*?)(?:\[(\d+)\])$/) : null;
 
       if (Array.isArray(current)) {
         if (!indexOnlyMatch) {
