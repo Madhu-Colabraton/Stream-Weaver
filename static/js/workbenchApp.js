@@ -2,9 +2,7 @@
 console.log('workbenchApp.js loaded v18 (http debug)');
 
 const kafkaPreviewModule =
-  (typeof globalThis === 'object' &&
-    globalThis !== null &&
-    globalThis.StreamWeaverKafkaPreview) ||
+  (typeof globalThis === 'object' && globalThis !== null && globalThis.StreamWeaverKafkaPreview) ||
   (typeof window === 'object' && window && window.StreamWeaverKafkaPreview) ||
   (typeof require === 'function'
     ? (() => {
@@ -7953,10 +7951,7 @@ function resolveValueForSegments(source, segments) {
       return undefined;
     }
 
-    if (
-      Array.isArray(current) &&
-      !Object.prototype.hasOwnProperty.call(current, segment)
-    ) {
+    if (Array.isArray(current) && !Object.prototype.hasOwnProperty.call(current, segment)) {
       const index = Number.parseInt(segment, 10);
       if (Number.isNaN(index) || index < 0 || index >= current.length) {
         return undefined;
@@ -10177,9 +10172,7 @@ function ensureSendPayloadFromPreview(previewResult) {
           consumerState.renderedMessageValue !== null &&
           consumerState.renderedMessageValue !== undefined
         ) {
-          const fallbackPayload = safeCloneConsumerPreviewValue(
-            consumerState.renderedMessageValue
-          );
+          const fallbackPayload = safeCloneConsumerPreviewValue(consumerState.renderedMessageValue);
           return { ok: true, payload: fallbackPayload };
         }
         setStatus('Load a message before sending.', 'err');
