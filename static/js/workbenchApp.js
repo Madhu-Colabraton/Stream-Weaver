@@ -2922,6 +2922,55 @@ function extractConsumerMessageValueFromSource(source) {
   return undefined;
 }
 
+function collectBase64PreviewValuesFromSource(source, targetSet, seen = new Set()) {
+  if (!source || typeof source !== 'object') {
+    return;
+  }
+  if (seen.has(source)) {
+    return;
+  }
+  seen.add(source);
+
+  const registerCandidate = (candidate) => {
+    if (typeof candidate !== 'string') {
+      return;
+    }
+    const trimmed = candidate.trim();
+    if (!trimmed) {
+      return;
+    }
+    targetSet.add(candidate);
+    targetSet.add(trimmed);
+  };
+
+  registerCandidate(source.value_base64);
+  registerCandidate(source.valueBase64);
+
+  if (Object.prototype.hasOwnProperty.call(source, 'payload')) {
+    const nested = source.payload;
+    if (nested && typeof nested === 'object' && nested !== source) {
+      collectBase64PreviewValuesFromSource(nested, targetSet, seen);
+    }
+  }
+}
+
+function previewSourceMatchesKnownBase64(value, ...sources) {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (/^base64:/i.test(trimmed)) {
+    return true;
+  }
+
+  const candidates = new Set();
+  sources.forEach((source) => collectBase64PreviewValuesFromSource(source, candidates));
+  return candidates.has(value) || candidates.has(trimmed);
+}
+
 function deriveConsumerPreviewValue(payload, eventDetail) {
   const directPayloadValue = extractConsumerMessageValueFromSource(payload);
   if (directPayloadValue !== undefined) {
@@ -2956,6 +3005,127 @@ function deriveConsumerPreviewValue(payload, eventDetail) {
   return null;
 }
 
+function buildConsumerPreviewFromString(raw) {
+  const text = typeof raw === 'string' ? raw : String(raw ?? '');
+  let tip = text;
+  const trimmed = text.trim();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[') || trimmed.startsWith('"')) {
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed !== undefined) {
+        const pretty = JSON.stringify(parsed, null, 2);
+        if (typeof pretty === 'string') {
+          tip = pretty;
+        }
+      }
+    } catch {
+      // ignore malformed JSON bodies
+    }
+  }
+  return { text, tip, value: text };
+}
+
+function isPreviewByteValueNumber(value) {
+  return (
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= 255
+  );
+}
+
+function extractBinaryPreviewBytes(value) {
+  if (typeof Uint8Array === 'undefined') {
+    return null;
+  }
+  if (!value) {
+    return null;
+  }
+
+  if (typeof Buffer !== 'undefined' && Buffer.isBuffer && Buffer.isBuffer(value)) {
+    return Uint8Array.from(value);
+  }
+
+  if (typeof Uint8Array !== 'undefined' && value instanceof Uint8Array) {
+    return Uint8Array.from(value);
+  }
+
+  if (typeof ArrayBuffer !== 'undefined') {
+    if (value instanceof ArrayBuffer) {
+      return Uint8Array.from(new Uint8Array(value));
+    }
+    if (typeof ArrayBuffer.isView === 'function' && ArrayBuffer.isView(value)) {
+      return Uint8Array.from(value);
+    }
+  }
+
+  if (Array.isArray(value) && value.every(isPreviewByteValueNumber)) {
+    return Uint8Array.from(value, (num) => num & 0xff);
+  }
+
+  if (value && typeof value === 'object') {
+    const type = typeof value.type === 'string' ? value.type.toLowerCase() : '';
+    const data = value.data;
+    if (type === 'buffer' && Array.isArray(data) && data.every(isPreviewByteValueNumber)) {
+      return Uint8Array.from(data, (num) => num & 0xff);
+    }
+  }
+
+  return null;
+}
+
+function decodeBinaryPreviewBytesToText(bytes) {
+  if (!bytes) {
+    return null;
+  }
+  if (bytes.length === 0) {
+    return '';
+  }
+
+  if (typeof TextDecoder === 'function') {
+    try {
+      const decoder = new TextDecoder('utf-8', { fatal: false });
+      return decoder.decode(bytes);
+    } catch {
+      // ignore decode failures and fall back below
+    }
+  }
+
+  if (typeof Buffer !== 'undefined') {
+    try {
+      return Buffer.from(bytes).toString('utf8');
+    } catch {
+      // ignore decode failures and fall back below
+    }
+  }
+
+  try {
+    let result = '';
+    for (let index = 0; index < bytes.length; index += 1) {
+      result += String.fromCharCode(bytes[index] & 0xff);
+    }
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+function formatBinaryConsumerPreview(rawValue) {
+  const bytes = extractBinaryPreviewBytes(rawValue);
+  if (!bytes) {
+    return null;
+  }
+
+  const decodedText = decodeBinaryPreviewBytesToText(bytes);
+  if (decodedText !== null) {
+    return buildConsumerPreviewFromString(decodedText);
+  }
+
+  const base64Text = encodeBytesToBase64(bytes);
+  const text = base64Text ? `base64:${base64Text}` : '';
+  return { text, tip: text, value: text };
+}
+
 function formatConsumerPreviewValue(rawValue) {
   if (rawValue === undefined) {
     return { text: '', tip: '', value: undefined };
@@ -2963,24 +3133,14 @@ function formatConsumerPreviewValue(rawValue) {
   if (rawValue === null) {
     return { text: 'null', tip: 'null', value: null };
   }
+
+  const binaryPreview = formatBinaryConsumerPreview(rawValue);
+  if (binaryPreview) {
+    return binaryPreview;
+  }
+
   if (typeof rawValue === 'string') {
-    const text = rawValue;
-    let tip = rawValue;
-    const trimmed = rawValue.trim();
-    if (trimmed.startsWith('{') || trimmed.startsWith('[') || trimmed.startsWith('"')) {
-      try {
-        const parsed = JSON.parse(rawValue);
-        if (parsed !== undefined) {
-          const pretty = JSON.stringify(parsed, null, 2);
-          if (typeof pretty === 'string') {
-            tip = pretty;
-          }
-        }
-      } catch {
-        // ignore malformed JSON bodies
-      }
-    }
-    return { text, tip, value: rawValue };
+    return buildConsumerPreviewFromString(rawValue);
   }
   if (typeof rawValue === 'number' || typeof rawValue === 'boolean') {
     const text = String(rawValue);
@@ -3381,9 +3541,28 @@ async function renderKafkaConsumerRecord(entry) {
     return true;
   };
 
-  const previewValueSource = safeCloneConsumerPreviewValue(
-    deriveConsumerPreviewValue(payload, eventDetail)
+  const derivedPreviewValue = deriveConsumerPreviewValue(payload, eventDetail);
+  let previewValueSource = safeCloneConsumerPreviewValue(derivedPreviewValue);
+  const previewValueDerivedFromBinary = previewSourceMatchesKnownBase64(
+    derivedPreviewValue,
+    payload,
+    eventDetail
   );
+
+  if (previewValueDerivedFromBinary && typeof previewValueSource === 'string') {
+    try {
+      const decodedBytes = decodeBase64ToBytes(previewValueSource);
+      if (Array.isArray(decodedBytes)) {
+        const byteArray = Uint8Array.from(decodedBytes, (num) => num & 0xff);
+        const decodedText = decodeBinaryPreviewBytesToText(byteArray);
+        if (decodedText !== null) {
+          previewValueSource = decodedText;
+        }
+      }
+    } catch (error) {
+      console.debug('Failed to decode base64 consumer preview payload:', error);
+    }
+  }
 
   let instanceAdopted = adoptInstanceFromCandidate(instance);
   if (!instanceAdopted) {
@@ -3451,7 +3630,10 @@ async function renderKafkaConsumerRecord(entry) {
 
   if (
     instanceIsUsable &&
-    (previewValueSource === null || previewValueSource === undefined || previewLooksEmpty)
+    (previewValueSource === null ||
+      previewValueSource === undefined ||
+      previewLooksEmpty ||
+      previewValueDerivedFromBinary)
   ) {
     formattedPreview = formatConsumerPreviewValue(instance);
   }
@@ -3562,15 +3744,49 @@ async function renderKafkaConsumerRecord(entry) {
     CURRENT.original_schema;
   const dummyEnvelope =
     payloadDummyEnvelope || detailDummyEnvelope || schemaDummyEnvelope || currentDummyEnvelope;
+  const isValidSchemaFieldDescriptor = (candidate) => {
+    if (!candidate || typeof candidate !== 'object') {
+      return false;
+    }
+    if (typeof candidate.path !== 'string' || !candidate.path.trim()) {
+      return false;
+    }
+    if (typeof candidate.name !== 'string' || !candidate.name.trim()) {
+      return false;
+    }
+    return true;
+  };
+
+  const extractSchemaFieldsFromCandidate = (candidate, sourceName) => {
+    if (!Array.isArray(candidate)) {
+      return null;
+    }
+    if (candidate.every(isValidSchemaFieldDescriptor)) {
+      return candidate;
+    }
+    console.debug(
+      'Ignoring consumer fields from',
+      sourceName,
+      'because entries are missing schema metadata.'
+    );
+    return null;
+  };
+
   const fields = (() => {
-    if (Array.isArray(payload.fields)) {
-      return payload.fields;
+    const payloadFields = extractSchemaFieldsFromCandidate(payload.fields, 'payload');
+    if (payloadFields) {
+      return payloadFields;
     }
-    if (Array.isArray(eventDetail.fields)) {
-      return eventDetail.fields;
+    const detailFields = extractSchemaFieldsFromCandidate(eventDetail.fields, 'event detail');
+    if (detailFields) {
+      return detailFields;
     }
-    if (Array.isArray(schemaPayload?.fields)) {
-      return schemaPayload.fields;
+    const schemaFields = extractSchemaFieldsFromCandidate(
+      schemaPayload?.fields,
+      'schema payload'
+    );
+    if (schemaFields) {
+      return schemaFields;
     }
     return CURRENT.fields || [];
   })();
