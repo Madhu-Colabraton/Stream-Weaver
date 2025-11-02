@@ -1489,7 +1489,49 @@
 
     function renderMergedFormTree(options = {}) {
       if (!treePane) return;
-      const hasSchemaLoaded = Boolean(CURRENT?.kind);
+      const hasSchemaLoaded = (() => {
+        const fields = CURRENT?.fields;
+        if (Array.isArray(fields) && fields.length > 0) {
+          return true;
+        }
+
+        const ast = CURRENT?.ast;
+        if (ast && typeof ast === 'object') {
+          if (Array.isArray(ast)) {
+            if (ast.length > 0) {
+              return true;
+            }
+          } else if (Object.keys(ast).length > 0) {
+            return true;
+          } else if (typeof Object.getOwnPropertySymbols === 'function') {
+            if (Object.getOwnPropertySymbols(ast).length > 0) {
+              return true;
+            }
+          }
+        }
+
+        const flattened = CURRENT?.flattened_schema || CURRENT?.effective_schema;
+        if (flattened && typeof flattened === 'object') {
+          if (
+            typeof flattened.size === 'number' &&
+            Number.isFinite(flattened.size) &&
+            flattened.size > 0
+          ) {
+            return true;
+          }
+          if (Array.isArray(flattened)) {
+            return flattened.length > 0;
+          }
+          if (Object.keys(flattened).length > 0) {
+            return true;
+          }
+          if (typeof Object.getOwnPropertySymbols === 'function') {
+            return Object.getOwnPropertySymbols(flattened).length > 0;
+          }
+        }
+
+        return false;
+      })();
 
       if (!hasSchemaLoaded) {
         treePane.innerHTML = '';
@@ -1505,8 +1547,22 @@
           ? CURRENT.metadata.name.trim()
           : '';
       const headingSuffix = schemaName ? ` [${escapeHtml(schemaName)}]` : '';
-      const schemaKindLabel = typeof CURRENT.kind === 'string' ? CURRENT.kind.trim() : '';
-      const formatSuffix = schemaKindLabel ? ` [${escapeHtml(schemaKindLabel.toUpperCase())}]` : '';
+      const schemaKindLabel = (() => {
+        if (typeof CURRENT?.kind === 'string' && CURRENT.kind.trim()) {
+          return CURRENT.kind.trim();
+        }
+        if (
+          CURRENT?.metadata &&
+          typeof CURRENT.metadata.schema_type === 'string' &&
+          CURRENT.metadata.schema_type.trim()
+        ) {
+          return CURRENT.metadata.schema_type.trim();
+        }
+        return '';
+      })();
+      const formatSuffix = schemaKindLabel
+        ? ` [${escapeHtml(schemaKindLabel.toUpperCase())}]`
+        : '';
       const byteFieldHint = 'Input area tinted blue - Represent byte fields&rsquo; data entry';
       treePane.innerHTML = `<div class="tree-header"><h3>Schema & Values${headingSuffix}${formatSuffix}</h3><h5 class="schema-hint-inline">${byteFieldHint}</h5></div>`;
 

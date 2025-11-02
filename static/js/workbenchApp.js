@@ -3193,6 +3193,14 @@ async function renderKafkaConsumerRecord(entry) {
     metadata.schema_id = schemaIdValue;
   }
 
+  const payloadDummyEnvelope =
+    payload.dummy_envelope || payload.dummyEnvelope || null;
+  const detailDummyEnvelope =
+    eventDetail.dummy_envelope || eventDetail.dummyEnvelope || null;
+  const schemaDummyEnvelope =
+    schemaPayload ? schemaPayload.dummy_envelope || schemaPayload.dummyEnvelope : null;
+  const currentDummyEnvelope = CURRENT && CURRENT.dummy_envelope ? CURRENT.dummy_envelope : null;
+
   const kindValue = (() => {
     if (typeof payload.kind === 'string') {
       return payload.kind;
@@ -3220,12 +3228,10 @@ async function renderKafkaConsumerRecord(entry) {
     (schemaPayload ? schemaPayload.original_schema || schemaPayload.originalSchema : null) ||
     CURRENT.original_schema;
   const dummyEnvelope =
-    payload.dummy_envelope ||
-    payload.dummyEnvelope ||
-    eventDetail.dummy_envelope ||
-    eventDetail.dummyEnvelope ||
-    (schemaPayload ? schemaPayload.dummy_envelope || schemaPayload.dummyEnvelope : null) ||
-    CURRENT.dummy_envelope;
+    payloadDummyEnvelope ||
+    detailDummyEnvelope ||
+    schemaDummyEnvelope ||
+    currentDummyEnvelope;
   const fields = (() => {
     if (Array.isArray(payload.fields)) {
       return payload.fields;
@@ -3498,7 +3504,61 @@ async function renderKafkaConsumerRecord(entry) {
     consumerState.partitionManuallySelected = false;
   }
 
-  CURRENT.kind = kindValue || CURRENT.kind;
+  const normalizeSchemaKindCandidate = (value) => {
+    if (value === null || value === undefined) {
+      return null;
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      return trimmed ? trimmed : null;
+    }
+    try {
+      const coerced = String(value).trim();
+      return coerced ? coerced : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const normalizedKind = normalizeSchemaKindCandidate(kindValue);
+  const fallbackKindCandidates = [
+    metadata.schema_type,
+    metadata.schemaType,
+    schemaMetadata && schemaMetadata.schema_type,
+    schemaMetadata && schemaMetadata.schemaType,
+    payloadDummyEnvelope && payloadDummyEnvelope.protocol,
+    detailDummyEnvelope && detailDummyEnvelope.protocol,
+    schemaDummyEnvelope && schemaDummyEnvelope.protocol,
+    currentDummyEnvelope && currentDummyEnvelope.protocol,
+    CURRENT?.metadata?.schema_type,
+    CURRENT?.metadata?.schemaType,
+  ];
+  let fallbackKind = null;
+  for (const candidate of fallbackKindCandidates) {
+    const normalized = normalizeSchemaKindCandidate(candidate);
+    if (normalized) {
+      fallbackKind = normalized;
+      break;
+    }
+  }
+  const resolvedKind =
+    normalizedKind ?? fallbackKind ?? normalizeSchemaKindCandidate(CURRENT.kind);
+
+  const finalKind = resolvedKind ?? null;
+  const ensureSchemaTypeMetadata = (target) => {
+    if (!finalKind || !target || typeof target !== 'object') {
+      return;
+    }
+    if (!normalizeSchemaKindCandidate(target.schema_type)) {
+      target.schema_type = finalKind;
+    }
+    if (!normalizeSchemaKindCandidate(target.schemaType)) {
+      target.schemaType = finalKind;
+    }
+  };
+  ensureSchemaTypeMetadata(metadata);
+  ensureSchemaTypeMetadata(schemaMetadata);
+  CURRENT.kind = finalKind;
   CURRENT.ast = ast;
   if (flattened !== undefined) {
     CURRENT.flattened_schema = cloneSchemaValue(flattened);
@@ -3543,6 +3603,7 @@ async function renderKafkaConsumerRecord(entry) {
     ...(CURRENT.metadata && typeof CURRENT.metadata === 'object' ? CURRENT.metadata : {}),
     ...metadata,
   };
+  ensureSchemaTypeMetadata(CURRENT.metadata);
   if (subject) {
     CURRENT.metadata.subject = subject;
   }
