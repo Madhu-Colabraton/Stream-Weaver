@@ -1560,9 +1560,7 @@
         }
         return '';
       })();
-      const formatSuffix = schemaKindLabel
-        ? ` [${escapeHtml(schemaKindLabel.toUpperCase())}]`
-        : '';
+      const formatSuffix = schemaKindLabel ? ` [${escapeHtml(schemaKindLabel.toUpperCase())}]` : '';
       const byteFieldHint = 'Input area tinted blue - Represent byte fields&rsquo; data entry';
       treePane.innerHTML = `<div class="tree-header"><h3>Schema & Values${headingSuffix}${formatSuffix}</h3><h5 class="schema-hint-inline">${byteFieldHint}</h5></div>`;
 
