@@ -1911,6 +1911,17 @@ function resolveSchemaIdFromSources(...sources) {
     if (current.transport && typeof current.transport === 'object') {
       queue.push(current.transport);
     }
+    if (current.headers && typeof current.headers === 'object') {
+      queue.push(current.headers);
+      const headerValues = Array.isArray(current.headers)
+        ? current.headers
+        : Object.values(current.headers);
+      headerValues.forEach((headerValue) => {
+        if (headerValue && typeof headerValue === 'object') {
+          queue.push(headerValue);
+        }
+      });
+    }
   }
   return null;
 }
@@ -1975,23 +1986,91 @@ async function ensureConsumerSchemaForMessage(options = {}) {
     return { ok: false, reason: 'missing-schema-id' };
   }
 
-  const schemaLookup = await fetchSchemaById(schemaId);
-  if (!schemaLookup || !schemaLookup.ok) {
-    return (
-      schemaLookup || {
-        ok: false,
-        reason: 'schema-lookup-failed',
-      }
-    );
+  const endpoint = API_ENDPOINTS.load;
+  if (!endpoint) {
+    return { ok: false, reason: 'missing-schema-endpoint' };
   }
 
-  const lookupPayload =
-    schemaLookup.payload && typeof schemaLookup.payload === 'object' ? schemaLookup.payload : null;
-  if (!lookupPayload) {
-    return { ok: false, reason: 'schema-payload-unavailable' };
+  const requestPayload = { schema_id: schemaId };
+
+  const normalizedTopicId = normalizeTopicIdValue(options.topicId ?? options.topic_id);
+  if (normalizedTopicId !== null) {
+    requestPayload.topic_id = normalizedTopicId;
   }
 
-  return { ok: true, reason: 'schema-fetched', data: lookupPayload };
+  const topicText = coerceKafkaText(
+    options.topic ?? options.topicName ?? options.topic_name ?? null
+  );
+  if (topicText) {
+    requestPayload.topic = topicText;
+  }
+
+  const groupIdText = coerceKafkaText(
+    options.groupId ?? options.group_id ?? (consumerState && consumerState.groupId)
+  );
+  if (groupIdText) {
+    requestPayload.group_id = groupIdText;
+  }
+
+  const sessionText = coerceKafkaText(
+    options.sessionId ??
+      options.session ??
+      (registryState && typeof registryState.sessionId === 'string'
+        ? registryState.sessionId
+        : null)
+  );
+  if (sessionText) {
+    requestPayload.session = sessionText;
+  }
+
+  const subjectText = coerceKafkaText(options.subject ?? null);
+  if (subjectText) {
+    requestPayload.subject = subjectText;
+  }
+
+  const subscriptionText = coerceKafkaText(
+    options.subscriptionId ??
+      options.subscription ??
+      (consumerState && consumerState.subscriptionId)
+  );
+  if (subscriptionText) {
+    requestPayload.subscription = subscriptionText;
+  }
+
+  let response;
+  try {
+    response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(requestPayload),
+    });
+  } catch (error) {
+    console.error('Failed to fetch schema for consumer message:', error);
+    return { ok: false, reason: 'network-error', error };
+  }
+
+  let payload = null;
+  try {
+    payload = await response.json();
+  } catch (error) {
+    console.error('Failed to parse schema response for consumer message:', error);
+    return { ok: false, reason: 'invalid-json', error };
+  }
+
+  if (!response.ok) {
+    const message =
+      payload && typeof payload.error === 'string' && payload.error.trim()
+        ? payload.error.trim()
+        : `Failed to load schema ${schemaId}.`;
+    console.warn('Schema lookup failed for consumer message:', message);
+    return { ok: false, reason: 'http-error', error: message };
+  }
+
+  if (!payload || typeof payload !== 'object') {
+    return { ok: false, reason: 'invalid-payload', error: payload };
+  }
+
+  return { ok: true, reason: 'schema-fetched', data: payload };
 }
 
 function resolveConsumerMessageContext(detail, payload) {
@@ -2831,12 +2910,20 @@ async function renderKafkaConsumerRecord(entry) {
   if (payload.metadata && typeof payload.metadata === 'object') {
     Object.assign(metadata, payload.metadata);
   }
+  const entryHeaders = entry && typeof entry.headers === 'object' ? entry.headers : null;
+  const payloadHeaders = payload && typeof payload.headers === 'object' ? payload.headers : null;
+  const detailHeaders =
+    eventDetail && typeof eventDetail.headers === 'object' ? eventDetail.headers : null;
   const schemaIdValue = resolveSchemaIdFromSources(
     schemaMetadata,
     schemaPayload,
     metadata,
     payload,
-    eventDetail
+    eventDetail,
+    entry,
+    entryHeaders,
+    payloadHeaders,
+    detailHeaders
   );
   let subject = (() => {
     if (typeof metadata.subject === 'string') {
@@ -2869,11 +2956,67 @@ async function renderKafkaConsumerRecord(entry) {
     }
     return activeSession;
   })();
+  const schemaLookupTopic = (() => {
+    const candidates = [
+      metadata.topic,
+      metadata.topic_name,
+      payload.topic,
+      eventDetail.topic,
+      payload.transport && payload.transport.topic,
+      eventDetail.transport && eventDetail.transport.topic,
+    ];
+    for (const candidate of candidates) {
+      if (typeof candidate === 'string' && candidate.trim()) {
+        return candidate.trim();
+      }
+    }
+    return '';
+  })();
+  const schemaLookupTopicId = (() => {
+    const candidates = [
+      metadata.topic_id,
+      metadata.topicId,
+      payload.topic_id,
+      payload.topicId,
+      eventDetail.topic_id,
+      eventDetail.topicId,
+      payload.transport && (payload.transport.topic_id ?? payload.transport.topicId),
+      eventDetail.transport && (eventDetail.transport.topic_id ?? eventDetail.transport.topicId),
+    ];
+    for (const candidate of candidates) {
+      const normalized = normalizeTopicIdValue(candidate);
+      if (normalized !== null) {
+        return normalized;
+      }
+    }
+    return null;
+  })();
+  const schemaLookupGroupId =
+    metadata.group_id ??
+    metadata.groupId ??
+    payload.group_id ??
+    payload.groupId ??
+    eventDetail.group_id ??
+    eventDetail.groupId ??
+    null;
+  const schemaLookupSubscription =
+    normalizeConsumerSubscriptionInput(
+      payload.subscription ??
+        payload.subscription_id ??
+        eventDetail.subscription ??
+        eventDetail.subscription_id ??
+        metadata.subscription ??
+        metadata.subscription_id
+    ) || null;
   const ensureSchemaResult = await ensureConsumerSchemaForMessage({
     schemaPayload,
     schemaId: schemaIdValue,
     subject,
     sessionId,
+    topic: schemaLookupTopic,
+    topicId: schemaLookupTopicId,
+    groupId: schemaLookupGroupId,
+    subscriptionId: schemaLookupSubscription,
   });
 
   if (ensureSchemaResult && ensureSchemaResult.ok && ensureSchemaResult.data) {
@@ -3213,7 +3356,32 @@ async function renderKafkaConsumerRecord(entry) {
   const hasInstance = Boolean(instance && typeof instance === 'object');
   const instanceValueMap = buildPopulatedValueMap(instance);
   const hasPopulatedInstance = instanceValueMap instanceof Map && instanceValueMap.size > 0;
-  const shouldRenderTree = isRegistrySubjectManuallySelected();
+  const shouldRenderTree = (() => {
+    if (consumerSchemaPayloadHasAst(schemaPayload)) {
+      return true;
+    }
+    if (ast && typeof ast === 'object') {
+      if (Array.isArray(ast)) {
+        return ast.length > 0;
+      }
+      if (Object.keys(ast).length > 0) {
+        return true;
+      }
+      if (typeof Object.getOwnPropertySymbols === 'function') {
+        return Object.getOwnPropertySymbols(ast).length > 0;
+      }
+    }
+    if (Array.isArray(fields) && fields.length > 0) {
+      return true;
+    }
+    if (flattened && typeof flattened === 'object') {
+      if (typeof flattened.size === 'number' && Number.isFinite(flattened.size)) {
+        return flattened.size > 0;
+      }
+      return Object.keys(flattened).length > 0;
+    }
+    return false;
+  })();
 
   if (shouldRenderTree) {
     if (hasInstance || hasPopulatedInstance) {
