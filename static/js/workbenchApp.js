@@ -8050,13 +8050,15 @@ function buildPopulatedValueMap(raw) {
         return undefined;
       }
       const segment = segments[i];
-      const arrayIndexMatch =
-        typeof segment === 'string' ? segment.match(/^(?:\[(\d+)\]|(\d+))$/) : null;
+      const isStringSegment = typeof segment === 'string';
+      const indexOnlyMatch = isStringSegment ? segment.match(/^(?:\[(\d+)\]|(\d+))$/) : null;
+      const propertyWithIndexMatch = isStringSegment ? segment.match(/^(.*?)(?:\[(\d+)\])$/) : null;
+
       if (Array.isArray(current)) {
-        if (!arrayIndexMatch) {
+        if (!indexOnlyMatch) {
           return undefined;
         }
-        const indexText = arrayIndexMatch[1] ?? arrayIndexMatch[2];
+        const indexText = indexOnlyMatch[1] ?? indexOnlyMatch[2];
         const index = Number(indexText);
         if (!Number.isInteger(index) || index < 0 || index >= current.length) {
           return undefined;
@@ -8064,17 +8066,44 @@ function buildPopulatedValueMap(raw) {
         current = current[index];
         continue;
       }
+
       if (typeof current !== 'object') {
         return undefined;
       }
-      if (arrayIndexMatch && Object.prototype.hasOwnProperty.call(current, arrayIndexMatch[0])) {
-        current = current[arrayIndexMatch[0]];
+
+      if (propertyWithIndexMatch) {
+        const propertyKey = propertyWithIndexMatch[1];
+        const indexText = propertyWithIndexMatch[2];
+        if (propertyKey) {
+          if (!Object.prototype.hasOwnProperty.call(current, propertyKey)) {
+            return undefined;
+          }
+          current = current[propertyKey];
+        }
+        if (!Array.isArray(current)) {
+          return undefined;
+        }
+        const index = Number(indexText);
+        if (!Number.isInteger(index) || index < 0 || index >= current.length) {
+          return undefined;
+        }
+        current = current[index];
         continue;
       }
-      if (arrayIndexMatch && Object.prototype.hasOwnProperty.call(current, arrayIndexMatch[1])) {
-        current = current[arrayIndexMatch[1]];
-        continue;
+
+      if (indexOnlyMatch) {
+        const key = indexOnlyMatch[0];
+        const altKey = indexOnlyMatch[1];
+        if (Object.prototype.hasOwnProperty.call(current, key)) {
+          current = current[key];
+          continue;
+        }
+        if (altKey && Object.prototype.hasOwnProperty.call(current, altKey)) {
+          current = current[altKey];
+          continue;
+        }
       }
+
       const directKey = segment;
       if (Object.prototype.hasOwnProperty.call(current, directKey)) {
         current = current[directKey];
@@ -8107,29 +8136,6 @@ function buildPopulatedValueMap(raw) {
           break;
         }
       }
-    });
-  }
-
-  const fields = Array.isArray(CURRENT?.fields) ? CURRENT.fields : [];
-  if (fields.length > 0) {
-    fields.forEach((field) => {
-      if (!field) return;
-      const rawPath = field.path || field.name;
-      if (!rawPath) return;
-      const canonical = canonicalizePathKey(rawPath);
-      const key = canonical ? canonical.escaped : rawPath;
-      if (map.has(key)) {
-        return;
-      }
-      const segments = splitPathSegments(rawPath);
-      if (segments.length === 0) {
-        return;
-      }
-      const value = resolveValueForSegments(raw, segments);
-      if (value === undefined) {
-        return;
-      }
-      register(rawPath, value, 'nested');
     });
   }
 
