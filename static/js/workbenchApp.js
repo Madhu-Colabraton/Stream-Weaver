@@ -2,9 +2,17 @@
 console.log('workbenchApp.js loaded v18 (http debug)');
 
 const kafkaPreviewModule =
-  typeof globalThis === 'object' && globalThis !== null
-    ? globalThis.StreamWeaverKafkaPreview || null
-    : null;
+  (typeof globalThis === 'object' && globalThis !== null && globalThis.StreamWeaverKafkaPreview) ||
+  (typeof window === 'object' && window && window.StreamWeaverKafkaPreview) ||
+  (typeof require === 'function'
+    ? (() => {
+        try {
+          return require('./kafkaPreview');
+        } catch (error) {
+          return null;
+        }
+      })()
+    : null);
 
 const messageIdUtilsModule =
   (typeof globalThis === 'object' &&
@@ -44,8 +52,22 @@ const kafkaPreviewFallback = {
   setKafkaPreviewTip: () => {},
   setKafkaPreviewPinned: () => {},
   cloneConsumerPreviewValue: (value) => value,
-  stringifyJsonValue: () => null,
-  stringifyConsumerPreviewValue: () => null,
+  stringifyJsonValue: (value, space) => {
+    try {
+      return space === undefined ? JSON.stringify(value) : JSON.stringify(value, null, space);
+    } catch (err) {
+      console.warn('Failed to stringify JSON value (fallback):', err);
+      return null;
+    }
+  },
+  stringifyConsumerPreviewValue: (value, space) => {
+    try {
+      return space === undefined ? JSON.stringify(value) : JSON.stringify(value, null, space);
+    } catch (err) {
+      console.warn('Failed to stringify preview value (fallback):', err);
+      return null;
+    }
+  },
   refreshKafkaConsumerPreview: () => ({ ok: false, reason: 'uninitialized' }),
 };
 
@@ -981,6 +1003,7 @@ function buildPayloadForTransport(previewPayload) {
       metadata && metadata.topic,
       metadataTransport && metadataTransport.topic,
       consumerState && consumerState.selectedTopic,
+      consumerState && consumerState.subscribedTopic,
     ];
     const resolvedTopic = resolveKafkaOption(
       coerceKafkaText,
@@ -989,8 +1012,10 @@ function buildPayloadForTransport(previewPayload) {
     );
     if (resolvedTopic) {
       kafkaOptions.topic = resolvedTopic;
+      payload.topic = resolvedTopic;
     } else {
       delete kafkaOptions.topic;
+      delete payload.topic;
     }
 
     const partitionCandidates = [
@@ -1082,6 +1107,21 @@ function buildPayloadForTransport(previewPayload) {
       const clonedMetadata = { ...CURRENT.metadata };
       if (Object.keys(clonedMetadata).length > 0) {
         payload.schema_metadata = clonedMetadata;
+      }
+      if (
+        !Object.prototype.hasOwnProperty.call(payload, 'subject') &&
+        typeof clonedMetadata.subject === 'string'
+      ) {
+        const subjectValue = clonedMetadata.subject.trim();
+        if (subjectValue) {
+          payload.subject = subjectValue;
+        }
+      }
+      if (
+        !Object.prototype.hasOwnProperty.call(payload, 'version') &&
+        clonedMetadata.version !== undefined
+      ) {
+        payload.version = clonedMetadata.version;
       }
     }
 
@@ -1194,6 +1234,8 @@ function buildPayloadForTransport(previewPayload) {
       metadataTransport && metadataTransport.topic,
       existingKafka.topicName,
       previewPayload.topic,
+      consumerState && consumerState.selectedTopic,
+      consumerState && consumerState.subscribedTopic,
     ];
     for (const candidate of candidates) {
       const text = coerceKafkaText(candidate);
@@ -1207,6 +1249,8 @@ function buildPayloadForTransport(previewPayload) {
   const resolveTopicId = () => {
     const candidates = [
       getSelectedKafkaTopicId(),
+      consumerState && consumerState.selectedTopicId,
+      consumerState && consumerState.subscribedTopicId,
       existingKafka.topic_id,
       existingKafka.topicId,
       previewTransport && (previewTransport.topic_id ?? previewTransport.topicId),
@@ -7884,6 +7928,48 @@ function extractPopulatedValues(data) {
   return null;
 }
 
+function resolveValueForSegments(source, segments) {
+  if (!segments || segments.length === 0) {
+    return source;
+  }
+
+  let current = source;
+  for (const segment of segments) {
+    if (current === undefined || current === null) {
+      return undefined;
+    }
+
+    if (typeof Map !== 'undefined' && current instanceof Map) {
+      if (!current.has(segment)) {
+        return undefined;
+      }
+      current = current.get(segment);
+      continue;
+    }
+
+    if (typeof current !== 'object') {
+      return undefined;
+    }
+
+    if (Array.isArray(current) && !Object.prototype.hasOwnProperty.call(current, segment)) {
+      const index = Number.parseInt(segment, 10);
+      if (Number.isNaN(index) || index < 0 || index >= current.length) {
+        return undefined;
+      }
+      current = current[index];
+      continue;
+    }
+
+    if (!Object.prototype.hasOwnProperty.call(current, segment)) {
+      return undefined;
+    }
+
+    current = current[segment];
+  }
+
+  return current;
+}
+
 function buildPopulatedValueMap(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const map = new Map();
@@ -10158,6 +10244,19 @@ function ensureSendPayloadFromPreview(previewResult) {
       case 'missing-schema':
         setStatus('Load a schema first.', 'err');
         return { ok: false };
+      case 'uninitialized': {
+        if (
+          consumerState &&
+          consumerState.renderedMessageActive &&
+          consumerState.renderedMessageValue !== null &&
+          consumerState.renderedMessageValue !== undefined
+        ) {
+          const fallbackPayload = safeCloneConsumerPreviewValue(consumerState.renderedMessageValue);
+          return { ok: true, payload: fallbackPayload };
+        }
+        setStatus('Load a message before sending.', 'err');
+        return { ok: false };
+      }
       default:
         if (previewResult.message) {
           setStatus(previewResult.message, 'err');
