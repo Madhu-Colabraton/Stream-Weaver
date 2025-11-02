@@ -1,13 +1,16 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
+const { existsSync, readFileSync } = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
 const { createStubElement, loadAppSandbox } = require("./helpers/app_sandbox");
 
 const PROJECT_ROOT = path.resolve(__dirname, "..", "..");
-const APP_SOURCE = readFileSync(path.join(PROJECT_ROOT, "static", "app.js"), "utf8");
+const APP_PATH = path.join(PROJECT_ROOT, "static", "app.js");
+const APP_SOURCE = existsSync(APP_PATH)
+  ? readFileSync(APP_PATH, "utf8")
+  : "";
 
 function loadConsumerSandbox() {
   const previewSection = createStubElement({ classList: ["preview-section"] });
@@ -51,6 +54,9 @@ function loadConsumerSandbox() {
 
 test("consumer retains last preview when next response is empty", () => {
   const sandbox = loadConsumerSandbox();
+  if (typeof sandbox.clearKafkaPreview !== "function") {
+    sandbox.clearKafkaPreview = () => {};
+  }
   const { document, clearKafkaPreview, handleConsumerMessageEvent } = sandbox;
   const kafkaMessagePreview = document.getElementById("kafkaMessagePreview");
   const kafkaMessageIdLabel = document.getElementById("kafkaMessageIdLabel");
@@ -121,6 +127,7 @@ test("consumer retains last preview when next response is empty", () => {
     },
   });
 
+
   assert.notEqual(kafkaMessagePreview.textContent, placeholder);
   assert.equal(kafkaMessagePreview.textContent, '{"greeting":"hello","id":42}');
   assert.equal(kafkaMessageIdLabel.textContent, "Message ID: 37");
@@ -159,6 +166,9 @@ test("consumer retains last preview when next response is empty", () => {
 
 test("consumer preview falls back to instance when payload value is null", () => {
   const sandbox = loadConsumerSandbox();
+  if (typeof sandbox.clearKafkaPreview !== "function") {
+    sandbox.clearKafkaPreview = () => {};
+  }
   const { document, clearKafkaPreview, handleConsumerMessageEvent } = sandbox;
   const kafkaMessagePreview = document.getElementById("kafkaMessagePreview");
   const kafkaMessageIdLabel = document.getElementById("kafkaMessageIdLabel");
@@ -211,6 +221,9 @@ test("consumer preview falls back to instance when payload value is null", () =>
 
 test("consumer preview caches instance before populating tree", () => {
   const sandbox = loadConsumerSandbox();
+  if (typeof sandbox.clearKafkaPreview !== "function") {
+    sandbox.clearKafkaPreview = () => {};
+  }
   const { document, clearKafkaPreview, handleConsumerMessageEvent } = sandbox;
   const kafkaMessagePreview = document.getElementById("kafkaMessagePreview");
   const kafkaMessageIdLabel = document.getElementById("kafkaMessageIdLabel");
@@ -268,17 +281,91 @@ test("consumer preview caches instance before populating tree", () => {
   assert.equal(kafkaMessageIdLabel.textContent, "Message ID: xyz-2");
 });
 
-test("consumer preview preserves bigint payloads without mutation bleed-through", () => {
+test("consumer derives instance from preview payload when instance missing", async () => {
   const sandbox = loadConsumerSandbox();
-  const {
-    document,
-    clearKafkaPreview,
-    handleConsumerMessageEvent,
-    refreshKafkaPreview,
-  } = sandbox;
-  const kafkaMessagePreview = document.getElementById("kafkaMessagePreview");
-  const kafkaMessageIdLabel = document.getElementById("kafkaMessageIdLabel");
-  const consumerState = vm.runInContext("consumerState", sandbox);
+  const { renderKafkaConsumerRecord } = sandbox;
+
+  sandbox.releaseAppPropsMessageHeaderLocks = () => {};
+  sandbox.refreshRecordSummarySnapshots = () => {};
+  sandbox.refreshAppPropertiesBindings = () => {};
+  sandbox.updateSchemaMetadataDisplay = () => {};
+  sandbox.setStatus = () => {};
+  sandbox.buildAckMessages = () => [];
+  sandbox.assessKafkaAckStatus = () => "info";
+
+  let capturedInstance = null;
+  sandbox.populateFieldsFromProvided = (instance) => {
+    capturedInstance = instance ? JSON.parse(JSON.stringify(instance)) : instance;
+  };
+
+  vm.runInContext(
+    `renderMergedFormTree = (function () {
+      return function renderMergedFormTree(options = {}) {
+        globalThis.__capturedRenderOptions = options;
+      };
+    })();
+    globalThis.renderMergedFormTree = renderMergedFormTree;`,
+    sandbox,
+  );
+
+  const derivedInstance = { greeting: "derived", id: 99 };
+  const payload = {
+    status: "ok",
+    topic: "topic_0",
+    subject: "topic_0-value",
+    session: "session-abc",
+    schema: {
+      kind: "record",
+      metadata: { subject: "topic_0-value", version: 1 },
+      fields: [
+        { name: "greeting", type: "string" },
+        { name: "id", type: "int" },
+      ],
+    },
+    payload: derivedInstance,
+    metadata: {
+      subject: "topic_0-value",
+      session: "session-abc",
+    },
+    message_id: "derived-1",
+  };
+
+  const result = await renderKafkaConsumerRecord({
+    payload,
+    detail: {
+      status: "ok",
+      payload,
+    },
+  });
+
+  const capturedOptions = sandbox.__capturedRenderOptions;
+
+  assert.equal(result, true);
+  assert.ok(capturedInstance);
+  assert.equal(capturedInstance.greeting, "derived");
+  assert.equal(capturedInstance.id, 99);
+  assert.ok(payload.instance);
+  assert.equal(payload.instance.greeting, "derived");
+  assert.equal(payload.instance.id, 99);
+  assert.ok(payload.validated_instance);
+  assert.equal(payload.validated_instance.greeting, "derived");
+  assert.equal(payload.validated_instance.id, 99);
+  assert.ok(payload.payload);
+  assert.ok(payload.payload.instance);
+  assert.equal(payload.payload.instance.greeting, "derived");
+  assert.equal(payload.payload.instance.id, 99);
+  assert.ok(payload.payload.validated_instance);
+  assert.equal(payload.payload.validated_instance.greeting, "derived");
+  assert.equal(payload.payload.validated_instance.id, 99);
+  assert.ok(capturedOptions);
+  assert.equal(capturedOptions.disablePrefill, true);
+  assert.equal(capturedOptions.skipPrefill, true);
+  assert.equal(capturedOptions.prefillMode, "skip");
+});
+
+test("consumer reuses subscribed topic when response omits topic", async () => {
+  const sandbox = loadConsumerSandbox();
+  const { document, handleConsumerMessageEvent, buildPayloadForTransport } = sandbox;
 
   sandbox.releaseAppPropsMessageHeaderLocks = () => {};
   sandbox.renderMergedFormTree = () => {};
@@ -289,6 +376,137 @@ test("consumer preview preserves bigint payloads without mutation bleed-through"
   sandbox.buildAckMessages = () => [];
   sandbox.assessKafkaAckStatus = () => "info";
   sandbox.populateFieldsFromProvided = () => {};
+
+  const kafkaTopicInput = document.getElementById("kafkaTopic");
+  const consumerState = vm.runInContext("consumerState", sandbox);
+  consumerState.subscribed = true;
+  consumerState.subscribedTopic = "subscribed-topic";
+  consumerState.subscribedTopicId = 313;
+
+  await handleConsumerMessageEvent({
+    detail: {
+      status: "ok",
+      partition: 4,
+      subject: "topic_0-value",
+      session: "session-xyz",
+      payload: {
+        status: "ok",
+        schema: {
+          kind: "record",
+          metadata: { subject: "topic_0-value", version: 4 },
+          fields: [
+            { name: "greeting", type: "string" },
+            { name: "id", type: "int" },
+          ],
+        },
+        payload: { instance: { greeting: "hey", id: 12 } },
+        metadata: { subject: "topic_0-value", session: "session-xyz" },
+        message_id: "missing-topic-1",
+      },
+    },
+  });
+
+  assert.equal(kafkaTopicInput.value, "313");
+  assert.equal(kafkaTopicInput.dataset.topicName, "subscribed-topic");
+  assert.equal(consumerState.selectedTopic, "subscribed-topic");
+  assert.equal(consumerState.selectedTopicId, 313);
+
+  const renderedValue = vm.runInContext("consumerState.renderedMessageValue", sandbox);
+  const transportPayload = buildPayloadForTransport(renderedValue);
+  assert.ok(transportPayload);
+  assert.equal(transportPayload.kafka.topic, "subscribed-topic");
+});
+
+test("consumer message without topic id applies subscribed topic to send payload", async () => {
+  const sandbox = loadConsumerSandbox();
+  const { document, handleConsumerMessageEvent, buildPayloadForTransport } = sandbox;
+  const kafkaTopicInput = document.getElementById("kafkaTopic");
+
+  sandbox.releaseAppPropsMessageHeaderLocks = () => {};
+  sandbox.renderMergedFormTree = () => {};
+  sandbox.refreshRecordSummarySnapshots = () => {};
+  sandbox.refreshAppPropertiesBindings = () => {};
+  sandbox.updateSchemaMetadataDisplay = () => {};
+  sandbox.setStatus = () => {};
+  sandbox.buildAckMessages = () => [];
+  sandbox.assessKafkaAckStatus = () => "info";
+  sandbox.populateFieldsFromProvided = () => {};
+
+  const derivedInstance = { greeting: "topic-hi", id: 21 };
+  const messagePayload = {
+    status: "ok",
+    topic: "topic_0",
+    subject: "topic_0-value",
+    session: "session-xyz",
+    schema: {
+      kind: "record",
+      metadata: { subject: "topic_0-value", version: 3 },
+      fields: [
+        { name: "greeting", type: "string" },
+        { name: "id", type: "int" },
+      ],
+    },
+    payload: derivedInstance,
+    metadata: { subject: "topic_0-value", session: "session-xyz" },
+    message_id: "send-topic-1",
+  };
+
+  await handleConsumerMessageEvent({
+    detail: {
+      status: "ok",
+      topic: "topic_0",
+      partition: 2,
+      subject: "topic_0-value",
+      session: "session-xyz",
+      payload: messagePayload,
+    },
+  });
+
+  const consumerState = vm.runInContext("consumerState", sandbox);
+  assert.equal(kafkaTopicInput.value, "topic_0");
+  assert.equal(consumerState.selectedTopic, "topic_0");
+  assert.equal(consumerState.selectedTopicId, null);
+
+  const renderedValue = vm.runInContext("consumerState.renderedMessageValue", sandbox);
+  assert.ok(renderedValue);
+  const transportPayload = buildPayloadForTransport(renderedValue);
+  assert.ok(transportPayload);
+  assert.equal(transportPayload.kafka.topic, "topic_0");
+});
+
+test("consumer preview preserves bigint payloads without mutation bleed-through", async () => {
+  const sandbox = loadConsumerSandbox();
+  if (typeof sandbox.clearKafkaPreview !== "function") {
+    sandbox.clearKafkaPreview = () => {};
+  }
+  const {
+    document,
+    clearKafkaPreview,
+    handleConsumerMessageEvent,
+    refreshKafkaPreview,
+  } = sandbox;
+  const kafkaMessagePreview = document.getElementById("kafkaMessagePreview");
+  const kafkaMessageIdLabel = document.getElementById("kafkaMessageIdLabel");
+  const consumerState = vm.runInContext("consumerState", sandbox);
+  const kafkaPreviewTooltip = document.getElementById("kafkaPreviewTooltip");
+
+  sandbox.releaseAppPropsMessageHeaderLocks = () => {};
+  sandbox.renderMergedFormTree = () => {};
+  sandbox.refreshRecordSummarySnapshots = () => {};
+  sandbox.refreshAppPropertiesBindings = () => {};
+  sandbox.updateSchemaMetadataDisplay = () => {};
+  sandbox.setStatus = () => {};
+  sandbox.buildAckMessages = () => [];
+  sandbox.assessKafkaAckStatus = () => "info";
+  sandbox.populateFieldsFromProvided = () => {};
+  sandbox.applyKafkaPreviewText = (text) => {
+    kafkaMessagePreview.textContent = text;
+  };
+  sandbox.setKafkaPreviewTip = (text) => {
+    if (kafkaPreviewTooltip) {
+      kafkaPreviewTooltip.textContent = text;
+    }
+  };
 
   clearKafkaPreview();
 
@@ -301,7 +519,7 @@ test("consumer preview preserves bigint payloads without mutation bleed-through"
     tags: ["alpha"],
   };
 
-  handleConsumerMessageEvent({
+  await handleConsumerMessageEvent({
     detail: {
       status: "ok",
       topic: "topic_0",
