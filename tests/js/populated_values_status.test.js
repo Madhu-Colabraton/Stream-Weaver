@@ -399,6 +399,39 @@ test("populateFieldsFromProvided applies escaped paths and surfaces missing entr
   assert.deepEqual(Array.from(result.missing), ["unknown.field"]);
 });
 
+test("buildPopulatedValueMap extracts nested instance values", () => {
+  const sandbox = loadAppSandbox();
+
+  vm.runInContext(
+    `CURRENT.fields = [
+      { name: "customer.name", path: "customer.name", type: "string" },
+      { name: "customer.id", path: "customer.id", type: "int" },
+      { name: "tags.0", path: "tags.0", type: "string" }
+    ];`,
+    sandbox,
+  );
+
+  const valueMap = sandbox.buildPopulatedValueMap({
+    customer: { name: "Ada", id: 42 },
+    tags: ["alpha", "beta"],
+  });
+
+  assert.ok(valueMap && typeof valueMap === "object", "expected populated value map");
+  assert.equal(typeof valueMap.get, "function");
+
+  const nameEntry = valueMap.get("customer.name");
+  assert.ok(nameEntry, "expected nested name entry");
+  assert.equal(nameEntry.value, "Ada");
+
+  const idEntry = valueMap.get("customer.id");
+  assert.ok(idEntry, "expected nested id entry");
+  assert.equal(idEntry.value, 42);
+
+  const tagEntry = valueMap.get("tags.0");
+  assert.ok(tagEntry, "expected array index entry");
+  assert.equal(tagEntry.value, "alpha");
+});
+
 test("populateFieldsFromProvided fills const-constrained fields when values are absent", () => {
   const sandbox = loadAppSandbox();
   const { document } = sandbox;
