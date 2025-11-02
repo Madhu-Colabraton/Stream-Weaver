@@ -3026,12 +3026,7 @@ function buildConsumerPreviewFromString(raw) {
 }
 
 function isPreviewByteValueNumber(value) {
-  return (
-    typeof value === 'number' &&
-    Number.isFinite(value) &&
-    value >= 0 &&
-    value <= 255
-  );
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 255;
 }
 
 function extractBinaryPreviewBytes(value) {
@@ -3781,10 +3776,7 @@ async function renderKafkaConsumerRecord(entry) {
     if (detailFields) {
       return detailFields;
     }
-    const schemaFields = extractSchemaFieldsFromCandidate(
-      schemaPayload?.fields,
-      'schema payload'
-    );
+    const schemaFields = extractSchemaFieldsFromCandidate(schemaPayload?.fields, 'schema payload');
     if (schemaFields) {
       return schemaFields;
     }
