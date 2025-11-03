@@ -4753,18 +4753,18 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
 // --- js/validation.js ---
 (function registerValidationModule(globalObject) {
   const globalTarget =
-    typeof globalObject === "object" && globalObject !== null
+    typeof globalObject === 'object' && globalObject !== null
       ? globalObject
-      : typeof globalThis === "object" && globalThis !== null
+      : typeof globalThis === 'object' && globalThis !== null
         ? globalThis
-        : typeof window === "object" && window !== null
+        : typeof window === 'object' && window !== null
           ? window
           : {};
-  const NAMESPACE = "StreamWeaverValidation";
+  const NAMESPACE = 'StreamWeaverValidation';
 
   const noop = () => {};
   const noopFalse = () => false;
-  const noopString = () => "";
+  const noopString = () => '';
   const defaultQueryAll = () => [];
   const defaultGroupControls = () => new Map();
 
@@ -4791,32 +4791,31 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
   }
 
   function initializeValidationModule(options = {}) {
-    const opts = options && typeof options === "object" ? options : {};
+    const opts = options && typeof options === 'object' ? options : {};
 
-    if (typeof opts.queryAllTreePane === "function") {
+    if (typeof opts.queryAllTreePane === 'function') {
       STATE.queryAllTreePane = opts.queryAllTreePane;
     }
-    if (typeof opts.groupControlsByPath === "function") {
+    if (typeof opts.groupControlsByPath === 'function') {
       STATE.groupControlsByPath = opts.groupControlsByPath;
     }
 
-    const statusOpts =
-      opts.status && typeof opts.status === "object" ? opts.status : {};
-    if (typeof statusOpts.setStatus === "function") {
+    const statusOpts = opts.status && typeof opts.status === 'object' ? opts.status : {};
+    if (typeof statusOpts.setStatus === 'function') {
       STATE.setStatus = statusOpts.setStatus;
-    } else if (typeof opts.setStatus === "function") {
+    } else if (typeof opts.setStatus === 'function') {
       STATE.setStatus = opts.setStatus;
     }
 
-    if (typeof statusOpts.showReadyStatus === "function") {
+    if (typeof statusOpts.showReadyStatus === 'function') {
       STATE.showReadyStatus = statusOpts.showReadyStatus;
-    } else if (typeof opts.showReadyStatus === "function") {
+    } else if (typeof opts.showReadyStatus === 'function') {
       STATE.showReadyStatus = opts.showReadyStatus;
     }
 
-    if (Object.prototype.hasOwnProperty.call(statusOpts, "statusElement")) {
+    if (Object.prototype.hasOwnProperty.call(statusOpts, 'statusElement')) {
       STATE.statusElement = statusOpts.statusElement || null;
-    } else if (Object.prototype.hasOwnProperty.call(opts, "statusElement")) {
+    } else if (Object.prototype.hasOwnProperty.call(opts, 'statusElement')) {
       STATE.statusElement = opts.statusElement || null;
     }
 
@@ -4830,42 +4829,32 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
 
     STATE.fields = normalizeFields(fieldsSource);
 
-    const helpers =
-      opts.helpers && typeof opts.helpers === "object" ? opts.helpers : {};
+    const helpers = opts.helpers && typeof opts.helpers === 'object' ? opts.helpers : {};
 
     const hasNullAncestor = helpers.hasNullAncestor || opts.hasNullAncestor;
-    STATE.hasNullAncestor =
-      typeof hasNullAncestor === "function" ? hasNullAncestor : noopFalse;
+    STATE.hasNullAncestor = typeof hasNullAncestor === 'function' ? hasNullAncestor : noopFalse;
 
-    const valueFromControlGroup =
-      helpers.valueFromControlGroup || opts.valueFromControlGroup;
+    const valueFromControlGroup = helpers.valueFromControlGroup || opts.valueFromControlGroup;
     STATE.valueFromControlGroup =
-      typeof valueFromControlGroup === "function"
-        ? valueFromControlGroup
-        : noopString;
+      typeof valueFromControlGroup === 'function' ? valueFromControlGroup : noopString;
 
     const refreshSnapshots =
-      helpers.refreshRecordSnapshotsForPath ||
-      opts.refreshRecordSnapshotsForPath;
+      helpers.refreshRecordSnapshotsForPath || opts.refreshRecordSnapshotsForPath;
     STATE.refreshRecordSnapshotsForPath =
-      typeof refreshSnapshots === "function" ? refreshSnapshots : noop;
+      typeof refreshSnapshots === 'function' ? refreshSnapshots : noop;
 
-    const refreshKafka =
-      helpers.refreshKafkaPreview || opts.refreshKafkaPreview;
-    STATE.refreshKafkaPreview =
-      typeof refreshKafka === "function" ? refreshKafka : noop;
+    const refreshKafka = helpers.refreshKafkaPreview || opts.refreshKafkaPreview;
+    STATE.refreshKafkaPreview = typeof refreshKafka === 'function' ? refreshKafka : noop;
 
-    if (Object.prototype.hasOwnProperty.call(helpers, "primaryActionButton")) {
+    if (Object.prototype.hasOwnProperty.call(helpers, 'primaryActionButton')) {
       STATE.primaryActionButton = helpers.primaryActionButton || null;
-    } else if (
-      Object.prototype.hasOwnProperty.call(opts, "primaryActionButton")
-    ) {
+    } else if (Object.prototype.hasOwnProperty.call(opts, 'primaryActionButton')) {
       STATE.primaryActionButton = opts.primaryActionButton || null;
     }
 
-    if (typeof opts.fieldsAccessor === "function") {
+    if (typeof opts.fieldsAccessor === 'function') {
       STATE.getCurrentFields = opts.fieldsAccessor;
-    } else if (typeof opts.getFields === "function") {
+    } else if (typeof opts.getFields === 'function') {
       STATE.getCurrentFields = opts.getFields;
     }
 
@@ -4879,7 +4868,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
   }
 
   function setCurrentFieldsAccessor(accessor) {
-    if (typeof accessor === "function") {
+    if (typeof accessor === 'function') {
       STATE.getCurrentFields = accessor;
     } else {
       STATE.getCurrentFields = null;
@@ -4888,82 +4877,75 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
 
   function attachPerFieldValidation() {
     const queryAll =
-      typeof STATE.queryAllTreePane === "function" &&
-      STATE.queryAllTreePane !== defaultQueryAll
+      typeof STATE.queryAllTreePane === 'function' && STATE.queryAllTreePane !== defaultQueryAll
         ? STATE.queryAllTreePane
-        : typeof globalTarget.queryAllTreePane === "function"
+        : typeof globalTarget.queryAllTreePane === 'function'
           ? globalTarget.queryAllTreePane
           : defaultQueryAll;
 
     const groupControls =
-      typeof STATE.groupControlsByPath === "function" &&
+      typeof STATE.groupControlsByPath === 'function' &&
       STATE.groupControlsByPath !== defaultGroupControls
         ? STATE.groupControlsByPath
-        : typeof globalTarget.groupControlsByPath === "function"
+        : typeof globalTarget.groupControlsByPath === 'function'
           ? globalTarget.groupControlsByPath
           : defaultGroupControls;
 
     const setStatus =
-      typeof STATE.setStatus === "function" && STATE.setStatus !== noop
+      typeof STATE.setStatus === 'function' && STATE.setStatus !== noop
         ? STATE.setStatus
-        : typeof globalTarget.setStatus === "function"
+        : typeof globalTarget.setStatus === 'function'
           ? globalTarget.setStatus
           : noop;
 
     const showReadyStatus =
-      typeof STATE.showReadyStatus === "function" &&
-      STATE.showReadyStatus !== noop
+      typeof STATE.showReadyStatus === 'function' && STATE.showReadyStatus !== noop
         ? STATE.showReadyStatus
-        : typeof globalTarget.showReadyStatus === "function"
+        : typeof globalTarget.showReadyStatus === 'function'
           ? globalTarget.showReadyStatus
           : noop;
 
     const hasNullAncestor =
-      typeof STATE.hasNullAncestor === "function" &&
-      STATE.hasNullAncestor !== noopFalse
+      typeof STATE.hasNullAncestor === 'function' && STATE.hasNullAncestor !== noopFalse
         ? STATE.hasNullAncestor
-        : typeof globalTarget.hasNullAncestor === "function"
+        : typeof globalTarget.hasNullAncestor === 'function'
           ? globalTarget.hasNullAncestor
           : noopFalse;
 
     const valueFromControlGroup =
-      typeof STATE.valueFromControlGroup === "function" &&
+      typeof STATE.valueFromControlGroup === 'function' &&
       STATE.valueFromControlGroup !== noopString
         ? STATE.valueFromControlGroup
-        : typeof globalTarget.valueFromControlGroup === "function"
+        : typeof globalTarget.valueFromControlGroup === 'function'
           ? globalTarget.valueFromControlGroup
           : noopString;
 
     const refreshRecordSnapshotsForPath =
-      typeof STATE.refreshRecordSnapshotsForPath === "function" &&
+      typeof STATE.refreshRecordSnapshotsForPath === 'function' &&
       STATE.refreshRecordSnapshotsForPath !== noop
         ? STATE.refreshRecordSnapshotsForPath
-        : typeof globalTarget.refreshRecordSnapshotsForPath === "function"
+        : typeof globalTarget.refreshRecordSnapshotsForPath === 'function'
           ? globalTarget.refreshRecordSnapshotsForPath
           : noop;
 
     const refreshKafkaPreview =
-      typeof STATE.refreshKafkaPreview === "function" &&
-      STATE.refreshKafkaPreview !== noop
+      typeof STATE.refreshKafkaPreview === 'function' && STATE.refreshKafkaPreview !== noop
         ? STATE.refreshKafkaPreview
-        : typeof globalTarget.refreshKafkaPreview === "function"
+        : typeof globalTarget.refreshKafkaPreview === 'function'
           ? globalTarget.refreshKafkaPreview
           : noop;
 
     const statusElement =
       STATE.statusElement ||
-      (typeof globalTarget.statusMsg === "object" && globalTarget.statusMsg) ||
-      (globalTarget.document &&
-      typeof globalTarget.document.getElementById === "function"
-        ? globalTarget.document.getElementById("statusMsg")
+      (typeof globalTarget.statusMsg === 'object' && globalTarget.statusMsg) ||
+      (globalTarget.document && typeof globalTarget.document.getElementById === 'function'
+        ? globalTarget.document.getElementById('statusMsg')
         : null);
 
-    const inputs = queryAll("[data-path]");
+    const inputs = queryAll('[data-path]');
     const specByPath = {};
     const accessorFieldsRaw =
-      typeof STATE.getCurrentFields === "function"
-        ? STATE.getCurrentFields()
-        : null;
+      typeof STATE.getCurrentFields === 'function' ? STATE.getCurrentFields() : null;
     const accessorFields = normalizeFields(accessorFieldsRaw);
     const stateFields = normalizeFields(STATE.fields);
     const fieldSpecs = accessorFields.length > 0 ? accessorFields : stateFields;
@@ -4977,13 +4959,13 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
     const controlsByPath = groupControls();
     const lastErrorByPath = new Map();
 
-    const invalidControls = () => queryAll("[data-path].invalid");
+    const invalidControls = () => queryAll('[data-path].invalid');
 
     const hasStatusError = () =>
       Boolean(
         statusElement?.classList &&
-          typeof statusElement.classList.contains === "function" &&
-          statusElement.classList.contains("err"),
+          typeof statusElement.classList.contains === 'function' &&
+          statusElement.classList.contains('err')
       );
 
     const refreshStatus = (preferredPath) => {
@@ -4995,11 +4977,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         }
         for (const el of invalid) {
           const path = el?.dataset ? el.dataset.path : undefined;
-          if (
-            path &&
-            lastErrorByPath.has(path) &&
-            !priorityPaths.includes(path)
-          ) {
+          if (path && lastErrorByPath.has(path) && !priorityPaths.includes(path)) {
             priorityPaths.push(path);
           }
         }
@@ -5009,12 +4987,12 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         for (const path of priorityPaths) {
           const message = lastErrorByPath.get(path);
           if (message) {
-            setStatus(message, "err");
+            setStatus(message, 'err');
             return;
           }
         }
         if (!hasStatusError()) {
-          setStatus("Please correct the highlighted fields.", "err");
+          setStatus('Please correct the highlighted fields.', 'err');
         }
         return;
       }
@@ -5035,14 +5013,14 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         if (path) {
           const msg = lastErrorByPath.get(path);
           if (msg) {
-            setStatus(msg, "err");
+            setStatus(msg, 'err');
             return;
           }
         }
       }
 
       if (!hasStatusError()) {
-        setStatus("Please correct the highlighted fields.", "err");
+        setStatus('Please correct the highlighted fields.', 'err');
       }
     };
 
@@ -5053,14 +5031,14 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       const path = el.dataset.path;
       const spec = specByPath[path];
       const controls =
-        controlsByPath && typeof controlsByPath.get === "function"
+        controlsByPath && typeof controlsByPath.get === 'function'
           ? controlsByPath.get(path) || [el]
           : [el];
 
       if (hasNullAncestor(path)) {
         controls.forEach((ctrl) => {
-          if (ctrl?.classList && typeof ctrl.classList.remove === "function") {
-            ctrl.classList.remove("invalid");
+          if (ctrl?.classList && typeof ctrl.classList.remove === 'function') {
+            ctrl.classList.remove('invalid');
           }
         });
         lastErrorByPath.delete(path);
@@ -5073,21 +5051,20 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       const message = validation.msg;
 
       controls.forEach((ctrl) => {
-        if (ctrl?.classList && typeof ctrl.classList.toggle === "function") {
-          ctrl.classList.toggle("invalid", !ok);
+        if (ctrl?.classList && typeof ctrl.classList.toggle === 'function') {
+          ctrl.classList.toggle('invalid', !ok);
         }
       });
 
       if (!ok) {
-        const errorMessage =
-          message || `“${spec?.name ?? path ?? "field"}” is invalid.`;
+        const errorMessage = message || `“${spec?.name ?? path ?? 'field'}” is invalid.`;
         lastErrorByPath.set(path, errorMessage);
-        setStatus(errorMessage, "err");
+        setStatus(errorMessage, 'err');
         setTimeout(() => {
-          if (typeof el.focus === "function") {
+          if (typeof el.focus === 'function') {
             el.focus();
           }
-          if (typeof el.select === "function") {
+          if (typeof el.select === 'function') {
             el.select();
           }
         }, 0);
@@ -5102,17 +5079,17 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
     };
 
     inputs.forEach((el) => {
-      if (!el || typeof el.addEventListener !== "function") {
+      if (!el || typeof el.addEventListener !== 'function') {
         return;
       }
-      el.addEventListener("blur", () => validateAndReport(el));
-      el.addEventListener("change", () => validateAndReport(el));
-      el.addEventListener("input", () => {
-        if (el.classList && typeof el.classList.remove === "function") {
-          el.classList.remove("invalid");
+      el.addEventListener('blur', () => validateAndReport(el));
+      el.addEventListener('change', () => validateAndReport(el));
+      el.addEventListener('input', () => {
+        if (el.classList && typeof el.classList.remove === 'function') {
+          el.classList.remove('invalid');
         }
       });
-      el.addEventListener("focus", () => {
+      el.addEventListener('focus', () => {
         if (!el.dataset) {
           return;
         }
@@ -5124,11 +5101,11 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
     });
 
     const button = STATE.primaryActionButton;
-    if (button && typeof button.addEventListener === "function") {
+    if (button && typeof button.addEventListener === 'function') {
       button.addEventListener(
-        "click",
+        'click',
         (event) => {
-          const allInputs = queryAll("[data-path]");
+          const allInputs = queryAll('[data-path]');
           let allOk = true;
           for (const input of allInputs) {
             const ok = validateAndReport(input);
@@ -5138,21 +5115,21 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
             }
           }
           if (!allOk && event) {
-            if (typeof event.preventDefault === "function") {
+            if (typeof event.preventDefault === 'function') {
               event.preventDefault();
             }
-            if (typeof event.stopImmediatePropagation === "function") {
+            if (typeof event.stopImmediatePropagation === 'function') {
               event.stopImmediatePropagation();
             }
           }
         },
-        { capture: true },
+        { capture: true }
       );
     }
   }
 
   function parseIntegerLiteral(value) {
-    if (typeof value !== "string") {
+    if (typeof value !== 'string') {
       return null;
     }
     const literal = value.trim();
@@ -5164,8 +5141,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
     }
     try {
       const bigIntValue = BigInt(literal);
-      const fitsInNumber =
-        bigIntValue >= BIGINT_MIN_SAFE && bigIntValue <= BIGINT_MAX_SAFE;
+      const fitsInNumber = bigIntValue >= BIGINT_MIN_SAFE && bigIntValue <= BIGINT_MAX_SAFE;
       return {
         bigIntValue,
         fitsInNumber,
@@ -5179,16 +5155,16 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
     if (value === null || value === undefined) {
       return null;
     }
-    if (typeof value === "bigint") {
+    if (typeof value === 'bigint') {
       return value;
     }
-    if (typeof value === "number") {
+    if (typeof value === 'number') {
       if (!Number.isFinite(value) || !Number.isInteger(value)) {
         return null;
       }
       return BigInt(value);
     }
-    if (typeof value === "string") {
+    if (typeof value === 'string') {
       const trimmed = value.trim();
       if (!trimmed) {
         return null;
@@ -5206,9 +5182,9 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
   }
 
   function buildAvroRangeMessage(name, avroType, min, max) {
-    const typeLabel = avroType ? `Avro '${avroType}'` : "Avro";
-    const hasMin = min !== undefined && min !== null && String(min) !== "";
-    const hasMax = max !== undefined && max !== null && String(max) !== "";
+    const typeLabel = avroType ? `Avro '${avroType}'` : 'Avro';
+    const hasMin = min !== undefined && min !== null && String(min) !== '';
+    const hasMax = max !== undefined && max !== null && String(max) !== '';
     const minLabel = hasMin ? String(min) : null;
     const maxLabel = hasMax ? String(max) : null;
 
@@ -5226,23 +5202,23 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
 
   function validateValueAgainstSpec(raw, spec) {
     // Normalize aliases early
-    let t = spec?.type ? String(spec.type).toLowerCase() : "";
-    if (t === "list") t = "array";
-    if (t === "dictionary" || t === "dict") t = "map";
+    let t = spec?.type ? String(spec.type).toLowerCase() : '';
+    if (t === 'list') t = 'array';
+    if (t === 'dictionary' || t === 'dict') t = 'map';
 
-    const name = spec?.name ?? "field";
-    let s = (raw ?? "").toString();
+    const name = spec?.name ?? 'field';
+    let s = (raw ?? '').toString();
     let trimmed = s.trim();
-    const allowNull = spec?.nullable === true || t === "null";
+    const allowNull = spec?.nullable === true || t === 'null';
     const isNull = isNullLiteral(s);
-    const fmt = (spec?.format || "").toLowerCase();
-    const logicalType = (spec?.logicalType || "").toLowerCase();
+    const fmt = (spec?.format || '').toLowerCase();
+    const logicalType = (spec?.logicalType || '').toLowerCase();
     const baseType = t;
     const decimalMeta = decimalMetadata(spec);
     const decimalBytesDetails = decimalBytesSpecDetails(spec, decimalMeta);
     const treatAsBinaryDecimal = Boolean(decimalBytesDetails);
     if (decimalMeta && !treatAsBinaryDecimal) {
-      t = "decimal";
+      t = 'decimal';
     }
     const logicalDurationHint = logicalDurationByteLength(spec, logicalType);
     const defaultPatternInfo = !spec?.pattern
@@ -5262,30 +5238,30 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
     const multipleOf = num(spec?.multipleOf);
 
     // Required
-    const satisfiesNullRequirement = allowNull && (trimmed === "" || isNull);
-    const hasAnyValue = trimmed !== "" || satisfiesNullRequirement;
+    const satisfiesNullRequirement = allowNull && (trimmed === '' || isNull);
+    const hasAnyValue = trimmed !== '' || satisfiesNullRequirement;
     if (spec?.required && !hasAnyValue) {
       return { ok: false, msg: `“${name}” is required.` };
     }
 
-    if (spec && Object.prototype.hasOwnProperty.call(spec, "const")) {
+    if (spec && Object.prototype.hasOwnProperty.call(spec, 'const')) {
       const constValue = spec.const;
       const formattedConst = formatValueForSpec(constValue, spec);
       const expectedString =
         formattedConst !== undefined
           ? String(formattedConst)
           : constValue === null
-            ? ""
+            ? ''
             : String(constValue);
 
       if (constValue === null) {
-        if (trimmed === "" || isNullLiteral(s)) {
+        if (trimmed === '' || isNullLiteral(s)) {
           return { ok: true };
         }
         return { ok: false, msg: `“${name}” must be null.` };
       }
 
-      if (typeof constValue === "boolean") {
+      if (typeof constValue === 'boolean') {
         const normalizedInput = trimmed.toLowerCase();
         if (normalizedInput === String(constValue)) {
           return { ok: true };
@@ -5296,7 +5272,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         };
       }
 
-      if (typeof constValue === "object") {
+      if (typeof constValue === 'object') {
         try {
           const parsedInput = JSON.parse(s);
           if (JSON.stringify(parsedInput) === JSON.stringify(constValue)) {
@@ -5310,23 +5286,20 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       if (s === expectedString || trimmed === expectedString) {
         return { ok: true };
       }
-      if (typeof constValue === "string" && trimmed === constValue) {
+      if (typeof constValue === 'string' && trimmed === constValue) {
         return { ok: true };
       }
 
-      const expectation =
-        expectedString === "" ? "be empty" : `equal “${expectedString}”`;
+      const expectation = expectedString === '' ? 'be empty' : `equal “${expectedString}”`;
       return { ok: false, msg: `“${name}” must ${expectation}.` };
     }
 
-    if (allowNull && trimmed === "") {
+    if (allowNull && trimmed === '') {
       return { ok: true };
     }
 
-    if (t === "null") {
-      return isNull
-        ? { ok: true }
-        : { ok: false, msg: `“${name}” must be null.` };
+    if (t === 'null') {
+      return isNull ? { ok: true } : { ok: false, msg: `“${name}” must be null.` };
     }
 
     if (allowNull && isNull) {
@@ -5336,12 +5309,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
     // JSON Schema exact length if minLength == maxLength
     const minL = num(spec?.minLength);
     const maxL = num(spec?.maxLength);
-    if (
-      minL !== undefined &&
-      maxL !== undefined &&
-      minL === maxL &&
-      t === "string"
-    ) {
+    if (minL !== undefined && maxL !== undefined && minL === maxL && t === 'string') {
       if (s.length !== minL) {
         return {
           ok: false,
@@ -5355,22 +5323,19 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       if (!spec.enum.includes(s)) {
         return {
           ok: false,
-          msg: `“${name}” must be one of: ${spec.enum.join(", ")}.`,
+          msg: `“${name}” must be one of: ${spec.enum.join(', ')}.`,
         };
       }
       return { ok: true };
     }
 
-    if (t === "fixed" && typeof spec?.size === "number") {
+    if (t === 'fixed' && typeof spec?.size === 'number') {
       const need = Number(spec.size);
       if (decimalBytesDetails) {
-        if (trimmed === "") {
+        if (trimmed === '') {
           return { ok: true };
         }
-        const parsedDecimalBytes = parseDecimalByteInputFromString(
-          s,
-          decimalBytesDetails,
-        );
+        const parsedDecimalBytes = parseDecimalByteInputFromString(s, decimalBytesDetails);
         if (!parsedDecimalBytes) {
           return {
             ok: false,
@@ -5388,9 +5353,8 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
       } else if (regexSourceEquals(defaultPatternInfo?.regex, RX_HEX_SPACED)) {
         const normalized = normalizeHexInput(s);
         const byteLen = hexStringByteLength(normalized);
-        if (trimmed === "" || byteLen === null || byteLen !== need) {
-          const desc =
-            defaultPatternInfo.description || "a spaced hexadecimal string";
+        if (trimmed === '' || byteLen === null || byteLen !== need) {
+          const desc = defaultPatternInfo.description || 'a spaced hexadecimal string';
           return {
             ok: false,
             msg: `“${name}” must be ${desc} representing exactly ${need} bytes.`,
@@ -5400,9 +5364,8 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         trimmed = normalized.trim();
       } else if (regexSourceEquals(defaultPatternInfo?.regex, RX_BASE64)) {
         const decodedLen = base64DecodedLength(trimmed);
-        if (trimmed === "" || decodedLen === null || decodedLen !== need) {
-          const desc =
-            defaultPatternInfo.description || "a base64-encoded string";
+        if (trimmed === '' || decodedLen === null || decodedLen !== need) {
+          const desc = defaultPatternInfo.description || 'a base64-encoded string';
           return {
             ok: false,
             msg: `“${name}” must be ${desc} representing exactly ${need} bytes.`,
@@ -5423,21 +5386,15 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
     const exclusiveMax = spec?.exclusiveMaximum;
 
     switch (t) {
-      case "integer":
-      case "int":
-      case "long": {
-        const avroType = spec?.avroType
-          ? String(spec.avroType).toLowerCase()
-          : "";
+      case 'integer':
+      case 'int':
+      case 'long': {
+        const avroType = spec?.avroType ? String(spec.avroType).toLowerCase() : '';
         const fallbackExpected =
-          avroType === "int"
-            ? "an Avro int"
-            : avroType === "long"
-              ? "an Avro long"
-              : "an integer";
+          avroType === 'int' ? 'an Avro int' : avroType === 'long' ? 'an Avro long' : 'an integer';
         const expected = defaultPatternInfo?.description || fallbackExpected;
         const avroRangeMessageText = () => {
-          if (avroType === "int" || avroType === "long") {
+          if (avroType === 'int' || avroType === 'long') {
             const rangeMin = spec?.avroMin ?? minNum;
             const rangeMax = spec?.avroMax ?? maxNum;
             return buildAvroRangeMessage(name, avroType, rangeMin, rangeMax);
@@ -5445,7 +5402,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
           return null;
         };
 
-        if (trimmed === "") {
+        if (trimmed === '') {
           return { ok: false, msg: `“${name}” must be ${expected}.` };
         }
 
@@ -5461,10 +5418,8 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         }
 
         const { bigIntValue, fitsInNumber } = parsedInteger;
-        const useBigInt = avroType === "long" || !fitsInNumber;
-        const numberValue = fitsInNumber
-          ? Number(bigIntValue)
-          : Number.parseFloat(trimmed);
+        const useBigInt = avroType === 'long' || !fitsInNumber;
+        const numberValue = fitsInNumber ? Number(bigIntValue) : Number.parseFloat(trimmed);
 
         if (!useBigInt) {
           if (!Number.isFinite(numberValue) || !Number.isInteger(numberValue)) {
@@ -5524,19 +5479,13 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
           }
           if (exclusiveMin !== undefined) {
             const exclusiveMinValue = Number(exclusiveMin);
-            if (
-              Number.isFinite(exclusiveMinValue) &&
-              numberValue <= exclusiveMinValue
-            ) {
+            if (Number.isFinite(exclusiveMinValue) && numberValue <= exclusiveMinValue) {
               return { ok: false, msg: `“${name}” must be > ${exclusiveMin}.` };
             }
           }
           if (exclusiveMax !== undefined) {
             const exclusiveMaxValue = Number(exclusiveMax);
-            if (
-              Number.isFinite(exclusiveMaxValue) &&
-              numberValue >= exclusiveMaxValue
-            ) {
+            if (Number.isFinite(exclusiveMaxValue) && numberValue >= exclusiveMaxValue) {
               return { ok: false, msg: `“${name}” must be < ${exclusiveMax}.` };
             }
           }
@@ -5575,7 +5524,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
           }
         }
 
-        if (avroType === "int" || avroType === "long") {
+        if (avroType === 'int' || avroType === 'long') {
           const avroMin = spec?.avroMin ?? null;
           const avroMax = spec?.avroMax ?? null;
           const avroMinBig = parseIntegerLikeToBigInt(avroMin);
@@ -5596,11 +5545,11 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
 
         return { ok: true };
       }
-      case "number":
-      case "float":
-      case "double": {
-        const expected = defaultPatternInfo?.description || "a number";
-        if (trimmed === "") {
+      case 'number':
+      case 'float':
+      case 'double': {
+        const expected = defaultPatternInfo?.description || 'a number';
+        if (trimmed === '') {
           return { ok: false, msg: `“${name}” must be ${expected}.` };
         }
         if (defaultPatternInfo) {
@@ -5639,9 +5588,9 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         }
         return { ok: true };
       }
-      case "decimal": {
+      case 'decimal': {
         const expected = decimalExpectation(decimalMeta);
-        if (trimmed === "") {
+        if (trimmed === '') {
           return { ok: false, msg: `“${name}” must be ${expected}.` };
         }
         if (defaultPatternInfo) {
@@ -5679,15 +5628,12 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         }
         return { ok: true };
       }
-      case "bytes": {
+      case 'bytes': {
         if (decimalBytesDetails) {
-          if (trimmed === "") {
+          if (trimmed === '') {
             return { ok: true };
           }
-          const parsedDecimalBytes = parseDecimalByteInputFromString(
-            s,
-            decimalBytesDetails,
-          );
+          const parsedDecimalBytes = parseDecimalByteInputFromString(s, decimalBytesDetails);
           if (!parsedDecimalBytes) {
             return {
               ok: false,
@@ -5711,14 +5657,13 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
           }
           return { ok: true };
         }
-        if (trimmed === "") {
+        if (trimmed === '') {
           return { ok: true };
         }
-        const expected =
-          defaultPatternInfo?.description || "a spaced hexadecimal string";
+        const expected = defaultPatternInfo?.description || 'a spaced hexadecimal string';
         const normalized = normalizeHexInput(s);
         const byteLen = hexStringByteLength(normalized);
-        if (byteLen === null || normalized === "") {
+        if (byteLen === null || normalized === '') {
           return { ok: false, msg: `“${name}” must be ${expected}.` };
         }
         s = normalized;
@@ -5737,10 +5682,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
             msg: `“${name}” must contain at most ${maxBytes} bytes.`,
           };
         }
-        if (
-          Number.isFinite(logicalDurationHint) &&
-          byteLen !== Number(logicalDurationHint)
-        ) {
+        if (Number.isFinite(logicalDurationHint) && byteLen !== Number(logicalDurationHint)) {
           return {
             ok: false,
             msg: `“${name}” must contain exactly ${logicalDurationHint} bytes.`,
@@ -5748,9 +5690,9 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         }
         return { ok: true };
       }
-      case "boolean": {
-        const expected = defaultPatternInfo?.description || "true or false";
-        if (trimmed === "") {
+      case 'boolean': {
+        const expected = defaultPatternInfo?.description || 'true or false';
+        if (trimmed === '') {
           return { ok: false, msg: `“${name}” must be ${expected}.` };
         }
         if (defaultPatternInfo) {
@@ -5759,14 +5701,14 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
           }
         } else {
           const v = trimmed.toLowerCase();
-          if (!["true", "false"].includes(v)) {
+          if (!['true', 'false'].includes(v)) {
             return { ok: false, msg: `“${name}” must be true or false.` };
           }
         }
         return { ok: true };
       }
-      case "array": {
-        if (s === "") return { ok: true }; // allow empty unless required
+      case 'array': {
+        if (s === '') return { ok: true }; // allow empty unless required
         try {
           const arr = JSON.parse(s);
           if (!Array.isArray(arr)) throw 0;
@@ -5775,12 +5717,12 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
         }
         return { ok: true };
       }
-      case "map":
-      case "object": {
-        if (s === "") return { ok: true };
+      case 'map':
+      case 'object': {
+        if (s === '') return { ok: true };
         try {
           const obj = JSON.parse(s);
-          if (obj === null || Array.isArray(obj) || typeof obj !== "object") {
+          if (obj === null || Array.isArray(obj) || typeof obj !== 'object') {
             throw 0;
           }
         } catch {
@@ -5809,13 +5751,10 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
               };
             }
           } catch {
-            console.warn("Unusable regex pattern for", name, spec.pattern);
+            console.warn('Unusable regex pattern for', name, spec.pattern);
           }
         } else if (defaultPatternInfo) {
-          if (
-            trimmed === "" ||
-            !matchesDefaultPattern(defaultPatternInfo, s, trimmed)
-          ) {
+          if (trimmed === '' || !matchesDefaultPattern(defaultPatternInfo, s, trimmed)) {
             return {
               ok: false,
               msg: `“${name}” must be ${defaultPatternInfo.description}.`,
@@ -5823,7 +5762,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
           }
         }
 
-        if (fmt === "email") {
+        if (fmt === 'email') {
           const ok = RX_EMAIL.test(trimmed);
           if (!ok) {
             return {
@@ -5832,7 +5771,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
             };
           }
         }
-        if (fmt === "uri" || fmt === "url") {
+        if (fmt === 'uri' || fmt === 'url') {
           try {
             new URL(trimmed);
           } catch {
@@ -5840,15 +5779,15 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
           }
         }
         const needsTemporalValidation =
-          fmt === "date" ||
-          fmt === "date-time" ||
-          fmt === "datetime" ||
-          logicalType === "timestamp-millis" ||
-          logicalType === "timestamp-micros" ||
-          logicalType === "timestamp-nanos" ||
-          logicalType === "local-timestamp-millis" ||
-          logicalType === "local-timestamp-micros" ||
-          logicalType === "local-timestamp-nanos";
+          fmt === 'date' ||
+          fmt === 'date-time' ||
+          fmt === 'datetime' ||
+          logicalType === 'timestamp-millis' ||
+          logicalType === 'timestamp-micros' ||
+          logicalType === 'timestamp-nanos' ||
+          logicalType === 'local-timestamp-millis' ||
+          logicalType === 'local-timestamp-micros' ||
+          logicalType === 'local-timestamp-nanos';
         if (!defaultPatternInfo && needsTemporalValidation) {
           const d = Date.parse(trimmed);
           if (Number.isNaN(d)) {
@@ -5856,7 +5795,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
           }
         }
 
-        if (t === "uuid" || fmt === "uuid" || logicalType === "uuid") {
+        if (t === 'uuid' || fmt === 'uuid' || logicalType === 'uuid') {
           if (!RX_UUID.test(trimmed)) {
             return { ok: false, msg: `“${name}” must be a valid UUID.` };
           }
@@ -5882,16 +5821,16 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
   }
   Object.assign(globalTarget[NAMESPACE], exports);
 
-  if (typeof globalTarget.attachPerFieldValidation !== "function") {
+  if (typeof globalTarget.attachPerFieldValidation !== 'function') {
     globalTarget.attachPerFieldValidation = exports.attachPerFieldValidation;
   }
-  if (typeof globalTarget.validateValueAgainstSpec !== "function") {
+  if (typeof globalTarget.validateValueAgainstSpec !== 'function') {
     globalTarget.validateValueAgainstSpec = exports.validateValueAgainstSpec;
   }
-  if (typeof globalTarget.setCurrentFieldsAccessor !== "function") {
+  if (typeof globalTarget.setCurrentFieldsAccessor !== 'function') {
     globalTarget.setCurrentFieldsAccessor = exports.setCurrentFieldsAccessor;
   }
-})(typeof globalThis === "object" && globalThis !== null ? globalThis : this);
+})(typeof globalThis === 'object' && globalThis !== null ? globalThis : this);
 
 // --- js/treePane.js ---
 (function registerTreePaneModule(globalObject) {
@@ -7431,9 +7370,7 @@ if (PREFILL_GLOBAL_SCOPE && typeof PREFILL_GLOBAL_SCOPE === 'object') {
           if (typeof metadata.name === 'string' && metadata.name.trim()) {
             return true;
           }
-          if (
-            typeof metadata.schema_type === 'string' && metadata.schema_type.trim()
-          ) {
+          if (typeof metadata.schema_type === 'string' && metadata.schema_type.trim()) {
             return true;
           }
         }
@@ -10683,12 +10620,7 @@ function buildConsumerPreviewFromString(raw) {
 }
 
 function isPreviewByteValueNumber(value) {
-  return (
-    typeof value === 'number' &&
-    Number.isFinite(value) &&
-    value >= 0 &&
-    value <= 255
-  );
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 255;
 }
 
 function extractBinaryPreviewBytes(value) {
@@ -10828,13 +10760,9 @@ function formatBinaryConsumerPreview(rawValue) {
   const pretty = stringifyConsumerPreviewValue(payload, 2);
 
   const text =
-    typeof compact === 'string' && compact.length > 0
-      ? compact
-      : JSON.stringify(payload);
+    typeof compact === 'string' && compact.length > 0 ? compact : JSON.stringify(payload);
   const tip =
-    typeof pretty === 'string' && pretty.length > 0
-      ? pretty
-      : JSON.stringify(payload, null, 2);
+    typeof pretty === 'string' && pretty.length > 0 ? pretty : JSON.stringify(payload, null, 2);
 
   return { text, tip, value: payload };
 }
@@ -11494,10 +11422,7 @@ async function renderKafkaConsumerRecord(entry) {
     if (detailFields) {
       return detailFields;
     }
-    const schemaFields = extractSchemaFieldsFromCandidate(
-      schemaPayload?.fields,
-      'schema payload'
-    );
+    const schemaFields = extractSchemaFieldsFromCandidate(schemaPayload?.fields, 'schema payload');
     if (schemaFields) {
       return schemaFields;
     }
@@ -15424,26 +15349,17 @@ async function handleLoadResponse(res) {
   } else {
     renderMergedFormTree();
   }
-  if (
-    treePane &&
-    typeof treePane.innerHTML === 'string' &&
-    !treePane.innerHTML.trim()
-  ) {
+  if (treePane && typeof treePane.innerHTML === 'string' && !treePane.innerHTML.trim()) {
     const schemaName =
       CURRENT?.metadata && typeof CURRENT.metadata.name === 'string'
         ? CURRENT.metadata.name.trim()
         : '';
     const schemaKindLabel =
-      typeof CURRENT?.kind === 'string' && CURRENT.kind.trim()
-        ? CURRENT.kind.trim()
-        : '';
+      typeof CURRENT?.kind === 'string' && CURRENT.kind.trim() ? CURRENT.kind.trim() : '';
     if (schemaName || schemaKindLabel) {
       const headingSuffix = schemaName ? ` [${escapeHtml(schemaName)}]` : '';
-      const formatSuffix = schemaKindLabel
-        ? ` [${escapeHtml(schemaKindLabel.toUpperCase())}]`
-        : '';
-      const byteFieldHint =
-        'Input area tinted blue - Represent byte fields&rsquo; data entry';
+      const formatSuffix = schemaKindLabel ? ` [${escapeHtml(schemaKindLabel.toUpperCase())}]` : '';
+      const byteFieldHint = 'Input area tinted blue - Represent byte fields&rsquo; data entry';
       treePane.innerHTML = `<div class="tree-header"><h3>Schema & Values${headingSuffix}${formatSuffix}</h3><h5 class="schema-hint-inline">${byteFieldHint}</h5></div>`;
       removeAttributeIfPossible(treePane, 'hidden');
     }

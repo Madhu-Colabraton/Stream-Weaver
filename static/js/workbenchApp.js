@@ -3026,12 +3026,7 @@ function buildConsumerPreviewFromString(raw) {
 }
 
 function isPreviewByteValueNumber(value) {
-  return (
-    typeof value === 'number' &&
-    Number.isFinite(value) &&
-    value >= 0 &&
-    value <= 255
-  );
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 255;
 }
 
 function extractBinaryPreviewBytes(value) {
@@ -3171,13 +3166,9 @@ function formatBinaryConsumerPreview(rawValue) {
   const pretty = stringifyConsumerPreviewValue(payload, 2);
 
   const text =
-    typeof compact === 'string' && compact.length > 0
-      ? compact
-      : JSON.stringify(payload);
+    typeof compact === 'string' && compact.length > 0 ? compact : JSON.stringify(payload);
   const tip =
-    typeof pretty === 'string' && pretty.length > 0
-      ? pretty
-      : JSON.stringify(payload, null, 2);
+    typeof pretty === 'string' && pretty.length > 0 ? pretty : JSON.stringify(payload, null, 2);
 
   return { text, tip, value: payload };
 }
@@ -3837,10 +3828,7 @@ async function renderKafkaConsumerRecord(entry) {
     if (detailFields) {
       return detailFields;
     }
-    const schemaFields = extractSchemaFieldsFromCandidate(
-      schemaPayload?.fields,
-      'schema payload'
-    );
+    const schemaFields = extractSchemaFieldsFromCandidate(schemaPayload?.fields, 'schema payload');
     if (schemaFields) {
       return schemaFields;
     }
@@ -7767,26 +7755,17 @@ async function handleLoadResponse(res) {
   } else {
     renderMergedFormTree();
   }
-  if (
-    treePane &&
-    typeof treePane.innerHTML === 'string' &&
-    !treePane.innerHTML.trim()
-  ) {
+  if (treePane && typeof treePane.innerHTML === 'string' && !treePane.innerHTML.trim()) {
     const schemaName =
       CURRENT?.metadata && typeof CURRENT.metadata.name === 'string'
         ? CURRENT.metadata.name.trim()
         : '';
     const schemaKindLabel =
-      typeof CURRENT?.kind === 'string' && CURRENT.kind.trim()
-        ? CURRENT.kind.trim()
-        : '';
+      typeof CURRENT?.kind === 'string' && CURRENT.kind.trim() ? CURRENT.kind.trim() : '';
     if (schemaName || schemaKindLabel) {
       const headingSuffix = schemaName ? ` [${escapeHtml(schemaName)}]` : '';
-      const formatSuffix = schemaKindLabel
-        ? ` [${escapeHtml(schemaKindLabel.toUpperCase())}]`
-        : '';
-      const byteFieldHint =
-        'Input area tinted blue - Represent byte fields&rsquo; data entry';
+      const formatSuffix = schemaKindLabel ? ` [${escapeHtml(schemaKindLabel.toUpperCase())}]` : '';
+      const byteFieldHint = 'Input area tinted blue - Represent byte fields&rsquo; data entry';
       treePane.innerHTML = `<div class="tree-header"><h3>Schema & Values${headingSuffix}${formatSuffix}</h3><h5 class="schema-hint-inline">${byteFieldHint}</h5></div>`;
       removeAttributeIfPossible(treePane, 'hidden');
     }
