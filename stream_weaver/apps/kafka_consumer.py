@@ -1011,16 +1011,53 @@ def _build_schema_payload(subscription: SubscriptionState) -> Dict[str, Any]:
     }
 
 
+def _text_appears_binary(text: str) -> bool:
+    if not text:
+        return False
+
+    suspicious = 0
+    length = 0
+    for char in text:
+        code = ord(char)
+        length += 1
+        if code == 0xFFFD:
+            return True
+        if code < 0x20 and char not in {"\t", "\n", "\r"}:
+            suspicious += 1
+            if suspicious * 5 >= length:
+                return True
+
+    if length == 0:
+        return False
+
+    return suspicious * 5 >= length
+
+
 def _decode_message_value(raw_value: Any) -> Dict[str, Any]:
     if raw_value is None:
         return {}
 
-    if isinstance(raw_value, (bytes, bytearray)):
+    if isinstance(raw_value, (bytes, bytearray, memoryview)):
+        raw_bytes = bytes(raw_value)
+        encoded = base64.b64encode(raw_bytes).decode("ascii")
+        base64_text = f"base64:{encoded}" if encoded else "base64:"
         try:
-            text = raw_value.decode("utf-8")
+            text = raw_bytes.decode("utf-8")
         except UnicodeDecodeError:
-            text = raw_value.decode("utf-8", errors="replace")
-    elif isinstance(raw_value, str):
+            text = raw_bytes.decode("utf-8", errors="replace")
+
+        try:
+            decoded = json.loads(text)
+        except (TypeError, ValueError):
+            if _text_appears_binary(text):
+                return {"value": base64_text, "value_base64": base64_text}
+            return {"value": text, "value_base64": base64_text}
+
+        if isinstance(decoded, dict):
+            return {"value": decoded, "value_base64": base64_text}
+        return {"value": decoded, "value_base64": base64_text}
+
+    if isinstance(raw_value, str):
         text = raw_value
     elif isinstance(raw_value, dict):
         return dict(raw_value)

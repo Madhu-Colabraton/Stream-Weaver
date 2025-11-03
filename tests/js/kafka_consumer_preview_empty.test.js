@@ -281,6 +281,76 @@ test("consumer preview caches instance before populating tree", async () => {
   assert.equal(kafkaMessageIdLabel.textContent, "Message ID: xyz-2");
 });
 
+test("consumer preview renders binary payload as JSON summary", async () => {
+  const sandbox = loadConsumerSandbox();
+  if (typeof sandbox.clearKafkaPreview !== "function") {
+    sandbox.clearKafkaPreview = () => {};
+  }
+  const { document, clearKafkaPreview, handleConsumerMessageEvent } = sandbox;
+  const kafkaMessagePreview = document.getElementById("kafkaMessagePreview");
+  const kafkaPreviewTooltip = document.getElementById("kafkaPreviewTooltip");
+
+  sandbox.releaseAppPropsMessageHeaderLocks = () => {};
+  sandbox.renderMergedFormTree = () => {};
+  sandbox.refreshRecordSummarySnapshots = () => {};
+  sandbox.refreshAppPropertiesBindings = () => {};
+  sandbox.updateSchemaMetadataDisplay = () => {};
+  sandbox.setStatus = () => {};
+  sandbox.buildAckMessages = () => [];
+  sandbox.assessKafkaAckStatus = () => "info";
+  sandbox.populateFieldsFromProvided = () => {};
+  sandbox.buildInstanceFromForm = () => ({});
+
+  sandbox.applyKafkaPreviewText = (text) => {
+    kafkaMessagePreview.textContent = text;
+  };
+  sandbox.setKafkaPreviewTip = (text) => {
+    if (kafkaPreviewTooltip) {
+      kafkaPreviewTooltip.textContent = text;
+    }
+  };
+  sandbox.updateKafkaMessageIdLabel = () => {};
+
+  clearKafkaPreview();
+
+  const binaryPayload = Buffer.from([0, 255, 160, 34, 10]);
+  const base64Value = binaryPayload.toString("base64");
+  const base64Text = `base64:${base64Value}`;
+
+  await handleConsumerMessageEvent({
+    detail: {
+      status: "ok",
+      topic: "topic_0",
+      partition: 0,
+      subject: "topic_0-value",
+      session: "session-123",
+      payload: {
+        status: "ok",
+        topic: "topic_0",
+        partition: 0,
+        subject: "topic_0-value",
+        session: "session-123",
+        value: base64Text,
+        value_base64: base64Text,
+        payload: {
+          value: base64Text,
+          value_base64: base64Text,
+        },
+        message_id: "binary-1",
+      },
+    },
+  });
+
+  const previewText = kafkaMessagePreview.textContent.trim();
+  assert.notEqual(previewText, "");
+  assert.equal(previewText.includes("\uFFFD"), false);
+  assert.ok(previewText.startsWith("{\"value_base64\""));
+
+  const parsed = JSON.parse(previewText);
+  assert.equal(parsed.value_base64, base64Text);
+  assert.equal(parsed.value, base64Text);
+});
+
 test("consumer derives instance from preview payload when instance missing", async () => {
   const sandbox = loadConsumerSandbox();
   const { renderKafkaConsumerRecord } = sandbox;
