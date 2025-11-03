@@ -1530,6 +1530,18 @@
           }
         }
 
+        const metadata = CURRENT?.metadata;
+        if (metadata && typeof metadata === 'object') {
+          if (typeof metadata.name === 'string' && metadata.name.trim()) {
+            return true;
+          }
+          if (
+            typeof metadata.schema_type === 'string' && metadata.schema_type.trim()
+          ) {
+            return true;
+          }
+        }
+
         return false;
       })();
 
