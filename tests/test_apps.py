@@ -1,11 +1,22 @@
 import json
+import logging
 import pathlib
+import struct
+from io import BytesIO
 from typing import Any, Dict
 
 import pytest
 
+from fastavro import parse_schema, schemaless_writer
+
 from stream_weaver import create_app
-from stream_weaver.apps.kafka_consumer import SUBSCRIPTIONS, _build_consumer_config
+from stream_weaver.apps.kafka_consumer import (
+    SUBSCRIPTIONS,
+    SubscriptionState,
+    _build_consumer_config,
+    _decode_avro_consumer_value,
+    _find_next_message,
+)
 from stream_weaver.core.sw_server_core import (
     SchemasDictionary,
     SubjectsDictionary,
@@ -72,6 +83,14 @@ SAMPLE_AVRO_SCHEMA = json.dumps(
         ],
     }
 )
+
+
+def _build_avro_wire_payload(schema_id: int, record: Dict[str, Any]) -> bytes:
+    schema_dict = json.loads(SAMPLE_AVRO_SCHEMA)
+    parsed_schema = parse_schema(schema_dict)
+    buffer = BytesIO()
+    schemaless_writer(buffer, parsed_schema, record)
+    return b"\x00" + struct.pack(">I", schema_id) + buffer.getvalue()
 
 
 @pytest.fixture
@@ -291,6 +310,147 @@ def test_api_consume_loads_cached_schema(client, schema_catalog):
     payload = response.get_json()
     assert payload["kind"] == "avro"
     assert payload["fields"]
+
+
+def test_decode_avro_consumer_value_accepts_memoryview():
+    schema_dict = json.loads(SAMPLE_AVRO_SCHEMA)
+    parsed_schema = parse_schema(schema_dict)
+    buffer = BytesIO()
+    schemaless_writer(
+        buffer,
+        parsed_schema,
+        {"customer_id": "abc", "email": "test@example.com"},
+    )
+    payload_bytes = buffer.getvalue()
+
+    subscription = SubscriptionState(
+        subscription_id="sub-memoryview",
+        topic="customers",
+        kind="avro",
+        flattened_schema=schema_dict,
+        schema_id=None,
+    )
+
+    result = _decode_avro_consumer_value(subscription, memoryview(payload_bytes))
+
+    assert result is not None
+    assert result["schema_id"] is None
+    assert result["bytes"] == payload_bytes
+    assert result["instance"] == {
+        "customer_id": "abc",
+        "email": "test@example.com",
+    }
+
+
+def test_decode_avro_consumer_value_reports_missing_schema_debug(caplog):
+    schema_id = 9999
+    payload_bytes = _build_avro_wire_payload(
+        schema_id,
+        {"customer_id": "abc", "email": "debug@example.com"},
+    )
+
+    subscription = SubscriptionState(
+        subscription_id="sub-debug",
+        topic="customers",
+        kind="avro",
+        flattened_schema=None,
+    )
+
+    caplog.set_level(logging.DEBUG, logger="stream_weaver.apps.kafka_consumer")
+
+    result = _decode_avro_consumer_value(subscription, payload_bytes)
+
+    assert result is not None
+    assert result["schema_id"] == schema_id
+    assert result["bytes"] == payload_bytes
+    assert "error" in result and "schema" in result["error"].lower()
+    assert result.get("debug", {}).get("stage") == "schema"
+    assert "Kafka consumer did not resolve an Avro schema" in caplog.text
+
+
+def test_api_next_includes_avro_decoder_debug(client):
+    schema_id = 4242
+    payload_bytes = _build_avro_wire_payload(
+        schema_id,
+        {"customer_id": "xyz", "email": "api@example.com"},
+    )
+
+    class DummyMessage:
+        def __init__(self, value: bytes) -> None:
+            self._value = value
+
+        def error(self):
+            return None
+
+        def topic(self):
+            return "customers"
+
+        def partition(self):
+            return 0
+
+        def offset(self):
+            return 1
+
+        def value(self):
+            return self._value
+
+        def headers(self):
+            return []
+
+        def key(self):
+            return None
+
+        def timestamp(self):
+            return (0, 0)
+
+    class DummyConsumer:
+        def __init__(self, message: DummyMessage) -> None:
+            self._message = message
+            self._delivered = False
+
+        def poll(self, timeout=None):
+            if self._delivered:
+                return None
+            self._delivered = True
+            return self._message
+
+        def close(self):
+            return None
+
+    subscription = SubscriptionState(
+        subscription_id="sub-debug",
+        topic="customers",
+        kind="avro",
+        flattened_schema=None,
+        auto_commit=True,
+    )
+
+    subscription.consumer = DummyConsumer(DummyMessage(payload_bytes))
+    message_entry = _find_next_message(subscription, poll_timeout=0.0)
+    assert message_entry is not None
+
+    subscription.consumer = None
+    subscription.message_queue.clear()
+    subscription.message_queue.append(message_entry)
+    subscription.message_notified = True
+
+    SUBSCRIPTIONS.set("sub-debug", subscription)
+
+    response = client.post(
+        "/kafka-consumer/api/next",
+        json={"subscription": "sub-debug"},
+    )
+
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["status"] == "ok"
+    payload = body["payload"]
+    assert payload["avro_error"].startswith("Kafka consumer did not resolve")
+    debug_info = payload.get("debug", {})
+    assert debug_info.get("avro_decode_error") == payload["avro_error"]
+    decoder_debug = debug_info.get("avro_decoder", {})
+    assert decoder_debug.get("stage") == "schema"
+    assert decoder_debug.get("schema_id") == schema_id
 
 
 def test_api_consume_requires_schema_id(client, schema_catalog):

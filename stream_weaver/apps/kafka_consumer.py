@@ -10,6 +10,7 @@ from __future__ import annotations
 import atexit
 import base64
 import json
+import logging
 import struct
 import threading
 import time
@@ -78,6 +79,30 @@ _CLONE_COUNT_KEY = "_clone_count"
 
 
 _DEFAULT_GROUP_ID: Optional[str] = None
+_LOGGER = logging.getLogger(__name__)
+
+
+def _log_consumer_debug(message: str, **context: Any) -> None:
+    """Emit debug messages for Kafka consumer diagnostics."""
+
+    context_text = ""
+    if context:
+        try:
+            context_text = json.dumps(context, sort_keys=True, default=str)
+        except Exception:  # pragma: no cover - defensive formatting
+            context_text = str(context)
+
+    combined = f"{message} | context={context_text}" if context_text else message
+
+    logger = None
+    with suppress(RuntimeError):
+        logger = getattr(current_app, "logger", None)
+
+    if logger is not None:
+        logger.debug(combined)
+        return
+
+    _LOGGER.debug(combined)
 
 
 def _log_consumer_warning(message: str) -> None:
@@ -1137,7 +1162,7 @@ def _decode_avro_consumer_value(
 ) -> Optional[Dict[str, Any]]:
     """Return a decoded Avro instance for Confluent wire-format payloads."""
 
-    if not isinstance(raw_value, (bytes, bytearray)):
+    if not isinstance(raw_value, (bytes, bytearray, memoryview)):
         return None
 
     kind = getattr(subscription, "kind", "")
@@ -1146,36 +1171,110 @@ def _decode_avro_consumer_value(
 
     payload_bytes = bytes(raw_value)
     schema_id: Optional[int] = None
+    diagnostics: Dict[str, Any] = {
+        "subscription": getattr(subscription, "subscription_id", None),
+        "topic": getattr(subscription, "topic", None),
+        "payload_length": len(payload_bytes),
+        "wire_format_header": False,
+    }
+
+    if isinstance(subscription.schema_id, int):
+        diagnostics["subscription_schema_id"] = subscription.schema_id
+    if getattr(subscription, "flattened_schema", None):
+        diagnostics["subscription_schema_present"] = True
 
     if len(payload_bytes) >= 5 and payload_bytes[0] == 0:
+        diagnostics["wire_format_header"] = True
         try:
             schema_id = struct.unpack(">I", payload_bytes[1:5])[0]
-        except struct.error:
-            schema_id = None
+            diagnostics["schema_id"] = schema_id
+        except struct.error as exc:
+            diagnostics.update(
+                {
+                    "stage": "header",
+                    "error_type": exc.__class__.__name__,
+                }
+            )
+            reason = "Kafka consumer received an Avro payload with a corrupt wire-format header."
+            _log_consumer_debug(reason, **diagnostics)
+            return {
+                "schema_id": None,
+                "bytes": bytes(raw_value),
+                "error": reason,
+                "debug": diagnostics,
+            }
         else:
             payload_bytes = payload_bytes[5:]
 
     registry_schema = _fetch_registry_avro_schema(subscription, schema_id)
     subscription_schema = getattr(subscription, "flattened_schema", None)
 
+    schema_source = None
     schema_candidate = _coerce_avro_schema_node(registry_schema)
-    if schema_candidate is None:
+    if schema_candidate is not None:
+        schema_source = "registry"
+    else:
         schema_candidate = _coerce_avro_schema_node(subscription_schema)
+        if schema_candidate is not None:
+            schema_source = "subscription"
     preview_schema = _coerce_avro_schema_node(subscription_schema)
 
+    if preview_schema is not None:
+        diagnostics["subscription_schema_present"] = True
+    if schema_source:
+        diagnostics["schema_source"] = schema_source
+
     if schema_candidate is None:
-        return {"schema_id": schema_id, "bytes": bytes(raw_value)}
+        diagnostics.update({"stage": "schema", "schema_available": False})
+        reason = "Kafka consumer did not resolve an Avro schema for the payload; showing binary data instead."
+        _log_consumer_debug(reason, **diagnostics)
+        return {
+            "schema_id": schema_id,
+            "bytes": bytes(raw_value),
+            "error": reason,
+            "debug": diagnostics,
+        }
 
     try:
         parsed_schema = parse_schema(deepcopy(schema_candidate))
     except (SchemaParseException, TypeError):
-        return {"schema_id": schema_id, "bytes": bytes(raw_value)}
+        diagnostics.update({"stage": "schema-parse", "schema_available": True})
+        reason = "Kafka consumer could not parse the Avro schema for the payload."
+        _log_consumer_debug(reason, **diagnostics)
+        return {
+            "schema_id": schema_id,
+            "bytes": bytes(raw_value),
+            "error": reason,
+            "debug": diagnostics,
+        }
 
     buffer = BytesIO(payload_bytes)
     try:
         datum = schemaless_reader(buffer, parsed_schema)
-    except (SchemaResolutionError, ValueError, TypeError, StopIteration, EOFError):
-        return {"schema_id": schema_id, "bytes": bytes(raw_value)}
+    except (
+        SchemaResolutionError,
+        ValueError,
+        TypeError,
+        StopIteration,
+        EOFError,
+    ) as exc:
+        diagnostics.update(
+            {
+                "stage": "decode",
+                "schema_available": True,
+                "error_type": exc.__class__.__name__,
+            }
+        )
+        reason = (
+            "Kafka consumer failed to decode the Avro payload with the resolved schema."
+        )
+        _log_consumer_debug(reason, **diagnostics)
+        return {
+            "schema_id": schema_id,
+            "bytes": bytes(raw_value),
+            "error": reason,
+            "debug": diagnostics,
+        }
 
     schema_for_preview = preview_schema or schema_candidate
 
@@ -1612,6 +1711,14 @@ def _find_next_message(
                 )
             except (TypeError, UnicodeDecodeError):
                 pass
+        avro_error = avro_details.get("error")
+        if avro_error:
+            payload.setdefault("avro_error", avro_error)
+            debug_payload = payload.setdefault("debug", {})
+            debug_payload["avro_decode_error"] = avro_error
+            avro_debug_details = avro_details.get("debug")
+            if isinstance(avro_debug_details, dict):
+                debug_payload["avro_decoder"] = avro_debug_details
 
     headers_raw_fn = getattr(message, "headers", None)
     headers_raw = headers_raw_fn() if callable(headers_raw_fn) else headers_raw_fn
