@@ -1195,9 +1195,7 @@ def _decode_avro_consumer_value(
                     "error_type": exc.__class__.__name__,
                 }
             )
-            reason = (
-                "Kafka consumer received an Avro payload with a corrupt wire-format header."
-            )
+            reason = "Kafka consumer received an Avro payload with a corrupt wire-format header."
             _log_consumer_debug(reason, **diagnostics)
             return {
                 "schema_id": None,
@@ -1228,9 +1226,7 @@ def _decode_avro_consumer_value(
 
     if schema_candidate is None:
         diagnostics.update({"stage": "schema", "schema_available": False})
-        reason = (
-            "Kafka consumer did not resolve an Avro schema for the payload; showing binary data instead."
-        )
+        reason = "Kafka consumer did not resolve an Avro schema for the payload; showing binary data instead."
         _log_consumer_debug(reason, **diagnostics)
         return {
             "schema_id": schema_id,
@@ -1255,7 +1251,13 @@ def _decode_avro_consumer_value(
     buffer = BytesIO(payload_bytes)
     try:
         datum = schemaless_reader(buffer, parsed_schema)
-    except (SchemaResolutionError, ValueError, TypeError, StopIteration, EOFError) as exc:
+    except (
+        SchemaResolutionError,
+        ValueError,
+        TypeError,
+        StopIteration,
+        EOFError,
+    ) as exc:
         diagnostics.update(
             {
                 "stage": "decode",
@@ -1263,7 +1265,9 @@ def _decode_avro_consumer_value(
                 "error_type": exc.__class__.__name__,
             }
         )
-        reason = "Kafka consumer failed to decode the Avro payload with the resolved schema."
+        reason = (
+            "Kafka consumer failed to decode the Avro payload with the resolved schema."
+        )
         _log_consumer_debug(reason, **diagnostics)
         return {
             "schema_id": schema_id,
