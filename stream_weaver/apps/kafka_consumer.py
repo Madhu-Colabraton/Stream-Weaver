@@ -68,11 +68,6 @@ from .registry import extract_schema_display_name
 from .transports import KAFKA_TRANSPORT
 from .workflows import ConsumerWorkflow
 
-_SCHEMA_REGISTRY_CONNECTION_ERROR = (
-    "Unable to reach the Schema Registry. Check the connection details and try again."
-)
-
-
 _CLONE_COMMIT_MARKER = "_clone_commit_on_delivery"
 _CLONE_INDEX_KEY = "_clone_index"
 _CLONE_COUNT_KEY = "_clone_count"
@@ -163,6 +158,17 @@ def _coerce_schema_text(value: Any) -> str:
     if not text:
         raise ValueError("Provide schema metadata with a non-empty schema definition.")
     return text
+
+
+def _get_cached_schema_entry(schema_id: int) -> Optional[SchemasDictionary]:
+    try:
+        return SchemasDictionary.get_schema_metadata(schema_id)
+    except KeyError:
+        _log_consumer_debug(
+            "Schema metadata not found in cache.",
+            schema_id=schema_id,
+        )
+        return None
 
 
 kafka_consumer = Blueprint("kafka_consumer", __name__, url_prefix="/kafka-consumer")
@@ -1138,9 +1144,17 @@ def _fetch_registry_avro_schema(
     if schema_id is None:
         return None
 
+    entry = _get_cached_schema_entry(schema_id)
+    if entry is None:
+        return None
+
     try:
-        schema_text = SchemasDictionary.get_schema(schema_id)
-    except KeyError:
+        schema_text = SchemasDictionary.get_schema(entry.schema_id)
+    except Exception:  # pragma: no cover - IO failure guard
+        _log_consumer_debug(
+            "Failed to load schema text while decoding Avro payload.",
+            schema_id=schema_id,
+        )
         return None
 
     try:
@@ -1909,9 +1923,12 @@ def api_schema():
     except (TypeError, ValueError):
         return jsonify(error="schema_id must be a positive integer."), 400
 
-    try:
-        schema_entry = SchemasDictionary.get_schema_metadata(schema_id)
-    except KeyError:
+    schema_entry = _get_cached_schema_entry(schema_id)
+    if schema_entry is None:
+        _log_consumer_debug(
+            "Schema metadata not found for requested identifier.",
+            schema_id=schema_id,
+        )
         return jsonify(error="Unknown schema identifier."), 404
 
     try:
@@ -2084,9 +2101,8 @@ def api_subscribe():
         except (TypeError, ValueError):
             return jsonify(error="schema_id must be a positive integer."), 400
 
-        try:
-            schema_entry = SchemasDictionary.get_schema_metadata(schema_id)
-        except KeyError:
+        schema_entry = _get_cached_schema_entry(schema_id)
+        if schema_entry is None:
             return jsonify(error="Unknown schema identifier."), 404
 
         try:
@@ -2418,9 +2434,8 @@ def api_consume():
     except (TypeError, ValueError):
         return jsonify(error="schema_id must be a positive integer."), 400
 
-    try:
-        schema_entry = SchemasDictionary.get_schema_metadata(schema_id)
-    except KeyError:
+    schema_entry = _get_cached_schema_entry(schema_id)
+    if schema_entry is None:
         return jsonify(error="Unknown schema identifier."), 404
 
     record = payload.get("instance") or {}
