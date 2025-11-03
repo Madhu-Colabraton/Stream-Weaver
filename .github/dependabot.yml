@@ -13,7 +13,7 @@ updates:
     labels: ["dependencies", "actions"]
     open-pull-requests-limit: 10
 
-  # Keep Python packages (pip/requirements.txt) up to date
+  # Keep Python packages (pip/requirements.txt) up to date.
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
