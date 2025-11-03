@@ -422,8 +422,6 @@ class ProducerWorkflow(RegistryWorkflow):
         schema_id_option = options.pop("schema_id", None)
         producer_properties_raw = options.pop("producer_properties", None)
         session_id = options.get("session_id")
-        subject = options.get("subject")
-        subject_id = options.get("subject_id")
         topic = options.get("topic")
         topic_id = options.get("topic_id")
         partition = options.get("partition")
@@ -541,8 +539,6 @@ class ProducerWorkflow(RegistryWorkflow):
             "headers": {"kafka": kafka_headers},
             "transport": {
                 "session": session_id,
-                "subject": subject,
-                "subject_id": subject_id,
                 "topic": topic,
                 "topic_id": topic_id,
                 "partition": partition,
@@ -592,7 +588,6 @@ class ProducerWorkflow(RegistryWorkflow):
 
         transport_metadata = {
             "session": session_id,
-            "subject": subject,
             "topic": topic,
             "topic_id": topic_id,
             "partition": partition,

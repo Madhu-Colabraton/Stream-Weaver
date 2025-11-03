@@ -214,7 +214,6 @@ class SubscriptionState:
     subscription_id: str
     topic: str
     topic_id: Optional[int] = None
-    subject: Optional[str] = None
     schema_id: Optional[int] = None
     partition: Optional[int] = None
     key: Optional[str] = None
@@ -1946,10 +1945,6 @@ def api_schema():
     if session_text:
         metadata["session"] = session_text
 
-    subject_text = _coerce_optional_text(payload.get("subject"))
-    if subject_text:
-        metadata["subject"] = subject_text
-
     subscription_text = _coerce_optional_text(
         payload.get("subscription") or payload.get("subscription_id")
     )
@@ -2138,8 +2133,7 @@ def api_subscribe():
         except FieldValidationError as exc:
             return jsonify(error=str(exc)), 400
 
-        enriched_metadata = dict(load_result.metadata or {})
-        enriched_metadata.update(schema_metadata)
+        enriched_metadata = dict(schema_metadata)
 
     consumer_config = _build_consumer_config(
         subscription_id,

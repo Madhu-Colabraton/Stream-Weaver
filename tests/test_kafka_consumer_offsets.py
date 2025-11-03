@@ -16,7 +16,6 @@ def _create_subscription(**kwargs: Any) -> SubscriptionState:
     defaults = dict(
         subscription_id="sub-test",
         topic="customers",
-        subject="customers-value",
         partition=0,
         key=None,
         version=1,

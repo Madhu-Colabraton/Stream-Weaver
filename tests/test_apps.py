@@ -223,6 +223,10 @@ def test_api_subscribe_uses_catalogue(client, schema_catalog):
     assert payload["schema_id"] == identifiers["schema_id"]
     assert payload["topic_id"] == identifiers["topic_id"]
     assert payload["topic"] == identifiers["topic"]
+    metadata = payload["schema"].get("metadata", {})
+    assert not any(key.lower().startswith("subject") for key in metadata)
+    for forbidden in ("subject", "subject_id", "subject_name", "subjects"):
+        assert forbidden not in payload
 
 
 def test_api_schema_returns_loaded_schema(client, schema_catalog):
@@ -420,8 +424,12 @@ def test_api_next_includes_avro_decoder_debug(client):
     subscription = SubscriptionState(
         subscription_id="sub-debug",
         topic="customers",
+        schema_id=schema_id,
         kind="avro",
         flattened_schema=None,
+        metadata={
+            "group_id": "debug-group",
+        },
         auto_commit=True,
     )
 
@@ -451,6 +459,11 @@ def test_api_next_includes_avro_decoder_debug(client):
     decoder_debug = debug_info.get("avro_decoder", {})
     assert decoder_debug.get("stage") == "schema"
     assert decoder_debug.get("schema_id") == schema_id
+    metadata = body.get("metadata", {})
+    assert metadata.get("group_id") == "debug-group"
+    assert not any(key.lower().startswith("subject") for key in metadata)
+    schema_metadata = body.get("schema", {}).get("metadata", {})
+    assert not any(key.lower().startswith("subject") for key in schema_metadata)
 
 
 def test_api_consume_requires_schema_id(client, schema_catalog):
@@ -508,8 +521,6 @@ def test_producer_send_omits_subject_identifiers(monkeypatch, client, schema_cat
         transport_options = captured["delivered"]["transport_options"]
         transport_payload = {
             "session": transport_options.get("session_id"),
-            "subject": transport_options.get("subject"),
-            "subject_id": transport_options.get("subject_id"),
             "topic": transport_options.get("topic"),
             "topic_id": transport_options.get("topic_id"),
             "partition": transport_options.get("partition"),
@@ -556,7 +567,9 @@ def test_producer_send_omits_subject_identifiers(monkeypatch, client, schema_cat
     assert transport_options.get("partition") == 0
     assert transport_options.get("key") is None
     assert transport_options.get("schema_id") == identifiers["schema_id"]
-    assert response_payload["transport"]["topic"] == identifiers["topic"]
-    assert response_payload["transport"]["topic_id"] == identifiers["topic_id"]
-    assert response_payload["transport"]["partition"] == 0
+    assert response_payload["transport"] == {
+        "topic": identifiers["topic"],
+        "topic_id": identifiers["topic_id"],
+        "partition": 0,
+    }
     assert response_payload["validated_instance"] == {"order_id": "abc-1"}
