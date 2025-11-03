@@ -3105,6 +3105,45 @@ function decodeBinaryPreviewBytesToText(bytes) {
   }
 }
 
+function stringAppearsBinary(text) {
+  if (!text) {
+    return false;
+  }
+
+  let suspicious = 0;
+  let length = 0;
+
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.codePointAt(index);
+    if (typeof code !== 'number') {
+      continue;
+    }
+
+    length += 1;
+
+    if (code === 0xfffd) {
+      return true;
+    }
+
+    if (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) {
+      suspicious += 1;
+      if (suspicious * 5 >= length) {
+        return true;
+      }
+    }
+
+    if (code > 0xffff) {
+      index += 1;
+    }
+  }
+
+  if (length === 0) {
+    return false;
+  }
+
+  return suspicious * 5 >= length;
+}
+
 function formatBinaryConsumerPreview(rawValue) {
   const bytes = extractBinaryPreviewBytes(rawValue);
   if (!bytes) {
@@ -3112,13 +3151,26 @@ function formatBinaryConsumerPreview(rawValue) {
   }
 
   const decodedText = decodeBinaryPreviewBytesToText(bytes);
-  if (decodedText !== null) {
+  if (decodedText !== null && !stringAppearsBinary(decodedText)) {
     return buildConsumerPreviewFromString(decodedText);
   }
 
-  const base64Text = encodeBytesToBase64(bytes);
-  const text = base64Text ? `base64:${base64Text}` : '';
-  return { text, tip: text, value: text };
+  const base64Value = encodeBytesToBase64(bytes) || '';
+  const base64Text = `base64:${base64Value}`;
+  const payload = {
+    value_base64: base64Text,
+    value: base64Text,
+  };
+
+  const compact = stringifyConsumerPreviewValue(payload);
+  const pretty = stringifyConsumerPreviewValue(payload, 2);
+
+  const text =
+    typeof compact === 'string' && compact.length > 0 ? compact : JSON.stringify(payload);
+  const tip =
+    typeof pretty === 'string' && pretty.length > 0 ? pretty : JSON.stringify(payload, null, 2);
+
+  return { text, tip, value: payload };
 }
 
 function formatConsumerPreviewValue(rawValue) {
@@ -7702,6 +7754,21 @@ async function handleLoadResponse(res) {
     renderMergedFormTree(renderOptions); // compact single-line rows
   } else {
     renderMergedFormTree();
+  }
+  if (treePane && typeof treePane.innerHTML === 'string' && !treePane.innerHTML.trim()) {
+    const schemaName =
+      CURRENT?.metadata && typeof CURRENT.metadata.name === 'string'
+        ? CURRENT.metadata.name.trim()
+        : '';
+    const schemaKindLabel =
+      typeof CURRENT?.kind === 'string' && CURRENT.kind.trim() ? CURRENT.kind.trim() : '';
+    if (schemaName || schemaKindLabel) {
+      const headingSuffix = schemaName ? ` [${escapeHtml(schemaName)}]` : '';
+      const formatSuffix = schemaKindLabel ? ` [${escapeHtml(schemaKindLabel.toUpperCase())}]` : '';
+      const byteFieldHint = 'Input area tinted blue - Represent byte fields&rsquo; data entry';
+      treePane.innerHTML = `<div class="tree-header"><h3>Schema & Values${headingSuffix}${formatSuffix}</h3><h5 class="schema-hint-inline">${byteFieldHint}</h5></div>`;
+      removeAttributeIfPossible(treePane, 'hidden');
+    }
   }
   let statusKind = 'ok';
   const kindLabel = schemaKind.toUpperCase();
